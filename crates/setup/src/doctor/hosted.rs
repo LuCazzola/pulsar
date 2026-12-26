@@ -2,7 +2,6 @@
 use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
-use base::lines::WORK_STATES;
 use base::repository::{COLLECT, Clone, collection};
 use base::text::{pattern, plain_line, quoted};
 use base::{Fault, Result, Table, consent, github as asked, routines, tables};
@@ -16,11 +15,10 @@ use serde_json::{Value, json};
 
 use super::project::AZIMUTH;
 use super::{Found, Install, Report, not_known};
+use crate::project::wanted_labels;
+use crate::protection::{EVENT, OWNERS};
 
 const WORKFLOWS: &str = ".github/workflows/";
-/// It passes the owner's own pull requests, on this event of GitHub.
-const OWNERS: &str = ".github/workflows/pulsar-owner.yml";
-const EVENT: &str = "pull_request_target";
 
 /// `sessions_held`: GitHub showed that no token of a session writes code.
 pub fn look(install: &Install, clone: &Clone, config: &Table, sessions_held: bool, report: &mut Report) {
@@ -305,11 +303,10 @@ impl Hub<'_> {
     fn plan(&self, report: &mut Report) {
         // Azimuth makes those of the states itself, with the names that the repository gave them.
         let azimuth = self.clone.has(&format!("{}:{AZIMUTH}", self.clone.main()));
-        let states = if azimuth { &[][..] } else { &WORK_STATES[..] };
         let found = match asked::all(&self.clone.folder, "repos/{owner}/{repo}/labels") {
             Err(fault) => Found::Wrong(not_known(&fault)),
             Ok(there) => {
-                let mut missing: Vec<&str> = states.iter().copied().chain(["ci"]).collect();
+                let mut missing = wanted_labels(azimuth);
                 missing.retain(|name| !there.iter().any(|label| label["name"] == *name));
                 missing.sort_unstable();
                 if missing.is_empty() {

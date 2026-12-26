@@ -1,7 +1,6 @@
-//! Known difference: `pulsar team save` of the Python program writes a file that `pulsar team take` refuses (#26).
-//!
-//! The case fails on the day when Python does it too. Then it moves to `tests/setup.rs`.
-use contract::{program, world};
+//! `pulsar team save` writes no file that `pulsar team take` would refuse (#26).
+
+use contract::world;
 
 /// An agent needs no `effort` to run here, and a colleague's program asks for one.
 #[test]
@@ -12,12 +11,6 @@ fn a_team_that_nobody_can_take_is_not_saved() {
     let file = world.path("team.json").display().to_string();
     let saved = world.pulsar(&["team", "save", &file]);
     let written = std::fs::read_to_string(&file).expect("the file") != "an earlier file";
-    if program::is_python() {
-        assert_eq!((saved.code, written), (Some(0), true), "{saved:?}");
-        let take = world.at_terminal(&["team", "take", &file], "y\n");
-        assert!(take.code != Some(0) && take.out.contains("`effort` is missing"), "{take:?}");
-        return;
-    }
     assert!(saved.code.is_some_and(|code| code != 0) && !written, "{saved:?}");
     assert!(saved.err.contains("reporter") && saved.err.contains("`effort`") && !saved.err.contains("`model`"), "{saved:?}");
 

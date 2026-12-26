@@ -5,7 +5,7 @@ import {promisify} from 'node:util';
 export const TOKEN = `github_pat_${'x1'.repeat(20)}`, CODE = 'ABCD2345EFGH';
 const API = 'https://api.github.com', HOME = '/repos/me/pulsar-state';
 
-// What follows the # in the QR code. `seal` in pulsar_core/bridge/signin.py says how, and `unwrap` in web/js/vault.js opens it.
+// What follows the # in the QR code. `crates/page/src/seal.rs` says how, and `unwrap` in web/js/vault.js opens it.
 export async function seal(text, code = CODE, salt = Buffer.from('0123456789abcdef')) {
   const keys = await promisify(pbkdf2)(code, salt, 1e6, 64, 'sha256'), mac = (key, data) => createHmac('sha256', key).update(data).digest();
   const data = Buffer.from(text).map((byte, i) => byte ^ mac(keys.subarray(0, 32), Buffer.from([0, 0, 0, i >> 5]))[i % 32]), body = Buffer.concat([salt, data]);

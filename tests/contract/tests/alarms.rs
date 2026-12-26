@@ -1,7 +1,7 @@
 //! An alarm on the default branch that comes while the only session of a run works.
 use contract::github::{bot, owner};
 use contract::stage::{Stage, TARGET, config};
-use contract::{program, world};
+use contract::world;
 use serde_json::{Value, json};
 
 use crate::passes::{during_a_run, with_approved_work};
@@ -35,12 +35,9 @@ fn an_alarm_whose_pause_cannot_be_written_merges_nothing() {
     let done = (stage.sent("PUT", "/pulls/9/merge").len(), stage.sent("POST", "/pulls").len(), stage.tip(&ended).is_empty());
     assert_eq!(done, (0, 0, false), "work went on after the alarm: {ran:?}");
     assert_ne!(ran.code, Some(0), "{ran:?}");
-    // Python ends with the fault of the file, and does not say who.
-    if !program::is_python() {
-        let summary = stage.world.runs("demo-short").last().map(|run| run["summary"].to_string()).unwrap_or_default();
-        for said in [&summary, &format!("{}{}", ran.out, ran.err)] {
-            assert!(said.contains("the agents' app changed `main`") && said.contains("state/paused"), "{said}");
-        }
+    let summary = stage.world.runs("demo-short").last().map(|run| run["summary"].to_string()).unwrap_or_default();
+    for said in [&summary, &format!("{}{}", ran.out, ran.err)] {
+        assert!(said.contains("the agents' app changed `main`") && said.contains("state/paused"), "{said}");
     }
     let sessions = stage.world.sessions().len();
     let again = stage.world.pulsar(&["run", "demo-short"]);

@@ -1,5 +1,5 @@
 //! What `pulsar setup plan` shows of a repository, and what it refuses. The person's yes rests on this text, so each plan
-//! is a fixed answer in `fixed/plan/`, recorded from pulsar in Python.
+//! is a fixed answer in `fixed/plan/`, recorded from pulsar 0.3.22.
 use std::path::Path;
 
 use contract::world::{ACME, BOB, CONFIG};
@@ -11,7 +11,7 @@ const SETTINGS: &str = ".skills/pulsar/config.toml";
 
 /// `setup plan`. The settings of a repository that has pulsar name the version of the program that made them.
 fn planned(world: &World, args: &[&str]) -> Ran {
-    let mine = world.pulsar(&["--version"]).out; // Python, which stays at 0.3.22, has no such answer
+    let mine = world.pulsar(&["--version"]).out;
     let mine = mine.trim().strip_prefix("pulsar ").unwrap_or("0.3.22");
     let config = std::fs::read_to_string(world.checkout().join(SETTINGS)).unwrap_or_default();
     let version = Regex::new("(?m)^version = .*$").expect("a pattern");

@@ -1,10 +1,9 @@
-//! Known difference: the Python program reads the newest 100 changes of the default branch and none before them (#110).
-//!
-//! GitHub pages that record by a cursor and takes no notice of `page`, so Python gets the same page again. The case fails on the
-//! day when Python follows the cursor too. Then it moves to `tests/stops.rs`.
+//! A change of the default branch counts also behind the newest 100 of GitHub's record, which it pages by a cursor and not
+//! by `page` (#110).
+
 use contract::github::REPOSITORY;
 use contract::world::{ACME, BOB, CONFIG, Person};
-use contract::{Ran, program, world};
+use contract::{Ran, world};
 use serde_json::{Value, json};
 
 /// What `sync` says after `who` changed the settings, and `others` made 100 changes after that.
@@ -21,7 +20,7 @@ fn synced_behind(who: Person, others: Person) -> Ran {
         json!({"id": id, "activity_type": "push", "actor": actor, "before": before, "after": after})
     };
     // The others push two commits, take both back, and so on. The last push leaves both there. With one commit, 100 changes would
-    // end where they began: Python, which gets the same page again, would then read it ten times and take a minute.
+    // end where they began: a program that asks by `page` would then read the same one ten times and take a minute.
     let turn = [&changed, &later, &newest];
     let mut record = vec![entry(1, who, &accepted, &changed)];
     for at in 0..101 {
@@ -36,10 +35,6 @@ fn a_change_of_settings_behind_a_hundred_others_is_found() {
     let (mine, theirs) = (synced_behind(ACME, BOB), synced_behind(BOB, ACME));
     let refused = |ran: &Ran| ran.code == Some(1) && ran.err.contains("you did not accept that");
     assert!(refused(&theirs), "{theirs:?}");
-    if program::is_python() {
-        assert!(refused(&mine) && mine.err.contains("GitHub's record of `main` has a gap"), "Python does it too now: {mine:?}");
-        return;
-    }
     assert!(mine.code == Some(0) && mine.out.contains("took the settings that you changed"), "{mine:?}");
     assert!(theirs.err.contains("bob changed settings"), "{theirs:?}");
 }

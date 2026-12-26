@@ -60,18 +60,16 @@ fn a_constellation_runs_from_the_sync_to_the_end_of_its_session() {
 
 /// `src/guards.rs` says how the program starts its guards. Here is what a session really gets.
 fn guards_are_those_of_the_table(session: &Value, work: &Path) {
-    let (bin, copy) = (program::under_test(), work.with_file_name("guard.py"));
-    let row = contract::guards::of(&bin);
+    let bin = program::under_test();
     let hooks = session["settings"]["hooks"]["PreToolUse"].as_array().expect("the hooks of the session");
-    for guard in row.guards {
-        let words = guard.command(&bin, &copy, work)[1..].join(" "); // without the first, which can have its whole path
+    for guard in contract::guards::GUARDS {
+        let words = guard.command(&bin, work)[1..].join(" "); // without the first, which can have its whole path
         let starts = |hook: &&Value| hook["hooks"][0]["command"].as_str().is_some_and(|command| command.contains(&words));
         let hook =
             hooks.iter().find(starts).unwrap_or_else(|| panic!("no hook starts the {} guard with `{words}`: {hooks:#?}", guard.name));
         let sees = hook["matcher"].as_str().unwrap_or("").split('|').any(|tool| tool == guard.sees || tool == ".*");
         assert!(sees, "the {} guard does not see {}: {hook}", guard.name, guard.sees);
     }
-    assert_eq!(std::fs::read(copy).ok(), std::fs::read(row.guard_file(&bin)).ok(), "a session gets the program's own guard");
 }
 
 #[test]

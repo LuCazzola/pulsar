@@ -1,6 +1,6 @@
 //! What pulsar puts into a repository and takes out of it, and the hooks of its plugin.
 //!
-//! In Python `compare` and the hooks are scripts of their own. `program::start_of` knows how each program starts them.
+//! `program::start_of` knows how `compare` and each hook start.
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::Path;
@@ -35,19 +35,12 @@ fn compare(world: &World, args: &[&str]) -> Ran {
     start(world, &program::start_of("compare"), args, "", &[])
 }
 
-/// The states and the missing keys, which are the same from both programs.
+/// The states and the missing keys.
 fn states(world: &World) -> Value {
-    let python = ["python3".to_string(), program::repository().join("scripts/compare.py").display().to_string()];
-    let read = |ran: Ran| -> Value {
-        assert_eq!(ran.code, Some(0), "{ran:?}");
-        let mut found: Value = serde_json::from_str(&ran.out).expect("JSON");
-        found.as_object_mut().and_then(|found| found.remove("plugin")).expect("each program names its own version");
-        found
-    };
-    let found = read(compare(world, &["--json"]));
-    if program::repository().join("scripts/compare.py").is_file() {
-        assert_eq!(found, read(start(world, &python, &["--json"], "", &[])), "the two programs see other states");
-    }
+    let ran = compare(world, &["--json"]);
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    let mut found: Value = serde_json::from_str(&ran.out).expect("JSON");
+    found.as_object_mut().and_then(|found| found.remove("plugin")).expect("the program names its version");
     found
 }
 
@@ -326,13 +319,11 @@ fn the_age_hook_names_an_old_runner_where_pulsar_is_used() {
     assert_eq!(hook(&[("CLAUDE_PROJECT_DIR", &elsewhere)]), "", "a project without pulsar");
     world.write("state/bin/pulsar", "# pulsar\nVERSION = \"99.0.0\"\n");
     assert_eq!(hook(&[]), "", "a new runner");
-    // A plugin has no program of its own: the installed one runs its hook. Python takes the version from its own files.
-    if !program::is_python() {
-        world.write("plugin/.claude-plugin/plugin.json", r#"{"version": "99.0.1"}"#);
-        let plugin = world.path("plugin").display().to_string();
-        let said = hook(&[("CLAUDE_PLUGIN_ROOT", &plugin)]);
-        assert!(said.contains("99.0.0") && said.contains("99.0.1"), "a later plugin: {said:?}");
-    }
+    // A plugin has no program of its own: the installed one runs its hook.
+    world.write("plugin/.claude-plugin/plugin.json", r#"{"version": "99.0.1"}"#);
+    let plugin = world.path("plugin").display().to_string();
+    let said = hook(&[("CLAUDE_PLUGIN_ROOT", &plugin)]);
+    assert!(said.contains("99.0.0") && said.contains("99.0.1"), "a later plugin: {said:?}");
 }
 
 /// Only the person's yes to the plan that they see starts a setup from a session. The word of the yes is good for the program too.
@@ -385,14 +376,12 @@ fn the_consent_hook_starts_a_setup_only_after_the_yes_of_the_person() {
     refused(start_it, "default", &[("PULSAR_CAN", "code"), ("PULSAR_HUMAN", "1")]);
     refused("pulsar setup apply --plan 0123456789", "default", &[]);
     refused("pulsar setup apply --plan ../../../x", "default", &[]);
-    let in_rust = world.pulsar(&["--version"]).out.starts_with("pulsar ");
     // Broken input gives no word, and without one the program starts nothing.
     let whole = event(start_it, "default");
     for broken in [&whole[..whole.len() - 1], &format!("{{\"tool_input\": {{\"command\": [\"{start_it}\"]}}}}"), "", "[]", "\0"] {
         let said = send(broken, &[]);
         assert!(!said.contains("updatedInput") && !said.contains("\"ask\"") && !said.contains("\"allow\""), "{broken}: {said}");
-        // Python's hook is silent here, and the program then refuses the call. The Rust one refuses it by itself.
-        if in_rust && broken.contains(start_it) {
+        if broken.contains(start_it) {
             let said: Value = serde_json::from_str(&said).expect("one JSON object");
             assert_eq!(said["hookSpecificOutput"]["permissionDecision"], "deny", "{broken}");
         }

@@ -57,21 +57,18 @@ fn json_has_no_color_at_a_terminal() {
 }
 
 /// The session of the login test tries the way to GitHub, and writes nothing there.
-///
-/// Known difference: in Python the trial counts in a pause only, so outside one such a session really pushes.
 #[test]
 fn the_session_of_verify_pushes_nothing() {
     let world = world!().with_reporter();
     world.program("socat", "exit 0");
     world.sync();
     let program = program::under_test().display().to_string();
-    let python = program::is_python();
     let push = format!("git checkout -q -b agents/pulsar/verify/real && '{program}' push agents/pulsar/verify/real");
     world.plays("verify", json!([{"calls": [{"tool": "Bash", "input": {"command": push}}]}]));
     let ran = world.pulsar(&["verify", "--login", "."]);
     let session = world.sessions().pop().expect("a session");
     let call = &session["calls"][0];
-    assert!(call["allowed"] == true && call["result"]["ok"] == python, "{call:#} {ran:?}");
+    assert!(call["allowed"] == true && call["result"]["ok"] == false, "{call:#} {ran:?}");
     let hub = world.path("demo.git").display().to_string();
-    assert_eq!(!world.git(&["-C", &hub, "for-each-ref", "refs/heads/agents/pulsar/verify"], "").is_empty(), python, "{call:#}");
+    assert!(world.git(&["-C", &hub, "for-each-ref", "refs/heads/agents/pulsar/verify"], "").is_empty(), "{call:#}");
 }

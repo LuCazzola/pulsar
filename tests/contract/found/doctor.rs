@@ -1,12 +1,11 @@
-//! Known differences: `pulsar doctor` of the Python program asks for `--plugin` to see a changed program. Without a word of
-//! GitHub it lets some items pass, and leaves one out. It passes a file in the state repository that is not of pulsar (#46).
-//!
-//! A case fails on the day when Python does it too. Then it moves to `tests/setup.rs`.
+//! What `pulsar doctor` sees of a changed program, of a GitHub that gives no answer, and of a file in the state repository
+//! that is not of pulsar (#46).
+
 use std::fs;
 
 use contract::kept::stored;
+use contract::world;
 use contract::world::write_program;
-use contract::{program, world};
 use serde_json::json;
 
 /// One byte of the installed program is another one, and nobody names the plugin to compare it with.
@@ -23,7 +22,7 @@ fn a_changed_program_is_found_without_the_plugin() {
     write_program(&file, bytes);
     let changed = world.pulsar(&["doctor", "."]);
     let found = changed.lines_with(&["FAIL  runner installed", "somebody changed it"]).len();
-    assert_eq!((changed.code, found), (Some(1), usize::from(!program::is_python())), "{changed:?}");
+    assert_eq!((changed.code, found), (Some(1), 1), "{changed:?}");
 }
 
 /// Nothing listens where GitHub was. What only GitHub can say is then no `pass`.
@@ -60,10 +59,6 @@ fn a_github_that_gives_no_answer_is_never_a_pass() {
     world.set("PULSAR_GITHUB_API", nowhere);
     let silent = world.pulsar(&["doctor", "."]);
     assert_eq!(silent.code, Some(1), "{silent:?}");
-    if program::is_python() {
-        assert_eq!(passed(&silent.out).len(), 3, "the two lines on who is trusted, and the one on the owner's workflow: {silent:?}");
-        return;
-    }
     assert_eq!(passed(&silent.out), Vec::<String>::new(), "{silent:?}");
     assert!(silent.lines_with(&["FAIL", "not known"]).len() >= 5, "{silent:?}");
 }
@@ -74,12 +69,11 @@ fn an_unknown_number_of_people_is_told() {
     let world = world!();
     world.github.keep();
     world.github.kept(|kept| kept.protection.insert("main".into(), stored(&json!({"enforce_admins": true}))));
-    let told = usize::from(!program::is_python());
     for (status, answer) in [(502, json!({"message": "Bad gateway"})), (200, json!({}))] {
         world.github.answer("GET /repos/acme/demo/collaborators", status, answer);
         let ran = world.pulsar(&["doctor", "."]);
-        assert_eq!(ran.lines_with(&["no single person changes main"]).len(), told, "{status}: {ran:?}");
-        assert_eq!(ran.lines_with(&["note  no single person changes main: "]).len(), told, "{status}: {ran:?}");
+        assert_eq!(ran.lines_with(&["no single person changes main"]).len(), 1, "{status}: {ran:?}");
+        assert_eq!(ran.lines_with(&["note  no single person changes main: "]).len(), 1, "{status}: {ran:?}");
     }
 }
 
@@ -99,10 +93,6 @@ fn a_file_that_is_not_of_pulsar_is_noted() {
     let added = "from refs/heads/main^0\nM 100644 inline notes.txt\ndata 2\nx\n\n";
     page.git(&["fast-import", "--quiet"], &format!("{commit}{added}"));
     let ran = page.world.pulsar(&["doctor", "."]);
-    let told = if program::is_python() {
-        format!("pass  {item}")
-    } else {
-        format!("note  {item}: notes.txt is not of pulsar. It stays there, and stops nothing")
-    };
+    let told = format!("note  {item}: notes.txt is not of pulsar. It stays there, and stops nothing");
     assert_eq!(found(&ran.out), told, "{ran:?}");
 }

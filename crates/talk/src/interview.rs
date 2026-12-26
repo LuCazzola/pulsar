@@ -199,17 +199,6 @@ fn lines_there(github: &Table, about: About) -> Vec<String> {
     all.filter(its).flat_map(lines).filter_map(|line| line.as_str().map(str::to_string)).collect()
 }
 
-/// An interview as `state.json` has it. None for another talk.
-pub fn shown(talk: &Talk) -> Option<Value> {
-    let Subject::Milestone(interview) = &talk.subject else { return None };
-    let ask = interview.ask.as_ref().filter(|_| talk.status == Status::Asking);
-    let draft = interview.draft.as_ref().filter(|_| matches!(talk.status, Status::Draft | Status::Done));
-    Some(json!({
-        "id": talk.id, "about": interview.about, "wish": interview.wish, "status": talk.status, "count": interview.count, "ask": ask,
-        "draft": draft.map(Draft::shown), "why": talk.why,
-    }))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

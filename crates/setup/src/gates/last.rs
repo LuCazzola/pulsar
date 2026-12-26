@@ -36,7 +36,7 @@ pub fn verify(setup: &mut Setup) -> Gate {
     let config = setup.config()?;
     let of = proof_of(setup, &config)?;
     let proof = setup.record.get("proof");
-    if proof["of"].as_str() != Some(&of) || !tables::says(tables::table(&config, "sandbox").get("verified")) {
+    if proof["of"].as_str() != Some(&of) || !sync::is_verified(&config) {
         return Err(Stop::missing("the checks and the login did not run in a session yet, or the settings changed since"));
     }
     Ok(format!("checks and login passed in a session on {}, {} min", proof["on"].as_str().unwrap_or("?"), proof["minutes"]))

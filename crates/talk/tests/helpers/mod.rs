@@ -2,6 +2,7 @@
 //!
 //! Programs come from the PATH of a process, and no test may change its own. So each test starts itself once more, as a process
 //! with the environment of its place.
+use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::PathBuf;
@@ -144,6 +145,20 @@ impl Place {
         Talks::of(&computer, "demo", URL)
     }
 
+    /// The interviews, as the page shows them.
+    pub fn shown(&self) -> Vec<Value> {
+        self.page_shows().0
+    }
+
+    /// What the page shows about each job.
+    pub fn shown_jobs(&self) -> BTreeMap<String, Value> {
+        self.page_shows().1
+    }
+
+    fn page_shows(&self) -> (Vec<Value>, BTreeMap<String, Value>) {
+        page::shown_talks(&Computer::here().expect("this computer"), "demo").expect("what the page shows")
+    }
+
     /// The last messages of the next sessions.
     pub fn says(&self, messages: &[Value]) {
         self.write("says.json", &json!(messages).to_string());
@@ -228,7 +243,7 @@ pub fn settle(talks: &Talks, jobs: &Arc<OneJob>) {
 }
 
 /// The interview as the page shows it, after the turn that waits.
-pub fn next(talks: &Talks) -> Value {
+pub fn next(place: &Place, talks: &Talks) -> Value {
     settle(talks, &Arc::default());
-    talks.shown().into_iter().find(|talk| talk["id"] == TALK).expect("the talk")
+    place.shown().into_iter().find(|talk| talk["id"] == TALK).expect("the talk")
 }

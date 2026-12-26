@@ -1,7 +1,7 @@
 //! Two ways for a name on GitHub to pass for another's: a claim that another computer made, and a tag of an old clone.
 use contract::github::bot;
 use contract::stage::{Stage, TARGET, config, does, refused};
-use contract::{program, world};
+use contract::world;
 
 const BRANCH: &str = "agents/pulsar/builder/issue-5";
 
@@ -26,17 +26,10 @@ fn a_tag_of_an_old_clone_is_gone_before_a_session() {
     gone_before_a_session(&[&["tag", "main", "HEAD"]]);
 }
 
-/// git takes such a name for an option when it is an argument. `git tag` makes none, `update-ref` does. Python gives the
-/// name to git as an argument, and starts no session: it stays as it is.
+/// git takes such a name for an option when it is an argument. `git tag` makes none, `update-ref` does.
 #[test]
 fn a_tag_that_looks_like_an_option_is_gone_before_a_session_in_rust() {
-    let tag: &[&str] = &["update-ref", "refs/tags/-x", "HEAD"];
-    if !program::is_python() {
-        return gone_before_a_session(&[tag]);
-    }
-    let stage = with_a_clone(&[tag]);
-    let ran = stage.world.pulsar(&["run", "demo-builder"]);
-    assert!(ran.code == Some(1) && ran.err.contains("git tag --delete"), "{ran:?}");
+    gone_before_a_session(&[&["update-ref", "refs/tags/-x", "HEAD"]]);
 }
 
 /// With this setting of a person's git, `git tag --list` puts several names on one line.

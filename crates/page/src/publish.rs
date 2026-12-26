@@ -168,8 +168,14 @@ impl Look<'_> {
         let draft = self.draft(repo, state)?;
         let mark = draft.mark.clone();
         let sent = self.push(vec![draft], &BTreeSet::new(), false)?;
-        self.set_blobs_all(&sent.blobs);
-        self.wrote(repo, &sent.tree, &sent.commit, mark, sent.left)
+        // `written` and `more` are about all repositories of this computer, and this wrote one. So `written` stays, and `more`
+        // never goes: the loop then writes the others when they are due.
+        self.waits(sent.tree.files.keys().any(|path| self.places.values().any(|place| path.starts_with(&format!("{place}/requests/")))));
+        let mut marks = tables::table(&self.memory, "marks").clone();
+        marks.insert(repo.into(), mark.into());
+        self.wrote(&sent, marks);
+        self.memory.insert("etag".into(), "".into()); // it was of the commit that is gone
+        self.keep()
     }
 
     /// Clear away the pictures that are over their days or their room. A fault there never holds the state back: the page
@@ -257,12 +263,6 @@ impl Look<'_> {
         tree.files.keys().filter(|path| old.iter().any(|full| path.starts_with(&format!("{full}/")))).cloned().collect()
     }
 
-    fn set_blobs_all(&mut self, blobs: &BTreeMap<String, String>) {
-        for (place, blob) in blobs {
-            self.set_blobs(place, &[blob]);
-        }
-    }
-
     /// The state without its times. One part with a form that nobody knows does not take the rest away.
     fn build(&self, repo: &str, known: &Known) -> Result<Value> {
         let url = routines::address_of(self.computer, repo)?;
@@ -311,22 +311,21 @@ impl Look<'_> {
     }
 
     /// Note a commit of this computer. The page's loop goes on from here, with the requests that came meanwhile.
-    ///
-    /// `written` and `more` are about all repositories of this computer, and this wrote one. So `written` stays, and `more`
-    /// never goes: the loop then writes the others when they are due.
-    fn wrote(&mut self, repo: &str, tree: &Tree, commit: &str, mark: String, left: bool) -> Result<()> {
-        let waits = tree.files.keys().any(|path| self.places.values().any(|place| path.starts_with(&format!("{place}/requests/"))));
-        if waits && self.memory.get("again") != Some(&Value::Bool(true)) {
+    fn wrote(&mut self, sent: &Sent, marks: Table) {
+        for (place, blob) in &sent.blobs {
+            self.set_blobs(place, &[blob]);
+        }
+        let more = sent.left || tables::says(self.memory.get("more"));
+        let news = [("head", json!(sent.commit)), ("blobs_at", json!(sent.commit)), ("marks", marks.into()), ("more", more.into())];
+        self.memory.extend(news.map(|(key, value)| (key.to_string(), value)));
+    }
+
+    /// Note whether a request waits, and since when.
+    fn waits(&mut self, again: bool) {
+        if again && !tables::says(self.memory.get("again")) {
             self.memory.insert("waits_since".into(), json!(seconds_now()));
         }
-        let mut marks = tables::table(&self.memory, "marks").clone();
-        marks.insert(repo.into(), mark.into());
-        let news = json!({
-            "head": commit, "blobs_at": commit, "marks": marks, "more": left || tables::says(self.memory.get("more")), "again": waits,
-            "etag": "", // it was of the commit that is gone
-        });
-        self.memory.extend(news.as_object().cloned().unwrap_or_default());
-        self.keep()
+        self.memory.insert("again".into(), again.into());
     }
 
     // --- what somebody else did there ------------------------------------------------

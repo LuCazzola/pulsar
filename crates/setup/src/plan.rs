@@ -2,7 +2,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use base::lines::WORK_STATES;
 use base::ordered::{Json, Ordered};
 use base::repository::COLLECT;
 use base::team::{self, AGENTS};
@@ -14,7 +13,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::answers::{Answers, Sources, propose};
-use crate::project::{BRANCH, Project, Protection};
+use crate::project::{BRANCH, Project, Protection, wanted_labels};
 use crate::protection::{App, EVENT, OWNERS, needs_policy, policy};
 use crate::{facts, files as own_files};
 
@@ -44,32 +43,24 @@ impl std::fmt::Display for Number {
     }
 }
 
-/// A plan as it was just made. A yes is for these values, so nothing reads them back from its file, which others can write.
+/// A plan as it was just made, and as its file keeps it, which Python reads too. A yes is for these values, so nothing reads
+/// them back from that file, which others can write.
+#[derive(Serialize)]
 pub struct Plan {
+    #[serde(skip)]
     pub number: Number,
+    given: Json,
+    pub(crate) answers: Answers,
     /// All that the setup changes, as the person reads it.
     pub text: String,
     /// What the yes is for, in a few lines.
     pub(crate) short: String,
+    unaccepted: Vec<String>,
     /// How many things the plan asks the person to read.
     pub(crate) notes: usize,
-    pub(crate) answers: Answers,
+    pub(crate) events: bool,
     /// Branch to the mark of its protection after the setup.
     pub(crate) protect: Ordered<String>,
-    pub(crate) events: bool,
-}
-
-/// The file of a plan. Python reads it too.
-#[derive(Serialize)]
-struct Kept<'a> {
-    given: &'a Json,
-    answers: &'a Answers,
-    text: &'a str,
-    short: String,
-    unaccepted: &'a [String],
-    notes: usize,
-    events: bool,
-    protect: Ordered<String>,
 }
 
 /// Checks the answers and writes the plan. Nothing else changes, here or on GitHub.
@@ -109,19 +100,11 @@ pub fn make(project: &Project, given: &Json) -> Result<Plan> {
     let text = draft.text(&number)?;
     let marks = draft.protect.iter().flatten().map(|one| (one.branch.clone(), mark_of(&one.then))).collect();
     let (short, notes, protect) = (draft.short(), draft.notes.len(), Ordered(marks));
-    let kept = Kept {
-        given,
-        answers: &answers,
-        text: &text,
-        short: short.clone(),
-        unaccepted: project.unaccepted(),
-        notes,
-        events,
-        protect: protect.clone(),
-    };
-    let kept = serde_json::to_string_pretty(&kept).expect("a plan is JSON");
-    files::write_whole(&number.file(project.computer, "json"), &kept)?;
-    Ok(Plan { number, text, short, notes, answers, protect, events })
+    let unaccepted = project.unaccepted().to_vec();
+    let plan = Plan { number, given: given.clone(), answers, text, short, unaccepted, notes, events, protect };
+    let kept = serde_json::to_string_pretty(&plan).expect("a plan is JSON");
+    files::write_whole(&plan.number.file(project.computer, "json"), &kept)?;
+    Ok(plan)
 }
 
 /// All that a plan is made of.
@@ -183,15 +166,10 @@ impl Draft<'_> {
         let version = env!("CARGO_PKG_VERSION");
         let mut all =
             vec![json!(version), json!(self.program), json!(self.project.url), json!(self.answers), json!(self.project.settings())];
-        all.extend([json!(then), json!(self.labels())]);
+        all.extend([json!(then), json!(wanted_labels(self.project.has_azimuth()))]);
         all.extend(self.events.then(policy));
         all.extend((!self.environment.is_empty()).then(|| json!(self.environment)));
         Number(mark_of(&all)[..DIGITS].into())
-    }
-
-    fn labels(&self) -> Vec<&'static str> {
-        let states: &[&str] = if self.project.has_azimuth() { &[] } else { &WORK_STATES };
-        std::iter::once("ci").chain(states.iter().copied()).collect()
     }
 
     fn installed(&self) -> bool {
@@ -419,7 +397,10 @@ impl Draft<'_> {
         if self.project.is_empty() {
             out.line(format!("- push: the first commit of `{branch}`, with no file in it"));
         }
-        out.line(format!("- labels: create the labels {}, and the milestone {BUCKET}", self.labels().join(", ")));
+        out.line(format!(
+            "- labels: create the labels {}, and the milestone {BUCKET}",
+            wanted_labels(self.project.has_azimuth()).join(", ")
+        ));
         if self.installed() {
             out.line(format!("- push: make the branch `{COLLECT}` when it is missing"));
         } else {

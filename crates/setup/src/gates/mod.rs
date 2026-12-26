@@ -12,6 +12,7 @@ mod hosted;
 mod last;
 
 use base::repository::{CONFIG, Clone};
+use base::sync::is_verified;
 use base::text::{plain_line, quoted};
 use base::{Computer, Fault, Result, Table, fail, tables};
 use rustix::fs::Mode;
@@ -255,7 +256,7 @@ impl<'a> Setup<'a> {
 
     /// Whether the setup's files are on the default branch: then nothing in the repository is left to do.
     fn installed(&mut self) -> Result<bool> {
-        Ok(tables::says(tables::table(&self.merged_config()?, "sandbox").get("verified")))
+        Ok(is_verified(&self.merged_config()?))
     }
 
     fn git(&self, args: &[&str]) -> base::programs::Said {

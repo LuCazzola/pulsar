@@ -1,5 +1,5 @@
 //! Each call that the tests of the Python guards read a command in, and the answer that they expect. Each test here has the
-//! name of the one in `tests/test_trust.py`. `from_python.json` has what GitHub answered there.
+//! name of the one in the former Python tests. `from_python.json` has what GitHub answered there.
 use super::*;
 use crate::role;
 

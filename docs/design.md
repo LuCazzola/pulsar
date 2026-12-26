@@ -68,7 +68,7 @@ The program reads and writes the files of 0.3, so an update keeps everything. It
 | `crates/setup` | the setup of a repository: what it says by itself, the answers, the plan, the files and protection from it, the one yes, and the gates up to the first timers. And an install against what this program expects, on this computer and on GitHub | every other crate of ours but `crates/pulsar` and `crates/requests` |
 | `crates/jobs` | places for jobs, the one way there, the box, and one job from its start to its end | `crates/base` and `crates/github` |
 | `crates/run` | a constellation from its start to its end, each of its sessions with the preflight, the desk and the record, what follows a pass, a restless run of many passes, a review alone, and what holds a run back: a person's stop, the budget and the disk | `crates/base`, `crates/desk`, `crates/github`, `crates/guard`, `crates/page` and `crates/session` |
-| `crates/talk` | the talks of a person with the planner: the interview for a milestone, a talk about a job, the form of each message, and the loop that starts their turns | `crates/base`, `crates/github`, `crates/guard`, `crates/run` and `crates/session` |
+| `crates/talk` | the talks of a person with the planner: the interview for a milestone, a talk about a job, the form of each message, and the loop that starts their turns | `crates/base`, `crates/github`, `crates/guard`, `crates/run` and `crates/session`. Its tests also use `crates/page`, which shows its records |
 | `crates/pulsar` | the program: its commands, and what a person reads | every other crate of ours |
 
 - **More decisions on one crate** are at the top of its `lib.rs`.
@@ -316,7 +316,7 @@ An update of the repository's files is still a text in `/pulsar:init`, with `pul
 - Its answer can ask for a stop, and that alone does nothing. A second session gets the person's words and nothing else, and says whether they ask for a stop. A list of words such as "stop" would not do: "should I stop it?" has the word too, and people write in many languages.
 - The second session runs only when the first one asks for a stop, so a usual question costs one.
 
-**Both talks** are in `crates/talk`, on the records of 0.3, so a talk goes on after an update.
+**Both talks** are in `crates/talk`, on the records of 0.3, so a talk goes on after an update. `crates/page` reads those records and makes what the page shows of them (`shown_talks`).
 
 - The loop first looks which turns still run, and then reads the records. In the other order, a turn that ended between the two steps left an old record in the loop's hand, and the loop started it a second time and lost its question (#62).
 - A stop of a job is called before the answer is written. So the person never reads that a job stops when the call failed.
