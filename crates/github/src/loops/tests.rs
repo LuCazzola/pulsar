@@ -2,6 +2,7 @@ use std::cell::{Cell, RefCell};
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::PathBuf;
+use std::process::Command;
 
 use super::*;
 
@@ -15,6 +16,8 @@ struct Memory {
     jobs: RefCell<Vec<(String, Ran)>>,
     full: RefCell<Option<String>>,
     refuses: RefCell<Option<String>>,
+    /// GitHub has a commit that this copy lacks, so it takes no push but a forced one.
+    behind: Cell<bool>,
 }
 
 impl Memory {
@@ -56,7 +59,10 @@ impl Book for Memory {
         Ok(self.goes.get())
     }
 
-    fn push(&self, _force: bool) -> Result<()> {
+    fn push(&self, force: bool) -> Result<()> {
+        if self.behind.get() && !force {
+            return fail("this push would drop commits that are on GitHub");
+        }
         self.pushes.set(self.pushes.get() + 1);
         Ok(())
     }
@@ -109,6 +115,7 @@ impl Stage {
             jobs: RefCell::default(),
             full: RefCell::default(),
             refuses: RefCell::default(),
+            behind: Cell::new(false),
         };
         let stage = Stage { folder, book };
         fs::create_dir(stage.work()).expect("a folder");
@@ -717,4 +724,62 @@ fn a_repeat_whose_job_cannot_start_is_started_by_the_next_judge() {
     let jobs = stage.book.jobs.borrow().len();
     assert!(stage.judge().expect("no job").contains("the loop ended: a stop"));
     assert_eq!((stage.book.jobs.borrow().len(), stage.head()), (jobs, better));
+}
+
+#[test]
+fn a_better_try_under_a_stop_is_finished_by_the_next_judge_after_a_cut() {
+    let stage = Stage::job_started("9 tries");
+    let start = stage.head();
+    let better = stage.job_try("9");
+    stage.ends("done", "9");
+    let before = stage.book.tables()[0].text();
+    stage.book.goes.set(Goes::Stopped);
+    stage.judge().expect("judged");
+    stage.book.comments.borrow_mut().last_mut().expect("the tries").0 = before;
+    // An old checkout looks the same here, and GitHub still has the try: it is not lost by it.
+    stage.book.behind.set(true);
+    stage.refused(stage.judge(), "check out your branch as GitHub has it");
+    assert_eq!((stage.last_row().outcome, stage.last_row().commit), (Outcome::Running, better));
+    stage.book.behind.set(false);
+    assert!(stage.judge().expect("judged again").contains("the loop ended: a stop"));
+    assert_eq!((stage.head(), stage.last_row().outcome, stage.book.rows().len()), (start, Outcome::Cut, 2));
+}
+
+/// The job as a place runs it, in the files of the stage: what it ended with, and the number that it left.
+fn run_job(stage: &Stage, form: &Form, command: &str) -> (bool, Option<String>) {
+    let measures = vec!["eval.sh".to_string(), "data".to_string()];
+    let form = Form { command: command.into(), measures, ..form.clone() };
+    let out = stage.folder.path().join("out");
+    fs::create_dir_all(&out).expect("a folder");
+    let run = job_command(&form);
+    let ran = Command::new(&run[0]).args(&run[1..]).current_dir(stage.work()).env("PULSAR_OUT", &out).output().expect("it runs");
+    (ran.status.success(), fs::read_to_string(out.join("number")).ok())
+}
+
+#[test]
+fn a_job_that_changes_what_measures_it_gives_no_number() {
+    let stage = Stage::new();
+    let form = Form::in_plan(&stage.plan("9 tries")).expect("a plan").expect("a loop");
+    let command = "sh model.txt; sh eval.sh";
+    let changes = [
+        "echo 'echo 999' > eval.sh",
+        "rm eval.sh",
+        "echo 2 > data/val",
+        "chmod +x data/val",
+        "ln -sf val data/link",
+        "echo 'exit 0' > eval.sh; command=x; before=x",
+    ];
+    for change in changes {
+        stage.write("eval.sh", "echo 1\n");
+        stage.write("data/val", "1 2 3\n");
+        let _ = fs::remove_file(stage.work().join("data/link"));
+        symlink("../eval.sh", stage.work().join("data/link")).expect("a link");
+        stage.write("model.txt", &format!("{change}\n"));
+        assert_eq!(run_job(&stage, &form, command), (false, None), "{change}");
+    }
+    // A file that the run makes there, such as a cache, changes nothing, and the command's own end stays.
+    stage.write("eval.sh", "echo 1\n");
+    stage.write("model.txt", "echo c > data/cache\n");
+    assert_eq!(run_job(&stage, &form, command), (true, Some("1\n".into())));
+    assert_eq!(run_job(&stage, &form, "echo 2; exit 3"), (false, Some("2\n".into())));
 }

@@ -86,10 +86,12 @@ pub struct Ran {
     pub note: String,
 }
 
-/// What the job of a run does: the command, with all that it prints in a file of the results.
+/// What the job of a run does: the command, with all that it prints in a file of the results, and no number when it changed
+/// what measures it.
 fn job_command(form: &Form) -> Vec<String> {
-    let script = format!("{{ {}\n}} > \"$PULSAR_OUT/number\"", form.command);
-    vec!["sh".into(), "-c".into(), script]
+    let mut run = vec!["sh".into(), "-c".into(), include_str!("loop_job.sh").into(), "sh".into(), form.command.clone()];
+    run.extend(form.measures.iter().map(|place| format!("./{place}")));
+    run
 }
 
 /// The notebook on GitHub.
@@ -646,9 +648,13 @@ impl Loop<'_> {
         let better = |value: f64| form.counts(form.gain(old, value));
         let mut why = String::new();
         let row = match came {
-            // Only a commit that is on the branch can be kept or run again.
+            // Only a commit that is on the branch can be kept or run again. This push drops none: the runner takes it only when
+            // GitHub is at the best try too. So a stop took this one back, and an old checkout loses no better try.
             Ok(Ok(value)) if taken_back && better(value) => {
-                return fail(format!("the branch is not at the commit of try {count}: check out your branch as GitHub has it"));
+                self.book.push(false).map_err(|fault| {
+                    fault.after(format!("the branch is not at the commit of try {count}: check out your branch as GitHub has it"))
+                })?;
+                Row { outcome: Outcome::Cut, number: Some(value), ..row }
             }
             Ok(Ok(value)) => match row.number {
                 None if !better(value) => Row { outcome: Outcome::Worse, number: Some(value), ..row },
