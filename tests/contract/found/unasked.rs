@@ -1,12 +1,11 @@
-//! Refusals that Python's tests expect and that no case asked of the Rust program (#205).
-//!
-//! Each case asks what the test in Python asks, so it passes on both programs.
+//! Refusals that no other case asked of the program (#205).
+
 use std::path::{Path, PathBuf};
 
 use contract::github::{bot, owner, stranger};
 use contract::stage::{Pull, Stage, TARGET, config, does, refused};
 use contract::world::{ACME, BOB, CONFIG};
-use contract::{World, program, world};
+use contract::{World, world};
 use serde_json::{Value, json};
 
 const SETTINGS: &str = ".skills/pulsar/config.toml";
@@ -29,9 +28,8 @@ control = ["bob:x"]
     let world = world!(&format!("{CONFIG}{trust}"));
     let wrong = doctor(&world, &["FAIL  the names in `[trust]`"]);
     for entry in ["alice:", "alice:x", "alice:02", "alice:2:3", ":2", "ali ce", "", "[\"carol\"]"] {
-        // Python quotes an entry its own way.
         let named = |line: &String| line.contains(&format!("not `{entry}`, which trusts nobody"));
-        assert!(program::is_python() || wrong.iter().any(named), "{entry}: {wrong:?}");
+        assert!(wrong.iter().any(named), "{entry}: {wrong:?}");
     }
     assert!(wrong.iter().any(|line| line.contains("`control`") && line.contains("bob:x")), "{wrong:?}");
     assert_eq!(wrong.len(), 9, "{wrong:?}");
@@ -44,9 +42,8 @@ control = ["bob:x"]
 #[test]
 fn doctor_trusts_no_number_and_no_text_in_place_of_a_list() {
     let world = world!(&format!("{CONFIG}[trust]\npeople = \"alice\"\ncontrol = [2]\n"));
-    // Python names the number, and says nothing of a text that has the form of a login.
     let wrong = doctor(&world, &["FAIL  the names in `[trust]`"]);
-    assert_eq!(wrong.len(), if program::is_python() { 1 } else { 2 }, "{wrong:?}");
+    assert_eq!(wrong.len(), 2, "{wrong:?}");
     let trusted = doctor(&world, &["whose issues and answers the agents take"]);
     assert!(trusted.len() == 1 && trusted[0].ends_with("the owner, the agents"), "{trusted:?}");
     let controls = doctor(&world, &["who controls pulsar from the page"]);

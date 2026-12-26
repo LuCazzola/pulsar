@@ -1,10 +1,9 @@
 //! What an attack on the install, the setup and a team file found (#217).
 //!
-//! Known difference in each case: the Python program does what the case refuses in Rust. A case fails on the day when
-//! Python refuses it too. Then it moves to `tests/setup.rs`. What the attack found in a download and in an update needs
+//! What the attack found in a download and in an update needs
 //! a release page, which this suite has none of: `crates/pulsar/tests/release.rs` holds it.
 use contract::world::{ACME, BOB, CONFIG, json_file};
-use contract::{World, program, world};
+use contract::{World, world};
 use regex::Regex;
 use serde_json::json;
 
@@ -18,7 +17,7 @@ fn the_question_of_a_setup_shows_a_command_as_it_runs() {
     world.merge(ACME, &[(".github/workflows/ci.yml", &workflow)]);
     let ran = world.at_terminal(&["setup"], "n\n");
     assert!(ran.out.contains("Checks that must pass:"), "{}", ran.out);
-    assert_eq!(ran.out.contains(COMMAND), !program::is_python(), "{}", ran.out);
+    assert!(ran.out.contains(COMMAND), "{}", ran.out);
 }
 
 const CONFIG_FILE: &str = ".skills/pulsar/config.toml";
@@ -43,7 +42,7 @@ fn no_setting_of_the_repository_makes_a_line_of_the_plan() {
     let (_, plan) = plan_with_a_setup(&world);
     assert!(plan.contains("It also reads: ~/notes"), "{plan}");
     let forged = plan.lines().any(|line| line == FORGED);
-    assert_eq!(forged, program::is_python(), "{plan}");
+    assert!(!forged, "{plan}");
 }
 
 /// A setup goes on with a `pulsar-init` that is here already, whoever made it. Its settings are not on the default branch,
@@ -56,7 +55,7 @@ fn the_question_of_a_setup_names_what_the_setup_command_may_open() {
     let (number, _) = plan_with_a_setup(&world);
     let ran = world.at_terminal(&["setup", "apply", "--plan", &number], "n\n");
     assert!(ran.out.contains("Start?"), "{}", ran.out);
-    assert_eq!(ran.lines_with(&["~/shared-tools"]).is_empty(), program::is_python(), "{}", ran.out);
+    assert!(!ran.lines_with(&["~/shared-tools"]).is_empty(), "{}", ran.out);
 }
 
 #[test]
@@ -70,7 +69,7 @@ fn a_text_of_a_team_file_hides_nothing_on_the_screen() {
     let file = world.path("team.json").display().to_string();
     let ran = world.at_terminal(&["team", "take", &file], "n\n");
     assert!(ran.out.contains("You test."), "{}", ran.out);
-    assert_eq!(ran.out.contains(['\u{e0101}', '\u{fe0f}']), program::is_python(), "{:?}", ran.out);
+    assert!(!ran.out.contains(['\u{e0101}', '\u{fe0f}']), "{:?}", ran.out);
 }
 
 /// The guard refuses `pulsar install` by its name. A program that a session downloaded or copied is refused by itself.
@@ -81,9 +80,6 @@ fn no_session_of_an_agent_installs_or_updates() {
     let installed = world.path("state/bin/pulsar");
     for command in [&["install"][..], &["update"], &["update", "--back"]] {
         let ran = world.pulsar(command);
-        if program::is_python() {
-            continue;
-        }
         assert!(ran.code != Some(0) && ran.err.contains("an agent session"), "{command:?}: {ran:?}");
         assert!(!installed.exists(), "{command:?}: something was installed");
     }
@@ -100,10 +96,10 @@ fn a_refused_change_of_a_check_is_shown_as_it_runs() {
     assert!(ran.code != Some(0), "{ran:?}");
     let said = format!("{}{}", ran.out, ran.err);
     assert!(said.contains("bob changed settings"), "{said}");
-    assert_eq!(said.contains(COMMAND), !program::is_python(), "{said}");
+    assert!(said.contains(COMMAND), "{said}");
     // The page shows the noted refusal.
     let noted = json_file(&world.path("state/page/demo/trouble.json")).to_string();
-    assert_eq!(noted.contains(COMMAND), !program::is_python(), "{noted}");
+    assert!(noted.contains(COMMAND), "{noted}");
 }
 
 #[test]
@@ -115,5 +111,5 @@ fn a_plan_whose_setup_command_opens_another_place_now_is_another_plan() {
     let (number, _) = plan_with_a_setup(&world);
     opens("~/other-tools");
     let (now, _) = plan_with_a_setup(&world);
-    assert_eq!(now == number, program::is_python(), "{number} {now}");
+    assert_ne!(now, number, "{number} {now}");
 }

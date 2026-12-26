@@ -1,9 +1,7 @@
 //! Found by the attack on the control page (#183): a key of a request is named in its refusal, and `status` printed the line
 //! of that refusal as it was. So a thief of the page's token could write control sequences to the person's terminal.
-//!
-//! Known difference: Python prints them still.
 use contract::page::Page;
-use contract::{program, world};
+use contract::world;
 use serde_json::json;
 
 /// The last requests in `requests.log`, and what `status` shows of them.
@@ -31,10 +29,6 @@ fn a_request_cannot_write_to_the_persons_terminal() {
     assert!(matches!(page.result(&odd), Some((false, _))), "{:?}", page.result(&odd));
     let [log, shown] = logged_and_shown(&page);
     assert!(shown.contains("wrong keys"), "the refusal is not shown: {shown}");
-    if program::is_python() {
-        assert!(!obeyed(&shown).is_empty(), "Python does not print them any more: move this case");
-        return;
-    }
     assert_eq!((obeyed(&log), obeyed(&shown)), (Vec::new(), Vec::new()), "{log:?}\n{shown:?}");
     assert!(shown.contains("é"), "a letter that is no sign for a terminal stays: {shown}");
 }
@@ -49,7 +43,5 @@ fn a_line_that_was_written_before_is_shown_harmless() {
     page.world.write("state/page/demo/requests.log", "2026-12-24T10:00:00Z  acme  unknown  refused  Old é\u{1b}[2J\u{202e}.\n");
     let [_, shown] = logged_and_shown(&page);
     assert!(shown.contains("Old é"), "the line is not shown: {shown}");
-    if !program::is_python() {
-        assert_eq!(obeyed(&shown), Vec::new(), "{shown:?}");
-    }
+    assert_eq!(obeyed(&shown), Vec::new(), "{shown:?}");
 }

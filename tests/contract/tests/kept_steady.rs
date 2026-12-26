@@ -3,7 +3,7 @@
 use contract::github::owner;
 use contract::page::{Page, STATE_REPOSITORY, noted};
 use contract::world::CONFIG;
-use contract::{Ran, World, json_file, program, world};
+use contract::{Ran, World, json_file, world};
 use serde_json::{Value, json};
 
 fn said(ran: &Ran) -> String {
@@ -61,8 +61,7 @@ fn a_run_stops_in_the_middle_when_github_does_not_say_who_changed_the_branch() {
     world.plays("zoe", json!([{"calls": [{"tool": "Bash", "input": {"command": wait}}], "report": "Did it."}]));
     let run = world.start(&["run", "demo-squad"]);
     world.wait_for("the first session", || world.sessions().len() == 1);
-    // GitHub goes silent, after three looks that had no answer already. Python takes this from the note alone: it looks
-    // at the branch after a run, and not between its sessions.
+    // GitHub goes silent, after three looks that had no answer already.
     let note = world.path("state/watch/demo.json");
     let mut known = json_file(&note);
     known["blind"] = json!(3);
@@ -171,18 +170,15 @@ fn taking_one_repository_off_leaves_the_other_and_a_missing_part_is_told() {
     let page = world.with_page();
     let other = two_repositories(&page);
     page.look();
-    // Python ends its whole look with an error for such a routine.
-    if !program::is_python() {
-        let mut routine = json_file(&page.home("routines/demo-nightly.json"));
-        (routine["id"], routine["repo"]) = (json!("other-nightly"), json!("other"));
-        routine["url"] = json!("https://github.com/acme/other.git");
-        routine["agents"] = json!(["nobody"]);
-        page.world.write("state/routines/other-nightly.json", &routine.to_string());
-        page.look();
-        let told = state_at(&page, &other)["troubles"].to_string();
-        assert!(told.contains("A part of this page is missing: no routine named"), "{told}");
-        std::fs::remove_file(page.home("routines/other-nightly.json")).expect("it is there");
-    }
+    let mut routine = json_file(&page.home("routines/demo-nightly.json"));
+    (routine["id"], routine["repo"]) = (json!("other-nightly"), json!("other"));
+    routine["url"] = json!("https://github.com/acme/other.git");
+    routine["agents"] = json!(["nobody"]);
+    page.world.write("state/routines/other-nightly.json", &routine.to_string());
+    page.look();
+    let told = state_at(&page, &other)["troubles"].to_string();
+    assert!(told.contains("A part of this page is missing: no routine named"), "{told}");
+    std::fs::remove_file(page.home("routines/other-nightly.json")).expect("it is there");
     let ran = page.pulsar(&["page", "--repo", "demo", "--off"]);
     assert_eq!(ran.code, Some(0), "{ran:?}");
     assert_eq!(noted(&page.world.path("config/page.json"))["repos"], json!(["other"]));
