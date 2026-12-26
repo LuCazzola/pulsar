@@ -298,7 +298,7 @@ fn a_look_in_a_process_of_its_own() {
         let clone = Clone::open(&computer, "demo", URL).expect("a clone");
         let [goal, next] = [GOAL, MAIN].map(|name| Collection::of(name, "main").expect("a collection branch"));
         let said = Collected::of(&computer, &clone).and_then(|work| {
-            let said = work.carry(&goal, &next)?;
+            let said = work.carry(&goal, &next, None)?;
             if said == Carried::Conflict {
                 let task = work.ask_for_merge(&goal, &next, 3, "ready-for-agent")?;
                 println!("\nasked: {task:?}");

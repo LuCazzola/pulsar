@@ -552,3 +552,27 @@ fn a_milestone_with_a_branch_of_its_own_has_it_made_and_named_to_the_session() {
     let prompt = run();
     assert!(!prompt.contains("agents/pulsar/evil"), "{prompt}");
 }
+
+/// A branch that two goals share goes on only when both have no open task left.
+#[test]
+fn a_branch_that_another_milestone_still_collects_on_does_not_go_on() {
+    let world = team(&["max"], &[("squad", "agents = [\"max\"]\n")]);
+    world.plays("max", json!([idle()]));
+    world.github.keep();
+    let goal = |number: u32, title: &str, open: u32| {
+        json!({"id": 100 + number, "number": number, "title": title, "description": "Branch: agents/pulsar/rust", "due_on": null,
+               "state": "open", "open_issues": open, "closed_issues": 1, "html_url": "https://github.com/acme/demo/milestone/1",
+               "creator": owner()})
+    };
+    world.github.kept(|kept| kept.lists.insert("milestones".into(), vec![goal(1, "First", 0), goal(2, "Second", 1)]));
+    let hub = world.path("demo.git").display().to_string();
+    let tip = |branch: &str| world.git(&["-C", &hub, "rev-parse", &format!("refs/heads/{branch}")], "");
+    let tree = world.git(&["-C", &hub, "rev-parse", &format!("{TARGET}^{{tree}}")], "");
+    let ahead = world.git(&["-C", &hub, "commit-tree", &tree, "-p", &tip(TARGET), "-m", "half of the second goal"], "");
+    world.git(&["-C", &hub, "update-ref", "refs/heads/agents/pulsar/rust", &ahead], "");
+    let target = tip(TARGET);
+    let ran = world.pulsar(&["run", "demo-squad"]);
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    assert!(format!("{ran:?}").contains("the milestone \\\"Second\\\" still has open tasks there"), "{ran:?}");
+    assert_eq!(tip(TARGET), target, "half of a goal went on");
+}

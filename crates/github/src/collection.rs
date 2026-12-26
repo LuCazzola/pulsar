@@ -261,11 +261,15 @@ impl Collected<'_> {
 
     /// Put a finished goal's branch into the branch where it goes next. Only when nobody has to read it first: each commit
     /// was approved, it changes no protected file, and the checks passed on the merged result, which is its own head.
-    pub fn carry(&self, goal: &Collection, next: &Collection) -> Result<Carried> {
+    /// `waits`: the title of a milestone that still has open tasks on this branch.
+    pub fn carry(&self, goal: &Collection, next: &Collection, waits: Option<&str>) -> Result<Carried> {
         let held = |why: String| Ok(Carried::Held(why));
         let (from, into) = (format!("refs/remotes/origin/{}", goal.branch()), format!("refs/remotes/origin/{}", next.branch()));
         if !self.clone.has(&from) || self.git(&["rev-list", "-n1", &format!("{into}..{from}")])?.is_empty() {
             return Ok(Carried::Nothing);
+        }
+        if let Some(title) = waits {
+            return held(format!("the milestone \"{}\" still has open tasks there", plain_line(title)));
         }
         let settings = consent::accepted_config(self.computer, self.clone)?;
         if MergeRules::of(&settings)?.branches.iter().any(|branch| branch == next.branch()) {

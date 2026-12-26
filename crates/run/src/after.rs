@@ -51,7 +51,7 @@ fn carry_goals(computer: &Computer, clone: &Clone, routine: &Routine) -> Result<
     let mut work = None;
     for one in open.iter().filter(|one| one.open_issues == 0 && one.closed_issues > 0) {
         // A choice that cannot be read holds its goal, and the start of each session says so.
-        let Ok(way) = way::trusted(computer, one, &clone.default) else { continue };
+        let Ok(way) = way::trusted(computer, routine.repo(), one, &clone.default) else { continue };
         let Some(goal) = way.collect.filter(|goal| goal.branch() != usual) else { continue };
         let next = match way.next {
             Some(next) => next,
@@ -62,7 +62,8 @@ fn carry_goals(computer: &Computer, clone: &Clone, routine: &Routine) -> Result<
         }
         let Some(work) = &work else { continue };
         let (from, into) = (goal.branch(), next.branch());
-        match work.carry(&goal, &next) {
+        let waits = way::still_collecting(computer, routine.repo(), &open, &clone.default, &goal);
+        match work.carry(&goal, &next, waits) {
             Ok(Carried::Nothing) => {}
             Ok(Carried::Merged) => lines.push(format!("the goal of `{from}` is reached: the branch is in `{into}`")),
             Ok(Carried::Conflict) => {

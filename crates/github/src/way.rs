@@ -107,26 +107,71 @@ impl Way {
 }
 
 /// The choices of a milestone that count: those that no session wrote. While sessions work, those noted before the first of
-/// them count, and [`disown`] keeps a change out after them.
-pub fn trusted(computer: &Computer, milestone: &data::Milestone, default: &str) -> Result<Way> {
-    Way::of_text(&counted(computer, milestone)?, default)
+/// them count, and [`disown`] keeps a change out after them. A milestone that no program of a person made chooses nothing.
+pub fn trusted(computer: &Computer, repo: &str, milestone: &data::Milestone, default: &str) -> Result<Way> {
+    Way::of_text(&counted(computer, Some(repo), milestone)?, default)
 }
 
-/// The lines of those choices.
-fn counted(computer: &Computer, milestone: &data::Milestone) -> Result<String> {
-    let now = files::text(&seen_at(computer, milestone))?.unwrap_or_else(|| chosen(milestone));
+/// The lines of those choices. `repo`: whose sessions can have made a milestone that no note holds, None for the person's
+/// own edit.
+fn counted(computer: &Computer, repo: Option<&str>, milestone: &data::Milestone) -> Result<String> {
+    // Only the owner makes milestones, so one of an app, such as the agents' own, chooses nothing.
+    if milestone.creator.as_ref().is_some_and(|by| by.kind == "Bot" || by.login.ends_with("[bot]")) {
+        return Ok(String::new());
+    }
+    let now = match files::text(&seen_at(computer, milestone))? {
+        Some(noted) => noted,
+        None => match repo {
+            // It was not there before the sessions that work now.
+            Some(repo) if sessions_work(computer, repo)? => vouched(computer, milestone)?,
+            _ => chosen(milestone),
+        },
+    };
     Ok(disowned(computer, milestone)?.filter(|record| record.now == now).map_or(now, |record| record.was))
+}
+
+/// The choices that the person wrote with pulsar, "" when they wrote none.
+fn vouched(computer: &Computer, milestone: &data::Milestone) -> Result<String> {
+    Ok(disowned(computer, milestone)?.filter(|record| record.was == record.now).map_or_else(String::new, |record| record.now))
+}
+
+/// The title of an open milestone with an open task whose work collects on `branch`, so that the branch is not finished. One
+/// whose choice cannot be read may collect there.
+pub fn still_collecting<'a>(
+    computer: &Computer,
+    repo: &str,
+    open: &'a [data::Milestone],
+    default: &str,
+    branch: &Collection,
+) -> Option<&'a str> {
+    let may = |one: &&data::Milestone| {
+        one.open_issues > 0 && trusted(computer, repo, one, default).map_or(true, |way| way.collect.as_ref() == Some(branch))
+    };
+    open.iter().find(may).map(|one| one.title.as_str())
+}
+
+/// The names of the lock that each working session of a repository holds, and of the one for their starts and ends. A lock file
+/// named `<id>.lock` reads as a run of its own to an install, and one that ends in `.seen` does not.
+fn locks_of(repo: &str) -> [String; 2] {
+    [format!("{repo}.goals.seen.lock"), format!("{repo}.goals-gate.seen.lock")]
+}
+
+fn sessions_work(computer: &Computer, repo: &str) -> Result<bool> {
+    let [sessions, gate] = locks_of(repo);
+    let _one = files::lock(computer, &gate, true)?;
+    Ok(files::lock(computer, &sessions, false)?.is_none())
 }
 
 /// The person writes the milestone with pulsar. A new text that names no choice keeps those that counted.
 pub(crate) fn rewritten(computer: &Computer, before: &data::Milestone, new: &str) -> Result<String> {
-    Ok(kept(new, &counted(computer, before)?))
+    Ok(kept(new, &counted(computer, None, before)?))
 }
 
 /// GitHub took the person's text, so its choices count: the one way to vouch for them. A rank or a day that the person sets
 /// does not, because the text that GitHub answers then can hold a line of a session.
 pub(crate) fn vouch(computer: &Computer, made: &data::Milestone) -> Result<()> {
-    remove(&record_of(computer, made))?;
+    let now = chosen(made);
+    note_disowned(computer, made, now.clone(), now)?; // the same twice: the person wrote these
     let seen = seen_at(computer, made);
     if files::text(&seen)?.is_some() {
         files::write_private(&seen, &chosen(made))?; // sessions work, and this counts while they do
@@ -145,12 +190,11 @@ impl Watching {
     /// `milestones`: all of the repository, as they are before the session. When no other session works, a note that is
     /// still there is of one that was cut off, and a change since counts for nothing.
     pub fn start(computer: &Computer, repo: &str, milestones: &[data::Milestone]) -> Result<Watching> {
-        // A lock file named `<id>.lock` reads as a run of its own to an install, and one that ends in `.seen` does not.
-        let gate = format!("{repo}.goals-gate.seen.lock");
+        let [name, gate] = locks_of(repo);
         let _one = files::lock(computer, &gate, true)?; // the starts and the ends come one after another
-        let name = format!("{repo}.goals.seen.lock");
         let alone = files::lock(computer, &name, false)?;
-        if alone.is_some() {
+        let first = alone.is_some();
+        if first {
             for title in settle(computer, milestones)? {
                 computer.warn(format!(
                     "the choice of a branch in the milestone \"{}\" changed while a session worked that was cut off, so it counts \
@@ -165,7 +209,9 @@ impl Watching {
         for one in milestones {
             let seen = seen_at(computer, one);
             if files::text(&seen)?.is_none() {
-                files::write_private(&seen, &chosen(one))?;
+                // One that the first session did not find was made while sessions worked.
+                let holds = if first { chosen(one) } else { vouched(computer, one)? };
+                files::write_private(&seen, &holds)?;
             }
         }
         Ok(Watching { lock, gate })
@@ -176,7 +222,23 @@ impl Watching {
         let _one = files::lock(computer, &self.gate, true)?;
         self.lock.unlock().map_err(|error| Fault::new(format!("the lock of the goals: {error}")))?;
         match self.lock.try_lock() {
-            Ok(()) => settle(computer, milestones).map(drop), // `disown` told of each one already
+            Ok(()) => {
+                // Those made while the sessions worked have no note yet, and `disown` has told of none of them.
+                for one in milestones {
+                    let seen = seen_at(computer, one);
+                    if files::text(&seen)?.is_none() {
+                        files::write_private(&seen, &vouched(computer, one)?)?;
+                        if disown(computer, one, one)? {
+                            computer.warn(format!(
+                                "the milestone \"{}\" was made while sessions worked, so its choice of a branch counts for \
+                                 nothing. If it was you, set it with `pulsar milestone edit`",
+                                plain_line(&one.title)
+                            ));
+                        }
+                    }
+                }
+                settle(computer, milestones).map(drop) // `disown` told of each one already
+            }
             Err(TryLockError::WouldBlock) => Ok(()),
             Err(TryLockError::Error(error)) => Err(Fault::new(format!("the lock of the goals: {error}"))),
         }
@@ -221,9 +283,13 @@ pub fn disown(computer: &Computer, old: &data::Milestone, new: &data::Milestone)
     }
     // Changed a second time by a session: what counted before the first change still does.
     let was = disowned(computer, new)?.filter(|record| record.now == was).map_or(was, |record| record.was);
-    let record = serde_json::to_string(&Disowned { was, now }).map_err(|error| Fault::new(error.to_string()))?;
-    files::write_private(&record_of(computer, new), &record)?;
+    note_disowned(computer, new, was, now)?;
     Ok(true)
+}
+
+fn note_disowned(computer: &Computer, milestone: &data::Milestone, was: String, now: String) -> Result<()> {
+    let record = serde_json::to_string(&Disowned { was, now }).map_err(|error| Fault::new(error.to_string()))?;
+    files::write_private(&record_of(computer, milestone), &record)
 }
 
 #[derive(Serialize, Deserialize)]
@@ -367,7 +433,7 @@ mod tests {
     const REPO: &str = "demo";
 
     fn counts(computer: &Computer, text: &str) -> Option<String> {
-        let way = trusted(computer, &goal(text), "main").expect("a way");
+        let way = trusted(computer, REPO, &goal(text), "main").expect("a way");
         way.collect.map(|branch| branch.branch().to_string())
     }
 
@@ -391,7 +457,7 @@ mod tests {
         session.end(&computer, &[goal(third)]).expect("over");
         assert_eq!(counts(&computer, third), None, "also a second change");
         files::write_private(&record_of(&computer, &goal(EVIL)), "{").expect("a file");
-        assert!(trusted(&computer, &goal(EVIL), "main").is_err(), "a damaged record holds the tasks");
+        assert!(trusted(&computer, REPO, &goal(EVIL), "main").is_err(), "a damaged record holds the tasks");
     }
 
     #[test]
@@ -416,6 +482,66 @@ mod tests {
         assert_eq!(counts(&computer, EVIL), None);
         start(&computer, EVIL).end(&computer, &[goal(EVIL)]).expect("over");
         assert_eq!(counts(&computer, EVIL), None);
+    }
+
+    fn other(number: u64, open_issues: u64, text: &str) -> data::Milestone {
+        data::Milestone { number, open_issues, title: format!("Goal {number}"), ..goal(text) }
+    }
+
+    fn branch_of(computer: &Computer, milestone: &data::Milestone) -> Option<String> {
+        trusted(computer, REPO, milestone, "main").expect("a way").collect.map(|one| one.branch().to_string())
+    }
+
+    #[test]
+    fn a_milestone_made_while_sessions_work_chooses_nothing() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let computer = computer(folder.path());
+        let new = other(4, 1, EVIL);
+        let first = start(&computer, OLD);
+        assert_eq!(branch_of(&computer, &new), None, "not while the session works");
+        let second = Watching::start(&computer, REPO, &[goal(OLD), new.clone()]).expect("noted");
+        assert_eq!(branch_of(&computer, &new), None, "a later session does not take it over");
+        first.end(&computer, &[goal(OLD), new.clone()]).expect("over");
+        second.end(&computer, &[goal(OLD), new.clone()]).expect("over");
+        assert_eq!(branch_of(&computer, &new), None, "nor after them");
+
+        // What the person makes with pulsar meanwhile counts, and by hand before any session too.
+        let session = start(&computer, OLD);
+        let theirs = other(5, 1, "Branch: agents/pulsar/rust");
+        vouch(&computer, &theirs).expect("noted");
+        assert_eq!(branch_of(&computer, &theirs), Some("agents/pulsar/rust".into()));
+        session.end(&computer, &[goal(OLD), theirs.clone()]).expect("over");
+        assert_eq!(branch_of(&computer, &theirs), Some("agents/pulsar/rust".into()));
+        assert_eq!(branch_of(&computer, &other(6, 1, EVIL)), Some("agents/pulsar/evil".into()));
+    }
+
+    #[test]
+    fn a_milestone_of_an_app_chooses_nothing_ever() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let computer = computer(folder.path());
+        let account = |login: &str, kind: &str| Some(guard::trust::Account { login: login.into(), id: Some(9), kind: kind.into() });
+        for creator in [account("pulsar-demo[bot]", ""), account("some-app", "Bot")] {
+            let made = data::Milestone { creator, ..goal(EVIL) };
+            vouch(&computer, &made).expect("noted");
+            assert_eq!(branch_of(&computer, &made), None);
+        }
+    }
+
+    #[test]
+    fn a_branch_with_an_open_task_of_another_goal_is_not_finished() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let computer = computer(folder.path());
+        let rust = Collection::of("agents/pulsar/rust", "main").expect("a branch");
+        let waits = |text: &str, open: u64| {
+            let all = [other(1, 0, "Branch: agents/pulsar/rust"), other(2, open, text)];
+            still_collecting(&computer, REPO, &all, "main", &rust).map(str::to_string)
+        };
+        let second = Some("Goal 2".to_string());
+        assert_eq!(waits("Branch: agents/pulsar/rust", 1), second);
+        assert_eq!(waits("Branch: main", 1), second, "one that cannot be read may collect there");
+        assert_eq!(waits("Branch: agents/pulsar/rust", 0), None);
+        assert_eq!(waits("Branch: agents/pulsar/go", 1), None);
+        assert_eq!(waits("", 1), None);
     }
 
     #[test]

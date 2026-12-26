@@ -151,7 +151,7 @@ fn a_rank_or_a_due_date_does_not_make_a_sessions_choice_count() {
     let milestone = |text: &str| serde_json::from_value::<Milestone>(one(text)).expect("a milestone");
     let (old, new) = (milestone("Text."), milestone(EVIL));
     let session = Watching::start(&computer, "demo", std::slice::from_ref(&old)).expect("noted");
-    let counts = || trusted(&computer, &new, "main").expect("a way").collect;
+    let counts = || trusted(&computer, "demo", &new, "main").expect("a way").collect;
     set_ranks(&computer, &gh, &[vec![3]]).expect("ranked");
     assert_eq!(counts(), None, "a rank");
     set_due(&computer, &gh, 3, Some("2099-05-01".parse().expect("a day"))).expect("a day is set");

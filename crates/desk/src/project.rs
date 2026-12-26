@@ -115,7 +115,7 @@ impl Now<'_> {
     fn chosen_for(&self, issue: &Issue) -> Result<Target> {
         let usual = self.target()?;
         let Some(milestone) = &issue.milestone else { return Ok(usual) };
-        let way = way::trusted(self.project.computer, milestone, &self.clone.default).map_err(|fault| {
+        let way = way::trusted(self.project.computer, self.project.routine.repo(), milestone, &self.clone.default).map_err(|fault| {
             let number = issue.number;
             fault.after(format!(
                 "the milestone of #{number} cannot be read, so its tasks wait. Only the human changes it: ask with `pulsar ask`"

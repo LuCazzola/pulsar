@@ -57,7 +57,7 @@ impl Goals {
         let mut said = Vec::new();
         for one in self.0.iter().flatten().filter(|one| !is_closed(one) && one.open_issues > 0) {
             let title = title_of(one);
-            let way = match way::trusted(computer, one, &clone.default) {
+            let way = match way::trusted(computer, routine.repo(), one, &clone.default) {
                 Ok(way) => way,
                 Err(fault) => {
                     let why = fault.first_line();

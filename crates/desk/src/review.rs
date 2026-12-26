@@ -254,7 +254,8 @@ fn brings_the_next(now: &Now, pull: &Pull, target: &Target) -> Result<bool> {
     let Some(issue) = whole_task(&pull.head.branch).filter(|_| *target != usual) else { return Ok(false) };
     let issue: Issue = now.hands.github().get(&format!("/issues/{issue}"))?;
     let computer = now.project.computer;
-    let next = issue.milestone.as_ref().and_then(|one| way::trusted(computer, one, &now.clone.default).ok()?.next);
+    let next =
+        issue.milestone.as_ref().and_then(|one| way::trusted(computer, now.project.routine.repo(), one, &now.clone.default).ok()?.next);
     let next = now.tip(next.as_ref().map_or(usual.branch(), |next| next.branch()));
     let common = now.clone.git(&["merge-base", &pull.head.sha, &next]);
     Ok(common.ok && !now.clone.git(&["merge-base", "--is-ancestor", &common.text(), &now.tip(target.branch())]).ok)
