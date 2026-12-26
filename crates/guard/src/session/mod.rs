@@ -375,7 +375,7 @@ impl Session<'_> {
             }
             self.typed = part.input.join("\n");
             self.line.onward = part.goes_on;
-            if written::writes_the_alias_table(&part.words, &self.line) {
+            if written::writes_the_alias_table(part, &self.line) {
                 return refuse(THE_TABLE);
             }
             // A word with an expansion or a pattern of file names. Without quotes the shell can make several words of it.

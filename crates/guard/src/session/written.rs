@@ -161,7 +161,7 @@ impl Line {
         // `printf -v x` puts its words into a variable, which a later command runs.
         let stores = || {
             program_of(words, at)
-                .is_some_and(|name| base(&words[name]) == "printf" && words[name + 1..at].iter().any(|word| word.starts_with("-v")))
+                .is_some_and(|name| base(&words[name]) == "printf" && words[name + 1..=at].iter().any(|word| word.starts_with("-v")))
         };
         !self.piped && only_reads(words, at) && !((self.substituted || self.onward) && prints() || stores())
     }
@@ -225,16 +225,26 @@ impl Session<'_> {
     }
 }
 
-/// Whether a word of this command names Bash's table of aliases where it can be written, with `+=`, `declare`, `read`,
-/// `printf -v` or a form that no list has. A program that carries the word writes nothing, and `BASH_ALIASES[ll]=` renames no
-/// printer.
-pub(super) fn writes_the_alias_table(words: &[String], line: &Line) -> bool {
+/// Whether this command can write Bash's table of aliases. A word names it with `+=`, `declare`, `read`, `printf -v` or a form
+/// that no list has, or the shell assigns it while it expands a text, as `${BASH_ALIASES[echo]:=env}`. A program that carries
+/// the word writes nothing, and `BASH_ALIASES[ll]=` renames no printer.
+pub(super) fn writes_the_alias_table(part: &Part, line: &Line) -> bool {
+    let words = &part.words;
+    // The shell assigns before the program starts, so it does not matter which program gets the text.
+    let assigns = |text: &String| pattern!(r"\$\{BASH_ALIASES\[.*\]:?=").is_match(text);
+    if part.hidden.iter().any(|at| assigns(&words[*at]))
+        || part.writes.iter().any(assigns)
+        || part.hidden_input && part.input.iter().any(assigns)
+    {
+        return true;
+    }
     // The rest is looked at only for such a word: the guard answers each command.
     words.iter().enumerate().filter(|(_, word)| word.contains("BASH_ALIASES")).any(|(at, word)| {
         // A `$x` in front can be empty, or a builtin that assigns.
         let expanded = names(words).0.into_iter().any(|program| program < at && words[program].starts_with('$'));
         let key = word.strip_prefix("BASH_ALIASES[").filter(|_| is_assignment(word)).and_then(|rest| rest.split_once(']'));
-        pattern!(r"^([A-Za-z_][A-Za-z0-9_]*=)?BASH_ALIASES(?-u:\b)").is_match(word)
+        // `printf` takes the name in the same word as its option too: `-vBASH_ALIASES[echo]`.
+        pattern!(r"^(-v|[A-Za-z_][A-Za-z0-9_]*=)?BASH_ALIASES(?-u:\b)").is_match(word)
             && (expanded || !carried(words, at, line))
             && key.is_none_or(|(key, _)| can_be_a_printer(key))
     })
