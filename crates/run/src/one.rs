@@ -326,11 +326,7 @@ impl Attempt<'_> {
         }
         let end = while_it_works(&mut login, RENEWAL, || app.token(Api::here(), url, role), &mut desk, || fit.run(computer, &session));
         drop(login);
-        let usd = match &end {
-            Ok(End::NotStarted { .. }) => Some(0.0),
-            Ok(End::Ended(answer)) => answer.cost_usd,
-            Ok(End::TimedOut) | Err(_) => None,
-        };
+        let usd = end.as_ref().ok().and_then(End::cost_usd);
         // A conversation that did not start again is lost, unless the usage limit held it: that one comes back with time.
         let lost = place.goes_on() && matches!(end, Ok(End::NotStarted { spent: false, .. }));
         let closing = match end {
