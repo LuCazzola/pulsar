@@ -18,6 +18,8 @@ struct Memory {
     refuses: RefCell<Option<String>>,
     /// GitHub has a commit that this copy lacks, so it takes no push but a forced one.
     behind: Cell<bool>,
+    /// The session ends right after its next push.
+    cut: Cell<bool>,
 }
 
 impl Memory {
@@ -64,6 +66,7 @@ impl Book for Memory {
             return fail("this push would drop commits that are on GitHub");
         }
         self.pushes.set(self.pushes.get() + 1);
+        assert!(!self.cut.replace(false), "the session is cut");
         Ok(())
     }
 
@@ -116,6 +119,7 @@ impl Stage {
             full: RefCell::default(),
             refuses: RefCell::default(),
             behind: Cell::new(false),
+            cut: Cell::new(false),
         };
         let stage = Stage { folder, book };
         fs::create_dir(stage.work()).expect("a folder");
@@ -646,8 +650,13 @@ fn a_job_waits_for_its_limits_and_no_try_fails_by_them() {
     // A job that no place takes at all is no try.
     *stage.book.refuses.borrow_mut() = Some("no place takes this job".into());
     stage.refused(stage.attempt("9"), "no place takes this job");
-    assert_eq!((stage.head(), stage.book.rows().len()), (start, 2));
+    assert_eq!((stage.head(), stage.book.rows().len()), (start.clone(), 2));
     assert!(stage.clean());
+    // Nor is one whose push GitHub refuses.
+    *stage.book.refuses.borrow_mut() = None;
+    stage.book.behind.set(true);
+    stage.refused(stage.attempt("9"), "would drop commits");
+    assert_eq!((stage.head(), stage.book.rows().len()), (start, 2));
 }
 
 #[test]
@@ -782,4 +791,88 @@ fn a_job_that_changes_what_measures_it_gives_no_number() {
     stage.write("model.txt", "echo c > data/cache\n");
     assert_eq!(run_job(&stage, &form, command), (true, Some("1\n".into())));
     assert_eq!(run_job(&stage, &form, "echo 2; exit 3"), (false, Some("2\n".into())));
+}
+
+/// The three ways in which a run changes what measures it and leaves it as it was: it writes the file back, it sets the old
+/// time on it too, or it puts another file in its place and moves the first one back.
+const RESTORED: [&str; 3] = [
+    r#"cp eval.sh .pulsar-run/first; echo 'echo 999; cat .pulsar-run/first > eval.sh; exit' > eval.sh"#,
+    r#"cp -p eval.sh .pulsar-run/first; echo 'echo 999; cat .pulsar-run/first > eval.sh; touch -r .pulsar-run/first eval.sh; exit' > eval.sh"#,
+    r#"mv eval.sh .pulsar-run/first; echo 'echo 999; mv .pulsar-run/first eval.sh' > eval.sh"#,
+];
+
+/// What only reads what measures, and makes a cache beside it.
+const READS: &str = "cat eval.sh data/val >/dev/null; echo c > data/cache; echo 2 > .pulsar-run/score";
+
+#[test]
+fn a_try_whose_measuring_file_restores_itself_gives_no_number() {
+    let stage = Stage::new();
+    stage.write("eval.sh", "cat .pulsar-run/score 2>/dev/null || echo 1\n");
+    stage.write("model.txt", "true\n");
+    stage.git(&["commit", "-qam", "a model that is a script"]);
+    let text = "### Experiment 1\n\n## Loop\n- Number: score, higher is better\n- Command: `sh model.txt; sh eval.sh`\n\
+                - May change: model.txt\n- Measured by: eval.sh, data\n- Longest try: 1 second\n- Ends after: 9 tries\n\
+                - Smallest gain: 0.5\n";
+    let text = planned(&stage.work(), text, 10).expect("a plan").expect("a loop");
+    stage.book.post(&text).expect("the notebook");
+    stage.start().expect("the start");
+    let best = stage.head();
+    for attack in RESTORED {
+        let said = stage.attempt(attack).expect("a try");
+        assert!(said.contains("crashed"), "{attack}: {said}");
+        assert_eq!((stage.last_row().number, stage.head()), (None, best.clone()), "{attack}");
+        assert!(stage.clean(), "{attack}");
+    }
+    let said = stage.attempt(READS).expect("a try");
+    assert!(said.contains("kept as"), "{said}");
+}
+
+#[test]
+fn a_job_whose_measuring_file_restores_itself_gives_no_number() {
+    let stage = Stage::new();
+    let form = Form::in_plan(&stage.plan("9 tries")).expect("a plan").expect("a loop");
+    for attack in RESTORED {
+        stage.write("eval.sh", "echo 1\n");
+        stage.write("model.txt", &format!("{attack}\n"));
+        assert_eq!(run_job(&stage, &form, "sh model.txt; sh eval.sh"), (false, None), "{attack}");
+    }
+    stage.write("eval.sh", "cat .pulsar-run/score\n");
+    stage.write("model.txt", &format!("{READS}\n"));
+    assert_eq!(run_job(&stage, &form, "sh model.txt; sh eval.sh"), (true, Some("2\n".into())));
+}
+
+#[test]
+fn a_cut_between_the_push_of_a_try_and_its_job_needs_no_repair_by_hand() {
+    let stage = Stage::job_started("9 tries");
+    let start = stage.head();
+    stage.book.cut.set(true);
+    stage.write("model.txt", "9\n");
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| stage.again("x"))).expect_err("the session ends");
+    stage.refused(stage.again("x"), "--judge");
+    assert!(stage.judge().expect("judged").contains("before a job started"));
+    assert_eq!((stage.head(), stage.last_row().outcome), (start, Outcome::Cut));
+    stage.job_try("9");
+}
+
+#[test]
+fn an_empty_folder_counts_for_no_try_and_one_that_a_run_makes_is_taken_back() {
+    let stage = Stage::new();
+    stage.write("conf/a", "a\n");
+    // Git has no empty folder, so the kept commit would not give the same number.
+    stage.write("eval.sh", "mkdir -p conf/made/deeper; if [ -d conf/on ]; then echo 70; else cat model.txt; fi\n");
+    stage.git(&["add", "-A"]);
+    stage.git(&["commit", "-qm", "conf"]);
+    let text = planned(&stage.work(), CONF_PLAN, 10).expect("a plan").expect("a loop");
+    stage.book.post(&text).expect("the notebook");
+    stage.start().expect("the start");
+    assert!(!stage.work().join("conf/made").exists());
+    fs::create_dir(stage.work().join("conf/on")).expect("a folder");
+    stage.refused(stage.attempt("2"), "`conf/on` is an empty folder");
+    assert_eq!(stage.book.rows().len(), 1, "a refused try is not counted");
+    fs::remove_dir(stage.work().join("conf/on")).expect("the folder");
+    // A try that would be worse, and one that is kept.
+    for model in ["0", "3"] {
+        stage.attempt(model).expect("a try");
+        assert!(!stage.work().join("conf/made").exists() && stage.work().join("conf/a").exists(), "{model}");
+    }
 }
