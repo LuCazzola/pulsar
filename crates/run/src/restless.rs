@@ -50,12 +50,8 @@ pub fn restless(computer: &Computer, asked: &Asked) -> Result<bool> {
         return fail(format!("'{}' is not a constellation of '{}'", asked.constellation, asked.repo));
     }
     let id = routine.id().to_string();
-    if asked.going_on.is_none() {
-        let problems = preflight::problems(computer, &routine);
-        if !problems.is_empty() {
-            preflight::refuse(computer, &routine, &problems)?;
-            return Ok(false);
-        }
+    if asked.going_on.is_none() && !preflight::may_start(computer, &routine)? {
+        return Ok(false);
     }
     // It holds the constellation to its end, so the timer's own pass is skipped meanwhile.
     let running = match Running::begin(computer, &id, false)? {
@@ -70,25 +66,13 @@ pub fn restless(computer: &Computer, asked: &Asked) -> Result<bool> {
     }
     let run = Run { computer, asked, deadline: given.deadline()?, waits: waits() };
     let ended = run.to_its_end(routine);
-    let shown = || {
-        drop(running); // or the page shows it at work
-        preflight::show_on_the_page(computer, &asked.repo);
+    let stop = match &ended {
+        Ok(end) => (!end.recorded).then(|| (format!("the restless run ended: {}", end.why), Outcome::Success)),
+        Err(fault) => Some((fault.first_line().to_string(), Outcome::Error)),
     };
-    match ended {
-        Ok(end) => {
-            if !end.recorded {
-                runs::write_stop(computer, &id, &[format!("the restless run ended: {}", end.why)], Outcome::Success)?;
-            }
-            shown();
-            computer.tell(format!("restless stopped: {}", end.why));
-            Ok(true)
-        }
-        Err(fault) => {
-            runs::write_stop(computer, &id, &[fault.first_line().to_string()], Outcome::Error)?;
-            shown();
-            Err(fault)
-        }
-    }
+    running.end(&asked.repo, stop)?;
+    computer.tell(format!("restless stopped: {}", ended?.why));
+    Ok(true)
 }
 
 /// The time that it was given: from the moment when it begins, or to a moment that was set before.
@@ -172,10 +156,9 @@ impl Run<'_> {
                 if self.stopped_during(wait, &routine)? {
                     return end("stopped by the person");
                 }
-            } else if passed.blocked.is_empty() {
-                return Ok(End { why: "every agent reports nothing to do".into(), recorded: true });
             } else {
-                return Ok(End { why: passed.blocked.join("; "), recorded: true });
+                let why = if passed.blocked.is_empty() { "every agent reports nothing to do".into() } else { passed.blocked.join("; ") };
+                return Ok(End { why, recorded: true });
             }
             self.go_on_as_the_new_program(&routine, passes);
         }
@@ -211,8 +194,7 @@ impl Run<'_> {
     fn failed(&self, routine: &Routine, fault: &Fault, outcome: Outcome, before: usize) -> Result<Passed> {
         self.computer.warn(fault.to_string());
         if before == 0 {
-            runs::write_stop(self.computer, routine.id(), &[fault.first_line().to_string()], outcome)?;
-            preflight::show_on_the_page(self.computer, routine.repo());
+            preflight::stopped(self.computer, routine, &[fault.first_line().to_string()], outcome)?;
         }
         Ok(Passed { failed: true, ..Passed::default() })
     }
