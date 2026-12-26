@@ -978,7 +978,7 @@ fn a_fault_with_one_repository_does_not_stop_the_others() {
     drop(look);
     assert!(page.home("paused/demo").exists() && !page.home("paused/aaa").exists());
     assert!(page.files().contains(&path), "the request of the other one is lost");
-    let state: Value = serde_json::from_str(&page.git(&["show", &format!("main:{other}/state.json")], "")).expect("its state");
+    let state = page.state_at(&other);
     let said = state["troubles"].to_string();
     assert!(said.contains("Your requests for acme/aaa wait"), "{said}");
 }
@@ -1140,7 +1140,7 @@ fn a_picture_and_a_chart_go_to_the_page_and_a_forged_file_does_not() {
     let shown = item("pull-30")["media"].clone();
     assert_eq!((&shown["kind"], &shown["chart"]["series"][1]["values"]), (&json!("chart"), &json!([1.0, 1.5])));
     let media: Vec<_> = page.files().into_iter().filter(|file| file.contains("/media/")).collect();
-    assert_eq!(media, [format!("{}/media/{sum}.png", page.place)]);
+    assert_eq!(media, [page.picture(&format!("{sum}.png"))]);
 }
 
 /// It works in the folder of the run that was cut, and not in that of its own run.
