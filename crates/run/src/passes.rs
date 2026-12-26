@@ -448,7 +448,8 @@ impl Pass<'_> {
     /// When the oldest run of this constellation that goes on now started: `[budget] run_usd` holds for all copies together.
     fn family_started(&self) -> Result<Zoned> {
         let mut oldest = self.started.clone();
-        for id in copies::running(self.computer, self.routine) {
+        // Its own start is known. A look at its own note would take a run without the lock for one that died.
+        for id in copies::running(self.computer, self.routine).into_iter().filter(|id| id != self.routine.id()) {
             let Ok(routine) = routines::load(self.computer, &id) else { continue };
             let note = runs::active(self.computer, &routine)?;
             let started = note.and_then(|note| tables::text(&note, "started").parse::<jiff::civil::DateTime>().ok());
