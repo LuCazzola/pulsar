@@ -241,7 +241,7 @@ fn nothing_is_synced_or_run_with_a_sandbox_that_is_not_verified() {
         let ran = world.pulsar(&["run", id]);
         let said = format!("{}{}", ran.out, ran.err);
         assert_ne!(ran.code, Some(0), "{ran:?}");
-        assert!(said.contains("sync failed, nothing ran: ") && said.contains("sandbox is not verified"), "{ran:?}");
+        assert!(said.contains("sync failed, nothing ran: ") && said.contains("the checks did not pass on this computer"), "{ran:?}");
     }
     assert!(world.sessions().is_empty());
 }
