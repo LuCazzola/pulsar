@@ -265,6 +265,7 @@ impl Attempt<'_> {
 
         let mut goals = Goals::before(computer, &clone, role == Role::Plan);
         let command_minutes = command_minutes(&settings, COMMAND);
+        env.set("PULSAR_COMMAND_MINUTES", command_minutes.to_string()); // a loop refuses a try that is longer
         // What a run adds to the prompt: what the person prefers, and the branches of the goals.
         let branches = goals.branches(computer, &clone, routine, matches!(role, Role::Code | Role::Plan));
         let measured = match role {

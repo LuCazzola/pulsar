@@ -54,6 +54,8 @@ pub enum Request {
     },
     /// What others work on.
     Held {},
+    /// Whether a pause or a planned stop is there, which ends a loop.
+    Goes {},
     /// The end of the log of each failed job of a run of the CI.
     Log {
         run: u64,

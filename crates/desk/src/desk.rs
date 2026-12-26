@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use base::text::{pattern, slug};
-use base::{Fault, Result, fail, pause};
+use base::{Fault, Result, fail, pause, routines, runs};
 use github::asking::{ANSWERS, runner};
 use guard::note::Role;
 use guard::{Refused, session::runner as memory};
@@ -127,6 +127,10 @@ impl<'a> Desk<'a> {
         if let Request::Jobs { act, id } = &request {
             return self.jobs(act, id);
         }
+        // The same for this one, whose answer is about the pause.
+        if let Request::Goes {} = request {
+            return self.goes();
+        }
         let challenges = matches!(request, Request::Challenge { .. });
         if (self.can == Role::Challenge) != challenges && !request.is_for_all() {
             return fail(if challenges {
@@ -153,7 +157,23 @@ impl<'a> Desk<'a> {
             Request::Log { run } => self.log(&now, run),
             Request::Job(words) => self.job(&now, &words),
             Request::Jobs { act, id } => self.jobs(&act, &id),
+            Request::Goes {} => self.goes(),
         }
+    }
+
+    /// "paused", "stops" or "": what a loop asks before each of its tries. A stop is planned for the run of a whole
+    /// constellation, under the id of one of its steps.
+    fn goes(&self) -> Result<String> {
+        let (computer, routine) = (self.project.computer, self.project.routine);
+        if self.project.is_paused() {
+            return Ok("paused".into());
+        }
+        let run = routine.constellation();
+        let others = routines::of(computer, routine.repo());
+        let same = others.iter().filter(|other| run.is_some() && other.constellation() == run);
+        let planned = |id: &str| runs::wish_path(computer, id).exists() || runs::taken_path(computer, id).exists();
+        let stops = std::iter::once(routine).chain(same).any(|one| planned(one.id()));
+        Ok(if stops { "stops".into() } else { String::new() })
     }
 
     /// What goes on in a pause. A person who starts a review in their own pause gets its verdict and its comments, and no merge.
