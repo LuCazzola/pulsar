@@ -88,7 +88,7 @@ pub fn tell(computer: &Computer, github: &Runner, job: &Job) -> Result<()> {
     // A log goes on no issue, unless the file of the place says so with `public_log`.
     let opened = Nickname::new(&job.place).and_then(|name| Place::read(computer, &name)).is_ok_and(|place| place.public_log());
     let text = if opened || is_private(github)? { whole(job, opened) } else { short(job) };
-    comment(github, job, &Leaving::here(computer).fit(&text))
+    comment(github, job, &Leaving::here(computer, &job.project).fit(&text))
 }
 
 /// For everybody's eyes: nothing here is from the agent, the log or the place.

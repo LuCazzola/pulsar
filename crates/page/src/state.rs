@@ -64,7 +64,7 @@ pub fn build(computer: &Computer, repo: &str, full: &str, known: &Known, depth: 
     let results = files::text(&page.join("results.json"))?.and_then(|text| serde_json::from_str::<Vec<Value>>(&text).ok());
     let said = |job: &str| about_jobs.get(job).cloned().unwrap_or_default();
     // Free texts that pulsar or an agent wrote here: a fault or a line of a run can name a folder or a machine.
-    let leaving = Leaving::here(computer);
+    let leaving = Leaving::here(computer, full);
     let fit = |mut value: Value| {
         cleaned(&leaving, &mut value);
         value
@@ -72,7 +72,7 @@ pub fn build(computer: &Computer, repo: &str, full: &str, known: &Known, depth: 
     Ok(json!({
         "v": 1, "written": "", "repo": full, "runner": Version::mine().to_string(), "paused": pause::on(computer, repo),
         "computers": [{"id": here.id, "name": here.name, "serves": true}],
-        "troubles": troubles(computer, repo, &routines)?,
+        "troubles": troubles(computer, repo, full, &routines)?,
         "available": available(computer, repo)?,
         "asks": known.asks.iter().map(ask).collect::<Vec<_>>(),
         "constellations": constellations,
@@ -99,7 +99,7 @@ pub fn small(computer: &Computer, repo: &str, full: &str, said: &str) -> Result<
     Ok(json!({
         "v": 1, "written": "", "repo": full, "runner": Version::mine().to_string(), "paused": pause::on(computer, repo),
         "computers": [{"id": here.id, "name": here.name, "serves": true}],
-        "troubles": timed(computer, repo, found),
+        "troubles": timed(computer, repo, full, found),
         "available": {"agents": [], "accounts": []},
         "asks": [], "constellations": [], "crew": [], "removed": [], "milestones": [], "tasks": [], "merged": [], "runs": [],
         "report": [], "talks": [], "results": [], "jobs": [], "places": [],
@@ -107,7 +107,7 @@ pub fn small(computer: &Computer, repo: &str, full: &str, said: &str) -> Result<
 }
 
 /// What does not run, and why. That of a run goes away when the next run works.
-fn troubles(computer: &Computer, repo: &str, routines: &[Routine]) -> Result<Vec<Value>> {
+fn troubles(computer: &Computer, repo: &str, full: &str, routines: &[Routine]) -> Result<Vec<Value>> {
     let mut found = trouble::noted(computer, repo);
     for routine in routines.iter().filter(|routine| routine.enabled()) {
         let Some(name) = routine.constellation() else { continue };
@@ -124,7 +124,7 @@ fn troubles(computer: &Computer, repo: &str, routines: &[Routine]) -> Result<Vec
             found.push((format!("{name} {what}: {}", run_line(last.table(), TROUBLE)), last.text("started").into()));
         }
     }
-    Ok(timed(computer, repo, found))
+    Ok(timed(computer, repo, full, found))
 }
 
 /// Each text of this value as it may leave this computer. An address of GitHub stays.
@@ -139,12 +139,12 @@ fn cleaned(leaving: &Leaving, value: &mut Value) {
 
 /// The troubles as the page gets them, the oldest first, and each with a time. One whose start is not known has the time
 /// when it was first seen here, which a note keeps: else each look would give the state a new time.
-fn timed(computer: &Computer, repo: &str, found: Vec<(String, String)>) -> Vec<Value> {
+fn timed(computer: &Computer, repo: &str, full: &str, found: Vec<(String, String)>) -> Vec<Value> {
     let file = computer.state.join("page").join(repo).join("first_seen.json");
     let before = files::note(&file);
     let now = trouble::time(Timestamp::now());
     let mut seen = Table::new();
-    let leaving = Leaving::here(computer);
+    let leaving = Leaving::here(computer, full);
     let mut found: Vec<(String, String)> = found
         .into_iter()
         .map(|(whole, since)| {
@@ -459,7 +459,7 @@ mod tests {
         assert!(first.len() == 3 && first.iter().all(|(_, since)| is_time(since)), "{first:?}");
         std::thread::sleep(std::time::Duration::from_millis(1100));
         assert_eq!(small(), first);
-        let whole = troubles(&computer, "demo", &[]).expect("the troubles");
+        let whole = troubles(&computer, "demo", "acme/demo", &[]).expect("the troubles");
         assert!(whole.len() == 2 && whole.iter().all(|one| one["since"] == first[0].1.as_str()), "{whole:?}");
     }
 

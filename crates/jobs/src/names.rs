@@ -15,8 +15,8 @@ use crate::place::{self, Place};
 use crate::there::{Seen, There};
 
 pub const HIDDEN: &str = "[hidden]";
-/// In the place of a path below a folder of the person: it holds the name of their user.
-const A_PATH: &str = "[a path of this computer]";
+/// In the place of a folder of the person: its path holds the name of their user. What lies below it stays.
+const A_FOLDER: &str = "[a folder of this computer]";
 /// To hide these would hide half of each log, and none of them tells which computer it is.
 const USUAL: &str = "gpu gpus cpu cpus normal debug long short batch main all default home root user users scratch work data local \
     localhost localdomain tmp temp test tests admin guest login node nodes compute cluster server host internal private storage projects \
@@ -179,12 +179,20 @@ pub struct Leaving {
 }
 
 impl Leaving {
-    /// The words of each place and of this computer, as they are known now.
-    pub fn here(computer: &Computer) -> Leaving {
+    /// The words of each place and of this computer, as they are known now. `repository` is its `owner/name` on GitHub:
+    /// those two words stand there already, and a text about the repository must stay readable where the user of a machine
+    /// has the same name.
+    pub fn here(computer: &Computer, repository: &str) -> Leaving {
+        let public: Vec<String> = repository.split('/').map(str::to_lowercase).collect();
+        let pattern_of = |mut words: Vec<String>| {
+            words.retain(|word| !public.contains(word));
+            Names::new(&words)
+        };
         let places = place::every(computer).0;
-        let of_places = places.iter().map(|place| There::new(computer, place).names(&[]));
-        let mine = words_here(computer).iter().map(|word| word.to_lowercase()).collect::<Vec<_>>();
-        let names = of_places.chain([Names::new(&mine)]).collect::<Result<Vec<_>>>().ok();
+        let of_places =
+            places.iter().map(|place| pattern_of(words_of(computer, place, There::new(computer, place).facts().seen.as_ref(), &[])));
+        let mine = words_here(computer).iter().map(|word| word.to_lowercase()).collect();
+        let names = of_places.chain([pattern_of(mine)]).collect::<Result<Vec<_>>>().ok();
         let folders = [&computer.home, &computer.state, &computer.config];
         let written = folders.into_iter().flat_map(|folder| [Some(folder.clone()), folder.canonicalize().ok()]).flatten();
         let mut roots: Vec<String> = written.map(|folder| folder.to_string_lossy().trim_end_matches('/').to_string()).collect();
@@ -192,14 +200,14 @@ impl Leaving {
         roots.sort_by_key(|root| std::cmp::Reverse(root.len()));
         roots.dedup();
         let roots: Vec<String> = roots.iter().map(|root| regex::escape(root)).collect();
-        let paths = (!roots.is_empty()).then(|| pattern(&format!(r#"(?:{})(?:/[^\s'"`:;,()\[\]]*)?"#, roots.join("|"))));
+        let paths = (!roots.is_empty()).then(|| pattern(&format!("(?:{})", roots.join("|"))));
         Leaving { names, paths }
     }
 
     /// The text as it may leave. A setting, a command and a file of a repository stay as they are.
     pub fn fit(&self, text: &str) -> String {
         let Some(names) = &self.names else { return HIDDEN.into() };
-        let text = self.paths.as_ref().map_or_else(|| text.into(), |paths| paths.replace_all(text, A_PATH));
+        let text = self.paths.as_ref().map_or_else(|| text.into(), |paths| paths.replace_all(text, A_FOLDER));
         names.iter().fold(text.into_owned(), |text, names| names.clean(&text))
     }
 }
@@ -224,9 +232,10 @@ mod tests {
         let home = folder.path().join("home/zofiaq");
         let timer = base::systemd::Systemd { units: home.join("units"), live: false };
         let computer = Computer::at(&home, home.join("state"), home.join("config"), timer, Vec::new());
-        let leaving = Leaving::here(&computer);
+        let leaving = Leaving::here(&computer, "acme/demo");
         let said = leaving.fit(&format!("{}/state/page/demo/results.json: Is a directory", home.display()));
-        assert_eq!(said, "[a path of this computer]: Is a directory");
+        assert_eq!(said, "[a folder of this computer]/page/demo/results.json: Is a directory");
+        assert_eq!(leaving.fit(&format!("{}/x", home.display())), "[a folder of this computer]/x");
         for harmless in [
             "`[sandbox] deny_read` of .skills/pulsar/config.toml has a fault",
             "run `pulsar place test far`",

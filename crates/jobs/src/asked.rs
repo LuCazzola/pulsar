@@ -210,13 +210,13 @@ impl Asker<'_> {
 }
 
 /// A fault of this computer can name a folder of the person, and a session reads it.
-fn told(computer: &Computer, fault: Fault) -> Fault {
-    Fault::new(Leaving::here(computer).fit(&fault.to_string()))
+fn told(asker: &Asker, fault: Fault) -> Fault {
+    Fault::new(Leaving::here(asker.computer, &routines::full_name(asker.url)).fit(&fault.to_string()))
 }
 
 /// Take a job into the queue. `claim` takes its issue for the session, or refuses it.
 pub fn start(asker: &Asker, wanted: Wanted, clone: &Clone, github: &Runner, claim: impl FnOnce(u64) -> Result<()>) -> Result<Queued> {
-    queue(asker, wanted, clone, github, claim).map_err(|fault| told(asker.computer, fault))
+    queue(asker, wanted, clone, github, claim).map_err(|fault| told(asker, fault))
 }
 
 fn queue(asker: &Asker, wanted: Wanted, clone: &Clone, github: &Runner, claim: impl FnOnce(u64) -> Result<()>) -> Result<Queued> {
@@ -344,7 +344,7 @@ impl Act {
 
 /// `answers`: the folder that the session reads and cannot write.
 pub fn look(asker: &Asker, act: &Act, answers: &Path) -> Result<String> {
-    answer(asker, act, answers).map_err(|fault| told(asker.computer, fault))
+    answer(asker, act, answers).map_err(|fault| told(asker, fault))
 }
 
 fn answer(asker: &Asker, act: &Act, answers: &Path) -> Result<String> {

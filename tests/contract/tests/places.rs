@@ -117,6 +117,9 @@ fn a_job_ends_once_and_a_later_session_reads_its_results() {
     let place = ["place", "add", "far", "--project", "acme/demo", "--box", "podman", "--image", &image, "--ssh", "zofia@big"];
     let added = world.at_terminal(&[&place[..], &["--folder", "~/jobs"]].concat(), "");
     assert_eq!(added.code, Some(0), "{}", added.out);
+    let file = world.path("config/places/far.toml");
+    let settings = std::fs::read_to_string(&file).expect("the file of the place");
+    std::fs::write(&file, format!("public_log = true\n{settings}")).expect("the file of the place"); // the person opens the log
     let person = json!({"login": "acme", "id": 1, "type": "User"});
     let about = json!({"id": 10, "name": "demo", "full_name": "acme/demo", "private": true, "owner": person, "default_branch": "main"});
     world.github.answer("GET /repos/acme/demo", 200, about);
