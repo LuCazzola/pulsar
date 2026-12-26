@@ -74,7 +74,7 @@ try {
   await page.press('Nightly timer');
   assert.deepEqual(await done(2).then(r => [r.ok, r.text]), [true, 'nightly is off.']);
   assert.equal(state().constellations.find(c => c.id === 'nightly').on, false);
-  await page.wait(`document.querySelector('.sw').getAttribute('aria-checked') === 'false'`, 30);
+  await page.wait(`document.querySelector('.sw[aria-label="Nightly timer"]')?.getAttribute('aria-checked') === 'false'`, 30);
   console.log('the page shows the timer off, as the program said');
 
   assert.deepEqual([requests.map(r => r.do), wrong, page.errors], [['answer', 'set'], [], []]);
