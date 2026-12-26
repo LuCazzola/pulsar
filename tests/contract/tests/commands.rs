@@ -1,5 +1,6 @@
 //! The first commands of a person: `sync`, `list`, `status`, `logs`, `set`, `pause` with `resume`, and what a terminal shows of them.
 use contract::github::{bot, stranger};
+use contract::world::{ACME, CONFIG};
 use contract::{Stage, World, json_file, world};
 use serde_json::{Value, json};
 
@@ -168,6 +169,32 @@ fn set_refuses_what_the_coding_agent_does_not_have() {
     world.program("claude", &format!("cat > /dev/null; echo '{answer}'"));
     refused(&["set", "reporter.model", "nonsense"], "claude-opus-7-1, claude-haiku-7");
     refused(&["set", "reporter.effort", "endless"], "xhigh");
+}
+
+/// A change of a setting that fails at the sync, after the file of this computer was written, leaves that file as it was.
+fn leaves_the_file(first: &[&str], failing: &[&str], said: &str) {
+    let world = synced();
+    let ran = world.pulsar(first);
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    let file = || std::fs::read(world.path("config/demo.toml")).expect("the file of this computer");
+    let before = file();
+    world.merge(ACME, &[(".skills/pulsar/config.toml", &CONFIG.replace("verified = ", "tried = "))]);
+    let ran = world.pulsar(failing);
+    let why = "sandbox is not verified in .skills/pulsar/config.toml; finish /pulsar:init first";
+    assert_eq!((ran.code, ran.err.trim_end()), (Some(1), format!("pulsar: {said}: {why}").as_str()), "{ran:?}");
+    assert_eq!(file(), before, "{failing:?} left its change");
+}
+
+#[test]
+fn set_gives_the_old_file_back_when_the_change_fails() {
+    let said = "nothing changed, reporter.max_minutes stays as it was";
+    leaves_the_file(&["set", "reporter.model", "haiku"], &["set", "reporter.max_minutes", "9"], said);
+}
+
+#[test]
+fn constellation_gives_the_old_file_back_when_the_change_fails() {
+    let add = |name| ["constellation", "add", name, "reporter"];
+    leaves_the_file(&add("one"), &add("two"), "nothing changed");
 }
 
 /// The marks have color where a person reads them, and each other output has no byte of it.
