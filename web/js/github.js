@@ -1,6 +1,6 @@
 // The one way out: GitHub's API, for the one small repository where the page and the computer meet.
 import {newest} from './logic.js';
-import {isSealed, keys, nameOf, open} from './sealed.js';
+import {isSealed, keys, nameOf, open, seal} from './sealed.js';
 
 export const API = 'https://api.github.com';
 export const STATE_REPO = 'pulsar-state';
@@ -28,7 +28,7 @@ export class Problem extends Error {
   constructor(kind, wait = 0) { super(kind); this.kind = kind; this.wait = wait; }
 }
 
-const base64 = text => btoa(Array.from(new TextEncoder().encode(text), b => String.fromCharCode(b)).join(''));
+const base64 = bytes => btoa(Array.from(bytes, b => String.fromCharCode(b)).join(''));
 const pause = ms => new Promise(done => setTimeout(done, ms));
 
 // The computer that a state names, for the words about one that the page does not show. Only a plain name comes through.
@@ -115,11 +115,16 @@ export async function connect(token, first, secret) {
       if (is !== name.split('.')[0]) throw new Problem('missing');  // somebody put another picture under this name
       return new Blob([bytes]);
     },
+    // The file of a request, sealed: a request never goes out plain. It is made once, so that a second try sends the same bytes.
+    async seal(place, body) {
+      if (!opens) throw new Problem('nosecret');
+      return base64(await seal(opens, place, body.id, new TextEncoder().encode(JSON.stringify(body))));
+    },
     // One new file in one commit. The same request can be sent again: its name is its id, and the computer runs an id once.
-    async send(place, body, last) {
-      const path = file(`${place}/requests/${body.id}.json`);
+    async send(place, id, content, last) {
+      const path = file(`${place}/requests/${id}.json`);
       for (let turn = 0; ; turn++) {
-        const r = await call(path, {method: 'PUT', last, body: {message: 'request', branch: 'main', content: base64(JSON.stringify(body))}});
+        const r = await call(path, {method: 'PUT', last, body: {message: 'request', branch: 'main', content}});
         if (r.ok) return;
         if (r.status === 409 && turn < 5) { await pause(300 * 2 ** turn * (1 + Math.random())); continue; }
         if (r.status === 422 && (await call(path + '?ref=main')).ok) return;

@@ -7,6 +7,7 @@ use base::{Computer, Result, trouble};
 use github::Policy;
 use jiff::Timestamp;
 use page::PageLock;
+use page::secret::Secret;
 use talk::Talks;
 
 use crate::acts::{Actions, Offer};
@@ -50,7 +51,9 @@ impl Desk<'_> {
     pub fn handle(&self, _alone: &PageLock, state: &dyn StateFiles, folder: &str) -> Result<Handled> {
         let mut book = Book::open(self.computer, self.repo)?;
         let (mut handled, mut refused) = (Handled::default(), Vec::new());
-        for one in inbox::open(state, folder, self.policy, Timestamp::now())? {
+        // A computer without its secret does no request: each one is refused, and says why.
+        let keys = Secret::need(self.computer).map(|secret| secret.keys()).map_err(|fault| fault.first_line().to_string());
+        for one in inbox::open(state, folder, self.policy, keys.as_ref().map_err(String::as_str), Timestamp::now())? {
             handled.gone.push(one.letter.path.clone());
             let known = one.id.as_ref().map_or(Known::New, |id| book.known(id));
             let (Some(id), true) = (&one.id, known != Known::New || one.request.is_ok()) else {

@@ -11,7 +11,7 @@ use serde_json::json;
 
 use crate::github_api::{ask, make};
 use crate::publish::{self, place_of};
-use crate::secret::{self, Keys};
+use crate::secret::{self, Keys, Secret};
 use crate::setup::{Setup, readers};
 use crate::site;
 use crate::statebox::{StateBox, Tree};
@@ -129,6 +129,13 @@ pub fn connect(computer: &Computer, wish: &Wish, person: &Person) -> Result<Conn
     let own = format!(".{}/", Identity::here(computer)?.id);
     let mut others = state.sealed_states(&before)?;
     others.retain(|(place, _)| !place.contains(&own));
+    // One that another computer replaced is given up first, so that the person is asked for the new one.
+    if let Some(old) = Secret::read(computer)?
+        && let Some(note) = before.files.get(&old.keys().note_path())
+        && old.keys().says_changed(&state.read(Some(note))?)
+    {
+        Secret::give_up(computer)?;
+    }
     let (secret, is_new) = secret::of_the_page(computer, &others, person.code)?;
     let name = name_it(computer, wish.name, &state, &before, &secret.keys(), person)?;
     person.passed("the name of this computer on the page", &name);
@@ -193,6 +200,26 @@ pub fn give_site(computer: &Computer, org: &str, wait: std::time::Duration, pers
     let later = if is_there { "" } else { " (GitHub shows it in a few minutes)" };
     person.passed("the page has an address of its own", &format!("{address}{later}"));
     Ok(())
+}
+
+/// A new secret for the page, after a device was lost: no device and no request of the old one does anything here any more,
+/// nor on another computer once it has read the note. Returns the setup, whose devices all sign in again.
+pub fn new_secret(computer: &Computer, person: &Person) -> Result<Setup> {
+    let shown = Setup::read(computer)?.filter(|setup| !setup.repos().is_empty());
+    let Some(mut setup) = shown else { return fail("the control page is not set up here: run `pulsar page`") };
+    let old = Secret::need(computer)?;
+    let late = publish::change_secret(computer, &setup, &old, &Secret::new()?)?;
+    setup.0.insert("sign_in_needed".into(), true.into());
+    setup.write(computer)?;
+    for late in late {
+        (person.hears)(&format!("note  the new secret holds, and this state is written later: {late}"));
+    }
+    person.passed("the page has a new secret", "no device and no request from before it does anything here");
+    (person.hears)(
+        "      Each other computer of yours gives the old one up at its next look, and then does nothing until you run \
+         `pulsar page` there and type the code that `pulsar page --code` shows here.",
+    );
+    Ok(setup)
 }
 
 /// No page for this repository from this computer any more. Another computer can take it at once. Returns what the person hears.

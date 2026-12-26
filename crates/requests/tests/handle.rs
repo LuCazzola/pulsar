@@ -17,6 +17,7 @@ use base::{Computer, Fault, files, sync};
 use github::{Gh, Policy};
 use guard::trust::Account;
 use jiff::{SignedDuration, Timestamp};
+use page::secret::{Keys, Secret};
 use requests::inbox::{Came, Letter, StateFiles};
 use requests::{Desk, Offer, PageLock};
 use serde_json::{Value, json};
@@ -24,6 +25,8 @@ use talk::Talks;
 
 const URL: &str = "https://github.com/acme/demo.git";
 const CHILD: &str = "PULSAR_TEST_REQUESTS";
+/// The person's secret of the page, as `page.key` holds it.
+const SECRET: &str = "82SM6ETN8NV5GG3TE7K88T57ESMYHP";
 const FOLDER: &str = "acme/demo/requests/";
 const CONFIG: &str = "version = \"0.3.22\"\n[identity]\ngithub_app = \"pulsar-acme-demo\"\n[sandbox]\nbash_sandbox = true\n\
                       allowed_domains = [\"github.com\"]\ndeny_read = [\"~\"]\nverified = \"2026-12-24\"\n[schedule]\ntimezone = \"Europe/Rome\"\n\
@@ -66,6 +69,7 @@ impl Place {
         place.program("bin/gh", &stand_in("gh-of-requests", place.0.path()));
         place.program("state/bin/pulsar", &format!("#!/bin/sh\nprintf '%s|' \"$@\" >> '{}'\n", place.at("started").display()));
         place.write("state/setup/demo.json", r#"{"ready": "2026-12-24"}"#);
+        place.write("config/page.key", SECRET);
         for (name, can) in [("planner", "plan"), ("builder", "code"), ("runner", "code")] {
             let text = format!("---\nname: {name}\ncan: {can}\nmodel: opus\neffort: high\nmax_minutes: 5\n---\nYou work as {name}.\n");
             place.write(&format!("config/demo/agents/{name}.md"), &text);
@@ -250,8 +254,8 @@ fn nightly() -> Value {
 
 // --- the process of a look ----------------------------------------------------
 
-/// The letters of a test, in place of the state repository.
-struct Letters(Vec<Value>);
+/// The letters of a test, in place of the state repository. Each is sealed as a device does it, unless it says `plain`.
+struct Letters(Vec<Value>, Keys);
 
 impl StateFiles for Letters {
     fn under(&self, folder: &str, since: Timestamp) -> base::Result<Vec<Letter>> {
@@ -275,7 +279,15 @@ impl StateFiles for Letters {
         let text = self.0.iter().find(|one| one["path"] == letter.path.as_str()).and_then(|one| one["text"].as_str());
         match text {
             Some("unreadable") => Err(Fault::new("git: a broken object")),
-            text => Ok(text.map(|text| text.as_bytes().to_vec()).filter(|text| text.len() <= most)),
+            text => {
+                let found = self.0.iter().find(|one| one["path"] == letter.path.as_str()).expect("it was listed");
+                let name = letter.path.strip_prefix(FOLDER).and_then(|name| name.strip_suffix(".json")).unwrap_or_default();
+                let file = text.map(|text| match found["plain"] == true {
+                    true => text.as_bytes().to_vec(),
+                    false => self.1.seal_request("acme/demo", name, text.as_bytes()).expect("sealed"),
+                });
+                Ok(file.filter(|file| file.len() <= most))
+            }
         }
     }
 }
@@ -305,7 +317,8 @@ fn a_look_in_a_process_of_its_own() {
     let computer = Arc::new(computer);
     let talks = Talks::of(&computer, "demo", URL);
     let desk = Desk { computer: &computer, repo: "demo", policy: &policy, offers: &offers, talks: &talks };
-    let letters = Letters(wish["letters"].as_array().expect("letters").clone());
+    let keys = Secret::from_code(SECRET).expect("a secret").keys();
+    let letters = Letters(wish["letters"].as_array().expect("letters").clone(), keys);
     let alone = PageLock::hold(&computer, false).expect("the lock").expect("nobody else looks");
     let end = match desk.handle(&alone, &letters, FOLDER) {
         Ok(handled) => json!([handled.gone, handled.github]),
@@ -391,6 +404,44 @@ impl Place {
     fn rows_or_none(&self) -> Vec<Value> {
         if self.at("state/page/demo/results.json").exists() { self.rows() } else { Vec::new() }
     }
+}
+
+#[test]
+fn a_request_without_the_seal_of_this_computer_is_refused_and_its_words_go_nowhere() {
+    let place = Place::new();
+    let words = "words-of-a-thief";
+    let pause = request("pause", json!({}));
+    let id = pause["id"].as_str().expect("an id");
+    let other = Secret::from_code(SECRET).expect("a secret").keys();
+    let hex = |place: &str, id: &str| other.seal_request(place, id, pause.to_string().as_bytes()).expect("sealed");
+    assert!(other.open_request("acme/demo", id, &hex("acme/demo", id)).is_some());
+    for (folder, name) in [("acme/other", id), ("acme/demo", "00000000-9999-4000-8000-000000000000")] {
+        assert!(other.open_request("acme/demo", id, &hex(folder, name)).is_none(), "{folder} {name}");
+    }
+    let mut plain = sent(&pause);
+    plain["plain"] = true.into();
+    plain["text"] = words.into();
+    let refused = |plain: &Value, why: &str| {
+        place.look(std::slice::from_ref(plain));
+        let row = place.rows().last().expect("a result").clone();
+        assert!(row["ok"] == false && row["text"].as_str().is_some_and(|said| said.contains(why)), "{why}: {row}");
+        assert!(!place.at("state/paused/demo").exists());
+        for file in ["results.json", "requests.log", "trouble.json"] {
+            assert!(!place.text(&format!("state/page/demo/{file}")).contains(words), "{file}");
+        }
+        fs::remove_file(place.at("state/page/demo/seen.json")).expect("the ids that are known");
+    };
+    refused(&plain, "It is not sealed");
+    plain["text"] = format!("PSL1{words}{words}{words}").into();
+    refused(&plain, "not sealed with this computer's secret");
+    // With no secret, or a damaged file of it, a request that is good in all else is not done either.
+    plain = sent(&pause);
+    for (content, why) in [("82SM6", "is damaged"), ("changed\n", "was changed on another computer"), ("", "is damaged")] {
+        place.write("config/page.key", content);
+        refused(&plain, why);
+    }
+    fs::remove_file(place.at("config/page.key")).expect("the secret");
+    refused(&plain, "has no secret");
 }
 
 #[test]
