@@ -295,7 +295,9 @@ fn running(computer: &Computer, routine: &Routine, steps: &[Routine], tasks: &[T
     let mark = lines.iter().find(|line| line.agents.iter().any(|one| agent_in(one) == agent)).map_or("", |line| &line.mark);
     let waits = tables::text(&active, "waiting_for");
     let (does, url) = match tables::says(active.get("waits")) {
-        _ if !waits.is_empty() => (format!("Waits since {} for {}.", tables::text(&active, "waiting_since"), cut(waits, 90)), String::new()),
+        _ if !waits.is_empty() => {
+            (format!("Waits since {} for {}.", tables::text(&active, "waiting_since"), cut(waits, 90)), String::new())
+        }
         true => ("Waits for its turn: another constellation runs it now.".into(), String::new()),
         false => doing(step.map_or("", |step| step.text("can")), tasks, mark, here),
     };
@@ -487,7 +489,8 @@ mod tests {
     fn a_copy_that_waits_is_told_since_when_and_for_what() {
         let folder = tempfile::tempdir().expect("a folder");
         let computer = computer(folder.path());
-        let squad = Routine(json!({"id": "demo-squad-b", "repo": "demo", "constellation": "squad-b"}).as_object().cloned().expect("a table"));
+        let squad =
+            Routine(json!({"id": "demo-squad-b", "repo": "demo", "constellation": "squad-b"}).as_object().cloned().expect("a table"));
         let _runs = base::files::lock(&computer, "demo-squad-b.lock", false).expect("a lock").expect("free");
         let waiting = runs::Waiting { since: "2026-12-26T10:00:00".into(), what: "#5 not free now".into() };
         let way = runs::Way::Restless { run: 1, until: "2026-12-26T18:00:00".into(), goal: String::new() };

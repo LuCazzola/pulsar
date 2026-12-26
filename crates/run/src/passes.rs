@@ -13,8 +13,8 @@ use github::milestones::Preference;
 use jiff::{SignedDuration, Timestamp, Zoned};
 use session::agent;
 
-use crate::one::{self, Start};
 use crate::look::Wake;
+use crate::one::{self, Start};
 use crate::spend::{Budget, Ledger};
 use crate::{after, look, preflight, stop, waiting};
 
@@ -619,8 +619,16 @@ mod tests {
     }
 
     fn pass(computer: &Computer, routine: &Routine, way: Way, deadline: Option<&Zoned>) -> Passed {
-        let pass =
-            Pass { computer, routine, started: Zoned::now(), way, label: String::new(), preference: Preference::default(), deadline };
+        let pass = Pass {
+            computer,
+            routine,
+            started: Zoned::now(),
+            way,
+            label: String::new(),
+            preference: Preference::default(),
+            deadline,
+            only: None,
+        };
         pass.run().expect("a pass")
     }
 
@@ -695,7 +703,8 @@ mod tests {
         let parts = |routine: &Routine| {
             let started = Zoned::now();
             let preference = Preference::default();
-            Pass { computer: &computer, routine, started, way: restless(), label: String::new(), preference, deadline: None }.parts()
+            Pass { computer: &computer, routine, started, way: restless(), label: String::new(), preference, deadline: None, only: None }
+                .parts()
         };
         let named = |steps: &[Routine]| -> Vec<String> {
             steps.iter().map(|step| format!("{}:{}:{}", step.agent().unwrap_or(""), step.text("method"), step.text("mark"))).collect()

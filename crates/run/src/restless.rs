@@ -18,8 +18,8 @@ use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp, Zoned};
 
-use crate::passes::{LEAST, Over, Pass, Passed, Running, fresh, held};
 use crate::look::{Sight, Wake};
+use crate::passes::{LEAST, Over, Pass, Passed, Running, fresh, held};
 use crate::{look, preflight, stop};
 
 /// How long it waits after a failed pass, in seconds, and after each further one. A usage limit comes back with time.

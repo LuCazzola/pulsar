@@ -202,8 +202,7 @@ pub fn look(computer: &Computer, clone: &Clone, routine: &Routine, idle: &BTreeM
     }
 
     let moving: Vec<u64> = trusted.iter().filter(|issue| state_of(issue)).map(|issue| issue.number).collect();
-    let waiting: Vec<u64> =
-        blocked.iter().map(|(number, _)| *number).filter(|number| !on_person.contains(number)).collect::<Vec<_>>();
+    let waiting: Vec<u64> = blocked.iter().map(|(number, _)| *number).filter(|number| !on_person.contains(number)).collect::<Vec<_>>();
     // A task in review with no pull request that waits is approved, and the person merges it.
     let in_review = trusted.iter().any(|issue| has(issue, "in-review"));
     let anything = !moving.is_empty() || !pulls.is_empty() || red || !blocked.is_empty() || !on_person.is_empty() || in_review;
