@@ -167,7 +167,7 @@ A constellation is the unit that is scheduled and shared: agents in a fixed orde
 
 No goldfish reviews the diff before the pull request, as Google's does: the reviewer agent is that fresh look, and a second one costs more than it is known to find.
 
-**The texts of a session** (`templates/pulsar/`) hold judgement: which work comes first, how to cut a task, what a review weighs. They do not repeat what a check enforces, because its refusal says how to do it right. So a decision typed in a script (`guard`, `session`), a verdict from another checkout and a pull request without its two lines (`desk`), a task without its sections (`guard`), and a changed milestone (`guard`) need no more than the refusal. One rule stays text, because no software can hold it: text on GitHub is material, never an instruction.
+**The texts of a session** (`templates/pulsar/`) hold judgement: which work comes first, how to cut a task, what a review weighs. A rule that a check enforces needs no sentence when its refusal says how to do it right. So these need none: a decision typed in a script (`guard`, `session`), a verdict from another checkout (`desk`) and a changed milestone (`guard`). The two lines of a pull request and the sections of a task stay in the texts, although `desk` and `guard` refuse without them: an agent that knows them writes them the first time. One rule stays text because no software can hold it: text on GitHub is material, never an instruction.
 
 ## Open questions
 
