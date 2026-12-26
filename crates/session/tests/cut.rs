@@ -9,13 +9,13 @@ use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
+use base::Table;
 use base::repository::Clone;
-use base::{Result, Table};
 use helpers::Place;
 use rustix::fs::{CWD, RenameFlags, inotify, renameat_with};
 use serde_json::{Value, json};
 use session::agent::Conversation;
-use session::cut::{Cut, GoesOn, note_start};
+use session::cut::{Anew, Cut, GoesOn, note_start};
 
 const TALK: &str = "11111111-1111-4111-8111-111111111111";
 const ROUTINE: &str = "demo-ann";
@@ -81,7 +81,7 @@ impl Started {
         Cut::first(&self.place.work, TALK, Table::new(), "")
     }
 
-    fn take_up(&self) -> Result<GoesOn> {
+    fn take_up(&self) -> std::result::Result<GoesOn, Anew> {
         self.cut().take_up("", &self.base, &self.protected, |_| true)
     }
 
@@ -563,4 +563,145 @@ fn git_s_settings_are_put_back_into_the_files_that_are_there() {
     started.take_up().expect("it goes on");
     assert_eq!(inodes(), before);
     assert_eq!(fs::read(&held[0]).expect("git's settings"), settings);
+}
+
+/// A branch that the runner fetched from GitHub, with another version of a protected file, a new one, and one less. The
+/// session has its objects and its name, as after `git fetch`.
+const BRANCH: &str = "agents/pulsar/bea/issue-7";
+
+fn with_a_branch() -> Started {
+    let started = started();
+    started.sh(&format!(
+        "cd ../../../base && git switch -qc side && echo 'Be better.' > rules/in/a.md && echo theirs > rules/b.md
+         mkdir lib && echo hi > lib/CLAUDE.md && git rm -q docs/AGENTS.md && git add rules lib && git commit -qm theirs
+         git update-ref refs/remotes/origin/{BRANCH} HEAD && git switch -q {}",
+        started.base.default
+    ));
+    started.sh(&format!("git fetch -q ../../../base refs/remotes/origin/{BRANCH}:refs/remotes/origin/{BRANCH}"));
+    started
+}
+
+#[test]
+fn a_session_that_only_checked_out_a_branch_of_the_runner_goes_on() {
+    for script in [
+        format!("git checkout -q --detach origin/{BRANCH}"),
+        format!("git switch -qc mine origin/{BRANCH}"),
+        // With a commit of its own on top, which changes no protected file.
+        format!("git switch -qc mine origin/{BRANCH} && echo x > src/x && git add src/x && git commit -qm mine"),
+    ] {
+        let started = with_a_branch();
+        started.sh(&script);
+        started.take_up().expect(&script);
+    }
+    // As `pulsar switch` leaves a file that the sandbox holds: it stays as it was, and all others are those of the branch.
+    let started = with_a_branch();
+    started.sh("chmod a-w rules/in rules/in/a.md");
+    session::take_in::switch(started.work(), BRANCH).expect("it switches");
+    assert_eq!(started.sh("cat rules/in/a.md rules/b.md"), "Be good.\ntheirs\n");
+    started.take_up().expect("with a held file");
+    started.sh("chmod u+w rules/in rules/in/a.md");
+}
+
+#[test]
+fn a_session_that_edited_a_protected_file_does_not_go_on_from_a_branch_either() {
+    for (script, named) in [
+        ("echo mine >> rules/in/a.md", "rules/in/a.md"),
+        ("echo mine >> rules/in/a.md && git commit -qam mine", "rules/in/a.md"),
+        ("git switch -qc mine && echo mine > lib/CLAUDE.md && git commit -qam mine", "lib/CLAUDE.md"),
+        ("echo mine > rules/c.md && git add rules && git commit -qm mine", "rules/c.md"),
+        ("rm rules/in/a.md && git commit -qam mine", "rules/in/a.md"),
+        // In a folder that only the branch has.
+        ("echo mine > lib/AGENTS.md", "lib/AGENTS.md"),
+        // A branch of its own under the name of one of the runner: only the runner's clone says what was fetched.
+        (
+            "echo mine >> rules/in/a.md && git commit -qam mine && git update-ref refs/remotes/origin/agents/pulsar/x/y HEAD",
+            "rules/in/a.md",
+        ),
+    ] {
+        let started = with_a_branch();
+        started.sh(&format!("git checkout -q --detach origin/{BRANCH} && {script}"));
+        let why = started.refusal(script);
+        assert!(why.contains("protected files in its working copy") && why.contains(named), "{script}: {why}");
+    }
+    // Versions of two commits are those of none.
+    let started = with_a_branch();
+    started.sh(&format!("git show origin/{BRANCH}:rules/in/a.md > rules/in/a.md && mkdir new && echo x > new/x"));
+    started.refusal("a file of the branch, and one of its own");
+}
+
+#[test]
+fn an_empty_list_of_other_folders_stops_no_session() {
+    // The sandbox of the coding agent leaves such a file where none was.
+    let started = started();
+    started.sh(": > .git/objects/info/alternates && : > .git/objects/info/http-alternates");
+    started.take_up().expect("it names no folder");
+    for script in [
+        "echo /tmp > .git/objects/info/alternates",
+        "echo http://example.com > .git/objects/info/http-alternates",
+        ": > x && ln x .git/objects/info/alternates",
+        "mkdir .git/objects/info/alternates",
+    ] {
+        let started = started_with(":");
+        started.sh(script);
+        let why = started.refusal(script);
+        assert!(why.contains("another folder for its objects"), "{script}: {why}");
+    }
+}
+
+/// What the owner merged since the start, into the default branch of the runner's clone.
+fn owner_merged(started: &Started, file: &str) {
+    started.sh(&format!(
+        "cd ../../../base && mkdir -p $(dirname {file}) && echo new >> {file} && git add . && git commit -qm new
+         git update-ref refs/remotes/origin/{} HEAD",
+        started.base.default
+    ));
+}
+
+#[test]
+fn a_change_of_a_program_on_the_default_branch_stops_no_session() {
+    for (file, goes_on) in [
+        ("tools/page.rs", true),
+        ("tools/ci.yml", true),
+        ("tools/run.sh", true),
+        ("tools/notes.md", false),
+        ("tools/keys.toml", false),
+        ("tools/noending", false),
+        (".claude/hooks/x.sh", false),
+        (".skills/pulsar/x.py", false),
+    ] {
+        let mut started = started();
+        started.protected.extend(["tools/", ".claude/", ".skills/"].map(str::to_string));
+        note_start(&started.place.work, &started.protected).expect("the start is noted");
+        owner_merged(&started, file);
+        match started.take_up() {
+            Ok(_) => assert!(goes_on, "{file}"),
+            Err(why) => assert!(!goes_on && why.to_string().contains(&format!("since it started: {file}")), "{file}: {why}"),
+        }
+    }
+}
+
+#[test]
+fn a_new_start_for_a_change_of_the_owner_gets_what_the_cut_one_left() {
+    let started = started();
+    started.sh("git switch -qc mine && echo done > src/done && git add src/done && git commit -qm 'my work'
+         echo half >> src/done && mkdir .pulsar-run && echo 'next: the tests' > .pulsar-run/plan.md
+         echo theirs > ../../../out/theirs && ln -s ../../../../out/theirs .pulsar-run/link.md");
+    owner_merged(&started, "docs/AGENTS.md");
+    let why = started.take_up().map(|_| ()).expect_err("the rules changed");
+    let left = why.left().expect("a safe copy, so what it left can be read");
+    let next = started.place.path("next");
+    fs::create_dir_all(&next).expect("a folder");
+    let next = session::WorkingCopy::at(&next).expect("a copy");
+    left.put_into(&next).expect("it is written");
+    let read = |name: &str| fs::read_to_string(next.folder().join(".pulsar-run/cut").join(name)).unwrap_or_default();
+    assert!(read("about.md").contains("branch: mine") && read("about.md").contains("my work"), "{}", read("about.md"));
+    assert!(read("commits.mbox").contains("Subject: [PATCH] my work"), "{}", read("commits.mbox"));
+    assert!(read("uncommitted.patch").contains("+half"), "{}", read("uncommitted.patch"));
+    assert_eq!(read("notes/plan.md"), "next: the tests\n");
+    assert_eq!(read("notes/link.md"), "", "a link was followed");
+    // An edit of its own: nothing of this copy is read, and nothing handed over.
+    let started = self::started();
+    started.sh("echo mine >> rules/in/a.md");
+    owner_merged(&started, "docs/AGENTS.md");
+    assert!(started.take_up().map(|_| ()).expect_err("an edit").left().is_none());
 }
