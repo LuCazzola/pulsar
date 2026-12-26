@@ -1,7 +1,7 @@
 [package]
 name = "guard"
 description = "What an agent's session may do, and who is trusted. It decides from what it is given, and reaches no network."
-version = "0.4.0-dev"
+version = "0.4.0"
 edition = "2024"
 license = "MIT"
 publish = false

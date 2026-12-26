@@ -63,7 +63,7 @@ dependencies = [
 
 [[package]]
 name = "base"
-version = "0.4.0-dev"
+version = "0.4.0"
 dependencies = [
  "jiff",
  "regex",
@@ -168,7 +168,7 @@ dependencies = [
 
 [[package]]
 name = "desk"
-version = "0.4.0-dev"
+version = "0.4.0"
 dependencies = [
  "base",
  "contract",
@@ -245,7 +245,7 @@ dependencies = [
 
 [[package]]
 name = "github"
-version = "0.4.0-dev"
+version = "0.4.0"
 dependencies = [
  "base",
  "contract",
@@ -263,7 +263,7 @@ dependencies = [
 
 [[package]]
 name = "guard"
-version = "0.4.0-dev"
+version = "0.4.0"
 dependencies = [
  "regex",
  "rustix",
@@ -360,7 +360,7 @@ dependencies = [
 
 [[package]]
 name = "jobs"
-version = "0.4.0-dev"
+version = "0.4.0"
 dependencies = [
  "base",
  "contract",
@@ -413,7 +413,7 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
 name = "page"
-version = "0.4.0-dev"
+version = "0.4.0"
 dependencies = [
  "base",
  "desk",
@@ -464,7 +464,7 @@ dependencies = [
 
 [[package]]
 name = "pulsar"
-version = "0.4.0-dev"
+version = "0.4.0"
 dependencies = [
  "base",
  "clap",
@@ -534,7 +534,7 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "repository"
-version = "0.4.0-dev"
+version = "0.4.0"
 dependencies = [
  "base",
  "regex",
@@ -545,7 +545,7 @@ dependencies = [
 
 [[package]]
 name = "requests"
-version = "0.4.0-dev"
+version = "0.4.0"
 dependencies = [
  "base",
  "github",
@@ -578,7 +578,7 @@ dependencies = [
 
 [[package]]
 name = "run"
-version = "0.4.0-dev"
+version = "0.4.0"
 dependencies = [
  "base",
  "contract",
@@ -697,7 +697,7 @@ dependencies = [
 
 [[package]]
 name = "session"
-version = "0.4.0-dev"
+version = "0.4.0"
 dependencies = [
  "base",
  "regex",
@@ -709,7 +709,7 @@ dependencies = [
 
 [[package]]
 name = "setup"
-version = "0.4.0-dev"
+version = "0.4.0"
 dependencies = [
  "base",
  "desk",
@@ -771,7 +771,7 @@ dependencies = [
 
 [[package]]
 name = "talk"
-version = "0.4.0-dev"
+version = "0.4.0"
 dependencies = [
  "base",
  "github",
