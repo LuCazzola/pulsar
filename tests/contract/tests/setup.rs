@@ -416,20 +416,20 @@ fn update_brings_the_plugin_and_then_the_program() {
     assert_eq!(world.pulsar(&["install"]).code, Some(0));
     let link = world.path("state/bin/pulsar");
     let first = link.canonicalize().expect("the installed program");
-    let version = copy_of_program(&world, "home/.claude/plugins/cache/lucazzola/pulsar/99.0.0", "99.0.0");
+    copy_of_program(&world, "home/.claude/plugins/cache/lucazzola/pulsar/99.0.0", "99.0.0");
     world.agent_program(json!({"plugin fails": true}));
     assert_ne!(world.pulsar(&["update"]).code, Some(0));
     assert_eq!(link.canonicalize().ok(), Some(first.clone()), "the plugin's update failed, and the program changed");
     world.agent_program(json!({}));
+    // A program inside a plugin has no seal of the owner, so it never takes the place of the installed one.
     let ran = world.pulsar(&["update"]);
-    let now = link.canonicalize().expect("the installed program");
-    assert!(ran.code == Some(0) && now != first && now.display().to_string().contains(&version), "{ran:?} {}", now.display());
+    assert!(ran.code == Some(0) && link.canonicalize().ok() == Some(first.clone()), "{ran:?}");
     let told = fs::read_to_string(world.path("plugin")).expect("the coding agent was asked");
     assert!(told.lines().any(|line| line.contains("update pulsar@")), "{told}");
-    // The next plugin brings a part of a program: that is no success, and what was there stays.
-    broken_copy(&world, "home/.claude/plugins/cache/lucazzola/pulsar/99.0.1", "99.0.1");
+    // A release that a plugin names without the owner's seal is refused, and what was there stays.
+    world.write("home/.claude/plugins/cache/lucazzola/pulsar/99.0.1/.claude-plugin/release", "version 99.0.1\n");
     let ran = world.pulsar(&["update"]);
-    assert!(ran.code != Some(0) && link.canonicalize().ok() == Some(now), "{ran:?}");
+    assert!(ran.code != Some(0) && link.canonicalize().ok() == Some(first), "{ran:?}");
 }
 
 #[test]

@@ -118,17 +118,24 @@ Pulsar starts no session with a rule in `[merge] owner_merges` that no file of t
 
 ## Updates of pulsar
 
-The program is one file. `.claude-plugin/release` names the version of a release and the SHA-256 of its program for each processor. `release/installer.sh`, for a first install, and `pulsar update` read that file by the same rules.
+The program is one file. `.claude-plugin/release` names the version of a release and the SHA-256 of its program for each processor. Beside it, `release.sig` is the owner's seal over that file. `release/installer.sh`, for a first install, and `pulsar update` read both by the same rules.
 
 What is checked before a downloaded file runs:
 
+- The seal is over the exact bytes of the release file, made with `ssh-keygen -Y sign` and checked with `ssh-keygen -Y verify`. It counts only for one of the owner's public keys, which are in the program and in the installer. No variable, option or file of a repository adds a key. A program with no key in it takes no release.
 - The release file has one version and one digest for this processor. A second one of either, or a line in another form, is refused.
 - The program is taken from the one address that the release leads to. It runs only when its SHA-256 is the one of the release file.
 - From an HTTPS address, no redirect leads to an address without HTTPS. A file over 200 MB is refused, and a download ends after 10 minutes. A `curl` before version 8.4 does not hold the size limit when the server names no length.
 - `pulsar update` also asks the program its version. Another one than the release names is refused.
-- `pulsar update` never puts an older release in the place of a newer program, also when two updates run at once. Another program under the installed version is told.
+- `pulsar update` and the installer refuse a release that is older than the installed program, also with a good seal. Two updates at once never put the older one in place. Another program under the installed version is told.
 - `pulsar update --back` returns to the version before, when its program is still the installed one and starts.
 - An agent's session runs neither `pulsar install` nor `pulsar update`.
+- A program that a plugin holds is never run: it has no seal.
+- The owner makes a release with `scripts/publish.sh`. The tagged commit must be one that `main` itself was at, with green tests. A tag on another commit gets no seal.
+- The command seals only files that GitHub attests as built by the release workflow from that commit.
+- The command pushes nothing to `main` of pulsar. The version and the seal each go in by a pull request, after its checks passed.
+
+What the seal holds: somebody who can write to the GitHub account, to a repository or to the release page cannot make `pulsar update` take their program.
 
 The plan of `pulsar setup` shows the SHA-256 of the program that it installs. Your yes is for that program only. A team file that you take is shown first, and a sign that a terminal shows as nothing stands there as `?`.
 
@@ -136,9 +143,12 @@ The plugin `pulsar` comes from the marketplace `lucazzola`, and only when your c
 
 What is not covered:
 
-- A release has no seal of the owner yet: no signature says that the owner built it. Who can write to `LuCazzola/skills` or to the default branch of `LuCazzola/pulsar` can change what runs on your computer. The release file is in the same place as the release, so its digest does not stop such a person.
+- The first install. `install.sh` comes from the repository, so who can change it there can change what it checks. The same holds for a plugin's own files, such as its skills and hooks: no seal covers them.
+- Who has a sealing key and its passphrase can make a release. There is no list of withdrawn keys: a new key reaches a computer only with a sealed release or a new first install.
+- Somebody who holds back the newest release keeps you on an older one. The seal says who built a release, not that it is the newest.
+- The attestation says that GitHub's workflow built a file from a commit. It says nothing about the code: what is on `main` when the release command runs gets sealed, whoever merged it.
 - Who can write the files of your coding agent, or those of pulsar on your computer, can get past each check above.
-- `PULSAR_SITE` and `PULSAR_DIGESTS` in your own environment name other addresses. The digest of the release file that comes from there still holds.
+- `PULSAR_SITE` and `PULSAR_DIGESTS` in your own environment name other addresses. The seal and the digest of what comes from there still hold.
 - A program that you downloaded and start yourself with `install` takes the place of a newer one.
 
 ## What this does not cover
