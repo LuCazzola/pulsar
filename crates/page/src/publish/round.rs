@@ -108,13 +108,6 @@ impl Look<'_> {
         tree.files.keys().any(|path| !done.contains(path) && ours.iter().any(|folder| path.starts_with(folder)))
     }
 
-    fn waits(&mut self, again: bool) {
-        if again && !tables::says(self.memory.get("again")) {
-            self.memory.insert("waits_since".into(), json!(seconds_now()));
-        }
-        self.memory.insert("again".into(), again.into());
-    }
-
     /// `state.json` of each repository that changed, in one commit, with the answered requests gone.
     fn write_all(&mut self, fresh: &BTreeSet<String>) -> Result<()> {
         let written = self.memory.get("written").and_then(Value::as_f64).unwrap_or(0.0);
@@ -141,13 +134,9 @@ impl Look<'_> {
         }
         let sent = self.push(drafts, &gone, true)?;
         self.waits(self.left(&sent.tree));
-        self.set_blobs_all(&sent.blobs);
-        let news = json!({
-            "head": sent.commit, "blobs_at": sent.commit, "written": seconds_now(), "marks": marks, "delete": [], "more": sent.left,
-        });
-        if let Some(news) = news.as_object() {
-            self.memory.extend(news.clone());
-        }
+        self.wrote(&sent, marks);
+        self.memory.insert("written".into(), json!(seconds_now()));
+        self.memory.insert("delete".into(), json!([]));
         self.keep()?;
         failed.map_or(Ok(()), Err)
     }
