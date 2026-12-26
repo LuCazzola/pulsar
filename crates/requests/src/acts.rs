@@ -11,7 +11,7 @@ use jobs::{asked, store};
 use run::stop;
 
 use crate::person::Person;
-use crate::shape::{About, Act, AgentSetting, Name, Number, Prefer, Setting};
+use crate::shape::{Act, AgentSetting, Name, Number, Prefer, Setting};
 use crate::{Desk, No};
 
 /// The longest restless run that the page can start.
@@ -69,21 +69,14 @@ impl<'a> Actions<'a> {
             Act::StopRound { constellation } => Ok(stop::plan(computer, &self.constellation(constellation)?, After::Round)?),
             Act::StopUndo { constellation } => Ok(stop::undo(computer, &self.constellation(constellation)?)?),
             Act::ConstellationAdd { constellation, does, schedule, agents } => {
-                self.change(constellation, &Action::Add { agents: &texts(agents), description: does, schedule })?;
-                Ok(format!("{constellation} is there, on this computer."))
+                let add = Action::Add { agents: &texts(agents), description: does, schedule };
+                self.change(constellation, &add, "is there, on this computer.")
             }
             Act::ConstellationAgents { constellation, agents } => {
-                self.change(constellation, &Action::Agents(&texts(agents)))?;
-                Ok(format!("{constellation} has its new agents from its next pass."))
+                self.change(constellation, &Action::Agents(&texts(agents)), "has its new agents from its next pass.")
             }
-            Act::ConstellationRemove { constellation } => {
-                self.change(constellation, &Action::Remove)?;
-                Ok(format!("{constellation} is removed on this computer."))
-            }
-            Act::ConstellationBack { constellation } => {
-                self.change(constellation, &Action::Back)?;
-                Ok(format!("{constellation} is back."))
-            }
+            Act::ConstellationRemove { constellation } => self.change(constellation, &Action::Remove, "is removed on this computer."),
+            Act::ConstellationBack { constellation } => self.change(constellation, &Action::Back, "is back."),
             Act::TaskLine { number, mark } => {
                 let clone = self.clone()?;
                 self.github = true;
@@ -127,13 +120,7 @@ impl<'a> Actions<'a> {
                 let found = self.job(job)?;
                 Ok(self.desk.talks.ask_about(&talk::Id::of(&found.id)?, text.trim())?)
             }
-            Act::TalkStart { talk, about, wish } => {
-                let about = match about {
-                    About::NewMilestone => talk::About::New,
-                    About::Milestone(number) => talk::About::Milestone(number.get()),
-                };
-                Ok(self.desk.talks.start(&talk::Id::of(talk)?, about, wish.trim())?)
-            }
+            Act::TalkStart { talk, about, wish } => Ok(self.desk.talks.start(&talk::Id::of(talk)?, *about, wish.trim())?),
             Act::TalkAnswer { talk, count, value } => {
                 let count = u32::try_from(*count).unwrap_or(u32::MAX);
                 Ok(self.desk.talks.answer(&talk::Id::of(talk)?, count, value.trim())?)
@@ -148,7 +135,7 @@ impl<'a> Actions<'a> {
 
     /// The job that a request names: one of this project, on this computer.
     fn job(&self, id: &str) -> Result<store::Job, No> {
-        let found = store::read(self.desk.computer, id)?.filter(|found| found.repo == self.desk.repo);
+        let found = store::of_repo(self.desk.computer, self.desk.repo, id)?;
         found.ok_or_else(|| No("This computer has no such job of this project.".into()))
     }
 
@@ -176,8 +163,10 @@ impl<'a> Actions<'a> {
         there.filter(|routine| routine.constellation().is_some()).ok_or_else(|| No(format!("There is no constellation {name} here.")))
     }
 
-    fn change(&self, name: &Name, action: &Action) -> Result<()> {
-        constellations::change(self.desk.computer, self.desk.repo, name, action)
+    /// Change the constellations of this computer, and say what the constellation is now.
+    fn change(&self, name: &Name, action: &Action, now: &str) -> Done {
+        constellations::change(self.desk.computer, self.desk.repo, name, action)?;
+        Ok(format!("{name} {now}"))
     }
 
     /// The constellation, when nothing is against a start.
@@ -236,23 +225,17 @@ impl<'a> Actions<'a> {
 
     fn set_agent(&self, constellation: &Name, agent: &Name, setting: &AgentSetting) -> Done {
         let now = self.agent_now(constellation, agent)?;
-        let (key, value) = match setting {
-            AgentSetting::Harness(id) => ("harness", id.to_string()),
-            AgentSetting::Model(model) => ("model", model.clone()),
-            AgentSetting::Effort(effort) => ("effort", effort.clone()),
-            AgentSetting::Method(method) => ("method", method.clone()),
-            AgentSetting::MaxMinutes(minutes) => ("max_minutes", minutes.to_string()),
-            AgentSetting::MaxTasks(tasks) => ("max_tasks", tasks.to_string()),
-        };
         let offer = || {
             let harness = Some(now.text("harness")).filter(|id| !id.is_empty()).unwrap_or(claude_code::ID);
             (self.desk.offers)(harness)
         };
-        let is_offered = match setting {
-            AgentSetting::Harness(id) => (self.desk.offers)(id).map(|_| true)?,
-            AgentSetting::Model(model) => offer()?.models.contains(model),
-            AgentSetting::Effort(effort) => offer()?.efforts.contains(effort),
-            _ => true,
+        let (key, value, is_offered) = match setting {
+            AgentSetting::Harness(id) => ("harness", id.to_string(), (self.desk.offers)(id).map(|_| true)?),
+            AgentSetting::Model(model) => ("model", model.clone(), offer()?.models.contains(model)),
+            AgentSetting::Effort(effort) => ("effort", effort.clone(), offer()?.efforts.contains(effort)),
+            AgentSetting::Method(method) => ("method", method.clone(), true),
+            AgentSetting::MaxMinutes(minutes) => ("max_minutes", minutes.to_string(), true),
+            AgentSetting::MaxTasks(tasks) => ("max_tasks", tasks.to_string(), true),
         };
         if !is_offered {
             return No::because(format!("This computer does not offer the {key} {value}."));
