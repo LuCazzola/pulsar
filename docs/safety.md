@@ -200,6 +200,7 @@ What is not covered:
   - A name of azimuth's script that a pattern or a variable makes, with no `azimuth/tools/` written in front, as after `cd`, or a folder that is a pattern.
   - A body that a pipe or a program makes, such as `jq … | gh api … --input -`. The guard reads a body that the call writes out, or that a file holds. So a label or an `@name` in such a body passes for a new issue or a comment. On an issue that there is, `--input` is refused.
   - A text that is a variable, such as `--body "$text"`: the guard does not see an `@name` in it.
+  - A call that `ssh` puts together again from several words, as `ssh host gh 'issue view 6'`. The other side runs `gh issue view 6`, and no one word here names `gh` in a text.
 
   Behind `env -S`, `watch`, `parallel`, `xargs`, `find -exec`, `ssh`, `su`, `runuser`, `sg`, `script`, `tmux` and `screen`, a text that names `gh` or one of the two scripts is refused, written out or not. The guard does not open these texts. It does read the text of `sh -c` and `flock -c`. Behind `xargs` and `find -exec`, a text that a reading program gets still passes, as in `xargs grep 'gh api'`.
 

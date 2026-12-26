@@ -66,7 +66,8 @@ impl Unseen {
             // Words that another program adds are in no rule's sight.
             let added = words[..at].iter().any(|word| ["xargs", "parallel"].contains(&base(word)))
                 || words[..at].iter().any(|word| FOUND.contains(&word.as_str())) && words[at + 1..].iter().any(|word| word.contains("{}"));
-            if added {
+            // A program that only reads takes them as the names of files.
+            if added && !only_reads(words, at) {
                 return refuse(HOW);
             }
             let open = if script { values_of(words, at, &SCRIPT_TEXTS) } else { gh_texts(words, at)? };
@@ -150,7 +151,8 @@ fn runs_a_text_with_a_call(words: &[String]) -> bool {
         // `env -S <text>`, also as `-iS<text>` and `--split-string=<text>`.
         let split = env && (word.starts_with("--s") || word.starts_with('-') && !word.starts_with("--") && word.contains('S'));
         // `xargs` and `find` give their words on as they are, so behind them a program that only reads stays harmless.
-        if (again || split || handed && !reads) && text_names_a_call(word, split) {
+        let joined = again && after_c(word).is_some_and(|text| text_names_a_call(text, false));
+        if joined || (again || split || handed && !reads) && text_names_a_call(word, split) {
             return true;
         }
         again |= !reads && (split || RERUN.contains(&base(word)));
@@ -158,6 +160,12 @@ fn runs_a_text_with_a_call(words: &[String]) -> bool {
         handed |= FOUND.contains(&word.as_str()) || !reads && base(word) == "xargs";
     }
     false
+}
+
+/// The text that is joined to `-c`, also behind other options of the same word, as in `-qc<text>`. Else `c` stands in front of
+/// the first name in the text, and hides it.
+fn after_c(word: &str) -> Option<&str> {
+    word.strip_prefix('-').filter(|options| !options.starts_with('-'))?.split_once('c').map(|(_, text)| text)
 }
 
 /// Whether the word is a text, and not the bare name of a program or a path, and names a call. The quotes and the `\_` that the program

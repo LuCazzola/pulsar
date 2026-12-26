@@ -175,6 +175,14 @@ fn a_word_that_decides_is_written_out() {
         (rust_only, r##"if true; then watch 'gh issue view 6'; fi"##),
         (rust_only, r##"x=$(ssh h 'gh issue view 6')"##),
         (rust_only, r##"bash -c "watch 'gh issue view 6'" "##),
+        // The fourth review of #250: a text that is joined to `-c`.
+        (rust_only, r##"script -qc'gh issue view 6' /dev/null"##),
+        (rust_only, r##"script -c'gh issue create --title x --body y --label ready-for-human' /dev/null"##),
+        (rust_only, r##"script -qc"gh issue create --title x --body y --label $l" /dev/null"##),
+        (rust_only, r##"su -c'gh issue view 6'"##),
+        (rust_only, r##"su me -lc'gh issue view 6'"##),
+        (rust_only, r##"runuser -u me -c'gh issue view 6'"##),
+        (rust_only, r##"sg g -c'gh issue view 6'"##),
         // What sessions do every day.
         (Passes, "grep \"$p\" .skills/azimuth/tools/set_state.py"),
         (Passes, "ls .skills/azimuth/tools/*.py"),
@@ -210,6 +218,9 @@ fn a_word_that_decides_is_written_out() {
         (Passes, "xargs -a l grep -n 'gh api'"),
         (Passes, "find . -name x -exec grep -l 'gh api' {} +"),
         (Passes, "grep -r ssh \"$dir/gh x\""),
+        (Passes, "find . -exec grep -l set_state.py {} \\;"),
+        (Passes, "xargs -a l grep -n set_state.py"),
+        (Passes, "grep -rl azimuth docs | xargs grep -n 'set_state.py'"),
         // The author of an issue is checked first, so its number stays in the command.
         (Refused, "gh api \"repos/{owner}/{repo}/issues/$n\""),
     ]);
