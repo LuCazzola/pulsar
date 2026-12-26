@@ -416,7 +416,6 @@ impl World {
     /// and then does what the program under test does.
     pub fn replace_installed(&self) {
         let (part, noted, does) = (self.path("state/bin/.new"), self.path("new"), program::under_test());
-        // In Python: the program of today starts the new one with the Python that runs it.
         let script = "#!/usr/bin/env python3\nimport json, os, sys\nwith open(NOTED, 'a') as file:\n    \
                       file.write(json.dumps(sys.argv[1:]) + '\\n')\nos.execv(DOES, [DOES, *sys.argv[1:]])\n";
         write_program(&part, script.replace("NOTED", &format!("{noted:?}")).replace("DOES", &format!("{does:?}")));
@@ -425,7 +424,7 @@ impl World {
     }
 
     pub(crate) fn start_with(&self, args: &[&str], env: &[(&str, &Path)], input: Stdio) -> Running {
-        self.start_program(&program::starts(args), args, env, input)
+        self.start_program(&program::under_test(), args, env, input)
     }
 
     fn start_program(&self, program: &Path, args: &[&str], env: &[(&str, &Path)], input: Stdio) -> Running {
@@ -447,11 +446,6 @@ impl World {
     /// terminal is in `out`.
     pub fn at_terminal(&self, args: &[&str], typed: &str) -> Ran {
         self.start_at_terminal(args, typed).end()
-    }
-
-    /// The same with the program of today, in Python, whatever program is under test.
-    pub fn python_at_terminal(&self, args: &[&str], typed: &str) -> Ran {
-        self.at_terminal_of(&program::python(), args, typed).end()
     }
 
     /// The same, and do not wait.
