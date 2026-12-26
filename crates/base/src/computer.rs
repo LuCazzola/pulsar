@@ -42,7 +42,7 @@ pub fn in_session_of_an_agent() -> bool {
 impl Computer {
     pub fn here() -> Result<Computer> {
         let home = std::env::home_dir().filter(|home| home.is_absolute()).ok_or_else(|| Fault::new("HOME names no folder"))?;
-        let retries = std::env::var("PULSAR_FETCH_RETRIES").unwrap_or_else(|_| "2,5".into());
+        let retries = std::env::var("PULSAR_FETCH_RETRIES").unwrap_or_else(|_| "2,5,15".into());
         Ok(Computer::at(
             &home,
             variable("PULSAR_HOME").map_or_else(|| home.join(".local/share/pulsar"), PathBuf::from),

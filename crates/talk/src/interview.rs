@@ -157,7 +157,7 @@ impl Talks {
         if !whole.is_dir() {
             new_folder(&part)?; // half a copy, after a stop, is no copy
             // The files are enough, and a search would list what git keeps.
-            WorkingCopy::fresh(clone, &self.url, commit, &part)?.remove_folder(Path::new(".git"))?;
+            WorkingCopy::fresh(clone, &self.url, commit, &part, &self.computer.fetch_retries)?.remove_folder(Path::new(".git"))?;
             fs::rename(&part, &whole).map_err(|error| Fault::at(&whole, error))?;
         }
         let list = |key: &str| github.get(key).cloned().unwrap_or_else(|| json!([]));

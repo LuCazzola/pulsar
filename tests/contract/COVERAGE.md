@@ -114,8 +114,8 @@ Known difference: the record of a Rust run has the reason for each cut session t
 
 Known difference: Python goes on with a cut session in these cases, and Rust starts a new one. `crates/session/tests/cut.rs` tries each on the Rust program.
 
-- A protected file whose pattern names no folder is not that of the start, such as `CLAUDE.md`. An older work branch can have such a file too.
-- Git's folder holds a link, `objects/info/alternates`, or a file with a second name. An object may have one, as after a clone on one disk.
+- A protected file is neither that of the start nor that of one commit that the runner fetched: the default branch, or a branch of the agents.
+- Git's folder holds a link, an `objects/info/alternates` with content, or a file with a second name. An object may have one, as after a clone on one disk.
 - The session was cut in a rebase. The list of a rebase can hold commands.
 - A folder `__pycache__` came among git's hooks.
 - The list of the protected files changed since the start.

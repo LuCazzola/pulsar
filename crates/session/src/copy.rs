@@ -9,7 +9,7 @@ use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use base::programs::{ASK, CLONE, Said, command, end_of, git, must};
-use base::repository::Clone;
+use base::repository::{Clone, far};
 use base::{Fault, Result, fail};
 
 use crate::folder::{Folder, Stands};
@@ -56,10 +56,13 @@ impl WorkingCopy {
 
     /// A fresh copy of the repository at `url`, on `commit`. It takes its objects from the cache clone and then stands alone: the
     /// sandbox hides that clone, and git could not read what the copy still borrowed. No other commit is checked out on the way.
-    pub fn fresh(clone: &Clone, url: &str, commit: &str, to: &Path) -> Result<WorkingCopy> {
-        let mut new = command("git", &["clone", "--quiet", "--no-checkout", "--reference-if-able"], None);
-        new.arg(&clone.folder).args(["--dissociate", "--", url]).arg(to);
-        must(end_of(new, Some(CLONE)), &format!("git clone {url}"))?;
+    pub fn fresh(clone: &Clone, url: &str, commit: &str, to: &Path, waits: &[u64]) -> Result<WorkingCopy> {
+        let new = || {
+            let mut new = command("git", &["clone", "--quiet", "--no-checkout", "--reference-if-able"], None);
+            new.arg(&clone.folder).args(["--dissociate", "--", url]).arg(to);
+            end_of(new, Some(CLONE))
+        };
+        must(far(waits, new), &format!("git clone {url}"))?;
         must(git(to, &["reset", "--quiet", "--hard", commit]), "git reset")?;
         let copy = WorkingCopy::at(to)?;
         copy.make_scratch().map_err(|error| Fault::at(&copy.0.join(SCRATCH), error))?;
@@ -376,7 +379,7 @@ mod tests {
         git(&["commit", "-q", "-a", "-m", "a later merge"]);
         let clone = Clone { repo: "demo".into(), folder: folder.path().join("no-cache"), default: "main".into() };
 
-        let copy = WorkingCopy::fresh(&clone, &at.display().to_string(), &accepted, &folder.path().join("fresh")).expect("a copy");
+        let copy = WorkingCopy::fresh(&clone, &at.display().to_string(), &accepted, &folder.path().join("fresh"), &[]).expect("a copy");
         assert_eq!((copy.git(&["rev-parse", "HEAD"]).text(), copy.read("src/a", 9)), (accepted, Some(b"a".to_vec())));
         copy.write(REPORT, b"done").expect("a report");
         assert_eq!(fs::read_dir(&outside).expect("it").count(), 0, "the report went through the link");

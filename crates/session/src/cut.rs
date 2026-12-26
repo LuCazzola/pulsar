@@ -2,7 +2,7 @@
 //!
 //! The session could write in that copy, and the coding agent starts git there outside the sandbox. So all in the copy is
 //! material of an attacker. [`Cut::take_up`] looks at it through open folders only, starts nothing that the copy names, and
-//! makes git's folder safe. It alone makes a [`GoesOn`]. Each other end is an [`Anew`] with the reason for a new session.
+//! makes git's folder safe. It alone makes a [`GoesOn`]. Each other end is a fault with the reason for a new session.
 //!
 //! A protected file may differ from the start when it has the version of a commit that the runner itself fetched, because a
 //! session checks out the branches of pull requests.
@@ -10,7 +10,7 @@
 //! The files have the form of 0.3.22, because the Python program works on the same ones.
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
-use std::fmt::{Display, Formatter};
+use std::fmt::Display;
 use std::fs::{self, File};
 use std::io;
 use std::os::unix::ffi::OsStrExt;
@@ -134,59 +134,40 @@ impl Cut {
         }))
     }
 
-    /// Make the working copy safe to start in again, or say why a new session starts instead. `base` is the runner's own
+    /// Make the working copy safe to start in again. A fault says why a new session starts instead. `base` is the runner's own
     /// clone, just fetched, which no session reaches. `still` says whether this computer still has the locks.
-    pub fn take_up(
-        self,
-        harness: &str,
-        base: &Clone,
-        protected: &[String],
-        still: impl FnOnce(&Table) -> bool,
-    ) -> std::result::Result<GoesOn, Anew> {
-        if self.harness != harness {
-            return Err(Fault::new("another coding agent works here now, and it cannot go on with that conversation").into());
-        }
-        if self.attempts >= MOST_TIMES {
-            return Err(Fault::new(format!("it went on {MOST_TIMES} times already")).into());
-        }
-        // The folder itself is the runner's, and a link in its place is not.
-        if !fs::symlink_metadata(&self.work).is_ok_and(|about| about.is_dir()) {
-            return Err(Fault::new("its working copy is gone").into());
-        }
-        let copy = WorkingCopy::at(&self.work)?;
-        if let Some(stale) = make_safe(&copy, base, protected)? {
-            return Err(Anew { why: stale.why, left: Some(Left::of(&copy, &stale.start)) });
+    pub fn take_up(self, harness: &str, base: &Clone, protected: &[String], still: impl FnOnce(&Table) -> bool) -> Result<GoesOn> {
+        let (copy, stale) = self.looked_at(harness, base, protected)?;
+        if let Some(stale) = stale {
+            return Err(stale.why);
         }
         if !still(&self.locks) {
-            return Err(Fault::new("another computer took over what it worked on").into());
+            return fail("another computer took over what it worked on");
         }
         Ok(GoesOn { copy, cut: self })
     }
-}
 
-/// Why a cut session does not go on, and a new one starts.
-#[derive(Debug)]
-pub struct Anew {
-    why: Fault,
-    left: Option<Left>,
-}
-
-impl Anew {
-    /// What the cut session left, when nothing but a change of the owner stops it: its copy passed every check.
-    pub fn left(&self) -> Option<&Left> {
-        self.left.as_ref()
+    /// What it left for the new session, when nothing but a change of the owner stops it: its copy passed every check. Ask
+    /// before [`Cut::take_up`], which refuses it then.
+    pub fn left_behind(&self, harness: &str, base: &Clone, protected: &[String]) -> Option<Left> {
+        let (copy, stale) = self.looked_at(harness, base, protected).ok()?;
+        stale.map(|stale| Left::of(&copy, &stale.start))
     }
-}
 
-impl From<Fault> for Anew {
-    fn from(why: Fault) -> Anew {
-        Anew { why, left: None }
-    }
-}
-
-impl Display for Anew {
-    fn fmt(&self, to: &mut Formatter<'_>) -> std::fmt::Result {
-        self.why.fmt(to)
+    fn looked_at(&self, harness: &str, base: &Clone, protected: &[String]) -> Result<(WorkingCopy, Option<Stale>)> {
+        if self.harness != harness {
+            return fail("another coding agent works here now, and it cannot go on with that conversation");
+        }
+        if self.attempts >= MOST_TIMES {
+            return fail(format!("it went on {MOST_TIMES} times already"));
+        }
+        // The folder itself is the runner's, and a link in its place is not.
+        if !fs::symlink_metadata(&self.work).is_ok_and(|about| about.is_dir()) {
+            return fail("its working copy is gone");
+        }
+        let copy = WorkingCopy::at(&self.work)?;
+        let stale = make_safe(&copy, base, protected)?;
+        Ok((copy, stale))
     }
 }
 

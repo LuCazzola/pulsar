@@ -9,13 +9,13 @@ use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
-use base::Table;
 use base::repository::Clone;
+use base::{Result, Table};
 use helpers::Place;
 use rustix::fs::{CWD, RenameFlags, inotify, renameat_with};
 use serde_json::{Value, json};
 use session::agent::Conversation;
-use session::cut::{Anew, Cut, GoesOn, note_start};
+use session::cut::{Cut, GoesOn, note_start};
 
 const TALK: &str = "11111111-1111-4111-8111-111111111111";
 const ROUTINE: &str = "demo-ann";
@@ -81,7 +81,7 @@ impl Started {
         Cut::first(&self.place.work, TALK, Table::new(), "")
     }
 
-    fn take_up(&self) -> std::result::Result<GoesOn, Anew> {
+    fn take_up(&self) -> Result<GoesOn> {
         self.cut().take_up("", &self.base, &self.protected, |_| true)
     }
 
@@ -687,8 +687,8 @@ fn a_new_start_for_a_change_of_the_owner_gets_what_the_cut_one_left() {
          echo half >> src/done && mkdir .pulsar-run && echo 'next: the tests' > .pulsar-run/plan.md
          echo theirs > ../../../out/theirs && ln -s ../../../../out/theirs .pulsar-run/link.md");
     owner_merged(&started, "docs/AGENTS.md");
-    let why = started.take_up().map(|_| ()).expect_err("the rules changed");
-    let left = why.left().expect("a safe copy, so what it left can be read");
+    let left = started.cut().left_behind("", &started.base, &started.protected).expect("a safe copy, so what it left can be read");
+    assert!(started.refusal("the rules changed").contains("docs/AGENTS.md"));
     let next = started.place.path("next");
     fs::create_dir_all(&next).expect("a folder");
     let next = session::WorkingCopy::at(&next).expect("a copy");
@@ -703,5 +703,5 @@ fn a_new_start_for_a_change_of_the_owner_gets_what_the_cut_one_left() {
     let started = self::started();
     started.sh("echo mine >> rules/in/a.md");
     owner_merged(&started, "docs/AGENTS.md");
-    assert!(started.take_up().map(|_| ()).expect_err("an edit").left().is_none());
+    assert!(started.cut().left_behind("", &started.base, &started.protected).is_none());
 }
