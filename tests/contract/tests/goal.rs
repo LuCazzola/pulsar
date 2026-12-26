@@ -168,3 +168,35 @@ fn a_pull_request_that_only_the_person_merges_waits_for_them() {
     assert_eq!(goal["text"], "Export the list waits for you to merge #31.", "{goal:#}");
     assert_eq!(goal["url"], "https://github.com/acme/demo/pull/31");
 }
+
+#[test]
+fn a_usage_limit_comes_before_what_github_says_and_a_pause_before_it() {
+    let mut world = world!();
+    world.with_work();
+    goal_that_waits(&world, &[(bot(), "Blocked by #5.")]);
+    let page = world.with_page();
+    page.look();
+    let account = page.world.path("home/.claude").canonicalize().expect("the account");
+    let note = format!("state/limits/{}", account.display().to_string().replace('%', "%25").replace('/', "%2F"));
+    page.world.write(&note, &json!({"until": contract::page::now() + 3600}).to_string());
+    let goal = goal_of(&page);
+    assert_eq!((&goal["cause"], &goal["url"]), (&json!("limit"), &json!("")), "{goal:#}");
+    assert_eq!(goal["text"], "Export the list waits: the account reached its usage limit.");
+    assert!(goal["since"].is_string() && status(&page).contains("the account reached its usage limit. Since "), "{goal:#}");
+    assert_eq!(page.pulsar(&["pause", "demo"]).code, Some(0));
+    assert_eq!(goal_of(&page)["cause"], "paused");
+}
+
+#[test]
+fn a_goal_with_no_open_issue_of_a_trusted_person_is_passed_over() {
+    let mut world = world!();
+    world.with_work();
+    let mut nine = task(9, bot(), "A longer list", "in-review");
+    nine["milestone"] = json!({"number": 4, "title": "Read the list"});
+    serve(&world, "/issues", json!([task(8, stranger(), "Of a stranger", "ready-for-agent"), nine]));
+    serve(&world, "/issues/9/events", json!([]));
+    let page = world.with_page();
+    page.look();
+    let goal = goal_of(&page);
+    assert_eq!((&goal["milestone"], &goal["text"]), (&json!(4), &json!("Read the list waits: nobody reviews #9.")), "{goal:#}");
+}
