@@ -58,7 +58,7 @@ const TROUBLE: &str = "setup";
 
 /// Reached only when the pull request is merged and its settings are accepted here. It runs the accepted commit only, and not
 /// what the person has open.
-pub fn run_verify(setup: &mut Setup, _: &dyn Person) -> Result<(), Stop> {
+pub fn run_verify(setup: &mut Setup, person: &dyn Person) -> Result<(), Stop> {
     let config = setup.config()?;
     let before = proof_of(setup, &config)?;
     let folder = tempfile::Builder::new().prefix("pulsar-setup-").tempdir();
@@ -67,6 +67,8 @@ pub fn run_verify(setup: &mut Setup, _: &dyn Person) -> Result<(), Stop> {
     let clone = setup.clone()?;
     let accepted = consent::head_of(clone)?;
     must(clone.git(&["worktree", "add", "-q", "--detach", &copy.display().to_string(), &accepted]), "git worktree add")?;
+    setup.record.save([("url", Json::Text(setup.project.url.clone()))])?;
+    person.last_question();
     setup.computer.tell(
         "      You can go now. The checks of the merged commit run in real sessions, then the timers are made. If this terminal \
          closes, run `pulsar setup` again.",

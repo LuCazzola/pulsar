@@ -91,8 +91,9 @@ pub trait Person {
     fn make_app(&self, repo: &str) -> Result<()>;
     /// Open a page where they see it, when they can see one here.
     fn open_page(&self, address: &str);
-    /// What is still to ask them before the setup waits for their merge: after it, nothing asks.
-    fn before_merge(&self);
+    /// What is still to ask them. It comes before the wait for their merge, and before they hear that they can go: after
+    /// that, nothing asks.
+    fn last_question(&self);
 }
 
 /// What a gate needs before it can be looked at.

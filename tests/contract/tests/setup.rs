@@ -246,6 +246,27 @@ fn checks_that_fail_after_the_merge_start_nothing_and_say_why() {
     assert!(noted.contains(why), "{noted}");
 }
 
+/// The computer has its page, and this repository is not on it yet: it gets on it, with the reason, and nothing asks.
+#[test]
+fn checks_that_fail_show_on_the_page_of_a_new_repository() {
+    let mut world = world!();
+    world.with_page();
+    let world = world.before_setup();
+    for of_the_case in ["state/routines", "units"] {
+        let _ = fs::remove_dir_all(world.path(of_the_case)); // no agent of this repository has a timer yet
+    }
+    let page = world.path("config/page.json");
+    let others = contract::json_file(&page);
+    world.write("config/page.json", &json!({"state_repo": others["state_repo"], "repos": []}).to_string());
+    world.merge(ACME, &[("Makefile", "test:\n\tfalse\n")]);
+    assert_eq!(world.at_terminal(&["setup"], "y\n").code, Some(3));
+    world.merge_setup();
+    let ran = world.at_terminal(&["setup", "apply"], "");
+    assert_eq!(ran.code, Some(1), "{}", ran.out);
+    assert!(!ran.out.contains("Set it up now?") && ran.out.contains("the state is written"), "{}", ran.out);
+    assert_eq!(contract::json_file(&page)["repos"], json!(["demo"]));
+}
+
 #[test]
 fn a_date_on_the_default_branch_is_no_proof_of_this_computer() {
     let world = world!().before_setup();
@@ -271,7 +292,7 @@ fn a_second_computer_links_the_repository_again() {
     for of_this_computer in ["state/setup", "state/routines", "units"] {
         fs::remove_dir_all(world.path(of_this_computer)).expect("what the first computer kept");
     }
-    let ran = world.at_terminal(&["setup"], "y\n");
+    let ran = world.at_terminal(&["setup"], "y\nn\n"); // the yes, and no page on this one
     assert_eq!(ran.code, Some(0), "{}", ran.out);
     assert!(world.sessions().len() > tested, "the checks did not run on the second computer");
     assert!(world.path("units/pulsar-demo-dream-team.timer").is_file(), "{}", ran.out);
