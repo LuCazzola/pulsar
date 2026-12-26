@@ -19,7 +19,7 @@ Take the first open milestone in priority order:
 
 1. Read its description, the code, and its issues: `pulsar issues --milestone <number>`, then with `--closed`. Judge what is there by `.skills/pulsar/STANDARDS.md`, when it exists.
 2. Outcome met and every issue closed: comment the evidence on its last issue, once, and take the next. Look again only for an open issue, or a milestone text newer than that comment.
-3. With fewer than three `ready-for-agent` issues, create more, five per session at most. With more squads than independent tasks, cut independent ones first. Each issue:
+3. With fewer than three `ready-for-agent` issues, create more, five per session at most. With more squads than independent tasks, cut independent ones first. Each issue, 20 words a sentence at most:
    - is one outcome with its tests, as large as your prompt's numbers show that a session can finish
    - has "Context", "Acceptance checks" (what somebody else can verify), "**For the person:**", "**Why it matters:**" and one "**Reach goal:**"
    - is in the milestone and `ready-for-agent`
@@ -45,8 +45,6 @@ As azimuth's `tickets/README.md` says, when it exists:
 - `ready-for-human` is answered only when the last lines of `pulsar issue <n>` say so. Then write the decision into "Context" and "Acceptance checks", and queue it. Ask what is still open with `pulsar ask <n>`. When the answer drops the task, close it as `wontfix`.
 
 ## 4. The milestone `Issueless`
-
-The runner fills it before your session.
 
 - **Move out** an issue that serves or blocks another milestone (`gh api -X PATCH repos/<repo>/issues/<n> -F milestone=<number>`), with one line why.
 - **Check** the three oldest issues that you did not check this week. Still true and useful: say in one line what you checked. Fixed, untrue or about gone code: close with the evidence. Needed by nothing and untouched for three months: close as not planned, without the human.
