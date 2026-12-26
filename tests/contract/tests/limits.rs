@@ -1,11 +1,21 @@
 //! A usage limit that names its end, and the last minutes of a run: what starts no session.
 use std::fs;
 
+use contract::world::CONFIG;
 use contract::{World, json_file, world};
 use serde_json::{Value, json};
 
 fn squad() -> World {
-    let world = world!();
+    built(world!())
+}
+
+/// The same, where `command` builds the project before each session.
+fn squad_with_setup(command: &str) -> World {
+    let setup = format!("[environment]\nsetup = \"{command}\"\nsetup_sandbox = false\nsetup_roles = [\"code\"]\n");
+    built(world!(&format!("{CONFIG}{setup}")))
+}
+
+fn built(world: World) -> World {
     for name in ["zoe", "max", "ann"] {
         world.agent(name, "code");
     }
@@ -162,6 +172,34 @@ fn with_less_than_10_minutes_left_no_session_starts() {
     let world = squad();
     world.plays("zoe", json!([idle()]));
     let ran = world.pulsar(&["restless", "squad", "--hours", "0.1"]);
+    assert_eq!((ran.code, world.sessions().len()), (Some(0), 0), "{ran:?}");
+    let why = summary(&world, "demo-squad");
+    assert!(why.contains("less than 10 minutes of its time are left"), "{why}");
+}
+
+/// The setup command can take minutes, so the limit is asked again after it.
+#[test]
+fn a_limit_that_came_during_the_setup_starts_no_session() {
+    // The first setup waits until the case lets it go. Those after it do not.
+    let world = squad_with_setup("if mkdir ../../../first 2>/dev/null; then until [ -e ../../../go ]; do sleep 0.05; done; fi");
+    world.plays("ann", json!([{"dies": limit(&world, 3600)}]));
+    let run = world.start(&["run", "demo-squad"]);
+    world.wait_for("the setup", || world.path("state/runs/first").exists());
+    world.pulsar(&["run", "demo-night"]);
+    assert_eq!(world.worked(), ["ann"]);
+    world.write("state/runs/go", "");
+    let ran = run.end();
+    assert_eq!(world.worked(), ["ann"], "a session started after the setup: {ran:?}");
+    let why = summary(&world, "demo-squad");
+    assert!(why.contains("the usage limit of its account holds until "), "{why}");
+    assert!(summary(&world, "demo-zoe").contains("the usage limit of its account holds until "));
+}
+
+#[test]
+fn with_less_than_10_minutes_left_after_the_setup_no_session_starts() {
+    let world = squad_with_setup("sleep 20");
+    // 612 seconds: more than 10 minutes before the setup, and less after it.
+    let ran = world.pulsar(&["restless", "squad", "--hours", "0.17"]);
     assert_eq!((ran.code, world.sessions().len()), (Some(0), 0), "{ran:?}");
     let why = summary(&world, "demo-squad");
     assert!(why.contains("less than 10 minutes of its time are left"), "{why}");

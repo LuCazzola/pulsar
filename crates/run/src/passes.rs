@@ -31,6 +31,15 @@ pub(crate) fn held(computer: &Computer, step: &Routine) -> Result<Option<Timesta
     limit::until(computer, &agent::named(step.text("harness"))?.account(computer, step.repo())?)
 }
 
+/// Why no session may start at this moment: too little time is left until the deadline, or its account waits. It is asked before
+/// the working copy is made, and again right before the session, because the setup command in between can take minutes.
+pub(crate) fn held_back(computer: &Computer, step: &Routine, deadline: Option<&Zoned>) -> Result<Option<Over>> {
+    if deadline.is_some_and(|deadline| deadline.duration_since(&Zoned::now()) < LEAST) {
+        return Ok(Some(Over::Short));
+    }
+    Ok(held(computer, step)?.map(Over::Limited))
+}
+
 /// The one run of a constellation on this computer, as long as this is there. With it goes the note of who works, and what the
 /// person wished for the run.
 pub(crate) struct Running<'a> {
@@ -154,7 +163,7 @@ pub(crate) fn alone(computer: &Computer, start: &Start) -> Result<(How, String)>
         preflight::refuse(computer, routine, std::slice::from_ref(&why))?;
         return Ok((How::PreflightFailed, why));
     }
-    let session = one::session(computer, start)?;
+    let (session, _) = one::session(computer, start)?;
     if let Look::Broken(why) = watch::look(computer, routine.repo(), routine.text("url"))? {
         return Ok((How::Error, why));
     }
@@ -373,7 +382,11 @@ impl Pass<'_> {
                 self.note(Some((&step, false)))?;
                 let of = Some((routine.id(), self.tag(round)));
                 let start = Start { routine: &step, of, preference: &self.preference, deadline: self.deadline, asked_for: None };
-                let session = one::session(computer, &start)?;
+                let (session, over) = one::session(computer, &start)?;
+                if let Some(over) = over {
+                    self.end(over, log);
+                    return Ok(false);
+                }
                 let line = first_line(&session.summary);
                 self.tell(agent, session.how, &line);
                 if session.how != How::Paused {
@@ -420,12 +433,10 @@ impl Pass<'_> {
             return Ok(Some(Over::Budget(why.to_string())));
         }
         // After what ends the run for good: a wait for the limit would only put that off.
-        if self.deadline.is_some_and(|deadline| deadline.duration_since(&Zoned::now()) < LEAST) {
-            return Ok(Some(Over::Short));
-        }
         // A pause ends a run, and a wait for the limit would hide it.
         let paused = pause::on(self.computer, step.repo());
-        Ok(held(self.computer, step)?.map(|until| if paused { Over::Paused } else { Over::Limited(until) }))
+        let over = held_back(self.computer, step, self.deadline)?;
+        Ok(over.map(|over| if paused && matches!(over, Over::Limited(_)) { Over::Paused } else { over }))
     }
 
     fn is_late(&self) -> bool {
