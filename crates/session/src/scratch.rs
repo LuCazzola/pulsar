@@ -5,6 +5,7 @@
 //! All that a session wrote is material of an attacker: both copies go through open folders only, follow no link, and take
 //! plain files with one name and folders, and nothing else.
 use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{self, ErrorKind, Read};
@@ -66,7 +67,7 @@ impl Scratch {
         let broken = |error: io::Error| Fault::at(&there, error);
         let tasks = Folder::at(&Scratch::make(&self.around)?).map_err(broken)?;
         let mut brought = self.brought();
-        if !brought.contains_key(&task) {
+        if let Entry::Vacant(first) = brought.entry(task) {
             tasks.remove(&name).map_err(broken)?;
             tasks.make(&name).map_err(broken)?;
             if self.reopened(task) != Some(reopened) {
@@ -79,7 +80,7 @@ impl Scratch {
                 Err(error) if error.kind() == ErrorKind::NotFound => {}
                 Err(error) => return Err(Fault::at(&self.store, error)),
             }
-            brought.insert(task, tasks.inner(&name).and_then(|folder| digest(&folder)).map_err(broken)?);
+            first.insert(tasks.inner(&name).and_then(|folder| digest(&folder)).map_err(broken)?);
             self.note_brought(&brought)?;
         }
         let seen = measure(&tasks.inner(&name).map_err(broken)?).map_err(broken)?;
