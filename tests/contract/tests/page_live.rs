@@ -49,7 +49,9 @@ fn the_suite_of_the_page() {
         show(&done.stdout);
         show(&done.stderr);
     }
-    assert!(done.status.success(), "a case of tests/page/ failed");
+    // The CI shows a session only the end of its log, so the failed case goes into the message.
+    let failed: Vec<&str> = said.lines().skip_while(|line| !line.contains('✖') && !line.starts_with("not ok")).take(60).collect();
+    assert!(done.status.success(), "a case of tests/page/ failed:\n{}", failed.join("\n"));
     assert!(count("pass ").is_some_and(|passed| passed >= 37), "too few cases ran: {said}");
     assert_eq!([count("fail "), count("skipped "), count("todo ")], [Some(0); 3], "a case was skipped: {said}");
 }
