@@ -115,6 +115,18 @@ impl Tree<'_> {
         Ok(())
     }
 
+    /// A job gets the files that git tracks, and no more. So none of what measures may be one that git ignores.
+    pub fn tracked(&self, form: &Form) -> Result<()> {
+        let found = self.ignored(&form.measures)?;
+        if found.is_empty() {
+            return Ok(());
+        }
+        fail(format!(
+            "a job gets no file that git ignores, and `Measured by` has some: {}. Commit them, or give them as `data` of the job",
+            listed(found.iter().map(String::as_str))
+        ))
+    }
+
     /// No link and no other repository is at `name` or below it.
     fn plain(&self, name: &str) -> Result<()> {
         let path = self.0.join(name);
@@ -284,6 +296,12 @@ impl Tree<'_> {
                 self.delete(&path)?;
             }
         }
+        Ok(())
+    }
+
+    /// Move the branch back to `commit`. The files and the index stay as they are.
+    pub fn back_to(&self, commit: &str) -> Result<()> {
+        self.git(&["update-ref", "-m", "pulsar loop", "HEAD", commit])?;
         Ok(())
     }
 

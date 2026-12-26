@@ -30,7 +30,7 @@ shift
 cd "$work" && PULSAR_OUT=$out exec "$@""#;
 
 /// The stand-ins of the other computer.
-fn with_far(world: &World) {
+pub(crate) fn with_far(world: &World) {
     world.program("ssh", &SSH.replace("AT/", &format!("{}/", world.path("").display().to_string().trim_end_matches('/'))));
     world.program("podman", ENGINE);
     world.write("far/a file", "of the other computer");
