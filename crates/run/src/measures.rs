@@ -69,7 +69,8 @@ fn sizes(gh: &Gh, policy: &Policy, minutes: &BTreeMap<u64, f64>) -> Result<Vec<S
             let changed = found["additions"].as_u64().zip(found["deletions"].as_u64());
             let (added, gone) = changed.ok_or_else(|| Fault::new("GitHub did not say the changed lines"))?;
             let time = minutes.get(&task).map_or_else(|| "? min".to_string(), |minutes| format!("{minutes:.0} min"));
-            Ok(format!("#{task} {time}, {} lines", added + gone))
+            let back = desk::after::sent_back(gh, policy, pull)?;
+            Ok(format!("#{task} {time}, {} lines, sent back {back} times", added + gone))
         })
         .collect()
 }

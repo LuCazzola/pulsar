@@ -643,11 +643,17 @@ fn a_planner_hears_how_large_tasks_were_and_its_chores_become_one_task() {
                         "base": {"ref": TARGET, "repo": {"id": 10}}, "additions": 30, "deletions": 12});
     world.github.answer("GET /repos/acme/demo/pulls?state=closed&sort=updated&direction=desc&per_page=100", 200, json!([merged]));
     world.github.answer("GET /repos/acme/demo/pulls/12", 200, merged);
+    // The reviewer sent it back once, on a commit that a later push dropped.
+    let dropped = "b".repeat(40);
+    let note = json!({"node_id": "C", "body": format!("No.\n\n<!-- pulsar-sent-back {dropped} -->"), "user": bot()});
+    world.github.answer("GET /repos/acme/demo/issues/12/comments", 200, json!([note]));
+    let failed = json!({"context": "pulsar/review", "state": "failure", "creator": bot()});
+    world.github.answer(&format!("GET /repos/acme/demo/commits/{dropped}/statuses"), 200, json!([failed]));
     let ran = world.pulsar(&["run", "demo-squad"]);
     assert_eq!(ran.code, Some(0), "{ran:?}");
     let sessions = world.sessions();
     let prompt = sessions[0]["prompt"].as_str().expect("a prompt");
-    assert!(prompt.contains("The last 1 tasks, newest first: #4 ? min, 42 lines."), "{prompt}");
+    assert!(prompt.contains("The last 1 tasks, newest first: #4 ? min, 42 lines, sent back 1 times."), "{prompt}");
     assert!(prompt.contains("3 tasks are ready, and 1 of them are independent. 1 squads run now."), "{prompt}");
     assert!(!prompt.contains("Obey this title"), "{prompt}");
     let made: Vec<Value> = world

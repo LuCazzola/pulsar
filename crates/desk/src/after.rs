@@ -5,7 +5,7 @@ use base::lines::labels;
 use base::repository::collection;
 use base::text::{cut, pattern};
 use base::{Fault, Result};
-use github::Asks;
+use github::{Asks, Policy};
 use github::chores;
 use github::data::{Comment, Issue, Pull};
 use github::labels::Labels;
@@ -16,7 +16,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::project::{Now, PREFIX, whole_task};
-use crate::review::{Merging, merge_one};
+use crate::review::{Merging, merge_one, rounds_before};
 use crate::{Locks, Project};
 
 /// Merge what the reviewer approved and GitHub did not merge then: no reviewer looks at an approved commit again. One line for
@@ -72,6 +72,12 @@ pub fn collect_chores(project: &Project, red: bool) -> Vec<String> {
         lines.push(format!("chores were not collected: {}", cut(fault.first_line(), 160)));
     }
     lines
+}
+
+/// How often a verdict sent a pull request back, in all.
+pub fn sent_back(github: &impl Asks, policy: &Policy, number: u64) -> Result<usize> {
+    // No commit is left out: no head has an empty name.
+    rounds_before(github, policy, number, "")
 }
 
 /// Close the task of each pull request of the agents that merged into the target, and free what waited for it. This finds
