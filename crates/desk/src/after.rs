@@ -163,7 +163,8 @@ pub(crate) fn close(now: &Now, merged: &[Pull], just_now: bool) -> Result<Vec<St
     });
     match freed {
         // Only now: the next pass needs the note to know a goal's task again, and to try once more.
-        Ok(()) => ended.iter().for_each(|number| now.end(*number)),
+        // What cannot be read is told where `pulsar unblock` runs, and on the page.
+        Ok(_) => ended.iter().for_each(|number| now.end(*number)),
         Err(fault) => lines.push(format!("waiting tasks were not looked at: {}", cut(fault.first_line(), 160))),
     }
     Ok(lines)
