@@ -5,9 +5,8 @@ use ::github::api::Api;
 use ::github::app::{self, App as AgentsApp};
 use ::github::app_checks;
 use ::github::gh::Gh;
-use ::github::milestones::{BUCKET, ISSUELESS};
+use ::github::milestones::{BUCKET, ISSUELESS, is_bucket};
 use base::computer::variable;
-use base::lines::WORK_STATES;
 use base::programs::{FETCH, git_far};
 use base::repository::COLLECT;
 use base::text::{last_line, mark_of};
@@ -15,7 +14,7 @@ use base::{Fault, github, tables};
 use serde_json::{Value, json};
 
 use super::{Gate, Person, Setup, Stop, files};
-use crate::project::{BRANCH, Protection};
+use crate::project::{BRANCH, Protection, wanted_labels};
 use crate::protection::{App, EVENT, OWNERS, needs_policy, policy};
 
 /// For the merge, and between two looks for it.
@@ -33,8 +32,7 @@ fn all(setup: &Setup, path: &str) -> base::Result<Vec<Value>> {
 
 /// The labels of the work states that are not there, and `ci`, with how many it needs.
 fn missing_labels(setup: &Setup) -> Result<(Vec<&'static str>, usize), Stop> {
-    let states: &[&str] = if setup.project.has_azimuth() { &[] } else { &WORK_STATES };
-    let wanted: Vec<&str> = std::iter::once("ci").chain(states.iter().copied()).collect();
+    let wanted = wanted_labels(setup.project.has_azimuth());
     let there = all(setup, "labels?per_page=100")?;
     let count = wanted.len();
     Ok((wanted.into_iter().filter(|name| !there.iter().any(|label| label["name"] == *name)).collect(), count))
@@ -42,7 +40,7 @@ fn missing_labels(setup: &Setup) -> Result<(Vec<&'static str>, usize), Stop> {
 
 fn bucket(setup: &Setup) -> Result<Option<Value>, Stop> {
     let all = all(setup, "milestones?state=all&per_page=100")?;
-    Ok(all.into_iter().find(|one| one["title"].as_str().is_some_and(|title| title.eq_ignore_ascii_case(BUCKET))))
+    Ok(all.into_iter().find(|one| one["title"].as_str().is_some_and(is_bucket)))
 }
 
 pub fn labels(setup: &mut Setup) -> Gate {

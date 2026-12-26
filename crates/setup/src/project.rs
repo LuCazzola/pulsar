@@ -2,9 +2,11 @@
 use std::path::{Path, PathBuf};
 
 use base::consent::Shown;
+use base::lines::WORK_STATES;
 use base::ordered::{Json, Ordered};
 use base::programs::{ASK, git, git_far};
 use base::repository::{COLLECT, CONFIG, Clone, collection};
+use base::sync::is_verified;
 use base::team::CONSTELLATIONS;
 use base::version::Version;
 use base::{Computer, Fault, Result, Table, fail, files, github, local, routines, tables, team};
@@ -17,6 +19,12 @@ use crate::protection::{App, Body, Branch, Found};
 /// The branch of the setup's own pull request.
 pub const BRANCH: &str = "pulsar-init";
 pub(crate) const AZIMUTH: &str = ".skills/azimuth/azimuth.toml";
+
+/// The labels that a repository needs: `ci`, and those of the work states where azimuth does not make them.
+pub(crate) fn wanted_labels(azimuth: bool) -> Vec<&'static str> {
+    let states: &[&str] = if azimuth { &[] } else { &WORK_STATES };
+    std::iter::once("ci").chain(states.iter().copied()).collect()
+}
 
 pub struct Project<'a> {
     pub computer: &'a Computer,
@@ -106,7 +114,7 @@ impl<'a> Project<'a> {
     /// `config.toml` of the default branch with its text, when the setup's files are there: then nothing in the repository is left to do.
     pub fn installed(&self) -> Option<(&Table, &str)> {
         let there = self.there()?;
-        tables::says(tables::table(&there.config, "sandbox").get("verified")).then_some((&there.config, &there.text))
+        is_verified(&there.config).then_some((&there.config, &there.text))
     }
 
     pub fn has_azimuth(&self) -> bool {
