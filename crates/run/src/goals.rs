@@ -7,7 +7,7 @@ use base::text::{cut, plain_line};
 use base::{Computer, Result, Routine, files, trouble};
 use github::data::Milestone;
 use github::milestones::{file_of, fill_the_bucket, left_by_the_person, ranking, words_in};
-use github::way::{Collection, Way};
+use github::way::{self, Collection};
 use github::{Gh, Policy};
 use guard::trust::Standing;
 use serde_json::json;
@@ -47,7 +47,7 @@ impl Goals {
         let mut said = Vec::new();
         for one in self.0.iter().flatten().filter(|one| !is_closed(one) && one.open_issues > 0) {
             let title = title_of(one);
-            let way = match Way::of(one, &clone.default) {
+            let way = match way::trusted(computer, routine.repo(), one, &clone.default) {
                 Ok(way) => way,
                 Err(fault) => {
                     let why = fault.first_line();
@@ -92,6 +92,20 @@ impl Goals {
                     old.number,
                     format!("The milestone \"{title}\" {words} while the {agent} worked. GitHub does not say who did it. If it was not you, {end}"),
                 ));
+            }
+            if let Some(new) = new {
+                match way::disown(computer, routine.repo(), old, new) {
+                    Ok(true) => lines.push((
+                        old.number,
+                        format!(
+                            "The choice of a branch in the milestone \"{}\" changed while the {agent} worked, so it counts for \
+                             nothing. If it was you, set it with `pulsar milestone edit`.",
+                            title_of(old)
+                        ),
+                    )),
+                    Ok(false) => {}
+                    Err(fault) => computer.warn(format!("a changed choice of a branch could not be noted: {fault}")),
+                }
             }
         }
         let made: Vec<&Milestone> =

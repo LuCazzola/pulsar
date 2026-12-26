@@ -9,7 +9,7 @@ use github::app::Bot;
 use github::data::{Issue, Pull};
 use github::reviews::MergeRules;
 use github::trust::Whose;
-use github::way::Way;
+use github::way;
 use github::{Asks, Policy};
 use jobs::asked::Asker;
 use serde::Deserialize;
@@ -115,7 +115,8 @@ impl Now<'_> {
     fn chosen_for(&self, issue: &Issue) -> Result<Target> {
         let usual = self.target()?;
         let Some(milestone) = &issue.milestone else { return Ok(usual) };
-        let way = Way::of(milestone, &self.clone.default).map_err(|fault| {
+        let (computer, repo) = (self.project.computer, self.project.routine.repo());
+        let way = way::trusted(computer, repo, milestone, &self.clone.default).map_err(|fault| {
             let number = issue.number;
             fault.after(format!(
                 "the milestone of #{number} cannot be read, so its tasks wait. Only the human changes it: ask with `pulsar ask`"

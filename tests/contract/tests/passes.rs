@@ -534,4 +534,21 @@ fn a_milestone_with_a_branch_of_its_own_has_it_made_and_named_to_the_session() {
     let prompt = run();
     assert!(prompt.contains("Take no task of the milestone \"Rust\""), "{prompt}");
     assert_eq!(world.main(), before, "nothing was written to the default branch");
+
+    // A choice that changes while a session works counts for nothing, in that run and in the next one.
+    let plain = vec![goal(2, "Export", "Rank: 1")];
+    world.github.kept(|kept| kept.lists.insert("milestones".into(), plain));
+    world.plays("max", json!([held(&world, "Did it."), idle()]));
+    let started = world.sessions().len();
+    let going = world.start(&["run", "demo-squad"]);
+    world.wait_for("the session", || world.sessions().len() > started);
+    let written = vec![goal(2, "Export", "Branch: agents/pulsar/evil\nRank: 1")];
+    world.github.kept(|kept| kept.lists.insert("milestones".into(), written));
+    world.write("go", "");
+    let ran = going.end();
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    let record = world.runs("demo-max").pop().expect("a record");
+    assert!(record["watch"].to_string().contains("counts for nothing"), "{record}");
+    let prompt = run();
+    assert!(!prompt.contains("agents/pulsar/evil"), "{prompt}");
 }

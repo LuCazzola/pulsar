@@ -1,13 +1,16 @@
 //! The way of a milestone's work: the branch that collects it, where the finished branch goes next, and when the person is
 //! asked. The owner writes the three as lines at the end of the milestone's text, beside `Rank:`.
+use std::path::PathBuf;
 use std::sync::LazyLock;
 
 use base::repository::{COLLECT, collection};
 use base::text::{pattern, plain_line};
-use base::{Fault, Result, fail};
+use base::{Computer, Fault, Result, fail, files};
 use regex::Regex;
+use serde::{Deserialize, Serialize};
 
 use crate::data;
+use crate::milestones::{left_by_the_person, words_in};
 
 /// A branch that can collect the work of a goal: `agents/pulsar/<name>`, and never the default branch. No other way makes
 /// this value, so nothing collects work anywhere else.
@@ -100,6 +103,56 @@ impl Way {
             None => Collection::of(if constellation.is_empty() { COLLECT } else { constellation }, default),
         }
     }
+}
+
+/// The choices of a milestone that count: those that no session wrote. See [`disown`].
+pub fn trusted(computer: &Computer, repo: &str, milestone: &data::Milestone, default: &str) -> Result<Way> {
+    match disowned(computer, repo, milestone)? {
+        Some(record) if left_by_the_person(computer, milestone).as_ref() != Some(&words_in(milestone)) => {
+            if record.now == chosen(milestone) {
+                return Way::of_text(&record.was, default);
+            }
+            Way::of(milestone, default)
+        }
+        _ => Way::of(milestone, default),
+    }
+}
+
+/// The choices changed while a session worked, and the person did not do it with pulsar. GitHub does not say who did, so
+/// the new ones count for nothing and the old ones stay. The answer says whether there was such a change.
+pub fn disown(computer: &Computer, repo: &str, old: &data::Milestone, new: &data::Milestone) -> Result<bool> {
+    let (was, now) = (chosen(old), chosen(new));
+    if was == now || left_by_the_person(computer, old).as_ref() == Some(&words_in(new)) {
+        return Ok(false);
+    }
+    // Changed a second time by a session: what counted before the first change still does.
+    let was = disowned(computer, repo, old)?.filter(|record| record.now == was).map_or(was, |record| record.was);
+    let record = serde_json::to_string(&Disowned { was, now }).map_err(|error| Fault::new(error.to_string()))?;
+    files::write_private(&record_of(computer, repo, new), &record)?;
+    Ok(true)
+}
+
+#[derive(Serialize, Deserialize)]
+struct Disowned {
+    was: String,
+    now: String,
+}
+
+fn disowned(computer: &Computer, repo: &str, milestone: &data::Milestone) -> Result<Option<Disowned>> {
+    let file = record_of(computer, repo, milestone);
+    let Some(text) = files::text(&file)? else { return Ok(None) };
+    // A damaged record holds the tasks: it can be the one that keeps a session's choice out.
+    serde_json::from_str(&text).map(Some).map_err(|_| Fault::at(&file, "is damaged: delete it"))
+}
+
+fn record_of(computer: &Computer, repo: &str, milestone: &data::Milestone) -> PathBuf {
+    computer.state.join("goals").join(repo).join(format!("milestone-{}", milestone.number))
+}
+
+/// The lines of the three choices in a milestone's text.
+fn chosen(milestone: &data::Milestone) -> String {
+    let text = milestone.description.as_deref().unwrap_or("").replace("\r\n", "\n");
+    end_of(&text).into_iter().filter(|line| !line.starts_with("Rank:")).collect::<Vec<_>>().join("\n")
 }
 
 fn is_choice(line: &str) -> bool {
@@ -202,5 +255,25 @@ mod tests {
         assert_eq!(kept("New.", old), "New.\n\nBranch: agents/pulsar/rust\nAsk: never");
         assert_eq!(kept("New.\n\nBranch: agents/pulsar/go", old), "New.\n\nBranch: agents/pulsar/go");
         assert_eq!(kept("New.", "Old.\n\nRank: 2"), "New.");
+    }
+
+    #[test]
+    fn a_choice_that_a_session_wrote_counts_for_nothing() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let at = |name: &str| folder.path().join(name);
+        let timer = base::systemd::Systemd { units: at("units"), live: false };
+        let computer = Computer::at(&at("home"), at("state"), at("config"), timer, vec![]);
+        let goal = |text: &str| data::Milestone { number: 3, description: Some(text.into()), ..data::Milestone::default() };
+        let (old, new) = (goal("A goal.\n\nRank: 2"), goal("A goal.\n\nBranch: agents/pulsar/evil\nRank: 2"));
+        let third = goal("A goal.\n\nBranch: agents/pulsar/worse");
+        let counts = |one: &data::Milestone| trusted(&computer, "demo", one, "main").map(|way| way.collect);
+        assert_eq!(disown(&computer, "demo", &old, &goal("Other words.")), Ok(false), "no choice changed");
+        assert_eq!(disown(&computer, "demo", &old, &new), Ok(true));
+        assert_eq!(counts(&new), Ok(None));
+        assert_eq!(disown(&computer, "demo", &new, &third), Ok(true));
+        assert_eq!(counts(&third), Ok(None), "also a second change");
+        assert!(counts(&goal("A goal.\n\nBranch: agents/pulsar/rust")).is_ok_and(|way| way.is_some()), "a later choice counts");
+        files::write_private(&record_of(&computer, "demo", &new), "{").expect("a file");
+        assert!(counts(&new).is_err(), "a damaged record holds the tasks");
     }
 }
