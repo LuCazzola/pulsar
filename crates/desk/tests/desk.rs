@@ -198,7 +198,14 @@ impl Stage {
         let timer = Systemd { units: self.path("units"), live: false };
         let computer = Computer::at(&self.path("home"), self.path("state"), self.path("config"), timer, vec![]);
         let routine = json!({"id": format!("demo-{agent}"), "repo": "demo", "url": URL, "agent": agent, "can": can, "target": TARGET});
-        Session { stage: self, computer, routine: Routine(routine.as_object().expect("a table").clone()), asked_for: None, trial: false }
+        Session {
+            stage: self,
+            computer,
+            routine: Routine(routine.as_object().expect("a table").clone()),
+            asked_for: None,
+            trial: false,
+            scratch: None,
+        }
     }
 }
 
@@ -209,6 +216,8 @@ struct Session<'s> {
     asked_for: Option<u64>,
     /// The login test of `pulsar verify`.
     trial: bool,
+    /// The tasks whose scratch folders were brought, when the session has such folders.
+    scratch: Option<Mutex<Vec<u64>>>,
 }
 
 impl Session<'_> {
@@ -263,6 +272,12 @@ impl Session<'_> {
         }
         if self.trial {
             desk = desk.trial();
+        }
+        if let Some(brought) = &self.scratch {
+            desk = desk.with_scratch(Box::new(move |task, _| {
+                brought.lock().expect("the list").push(task);
+                Ok(format!("The scratch folder of #{task}"))
+            }));
         }
         act(&mut desk)
     }
@@ -1370,6 +1385,24 @@ fn a_reviewer_starts_on_a_commit_and_others_see_what_is_held() {
     let gardener = stage.session("gardener", "code");
     gardener.refused(&take("9"), "is under way");
     gardener.does(&take("a word"));
+}
+
+#[test]
+fn a_task_of_a_stranger_gets_no_scratch_folder() {
+    let stage = Stage::new();
+    let (theirs, ours) = (stage.finished(6), stage.finished(9));
+    stage.issue(6, stranger(), &["in-review"]);
+    stage.pulls(&[&theirs, &ours]);
+    for number in [6, 9] {
+        stage.answers(&format!("/issues/{number}/events"), json!([]));
+    }
+    // An agent's pull request for a stranger's issue, and one for its own: the reviewer starts on each.
+    for (name, pull, folders) in [("reviewer", &theirs, vec![]), ("second", &ours, vec![9])] {
+        let mut reviewer = stage.session(name, "review");
+        reviewer.scratch = Some(Mutex::default());
+        let said = reviewer.does(&json!({"do": "take", "what": pull.sha}));
+        assert_eq!(*reviewer.scratch.as_ref().expect("a list").lock().expect("the list"), folders, "{said}");
+    }
 }
 
 #[test]

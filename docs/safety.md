@@ -65,6 +65,18 @@ A [job](jobs.md) is a command that an agent wrote. It can run on another compute
 - **The people who run a cluster** see each job and each file there.
 - **A program of the session** can leave a request for a job by itself, as it can for a push. The runner checks it the same way.
 
+## The scratch folder of a task
+
+It holds notes and small data that sessions on one task hand on. **Put no secret there**, and ask no agent to: software cannot know what a secret is. A session has none of yours to put there.
+
+| Lock | It stops |
+|---|---|
+| The store is in the runner's state | No session reaches the folder of a task that it did not claim or start to review. A task of a stranger gets none. |
+| Copies in and out | A link is not followed, and it is left out, as are a file with a second name, a device, a pipe and a socket. The runner starts and reads no file there. |
+| Numbers that the runner noted | A folder that a session made itself is kept for no task. |
+
+**What this does not cover.** The next session reads what an earlier one wrote, so a session that was led astray can leave a text that leads another one astray. The reviewer repeats what counts.
+
 ## A session and a setup
 
 A session and the setup command get none of your tokens, and no variable that leads to your login, such as `SSH_AUTH_SOCK`, `GIT_ASKPASS`, `GIT_SSH_COMMAND` or the bus of your desktop. The same holds for `pulsar verify`. A session logs in as the agents' app.
