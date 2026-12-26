@@ -60,6 +60,8 @@ pub fn check(asked: &Asked, given: &Given) -> Result<Next> {
         splits: Vec::new(),
         unseen: written::Unseen::default(),
         line: written::Line::default(),
+        beside: false,
+        moved: false,
     };
     let answer = match &asked.call {
         Call::Command(command) => session.command(command),
@@ -126,6 +128,10 @@ struct Session<'a> {
     /// The words of the command at hand that are not written out.
     unseen: written::Unseen,
     line: written::Line,
+    /// Something in the command at hand, besides its own words, can change a file before `gh` reads it.
+    beside: bool,
+    /// A `cd` of the line can put the command at hand in another folder than the one that the guard reads from.
+    moved: bool,
 }
 
 /// `labels[]=note`, without quotes too: the parser takes its `[]` for a pattern of file names, and no shell does, because no
@@ -185,6 +191,9 @@ const OWNER_COMMANDS: [&str; 19] = [
 ];
 /// What may stand in one command with a verdict: none of them starts a program of the working copy.
 const BESIDE_A_DECISION: [&str; 7] = ["cd", "cat", "echo", "printf", "mkdir", "head", "tail"];
+const HOW_TO_SETTLE: &str = "the guard reads this file before the command runs, so the command must not change it first: write the \
+    file in a command of its own, then send it in the next one, with nothing beside the call but a `cd`. After a `cd` to another folder, \
+    name the file by its whole path. A here-document that goes straight into the call passes too";
 const ANOTHER_NAME: &str = "this line gives a function or an alias the name of a program that only reads or prints, such as `echo` or \
     `cat`. The guard would then not see what runs: give the function or the alias another name";
 const THE_TABLE: &str = "`BASH_ALIASES` is Bash's table of aliases, and a name in it can hide what really runs: leave the call out, \
@@ -367,7 +376,16 @@ impl Session<'_> {
         }
         self.line = written::Line::of(&parts);
         written::fed_a_call(&parts, &self.line)?;
-        for part in &parts {
+        // A `cd` changes no file. Everything else can, and so can a redirect of the call itself.
+        let writes = |part: &Part| part.writes.iter().any(|file| file != "/dev/null");
+        let is_cd = |part: &Part| part.words.first().is_some_and(|word| word == "cd") && !writes(part);
+        let stays = |part: &Part| match &part.words[1..] {
+            [to] => self.given.places.from(&self.cwd, to).is_ok_and(|to| tidy(&to) == self.cwd),
+            _ => false,
+        };
+        self.moved = parts.iter().any(|part| is_cd(part) && !stays(part));
+        for (at, part) in parts.iter().enumerate() {
+            self.beside = writes(part) || parts.iter().enumerate().any(|(other, one)| other != at && !is_cd(one));
             for (name, args) in pulsar_calls(&part.words) {
                 if OWNER_COMMANDS.contains(&name) {
                     return refuse(format!("`pulsar {name}` is the owner's command"));
@@ -683,6 +701,19 @@ impl Session<'_> {
             );
         }
         Ok(())
+    }
+
+    /// Whether the file that a command names can hold another text when `gh` reads it than it holds now.
+    fn may_change(&self, name: &str) -> bool {
+        !["-", "/dev/stdin"].contains(&name) && (self.beside || self.moved && !name.starts_with('/'))
+    }
+
+    /// The text of a file that a rule judges: what `gh` gets has to be what is read here.
+    fn settled(&self, name: &str) -> Result<String> {
+        if self.may_change(name) {
+            return refuse(HOW_TO_SETTLE);
+        }
+        self.text(name)
     }
 
     /// The text of a file that a command names, or "". The hook runs outside the sandbox: a file that the session could not read

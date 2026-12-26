@@ -17,6 +17,7 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 **Changed**
 
 - When your change makes a new session start in place of a cut one, what the cut one left reaches it also when a start is refused first: by the setup, a pause or a usage limit. Before, it was lost.
+- The guard reads a file before the command runs, so it refuses a text from a file that the same command can change: write the file first, then send it in a command of its own. This holds for a task that is queued or joins a milestone, and for a comment.
 - The control page shows news, such as settings that this computer took, apart from what stopped, with a button "Close". A changed list of a setting shows what was added and taken away.
 - A session that was cut goes on also after it checked out a branch of an agent with other versions of protected files, and after your change of a protected program or workflow. After your change of a text or of the list under `[protect]`, the new session gets the branch, commits and notes of the cut one.
 - A `git clone`, `fetch` or push of the runner that failed is tried again, three times at most. A refusal is not.
