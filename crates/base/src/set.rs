@@ -38,7 +38,7 @@ fn with_default(key: &str, value: Value) -> Value {
 /// Every setting that can be changed, with its value now.
 pub fn all(computer: &Computer, repo: &str) -> Result<Vec<Setting>> {
     let (given, mut out) = (local::read(computer, repo)?, Vec::<Setting>::new());
-    for routine in routines::of(computer, repo) {
+    for routine in routines::of(computer, repo).into_iter().filter(|routine| routine.copy().is_none()) {
         let Some(constellation) = routine.constellation() else { continue };
         let (name, before) = (slug(constellation), routine.local());
         for key in CONSTELLATION_KEYS {
@@ -98,7 +98,8 @@ pub fn set(computer: &Computer, change: &Change, agents: &dyn CodingAgents) -> R
         return questions(computer, change);
     }
     let repo = &routines::named_or_here(computer, change.repo)?;
-    let here = routines::by_id(computer, repo)?;
+    let mut here = routines::by_id(computer, repo)?;
+    here.retain(|_, routine| routine.copy().is_none());
     if change.setting.is_empty() {
         let found = all(computer, repo)?;
         let changed: Vec<String> = found.iter().filter(|one| !one.is_usual()).map(|one| one.line(" = ", "  ")).collect();

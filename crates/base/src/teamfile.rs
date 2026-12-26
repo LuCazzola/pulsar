@@ -315,7 +315,7 @@ impl Team {
 
     /// The projects, each with the constellation of this team that would start there by itself: it has a time already.
     pub fn timed(&self, computer: &Computer) -> Result<Vec<(String, String)>> {
-        let (mut out, all) = (Vec::new(), routines::all(computer));
+        let (mut out, all) = (Vec::new(), originals(computer));
         for repo in projects(&all).into_keys() {
             let given = local::read(computer, &repo)?;
             for name in self.0.constellations.keys() {
@@ -348,7 +348,7 @@ impl Team {
             files::write_whole(&path, text)?;
         }
         let mut out = Vec::new();
-        for (repo, url) in projects(&routines::all(computer)) {
+        for (repo, url) in projects(&originals(computer)) {
             let own = local::own_folder(computer, &repo);
             let covered: Vec<&str> =
                 new.iter().filter(|(kind, name, _)| path_in(&own, *kind, name).is_file()).map(|(_, name, _)| name.as_str()).collect();
@@ -386,6 +386,11 @@ fn may(role: &str) -> &'static str {
         "challenge" => "writes its points on a result, once for each question, and nothing else",
         _ => "has a role that this pulsar does not know", // `checked` lets none pass
     }
+}
+
+/// The routines that files make: a copy that runs is none of a team.
+fn originals(computer: &Computer) -> Vec<routines::Routine> {
+    routines::all(computer).into_iter().filter(|routine| routine.copy().is_none()).collect()
 }
 
 #[cfg(test)]
