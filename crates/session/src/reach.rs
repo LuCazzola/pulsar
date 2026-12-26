@@ -173,6 +173,7 @@ impl Reach<'_> {
             "app": if app.is_empty() { String::new() } else { format!("{app}[bot]") }, "me": self.me,
             "scope": Some(tables::text(section(settings, "review")?, "scope")).filter(|scope| !scope.is_empty()).unwrap_or("agents"),
             "labels": labels(azimuth.as_deref()), "azimuth": azimuth.is_some(), "protect": protected(settings, &[])?,
+            "started": routine.0.get("started"), "ends": routine.0.get("ends"),
             "max_tasks": routine.0.get("max_tasks"), "max_tries": routine.0.get("max_tries"), "effort": routine.text("effort"),
             "questions": self.questions, "mark": mark_of(routine, &lines), "marks": marks,
             "free_gb": limit("free_gb", FREE_GB), "run_gb": limit("run_gb", 0.0),

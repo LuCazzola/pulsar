@@ -54,6 +54,11 @@ pub struct Note {
     pub max_tasks: Option<usize>,
     #[serde(default)]
     pub max_tries: Option<usize>,
+    /// When the session started and when it is stopped, in seconds since 1970, by the runner's clock.
+    #[serde(default)]
+    pub started: Option<f64>,
+    #[serde(default)]
+    pub ends: Option<f64>,
     #[serde(default)]
     pub effort: String,
     /// The issues about which the human asked something.

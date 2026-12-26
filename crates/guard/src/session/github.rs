@@ -696,8 +696,23 @@ impl Session<'_> {
         let own = self.policy()?.standing(&crate::trust::Account::of(&found["user"])) == Some(crate::trust::Standing::Agents);
         let body = found["body"].as_str().unwrap_or("");
         let mut lacks = Vec::new();
+        // A chore that the runner collects says less: it is no task of its own.
+        let names: Vec<&str> = found["labels"].as_array().into_iter().flatten().filter_map(|one| one["name"].as_str()).collect();
+        let chore = names.contains(&"chore") && !names.iter().any(|name| ["Prio:CRITICAL", "Prio:HIGH"].contains(name));
         if own && !pattern!(r"(?im)^\W*Context\b").is_match(body) {
             lacks.push("the section \"Context\"");
+        }
+        // Each is a heading, or bold words at the start of a line. A word in a sentence is none.
+        if own && !chore {
+            if !pattern!(r"(?im)^(#+ *|\*\*)For the person\b").is_match(body) {
+                lacks.push("the outcome, \"**For the person:** ...\"");
+            }
+            if !pattern!(r"(?im)^(#+ *|\*\*)Why it matters\b").is_match(body) {
+                lacks.push("the reason, \"**Why it matters:** ...\"");
+            }
+            if !pattern!(r"(?im)^(#+ *|\*\*)Reach goal\b").is_match(body) {
+                lacks.push("the one \"**Reach goal:** ...\"");
+            }
         }
         if !pattern!(r"(?im)^\W*Acceptance checks\b").is_match(body) {
             lacks.push("the section \"Acceptance checks\"");

@@ -23,6 +23,7 @@ pub mod app_checks;
 pub mod ask;
 pub mod asking;
 pub mod blocks;
+pub mod chores;
 pub mod collection;
 pub mod data;
 pub mod download;

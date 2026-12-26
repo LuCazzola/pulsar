@@ -476,7 +476,7 @@ impl Session<'_> {
         Ok(())
     }
 
-    /// Count the tasks of a session that has its branches pushed, and refuse one past `max_tasks`.
+    /// Count the tasks of a session that has its branches pushed, and refuse a next one that it may not take.
     fn task(&mut self, number: &str) -> Result {
         let number = number.trim_matches(['\'', '"', '#']).to_string();
         if !self.note.can.writes() || self.next.tasks.contains(&number) {
@@ -495,15 +495,49 @@ impl Session<'_> {
             let has = if mark.is_empty() { "no label of your line".into() } else { format!("the label `{mark}`") };
             return refuse(format!("#{number} has {has}, so another line of agents takes it. Take a task that `pulsar issues` lists"));
         }
-        if let Some(most) = self.note.max_tasks.filter(|most| *most > 0 && self.memory.tasks.len() >= *most) {
+        self.may_go_on(&number)?;
+        self.memory.count(&number);
+        self.next.tasks.push(number);
+        Ok(())
+    }
+
+    /// A next task. In the first half of its time a session takes one whatever `max_tasks` says, and in the second half
+    /// `max_tasks` counts. Without the times of the runner it always counts. A coder's task before has to have its pull request.
+    fn may_go_on(&self, number: &str) -> Result {
+        if self.memory.tasks.is_empty() {
+            return Ok(());
+        }
+        let times = self.note.started.zip(self.note.ends);
+        let late = times.is_none_or(|(started, ends)| ends - self.now <= (ends - started) / 2.0);
+        let most = self.note.max_tasks.filter(|most| *most > 0 && self.memory.tasks.len() >= *most);
+        if let Some(most) = most.filter(|_| late) {
+            let left = times.map_or_else(String::new, |(started, ends)| {
+                let minutes = |seconds: f64| (seconds.max(0.0) / 60.0).floor();
+                format!(". {} of its {} minutes are left, which is not more than half", minutes(ends - self.now), minutes(ends - started))
+            });
             return refuse(format!(
-                "this session took its {most} task(s) (max_tasks): {}. Finish those, write your report and end. The next session takes \
-                 #{number}",
+                "this session took its {most} task(s) (max_tasks): {}{left}. Finish those, write your report and end. The next session \
+                 takes #{number}",
                 listed(&self.memory.tasks)
             ));
         }
-        self.memory.count(&number);
-        self.next.tasks.push(number);
+        if self.note.can != Role::Code {
+            return Ok(());
+        }
+        for task in &self.memory.tasks {
+            if self.memory.pulls.values().any(|issue| issue == task) {
+                continue;
+            }
+            // One that was closed or set aside waits for no pull request.
+            let found = self.get(&format!("/issues/{task}"))?;
+            let aside = self.note.labels_of(&["blocked", "ready-for-human"]);
+            let labels = found["labels"].as_array().into_iter().flatten().filter_map(|one| one["name"].as_str());
+            if found["state"] != "closed" && !labels.into_iter().any(|label| aside.contains(label)) {
+                return refuse(format!(
+                    "#{task} has no pull request yet, so #{number} waits: open it with `pulsar pull`, then take the next task"
+                ));
+            }
+        }
         Ok(())
     }
 

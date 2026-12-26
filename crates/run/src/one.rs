@@ -14,6 +14,7 @@ use github::app::Role;
 use github::login::{self, Login};
 use github::milestones::Preference;
 use github::reviews::MergeRules;
+use github::{Gh, Policy};
 use guard::role::PROTECTED;
 use jiff::{SignedDuration, Zoned};
 use page::store::Store;
@@ -33,7 +34,7 @@ use crate::disk::{Limits, Measuring, has_room};
 use crate::goals::Goals;
 use crate::prompt::Prompt;
 use crate::spend::{Budget, Ledger};
-use crate::{preflight, waiting};
+use crate::{measures, preflight, waiting};
 
 /// How long a session may work without a setting, in minutes, and how much later it is stopped.
 const USUAL: u64 = 120;
@@ -233,12 +234,24 @@ impl Attempt<'_> {
         if let Some(pull) = self.start.asked_for {
             desk = desk.asked_for(pull);
         }
+        let given = routine.0.get("max_minutes").and_then(Value::as_u64).filter(|minutes| *minutes > 0).unwrap_or(USUAL);
+        let minutes = given.min(60 * 24 * 7);
+        let (now, own) = (Zoned::now(), Duration::from_secs(minutes * 60));
+        let left = self.start.deadline.map(|deadline| Duration::try_from(deadline.duration_since(&now)).unwrap_or_default());
+        let time = left.map_or(own, |left| left.min(own));
+        let ends = SignedDuration::try_from(time).and_then(|time| now.checked_add(time));
+        // The guard reads the times from the runner's note, and never from the session.
+        let mut timed = routine.clone();
+        if let Ok(end) = &ends {
+            timed.0.insert("started".into(), now.timestamp().as_second().into());
+            timed.0.insert("ends".into(), end.timestamp().as_second().into());
+        }
         let policy = Reach {
             agent: agent.as_ref(),
             settings: &settings,
             protected: &protected,
             program: &program,
-            routine,
+            routine: &timed,
             tag: self.tag,
             me,
             questions: &questions,
@@ -250,17 +263,16 @@ impl Attempt<'_> {
         }
         self.name_the_session(&mut env, around, &program, &bot.email)?;
 
-        let given = routine.0.get("max_minutes").and_then(Value::as_u64).filter(|minutes| *minutes > 0).unwrap_or(USUAL);
-        let minutes = given.min(60 * 24 * 7);
         let mut goals = Goals::before(computer, &clone, role == Role::Plan);
-        let (now, own) = (Zoned::now(), Duration::from_secs(minutes * 60));
-        let left = self.start.deadline.map(|deadline| Duration::try_from(deadline.duration_since(&now)).unwrap_or_default());
-        let time = left.map_or(own, |left| left.min(own));
-        let ends = SignedDuration::try_from(time).and_then(|time| now.checked_add(time));
         let command_minutes = command_minutes(&settings, COMMAND);
         // What a run adds to the prompt: what the person prefers, and the branches of the goals.
         let branches = goals.branches(computer, &clone, routine, matches!(role, Role::Code | Role::Plan));
-        let extra = [self.start.preference.words.as_str(), branches.as_str()].into_iter().filter(|words| !words.is_empty());
+        let measured = match role {
+            Role::Plan => measures::of(computer, &clone, routine, desk.locks.others(&(project.hands)()?)),
+            _ => String::new(),
+        };
+        let extra = [self.start.preference.words.as_str(), branches.as_str(), measured.as_str()];
+        let extra = extra.into_iter().filter(|words| !words.is_empty());
         let extra = extra.collect::<Vec<_>>().join("\n\n");
         let prompt = Prompt {
             goes_on: place.goes_on(),
@@ -336,6 +348,10 @@ impl Attempt<'_> {
             Ok(End::TimedOut) => (How::Timeout, late(routine, minutes, prompt.settings)),
             Ok(End::Ended(answer)) => self.closed(work, answer, record),
         };
+        // Under the lock of the planning round: two computers cannot put one chore into two tasks.
+        if role == Role::Plan {
+            collect_chores(computer, &clone, routine, &project);
+        }
         // One answer for the note and for the locks: the next session needs both, or neither.
         let cut = is_cut(how, lost).then(|| noted(desk.locks.mine()));
         self.is_over(desk, cut.is_some());
@@ -390,6 +406,16 @@ impl Attempt<'_> {
         record.told = Some(Told { exit_code: answer.code, session_id: answer.conversation, cost_usd: answer.cost_usd });
         record.limit = answer.spent;
         (how, summary)
+    }
+}
+
+/// What the planner marked as a chore goes into one task of its milestone.
+fn collect_chores(computer: &Computer, clone: &Clone, routine: &Routine, project: &Project) {
+    let gh = Gh::at(&clone.folder);
+    let red = Policy::accepted(computer, &gh, clone).and_then(|policy| waiting::target_is_red(clone, routine, &gh, &policy));
+    match red {
+        Ok(red) => desk::after::collect_chores(project, red).into_iter().for_each(|line| computer.tell(line)),
+        Err(fault) => computer.warn(format!("chores wait, as it is not known whether the branch is red: {}", fault.first_line())),
     }
 }
 

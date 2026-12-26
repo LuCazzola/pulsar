@@ -185,6 +185,13 @@ impl<'a> Locks<'a> {
         Ok(others.map(held).collect())
     }
 
+    /// How many other agents work now, on each computer. A squad runs its agents one after another, so each one is a squad.
+    pub fn others(&self, hands: &Hands) -> Result<usize> {
+        let all = self.listed(&hands.tray()?)?;
+        let others = all.values().filter(|lock| lock.owner != self.owner && lock.age < LEASE);
+        Ok(others.map(|lock| lock.owner.as_str()).collect::<BTreeSet<_>>().len())
+    }
+
     /// Who works on what, for the control page: a computer of this person by its name, one of somebody else with their login.
     pub fn workers(&self, hands: &Hands) -> Result<BTreeMap<Name, String>> {
         let me = person(self.computer);

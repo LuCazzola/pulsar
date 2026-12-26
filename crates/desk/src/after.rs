@@ -6,6 +6,7 @@ use base::repository::collection;
 use base::text::{cut, pattern};
 use base::{Fault, Result};
 use github::Asks;
+use github::chores;
 use github::data::{Comment, Issue, Pull};
 use github::labels::Labels;
 use github::trust::Whose;
@@ -48,6 +49,27 @@ pub fn merge_approved(project: &Project) -> Vec<String> {
     };
     if let Err(fault) = each() {
         lines.push(format!("approved pull requests were not looked at: {}", cut(fault.first_line(), 160)));
+    }
+    lines
+}
+
+/// Put each new chore into the chores task of its milestone. The caller holds the lock of the planning round, so that no
+/// other computer does the same at once. `red`: the target branch is red.
+pub fn collect_chores(project: &Project, red: bool) -> Vec<String> {
+    let mut lines = Vec::new();
+    if project.is_paused() {
+        return lines;
+    }
+    let mut each = || -> Result<()> {
+        let now = project.open()?;
+        let azimuth = now.clone.text(".skills/azimuth/azimuth.toml")?;
+        let labels = Labels::noted(&labels(azimuth.as_deref()));
+        chores::collect(now.hands.github(), &now.policy, &labels, red, |chore, into| {
+            lines.push(format!("#{chore} is part of the chores task #{into}"));
+        })
+    };
+    if let Err(fault) = each() {
+        lines.push(format!("chores were not collected: {}", cut(fault.first_line(), 160)));
     }
     lines
 }

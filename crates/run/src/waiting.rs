@@ -88,7 +88,7 @@ fn a_pull_waits(gh: &Gh, policy: &Policy) -> Result<bool> {
     Ok(false)
 }
 
-fn target_is_red(clone: &Clone, routine: &Routine, gh: &Gh, policy: &Policy) -> Result<bool> {
+pub(crate) fn target_is_red(clone: &Clone, routine: &Routine, gh: &Gh, policy: &Policy) -> Result<bool> {
     let target = Some(routine.text("target")).filter(|target| !target.is_empty()).unwrap_or(COLLECT);
     let sha = clone.git(&["rev-parse", "--verify", "--quiet", &format!("refs/remotes/origin/{target}")]).text();
     Ok(!sha.is_empty() && review_of(gh, &sha, policy)?.1 == Checks::Failure)
