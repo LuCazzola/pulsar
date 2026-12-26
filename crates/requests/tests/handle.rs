@@ -1012,7 +1012,7 @@ fn a_planner_starts_after_the_quiet_time_and_only_when_nothing_holds_it() {
     let lock = File::options().append(true).open(place.at("state/locks/demo-planner.lock")).expect("the lock");
     lock.try_lock().expect("a free lock");
     waits("the planner works");
-    drop(lock);
+    lock.unlock().expect("the planner is done"); // a close alone leaves it held by a child of another case
     let units = Systemd { units: place.at("units"), live: false };
     let ledger = Computer::at(&place.at("home"), place.at("state"), place.at("config"), units, vec![]);
     let spent = run::spend::Ledger::of(&ledger, "demo").begin("builder", "", Duration::from_secs(60)).expect("a line");

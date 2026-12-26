@@ -298,8 +298,13 @@ fn a_redirect_does_not_take_the_token_along() {
 
 #[test]
 fn no_answer_says_nothing_of_the_token() {
-    let closed = TcpListener::bind("127.0.0.1:0").and_then(|listener| listener.local_addr()).expect("a port that is free again");
-    let answer = GitHub::at(&format!("http://{closed}"), &|_| {}).check(read(&text_of_token()), FULL).map(|phone| phone.ends().to_string());
+    // Nobody listens on the near end of a connection, and no server of another case gets its port while it is open. A port
+    // that is only free again can go to one.
+    let far = TcpListener::bind("127.0.0.1:0").expect("a port");
+    let near = TcpStream::connect(far.local_addr().expect("its address")).expect("a connection");
+    let unheard = near.local_addr().expect("its address");
+    let answer =
+        GitHub::at(&format!("http://{unheard}"), &|_| {}).check(read(&text_of_token()), FULL).map(|phone| phone.ends().to_string());
     assert!(matches!(&answer, Err(Unfit::Unchecked(why)) if why.to_string().contains("could not be asked")), "{answer:?}");
     let odd = Hosted { repositories: vec![json!({"full_name": "acme/odd"})], ..Hosted::new() };
     assert!(matches!(checked(odd).0, Err(Unfit::Unchecked(_))), "a repository about which GitHub does not say whether it is private");
