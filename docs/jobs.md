@@ -38,7 +38,7 @@ pulsar place add big --slurm --ssh my-cluster --folder /scratch/me/pulsar-jobs \
 
 `place add` writes the file, signs in, and runs a small test job. The test tries to leave the box, and prints one line for each thing that the box must hold back. A place takes no job before each line says `pass`. On a cluster the test waits in the queue: `pulsar place list` shows the result later.
 
-Quote a `~` as above, so that it means the home folder there and not the one here.
+Quote a `~` as above, so that it means the home folder there and not the one here. A place over SSH or Slurm without `--folder` gets `~/pulsar-jobs`. When the path of the folder holds the name of the user there, `pulsar place add` says that a job can read it.
 
 ## Limits, and who may use a place
 
@@ -127,7 +127,7 @@ It is `~/.config/pulsar/places/<nickname>.toml`, and only you can read it. Chang
 ```toml
 kind = "ssh"                    # here, ssh, slurm
 about = "One GPU. Free at night."   # agents read this line
-public_log = false              # true: the end of a log goes on the issue of a public repository too
+public_log = false              # true: the end of a log goes on the issue, also of a public repository
 
 [private]                       # no agent reads this
 ssh = "my-host"
@@ -188,7 +188,7 @@ It cannot:
 
 **A job ends** at 1.5 times the hours that the agent estimated, or at your limit, whichever comes first. The place ends it. When it does not, this computer ends it 5 minutes later. Its issue is `blocked` meanwhile, and goes back into the queue at the end.
 
-**The issue** gets the state, the time and the job's id. In a private repository it also gets the last lines of the log and the way to the results. In a public one everybody would read them, so the agent reads the log with `pulsar job log`. The line `public_log = true` in the file of the place puts them on the issue there too.
+**The issue** gets the state, the time and the job's id. In a private repository it also gets the name, the commit, the place and the way to the results. The log goes to no issue: an agent reads it with `pulsar job log <id>`, and you with the same command on this computer. The line `public_log = true` in the file of the place puts the last lines on the issue, in a public repository too.
 
 The logs and the results lie on the computer that started the job. An agent on another computer sees the issue only.
 

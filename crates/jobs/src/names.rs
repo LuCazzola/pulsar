@@ -11,10 +11,12 @@ use base::text::pattern;
 use base::{Computer, Fault, Result};
 use regex::{Regex, RegexBuilder, bytes};
 
-use crate::place::Place;
-use crate::there::Seen;
+use crate::place::{self, Place};
+use crate::there::{Seen, There};
 
 pub const HIDDEN: &str = "[hidden]";
+/// In the place of a folder of the person: its path holds the name of their user. What lies below it stays.
+const A_FOLDER: &str = "[a folder of this computer]";
 /// To hide these would hide half of each log, and none of them tells which computer it is.
 const USUAL: &str = "gpu gpus cpu cpus normal debug long short batch main all default home root user users scratch work data local \
     localhost localdomain tmp temp test tests admin guest login node nodes compute cluster server host internal private storage projects \
@@ -169,6 +171,48 @@ impl Names {
     }
 }
 
+/// What names a machine, to take out of a text before it leaves this computer for GitHub, the control page or a session.
+pub struct Leaving {
+    /// None when the words make no pattern: then no text leaves.
+    names: Option<Vec<Names>>,
+    paths: Option<Regex>,
+}
+
+impl Leaving {
+    /// The words of each place and of this computer, as they are known now. `repository` is its `owner/name` on GitHub:
+    /// those two words stand there already, and a text about the repository must stay readable where the user of a machine
+    /// has the same name.
+    pub fn here(computer: &Computer, repository: &str) -> Leaving {
+        let public: Vec<String> = repository.split('/').map(str::to_lowercase).collect();
+        let pattern_of = |mut words: Vec<String>| {
+            words.retain(|word| !public.contains(word));
+            Names::new(&words)
+        };
+        let places = place::every(computer).0;
+        let of_places =
+            places.iter().map(|place| pattern_of(words_of(computer, place, There::new(computer, place).facts().seen.as_ref(), &[])));
+        let mine = words_here(computer).iter().map(|word| word.to_lowercase()).collect();
+        let names = of_places.chain([pattern_of(mine)]).collect::<Result<Vec<_>>>().ok();
+        let folders = [&computer.home, &computer.state, &computer.config];
+        let written = folders.into_iter().flat_map(|folder| [Some(folder.clone()), folder.canonicalize().ok()]).flatten();
+        let mut roots: Vec<String> = written.map(|folder| folder.to_string_lossy().trim_end_matches('/').to_string()).collect();
+        roots.retain(|root| !root.is_empty());
+        roots.sort_by_key(|root| std::cmp::Reverse(root.len()));
+        roots.dedup();
+        let roots: Vec<String> = roots.iter().map(|root| regex::escape(root)).collect();
+        // Only the whole name of a folder counts: what goes on with a letter, such as `alice` after `al`, is another one.
+        let paths = (!roots.is_empty()).then(|| pattern(&format!(r"(?:{})(?P<after>$|\.(?:\s|$)|[^\w.-])", roots.join("|"))));
+        Leaving { names, paths }
+    }
+
+    /// The text as it may leave. A setting, a command and a file of a repository stay as they are.
+    pub fn fit(&self, text: &str) -> String {
+        let Some(names) = &self.names else { return HIDDEN.into() };
+        let text = self.paths.as_ref().map_or_else(|| text.into(), |paths| paths.replace_all(text, format!("{A_FOLDER}${{after}}")));
+        names.iter().fold(text.into_owned(), |text, names| names.clean(&text))
+    }
+}
+
 /// The pattern of one word. The next computer of a row, such as `rack17`, says as much as this one.
 fn form_of(word: &str) -> String {
     let (row, number) = word.split_at(word.find(|c: char| c.is_ascii_digit()).unwrap_or(word.len()));
@@ -182,6 +226,31 @@ fn form_of(word: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_text_leaves_without_a_path_or_a_name_of_this_computer() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let home = folder.path().join("home/zofiaq");
+        let timer = base::systemd::Systemd { units: home.join("units"), live: false };
+        let computer = Computer::at(&home, home.join("state"), home.join("config"), timer, Vec::new());
+        let leaving = Leaving::here(&computer, "acme/demo");
+        let said = leaving.fit(&format!("{}/state/page/demo/results.json: Is a directory", home.display()));
+        assert_eq!(said, "[a folder of this computer]/page/demo/results.json: Is a directory");
+        assert_eq!(leaving.fit(&format!("{}/x", home.display())), "[a folder of this computer]/x");
+        assert_eq!(leaving.fit(&format!("in {}.", home.display())), "in [a folder of this computer].");
+        assert_eq!(leaving.fit(&format!("`{}`: gone", home.display())), "`[a folder of this computer]`: gone");
+        let other = format!("{}ue/x: no such file", home.display());
+        assert!(leaving.fit(&other).ends_with("ue/x: no such file") && !leaving.fit(&other).starts_with("[a folder"), "{other}");
+        for harmless in [
+            "`[sandbox] deny_read` of .skills/pulsar/config.toml has a fault",
+            "run `pulsar place test far`",
+            "crates/page/src/state.rs:12: a mistake",
+            "~/.config/pulsar/demo.toml: `target` is no branch",
+            "The checks of this repository failed: cargo test -p page",
+        ] {
+            assert_eq!(leaving.fit(harmless), harmless);
+        }
+    }
 
     /// A half name at a cut, a name across two pieces of a large file, a short name inside other words.
     #[test]

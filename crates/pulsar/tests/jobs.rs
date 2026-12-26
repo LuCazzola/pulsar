@@ -278,12 +278,15 @@ fn a_damaged_record_is_named_and_no_place_takes_a_job() {
 
 #[test]
 fn everybodys_issue_hears_only_the_id_the_state_and_the_time() {
-    for (private, public_log, tells_all) in [
-        (json!({"private": true}), "", true),
-        (json!({"private": false}), "", false),
-        (json!({"private": null}), "", false),
-        (json!({}), "", false),
-        (json!({"private": false}), "public_log = true\n", true),
+    let open = "public_log = true\n";
+    for (private, public_log, tells_all, tells_log) in [
+        (json!({"private": true}), open, true, true),
+        // A private repository gets no log either, until the file of the place opens it.
+        (json!({"private": true}), "", true, false),
+        (json!({"private": false}), "", false, false),
+        (json!({"private": null}), "", false, false),
+        (json!({}), "", false, false),
+        (json!({"private": false}), open, true, true),
     ] {
         let what = format!("{private} {public_log}");
         let here = Here::empty(0, "", public_log);
@@ -294,9 +297,11 @@ fn everybodys_issue_hears_only_the_id_the_state_and_the_time() {
         let said = here.written("POST");
         let said = said.first().and_then(|body| body["body"].as_str()).unwrap_or_else(|| panic!("{what}: no comment"));
         assert!(said.contains(ID) && said.contains("failed"), "{what}: {said}");
-        for word in ["loss 0.5", "train", "far", "exit code 3"] {
+        for word in ["train", "far", "exit code 3"] {
             assert_eq!(said.contains(word), tells_all, "{what}: `{word}` in {said}");
         }
+        assert_eq!(said.contains("loss 0.5"), tells_log, "{what}: the log in {said}");
+        assert!(said.contains(&format!("pulsar job log {ID}")) != tells_log, "{what}: how to read it in {said}");
         assert!(here.job(ID).tail.contains("loss 0.5"), "{what}: the log is here");
     }
 }

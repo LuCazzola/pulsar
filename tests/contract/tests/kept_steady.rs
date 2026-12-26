@@ -157,7 +157,8 @@ fn a_request_for_one_repository_reaches_that_one_alone() {
     page.look();
     let pause = page.request("pause", json!({}));
     let id = pause["id"].as_str().expect("its id");
-    page.push(&owner(), &[(format!("{other}/requests/{id}.json"), pause.to_string())]);
+    let file = page.sealed(&other, id, &pause.to_string());
+    page.push_bytes(&owner(), &[(format!("{other}/requests/{id}.json"), file)]);
     page.look();
     let (theirs, ours) = (page.state_at(&other), page.state());
     assert_eq!((&theirs["paused"], &ours["paused"]), (&json!(true), &json!(false)), "{:#}", theirs["troubles"]);

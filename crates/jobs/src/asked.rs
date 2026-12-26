@@ -17,6 +17,7 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 
 use crate::launcher::HOME;
+use crate::names::Leaving;
 use crate::store::{self, Job};
 use crate::there::There;
 use crate::{choose, issue, view};
@@ -211,8 +212,17 @@ impl Asker<'_> {
     }
 }
 
+/// A fault of this computer can name a folder of the person, and a session reads it.
+fn told(asker: &Asker, fault: Fault) -> Fault {
+    Fault::new(Leaving::here(asker.computer, &routines::full_name(asker.url)).fit(&fault.to_string()))
+}
+
 /// Take a job into the queue. `claim` takes its issue for the session, or refuses it.
 pub fn start(asker: &Asker, wanted: Wanted, clone: &Clone, github: &Runner, claim: impl FnOnce(u64) -> Result<()>) -> Result<Queued> {
+    queue(asker, wanted, clone, github, claim).map_err(|fault| told(asker, fault))
+}
+
+fn queue(asker: &Asker, wanted: Wanted, clone: &Clone, github: &Runner, claim: impl FnOnce(u64) -> Result<()>) -> Result<Queued> {
     asker.may_write()?;
     let computer = asker.computer;
     let project = routines::full_name(asker.url);
@@ -355,6 +365,10 @@ impl Act {
 
 /// `answers`: the folder that the session reads and cannot write.
 pub fn look(asker: &Asker, act: &Act, answers: &Path) -> Result<String> {
+    answer(asker, act, answers).map_err(|fault| told(asker, fault))
+}
+
+fn answer(asker: &Asker, act: &Act, answers: &Path) -> Result<String> {
     let computer = asker.computer;
     let (id, act) = match act {
         Act::Places => return view::places(computer, &routines::full_name(asker.url)),

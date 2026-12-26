@@ -972,7 +972,8 @@ fn a_fault_with_one_repository_does_not_stop_the_others() {
     page.look();
     let theirs = page.request("pause", json!({}));
     let path = format!("{other}/requests/{}.json", theirs["id"].as_str().expect("its id"));
-    page.push(&owner(), &[(path.clone(), theirs.to_string())]);
+    let file = page.sealed(&other, theirs["id"].as_str().expect("its id"), &theirs.to_string());
+    page.push_bytes(&owner(), &[(path.clone(), file)]);
     let id = page.asks("pause", json!({}));
     // The other request still waits, so the loop stays and looks again. The case ends it.
     let mut look = page.start(&["page-look"]);
