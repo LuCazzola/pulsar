@@ -96,7 +96,7 @@ fn resets(message: &str, now: Timestamp) -> Option<Timestamp> {
     let found = CLOCK.captures(message)?;
     let number = |name: &str| found.name(name).map_or(Some(0), |digits| digits.as_str().parse::<i8>().ok());
     let (hour, minute) = (number("hour")?, number("minute")?);
-    if !(1..=12).contains(&hour) {
+    if !(1..=12).contains(&hour) || !(0..=59).contains(&minute) {
         return None;
     }
     let hour = hour % 12 + if &found["half"] == "pm" { 12 } else { 0 };
@@ -116,7 +116,7 @@ fn resets(message: &str, now: Timestamp) -> Option<Timestamp> {
     let after = now - SignedDuration::from_mins(5);
     // Where the clocks go back, a time comes twice. Where they go on, one is skipped, and both give the moment after it.
     let both = |day: Date| {
-        let clock = day.at(hour, minute.clamp(0, 59), 0, 0);
+        let clock = day.at(hour, minute, 0, 0);
         [zone.to_ambiguous_zoned(clock).compatible(), zone.to_ambiguous_zoned(clock).later()]
     };
     days.into_iter().flat_map(both).filter_map(|moment| Some(moment.ok()?.timestamp())).filter(|moment| *moment > after).min()
@@ -636,6 +636,7 @@ mod tests {
             "You've hit your weekly limit · resets 3pm",
             "You've hit your weekly limit · resets 3pm (Mars/Olympus)",
             "You've hit your weekly limit · resets 13pm (Europe/Rome)",
+            "You've hit your weekly limit · resets 3:75pm (Europe/Rome)",
             "You've hit your weekly limit · resets Foo 3, 1pm (Europe/Rome)",
             "You've hit your weekly limit · resets Feb 30, 1pm (Europe/Rome)",
             "Claude AI usage limit reached|soon",
