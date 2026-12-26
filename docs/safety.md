@@ -211,6 +211,7 @@ What is not covered:
 - **A session can change the text of your milestone** that way, and GitHub does not say who did it. The runner compares the milestones before and after each session. It keeps the old text and tells you, also on the page for 3 days.
   - The old texts are in `~/.local/share/pulsar/milestones/before/`. `pulsar milestone edit <n> <file>` puts one back.
   - It puts nothing back, because the change can be yours. Until you look, the next sessions follow the new text.
+  - The lines that choose a branch are the exception: `Branch:`, `Next:` and `Ask:`. A change during a session counts for nothing. No choice can name the default branch.
   - A change that you make with pulsar on the same computer is not told.
   - A milestone that the agents' app made is closed.
 - **The sandbox is no security boundary**, as its own documentation says. A container would be stronger, and is not built.

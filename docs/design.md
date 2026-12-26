@@ -191,6 +191,14 @@ Milestones go by the owner's ranking: a line `Rank: 2` at the end of the milesto
 
 **Branches.** All are under `agents/pulsar/`. `agents/pulsar/<agent>/<name>` is a work branch, and goes at its merge. `agents/pulsar/<name>` is a collection branch, the target of a constellation: `main` by default, another for a release line. The runner makes it, and brings the default branch in at each sync. When both changed the same lines, the sync stops, and a person merges.
 
+**A goal can collect on a branch of its own.** Three lines at the end of a milestone's text say so: `Branch: agents/pulsar/<name>`, `Next: agents/pulsar/<name>` and `Ask: each change`, `goal done` or `never`. `github::way` reads them. `Ask:` is read and kept, and nothing acts on it yet.
+
+- **What wins** for a task is the milestone's `Branch:`, then the `target` of the constellation, then `agents/pulsar/main`. The runner notes the branch at the task's first push, and the task keeps it.
+- **The branch** is made before the first session of a goal with an open issue, and takes in the next one there. The prompt names it. A line that cannot be read holds the tasks of that milestone.
+- **A choice that changed while a session worked counts for nothing.** GitHub does not say who changed it. The person sets it with `pulsar milestone edit`.
+- **A finished goal** has no open issue. Then the runner puts its branch into `Next:`, or into the constellation's target, with a merge commit (`Collected::carry`). Each commit was approved, no protected file differs, and the checks passed on the merged result. The word on the collected work reads such a merge by the approvals of the goal's branch.
+- **A conflict** between the two branches stops this with one line in each pass, and a person merges them.
+
 **The gate** is the commit status `pulsar/review`. The runner posts it for the reviewer, and merges at that commit. A person's `[merge]` list keeps paths and branches back. When GitHub refused a merge, the runner tries again after each pass (`merge_approved`). No reviewer looks at an approved commit twice.
 
 **The merge closes the task.** GitHub closes nothing for a merge into a collection branch. So the runner closes the issue that the branch names, when the text's first line names the same one, and frees what waited only for that. It does so at its own merge, and after each pass for a merge of the owner or one that GitHub did not answer (`close_merged`). An issue that was opened again after the merge stays open. `pulsar unblock` and the runner free with one function. One difference: the runner does not ask who changed a comment, so it frees nothing when a comment that counts was changed.

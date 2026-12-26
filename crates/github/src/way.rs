@@ -105,17 +105,27 @@ impl Way {
     }
 }
 
-/// The choices of a milestone that count: those that no session wrote. See [`disown`].
+/// The choices of a milestone that count: those that no session wrote. One that differs from what [`saw`] noted before a
+/// session does not count while it works, and [`disown`] keeps it out after it.
 pub fn trusted(computer: &Computer, repo: &str, milestone: &data::Milestone, default: &str) -> Result<Way> {
-    match disowned(computer, repo, milestone)? {
-        Some(record) if left_by_the_person(computer, milestone).as_ref() != Some(&words_in(milestone)) => {
-            if record.now == chosen(milestone) {
-                return Way::of_text(&record.was, default);
-            }
-            Way::of(milestone, default)
-        }
-        _ => Way::of(milestone, default),
+    if left_by_the_person(computer, milestone).as_ref() == Some(&words_in(milestone)) {
+        return Way::of(milestone, default);
     }
+    let now = chosen(milestone);
+    let now = files::text(&seen_at(computer, repo, milestone))?.unwrap_or(now);
+    match disowned(computer, repo, milestone)? {
+        Some(record) if record.now == now => Way::of_text(&record.was, default),
+        _ => Way::of_text(&now, default),
+    }
+}
+
+/// Note the choices before a session, which can change them.
+pub fn saw(computer: &Computer, repo: &str, milestone: &data::Milestone) -> Result<()> {
+    files::write_private(&seen_at(computer, repo, milestone), &chosen(milestone))
+}
+
+fn seen_at(computer: &Computer, repo: &str, milestone: &data::Milestone) -> PathBuf {
+    record_of(computer, repo, milestone).with_extension("seen")
 }
 
 /// The choices changed while a session worked, and the person did not do it with pulsar. GitHub does not say who did, so
@@ -273,6 +283,8 @@ mod tests {
         assert_eq!(disown(&computer, "demo", &new, &third), Ok(true));
         assert_eq!(counts(&third), Ok(None), "also a second change");
         assert!(counts(&goal("A goal.\n\nBranch: agents/pulsar/rust")).is_ok_and(|way| way.is_some()), "a later choice counts");
+        saw(&computer, "demo", &old).expect("noted");
+        assert_eq!(counts(&goal("A goal.\n\nBranch: agents/pulsar/now")), Ok(None), "not while the session works");
         files::write_private(&record_of(&computer, "demo", &new), "{").expect("a file");
         assert!(counts(&new).is_err(), "a damaged record holds the tasks");
     }

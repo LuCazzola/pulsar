@@ -28,8 +28,14 @@ impl Goals {
         if plans && let Err(fault) = fill_the_bucket(&gh) {
             computer.warn(format!("not each issue without a milestone is in `Issueless`, the next planner's run tries again: {fault}"));
         }
-        let all = gh.all(ALL);
-        Goals(all.map_err(|fault| computer.warn(format!("nobody will hear of a milestone that this session changes: {fault}"))).ok())
+        let all: Result<Vec<Milestone>> = gh.all(ALL);
+        let all = all.map_err(|fault| computer.warn(format!("nobody will hear of a milestone that this session changes: {fault}"))).ok();
+        for one in all.iter().flatten() {
+            if let Err(fault) = way::saw(computer, &clone.repo, one) {
+                computer.warn(format!("a choice of a branch could not be noted before the session: {fault}"));
+            }
+        }
+        Goals(all)
     }
 
     /// The owner's order, "" when it is not known or there is none.
