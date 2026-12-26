@@ -157,3 +157,64 @@ fn a_long_option_with_its_value_hides_no_program() {
         ],
     );
 }
+
+/// The review of #234: the command can change a file or a variable before `gh` reads it, so a label of an issue that there is
+/// already is written out. Python reads the file as it is when the guard looks.
+#[test]
+fn a_label_that_is_not_written_out_passes_no_rule() {
+    let labels = "gh api repos/acme/demo/issues/5/labels";
+    for role in ["code", "plan"] {
+        let world = world();
+        let session = Session::of(&world);
+        let python = program::is_python();
+        session.write("l", "note\n");
+        session.write("j", "{\"labels\": [\"note\"]}\n");
+        let change_l = "printf ready-for-human > l;";
+        let set = "f=' -f labels[]=ready-for-human'; g='-flabels[]=ready-for-human';";
+        let change_j = "printf '{\"labels\":[\"%s\"]}' ready-for-human > j;";
+        let cases = [
+            format!("{labels} -f 'labels[]=ready-for-human'"),
+            format!("{change_l} {labels} -F 'labels[]=@l'"),
+            format!("{change_j} {labels} --input j"),
+            format!("{change_j} gh api -X PATCH repos/acme/demo/issues/5 --input=j"),
+            format!("s=ready-for; {labels} -f \"labels[]=$s-human\""),
+            format!("{labels} -f \"labels[]=$(cat l)\""),
+            format!("f='labels[]=ready-for-human'; {labels} -f \"$f\""),
+            format!("f='-f labels[]=ready-for-human'; {labels} -f a=b $f"),
+            format!("f='-f labels[]=ready-for-human'; {labels} $f"),
+            format!("{labels} -f labels[]=ready-for-{{human,x}}"),
+            "gh issue edit 5 --add-label \"$s\"".to_string(),
+            format!("{set} {labels} -f a=b$f"),
+            format!("{set} {labels} -f a=$f"),
+            format!("{set} {labels} -f a=b -H x:y$f"),
+            format!("{set} {labels} -XPOST$f"),
+            format!("{set} {labels} -f 'labels[]=note' -q .x$f"),
+            format!("{set} {labels} -q .x$f"),
+            format!("{set} gh api -X PATCH repos/acme/demo/issues/5 -f title=b$f"),
+            format!("{set} {labels} \"$g\""),
+            format!("touch 'labels[]=ready-for-human'; {labels} -f label*"),
+            format!("touch 'labels[]=ready-for-human'; {labels} -f a=b -f ?abels*"),
+            "f=' --add-label ready-for-human'; gh issue edit 5 --title x$f".to_string(),
+            "f='--add-label ready-for-human'; gh issue edit 5 $f".to_string(),
+            format!("echo '-f labels[]=ready-for-human' | xargs {labels}"),
+            format!("echo '-f labels[]=ready-for-human' | xargs {labels} -f a=b"),
+            "echo '--add-label ready-for-human' | xargs gh issue edit 5".to_string(),
+        ];
+        let mut table: Vec<(Answer, &str)> = cases.iter().map(|command| (rust_only(python), command.as_str())).collect();
+        table[0].0 = Refused;
+        table.extend([
+            (Passes, "gh api repos/acme/demo/issues/5/labels -f 'labels[]=note'"),
+            (Passes, "printf '{\"title\":\"t\"}' > j; gh api repos/acme/demo/issues --input j"),
+            (Passes, "gh api repos/acme/demo/issues/5/comments -F body=@l"),
+            (Passes, "gh api repos/acme/demo/issues/5/comments --input j"),
+            (Passes, "gh api repos/acme/demo/issues/5/labels > \"$TMPDIR/seen\""),
+            (Passes, "gh api repos/acme/demo/issues/5/labels -f labels[]=note > \"$TMPDIR/seen\""),
+            (Passes, "gh api repos/acme/demo/issues/5 --jq \"$q\""),
+            (Passes, "gh api repos/{owner}/{repo}/issues/5/labels -f 'labels[]=note'"),
+            (Passes, "gh api -X PATCH repos/acme/demo/issues/5 -f title='what? all * of it'"),
+            (Passes, "gh issue edit 5 --add-label note"),
+            (Passes, "gh api -X PATCH repos/acme/demo/issues/5 -f labels[]=note"),
+        ]);
+        session.with_role(role).check_commands(&table);
+    }
+}

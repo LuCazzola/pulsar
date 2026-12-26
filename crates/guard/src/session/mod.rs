@@ -47,8 +47,17 @@ pub fn check(asked: &Asked, given: &Given) -> Result<Next> {
     let note = Note::of(given.work)?;
     let mut held = Held::of(given.work)?;
     let cwd = Some(asked.folder(given.work)).filter(|folder| folder.is_dir()).unwrap_or(given.work).to_path_buf();
-    let mut session =
-        Session { given, note, memory: std::mem::take(&mut held.memory), cwd, now: now()?, next: Next::default(), typed: String::new() };
+    let mut session = Session {
+        given,
+        note,
+        memory: std::mem::take(&mut held.memory),
+        cwd,
+        now: now()?,
+        next: Next::default(),
+        typed: String::new(),
+        unwritten: false,
+        splits: Vec::new(),
+    };
     let answer = match &asked.call {
         Call::Command(command) => session.command(command),
         Call::Files(files) => session.file(files),
@@ -108,6 +117,16 @@ struct Session<'a> {
     next: Next,
     /// The written input of the command that is looked at: a here-document or a here-string.
     typed: String,
+    /// A word of the command at hand is not written out, and one of them can become several words.
+    unwritten: bool,
+    splits: Vec<String>,
+}
+
+/// `labels[]=note`, without quotes too: the parser takes its `[]` for a pattern of file names, and no shell does, because no
+/// `]` closes it.
+fn is_a_label(word: &str) -> bool {
+    let plain = |part: &str| !part.contains(['$', '`', '*', '?', '[', ']']);
+    word.split_once("labels[]").is_some_and(|(before, after)| plain(before) && plain(after))
 }
 
 /// What a session does with an issue.
@@ -339,6 +358,13 @@ impl Session<'_> {
                 }
             }
             self.typed = part.input.join("\n");
+            // A word with an expansion or a pattern of file names. Without quotes the shell can make several words of it.
+            let hidden: Vec<usize> = part.hidden.iter().copied().filter(|at| !is_a_label(&part.words[*at])).collect();
+            // `xargs` and `parallel` add words that no rule sees.
+            let appends = part.words.iter().find(|word| ["xargs", "parallel"].contains(&base(word)));
+            self.unwritten = appends.is_some() || !hidden.is_empty();
+            let split = hidden.iter().filter(|at| !part.one_word.contains(at)).map(|at| &part.words[*at]);
+            self.splits = split.chain(appends).cloned().collect();
             self.on_github(&part.words)?;
         }
         Ok(())

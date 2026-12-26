@@ -191,8 +191,9 @@ What is not covered:
   - `bash -n $x` passes, because it checks a script and runs nothing. It runs its input when `x` is `+n`. So does `xargs bash -n`, when its input begins with `+n`.
 
   - A command that a variable or a setting names for a program to start, such as `PAGER='…' git log`, `git -c core.pager=…` or `PROMPT_COMMAND=… bash -i`.
-  - Options of `gh` that stand in a variable, as in `gh api <path> $more`. They can turn a read into a write.
-  - A body that a pipe or a program makes, such as `jq … | gh api … --input -`. The guard reads a body that the call writes out, or that a file holds. So a label or an `@name` in such a body passes.
+  - A variable at the end of an option's value, as in `gh api repos/acme/demo/commits -q .x$more`. A variable for the repository, as in `gh api repos/$r/issues/5`. They can turn a read into a write.
+  - Words that `find` puts in, as in `find -files0-from l -exec gh api <path> -f {} \;`.
+  - A body that a pipe or a program makes, such as `jq … | gh api … --input -`. The guard reads a body that the call writes out, or that a file holds. So a label or an `@name` in such a body passes for a new issue or a comment. On an issue that there is, `--input` is refused.
 
   Such a command still cannot put code on GitHub. It can change issues, labels and milestones.
 - **A second name of a file**, made with `ln`, leads a file tool to a protected or hidden file. The runner still pushes no branch that changes a protected file.

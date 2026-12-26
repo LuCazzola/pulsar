@@ -171,6 +171,11 @@ impl talk::Jobs for JobsHere {
         }))
     }
 
+    fn clean(&self, id: &talk::Id, text: &str) -> Result<String> {
+        let Some(job) = self.job(id)? else { return fail("This job is not on this computer any more.") };
+        page::job_text(&self.computer, &job, text)
+    }
+
     fn stop(&self, id: &talk::Id) -> Result<()> {
         let Some(job) = self.job(id)? else { return fail("This job is not on this computer any more.") };
         asked::stop(&self.computer, &job, "the person asked for it on the page").map(drop)
