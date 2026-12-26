@@ -62,6 +62,8 @@ verified = "2026-12-24"
 # Here: what holds an agent back, and what proves it. A change of these is the owner's, in a session of their own.
 # Open until the milestone on less code ends (#287): crates/guard/, crates/session/, crates/jobs/, crates/requests/src/,
 # crates/talk/src/turn.rs, and one, again, passes, preflight, prompt and beside in crates/run/src/.
+# Open until the milestone on what we learned ends (#259): runner and collection in crates/github/src/, repository in
+# crates/base/src/, place in crates/pulsar/src/, and what is not named below of crates/desk/.
 paths = [
   "AGENTS.md", "install.sh", ".claude-plugin/", ".github/", "hooks/hooks.json", "templates/github/",
   # the guards of a session, its sandbox and its account
@@ -69,11 +71,13 @@ paths = [
   "crates/pulsar/src/login_test.rs", "crates/base/src/places.rs", "crates/base/src/claude_code.rs", "crates/base/src/systemd.rs",
   # who is trusted, what a person accepted, and what reaches GitHub
   "crates/github/src/trust.rs", "crates/github/src/rights.rs", "crates/github/src/app.rs", "crates/github/src/asking.rs",
-  "crates/github/src/runner.rs", "crates/github/src/pushing.rs", "crates/github/src/reviews.rs", "crates/github/src/collection.rs",
+  "crates/github/src/pushing.rs", "crates/github/src/reviews.rs",
   "crates/github/src/writers.rs", "crates/github/src/data.rs", "crates/github/src/reading.rs", "crates/github/src/login.rs",
   "crates/github/src/app_checks.rs", "crates/github/src/newapp.rs", "crates/github/src/api.rs", "crates/base/src/tables.rs",
-  "crates/desk/", "crates/base/src/consent.rs", "crates/base/src/repository.rs", "crates/base/src/files.rs",
-  "crates/pulsar/src/accept.rs", "crates/setup/src/accept.rs", "crates/pulsar/src/place.rs",
+  "crates/desk/Cargo.toml", "crates/desk/src/clock.rs", "crates/desk/src/commits.rs", "crates/desk/src/identity.rs", "crates/desk/src/job.rs",
+  "crates/desk/src/lib.rs", "crates/desk/src/locks.rs", "crates/desk/src/watch.rs", "crates/desk/tests/fixed/", "crates/desk/tests/locks.rs",
+  "crates/desk/tests/watch.rs", "crates/base/src/consent.rs", "crates/base/src/files.rs",
+  "crates/pulsar/src/accept.rs", "crates/setup/src/accept.rs",
   # requests of the page and the sign-in, the box of a job, and the way to another computer
   "crates/pulsar/src/terminal.rs",
   # what asks GitHub and starts other programs, and what of a run and a setup holds a guard
