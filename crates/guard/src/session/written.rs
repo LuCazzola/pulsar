@@ -14,6 +14,9 @@ const HOW: &str = "a call to GitHub is judged by its words, so write out each wo
     body=\"$text\"`, a `--jq`, and on a read the number behind a path, as `\"repos/{owner}/{repo}/milestones/$n\"`. A text from a \
     file goes in with `-F body=@<file>`";
 
+const ALONE: &str = "a call to GitHub is judged by its words, so write it as a command of its own: not in a text that another program \
+    runs, such as `watch`, `ssh`, `xargs` or `env -S`";
+
 /// The options of the scripts whose value is a text.
 const SCRIPT_TEXTS: [&str; 5] = ["--comment", "--verified", "--where", "--repro", "--cause"];
 /// What runs the words behind it for each file that `find` has, and puts the file's name in for `{}`.
@@ -40,7 +43,7 @@ impl Unseen {
     pub fn in_a_call(&self, words: &[String]) -> Result {
         self.in_the_setting(words)?;
         if runs_a_text_with_a_call(words) {
-            return refuse(HOW);
+            return refuse(ALONE);
         }
         let script = script_at(words);
         for (at, word) in words.iter().enumerate() {
