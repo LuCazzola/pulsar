@@ -14,7 +14,7 @@ use crate::text::slug;
 use crate::{Computer, Fault, Result, fail, files, local, runs, text};
 
 /// How many of a constellation run at once without a setting, the original among them.
-pub const USUAL: u64 = 4;
+const USUAL: u64 = 4;
 
 #[derive(Serialize, Deserialize)]
 struct Note {

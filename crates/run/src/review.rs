@@ -12,7 +12,8 @@ use crate::preflight;
 
 /// Returns whether the session went well.
 pub fn review(computer: &Computer, repo: &str, number: u64) -> Result<bool> {
-    let reviewer = routines::of(computer, repo).into_iter().find(|one| one.agent().is_some() && one.text("can") == "review" && one.copy().is_none());
+    let reviewer =
+        routines::of(computer, repo).into_iter().find(|one| one.agent().is_some() && one.text("can") == "review" && one.copy().is_none());
     let Some(reviewer) = reviewer else { return fail(format!("'{repo}' has no agent that can review")) };
     let Some(mut routine) = fresh(computer, &reviewer)? else { return fail("the reviewer is gone from the default branch") };
 

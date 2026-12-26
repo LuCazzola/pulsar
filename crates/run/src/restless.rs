@@ -54,7 +54,10 @@ pub fn restless(computer: &Computer, asked: &Asked) -> Result<bool> {
     }
     if asked.another && routine.copy().is_some() {
         let original = routine.original();
-        return fail(format!("{} is a copy itself: start one more of the original, `pulsar restless {original} --another`", asked.constellation));
+        return fail(format!(
+            "{} is a copy itself: start one more of the original, `pulsar restless {original} --another`",
+            asked.constellation
+        ));
     }
     if asked.going_on.is_none() && !preflight::may_start(computer, &routine)? {
         return Ok(false);
@@ -310,8 +313,15 @@ mod tests {
         let ends_with = |minutes: i64, records: &[(&str, &str)]| {
             let until = runs::time(&(&Zoned::now() + SignedDuration::from_mins(minutes)));
             let going_on = Some(GoingOn { until, passes: 4 });
-            let asked =
-                Asked { repo: "demo".into(), constellation: "squad".into(), hours: None, goal: String::new(), prefer: vec![], going_on, another: false };
+            let asked = Asked {
+                repo: "demo".into(),
+                constellation: "squad".into(),
+                hours: None,
+                goal: String::new(),
+                prefer: vec![],
+                going_on,
+                another: false,
+            };
             let before = runs::of(&computer, "demo-squad").len();
             assert_eq!(restless(&computer, &asked), Ok(true));
             let all: Vec<_> = runs::of(&computer, "demo-squad").iter().skip(before).map(|run| runs::record(run)).collect();
@@ -336,7 +346,15 @@ mod tests {
     fn a_time_that_is_none_starts_nothing() {
         let given = |hours: Option<f64>, until: Option<&str>| {
             let going_on = until.map(|until| GoingOn { until: until.into(), passes: 1 });
-            let asked = Asked { repo: "demo".into(), constellation: "squad".into(), hours, goal: String::new(), prefer: vec![], going_on, another: false };
+            let asked = Asked {
+                repo: "demo".into(),
+                constellation: "squad".into(),
+                hours,
+                goal: String::new(),
+                prefer: vec![],
+                going_on,
+                another: false,
+            };
             Given::of(&asked).and_then(Given::deadline)
         };
         for hours in [None, Some(0.0), Some(-1.0), Some(f64::NAN), Some(f64::INFINITY), Some(1e15)] {
