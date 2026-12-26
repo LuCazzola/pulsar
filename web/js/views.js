@@ -263,7 +263,7 @@ function constellation(app, view, act, c, ci) {
     lines.chart(c, ci, app.width, a => [model(a), a.effort].filter(Boolean).join(', '), chosen, id => { ui.agent = chosen === id ? null : [c.key, id]; act.redo(); }, lines.load(view, c)),
     h('div', {class: 'low'}, !many && r && job(r),
     !many && (soon || !rest) && h('p', {class: 'when'}, say, r?.stops && r.stops !== 'now' && r.undo && press('Undo', () => act.goOn(c), 'txt', {'aria-label': `Undo the stop of ${name}`})),
-    many && all.map(x => copy(view, act, name, c, x, paused)),
+    many && all.map(x => copy(view, act, name, c, x, paused)), many && (c.soon || turns) && h('p', {class: 'when'}, say),
     c.lines.length > 0 && lines.rule(c),
     agent && panel(agents, act, c, agent, kit(agent)), line && lines.tasks(view, act, c, line),
     acts(many ? all.some(x => !['session', 'now'].includes(x.running.stops)) && press('Stop all', () => act.stopAll(c), 'halt', {'aria-label': `Stop all of ${name}`})

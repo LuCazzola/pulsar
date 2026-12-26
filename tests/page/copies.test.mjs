@@ -48,6 +48,11 @@ describe('the copies of a constellation', () => {
     assert.equal(asked[1][0], 'stopAll');
   });
 
+  it('with copies, the card still says what a setting on its way will do', () => {
+    const {words} = screen(card({by_hand: false, schedule: '*-*-* 22:30:00', on: true, copies: [copy('b', 6)]}), [{do: 'set', constellation: 'nightly', agent: null, key: 'on', value: false}]);
+    assert.ok(words.includes('Turns off when your computer has it'), words);
+  });
+
   it('a copy whose original ended still shows under its letter', () => {
     const {rows, buttons} = screen(card({running: null, copies: [copy('b', 6)]}));
     assert.equal(rows.length, 1);
