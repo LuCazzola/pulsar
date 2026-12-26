@@ -270,6 +270,15 @@ mod tests {
         assert!(files_in(&outside).is_empty() && !case.path().join("beside").exists(), "a file was written outside");
     }
 
+    /// Folders count too, and make no file here.
+    #[test]
+    fn an_archive_with_too_many_files_is_refused() {
+        let case = tempfile::tempdir().expect("a folder");
+        let entries = vec![entry("d", b'5', "", b""); 50_001];
+        let why = unpacked(case.path(), &entries, 1000).expect_err("it is refused").to_string();
+        assert!(why.contains("more than 50000 files"), "{why}");
+    }
+
     #[test]
     fn an_archive_that_is_too_large_or_cut_is_refused() {
         let case = tempfile::tempdir().expect("a folder");

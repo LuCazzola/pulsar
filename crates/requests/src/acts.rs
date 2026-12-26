@@ -2,7 +2,7 @@
 use base::constellations::{self, Action};
 use base::repository::Clone as Cached;
 use base::runs::{self, After};
-use base::text::line_of;
+use base::text::first_written;
 use base::{Fault, Result, Routine, claude_code, pause, routines, set, tables};
 use github::{Gh, data, lines, milestones};
 use jiff::tz::TimeZone;
@@ -33,7 +33,7 @@ pub(crate) struct Actions<'a> {
 /// The first line of a fault, as a sentence for a person.
 impl From<Fault> for No {
     fn from(fault: Fault) -> No {
-        let line = line_of(&fault.to_string(), 300);
+        let line = first_written(&fault.to_string(), 300);
         let mut signs = line.chars();
         No(signs.next().map(|first| first.to_uppercase().chain(signs).collect()).unwrap_or(line))
     }

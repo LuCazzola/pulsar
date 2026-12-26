@@ -213,7 +213,7 @@ impl Trial<'_> {
         let locks = Locks::of(computer, self.repo, self.routine.id())?;
         let mut desk = Desk::open(&project, work.folder(), locks)?.trial();
         let mut login = Login::write(first, &project.bot.login, &folder.join(reach::LOGIN))?; // the token ends with this function
-        let mut env = Environment::here().for_session(&self.routine).without(login::is_the_persons);
+        let mut env = Environment::here().for_session(&self.routine);
         env.set("PULSAR_SESSION", folder.join(reach::NOTE));
         let session = self.session(test.prompt(&work)?, &work, env, folder)?;
         let fit = Fit::of(self.agent.as_ref())?;

@@ -161,12 +161,24 @@ fn a_token_that_is_too_wide_is_refused() {
     refused(also(repository("acme/secret", true)), "It also opens acme/secret");
     refused(also(repository("team/secret", true)), "It also opens team/secret");
     refused(Hosted::opens("/repos/acme/demo/git/refs"), "It can also change acme/demo");
+    let of_the_repository = |path: &str| format!("/repos/{FULL}/{path}");
     for (path, permission) in [
-        (format!("/repos/{FULL}/actions/secrets"), "Secrets"),
-        (format!("/repos/{FULL}/actions/permissions"), "Administration"),
-        (format!("/repos/{FULL}/labels"), "Issues or Pull requests"),
-        (format!("/repos/{FULL}/statuses/{}", "0".repeat(40)), "Commit statuses"),
+        (of_the_repository("actions/permissions"), "Administration"),
+        (of_the_repository("actions/runs"), "Actions"),
+        (of_the_repository("actions/secrets"), "Secrets"),
+        (of_the_repository("actions/variables"), "Variables"),
+        (of_the_repository("labels"), "Issues or Pull requests"),
+        (of_the_repository("hooks"), "Webhooks"),
+        (of_the_repository("deployments"), "Deployments"),
+        (of_the_repository("codespaces"), "Codespaces"),
+        (of_the_repository("dependabot/secrets"), "Dependabot secrets"),
+        ("/user/emails".into(), "Email addresses"),
         ("/user/keys".into(), "Git SSH keys"),
+        ("/user/gpg_keys".into(), "GPG keys"),
+        ("/user/ssh_signing_keys".into(), "SSH signing keys"),
+        ("/user/codespaces/secrets".into(), "Codespaces user secrets"),
+        ("/user/blocks".into(), "Block another user"),
+        (of_the_repository(&format!("statuses/{}", "0".repeat(40))), "Commit statuses"),
         ("/gists".into(), "Gists"),
     ] {
         refused(Hosted::opens(&path), &format!("the permission {permission}."));
@@ -175,6 +187,10 @@ fn a_token_that_is_too_wide_is_refused() {
     let mut many: Vec<Value> = (0..150).map(|number| repository(&format!("team/{number}"), false)).collect();
     many.push(repository("acme/last", true));
     refused(Hosted { repositories: many, ..Hosted::new() }, "acme/last");
+    let mut late: Vec<Value> = (0..150).map(|number| repository(&format!("team/{number}"), false)).collect();
+    late.push(repository("acme/late", false));
+    let changes = HashSet::from(["/repos/acme/late/git/refs".to_string()]);
+    refused(Hosted { repositories: late, more: changes, ..Hosted::new() }, "It can also change acme/late");
     let public = (0..501).map(|number| repository(&format!("acme/{number}"), false)).collect();
     refused(Hosted { repositories: public, ..Hosted::new() }, "501 public repositories");
 }
@@ -183,6 +199,7 @@ fn a_token_that_is_too_wide_is_refused() {
 fn a_token_that_cannot_do_its_work_is_refused() {
     refused(Hosted { login: "eve", ..Hosted::new() }, "is of eve");
     refused(Hosted { private: false, ..Hosted::new() }, "is not private");
+    refused(Hosted { first: (format!("/repos/{FULL}"), 404, "", 1), ..Hosted::new() }, "does not open");
     refused(Hosted { writes: false, ..Hosted::new() }, "cannot read and write");
     for text in
         ["", "ghp_abc", "github_pat_short", "github_pat_with a space in the middle of it", &format!("{}\r\nHost: x", text_of_token())]

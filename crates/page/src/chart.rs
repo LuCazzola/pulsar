@@ -137,3 +137,33 @@ fn for_a_person(value: f64) -> String {
         _ => in_six_digits(value).to_string(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The rest of `the_form_of_a_chart`, beside what `item::a_chart_has_numbers_that_can_be_drawn` tries.
+    #[test]
+    fn series_and_bars_beyond_what_the_page_draws_are_refused() {
+        let chart =
+            |kind: &str, x: usize, series: Value| json!({"type": kind, "x": vec!["x"; x], "series": series}).to_string().into_bytes();
+        let one = |name: &str, more: Value| {
+            let mut one = json!({"name": name, "values": [1, 2]});
+            one.as_object_mut().expect("an object").extend(more.as_object().expect("an object").clone());
+            one
+        };
+        let seven: Vec<Value> = (0..7).map(|n| one(&n.to_string(), json!({}))).collect();
+        for (series, why) in [
+            (json!([one("a", json!({"main": true})), one("b", json!({"main": true}))]), "one is `main`"),
+            (json!([one("a", json!({"colour": "red"}))]), "true or false"),
+            (json!([one("", json!({})), one("b", json!({}))]), "characters"),
+            (json!(seven), "1 to 6"),
+        ] {
+            let said = Chart::of_agent(&chart("line", 2, series), "c.json").expect_err(why).to_string();
+            assert!(said.contains(why), "{why}: {said}");
+        }
+        let bars = json!([{"name": "a", "values": vec![1; 31]}]);
+        let said = Chart::of_agent(&chart("bar", 31, bars), "c.json").expect_err("31 bars").to_string();
+        assert!(said.contains("2 to 30"), "{said}");
+    }
+}

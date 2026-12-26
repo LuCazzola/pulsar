@@ -133,7 +133,7 @@ impl Ledger<'_> {
 
 /// `[budget]`: the most that the sessions of a day and of one run may cost. Costs are what the coding agent reports; on a
 /// subscription they are the price of the same use by the token.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Default, PartialEq)]
 pub struct Budget {
     daily: Option<f64>,
     run: Option<f64>,
@@ -154,6 +154,11 @@ impl Budget {
             Some(_) => fail(format!("`[budget] {key}` in config.toml must be a number, so the budget cannot hold")),
         };
         Ok(Budget { daily: limit("daily_usd")?, run: limit("run_usd")? })
+    }
+
+    /// Whether it limits anything.
+    pub fn is_set(&self) -> bool {
+        self.daily.is_some() || self.run.is_some()
     }
 
     /// Whether a further session may start. The fault is the reason why not. `run` is the id of the constellation that asks, and

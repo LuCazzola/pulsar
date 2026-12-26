@@ -71,14 +71,21 @@ impl Talks {
         talks
     }
 
-    /// Whether a session may start for a talk: it is paid work like any other. The fault is the reason why not.
-    fn may_pay(&self) -> Result<()> {
+    /// Whether a session may start for a talk: it is paid work like any other. The fault is the reason why not, else the
+    /// `[budget]` that holds it.
+    fn may_pay(&self) -> Result<Budget> {
         if pause::on(&self.computer, &self.repo) {
             return fail("Pulsar is paused here. Resume it first.");
         }
         let settings = consent::accepted_config(&self.computer, &Clone::as_fetched(&self.computer, &self.repo)?)?;
-        let allowed = Budget::of(&settings).and_then(|budget| budget.allows(&Ledger::of(&self.computer, &self.repo), None));
-        let holds = allowed.and_then(|()| has_room(&self.computer, Limits::of(&settings)?));
+        let allowed = Budget::of(&settings).and_then(|budget| {
+            budget.allows(&Ledger::of(&self.computer, &self.repo), None)?;
+            Ok(budget)
+        });
+        let holds = allowed.and_then(|budget| {
+            has_room(&self.computer, Limits::of(&settings)?)?;
+            Ok(budget)
+        });
         holds.or_else(|why| fail(format!("No session starts now: {why}.")))
     }
 

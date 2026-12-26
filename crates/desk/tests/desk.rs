@@ -19,6 +19,7 @@ use desk::hands::Environment;
 use desk::{Desk, Hands, Locks, Name, Project, after};
 use github::api::Api;
 use github::app::Bot;
+use jobs::place::{Nickname, Place};
 use serde_json::{Value, json};
 
 const URL: &str = "https://github.com/acme/demo.git";
@@ -88,7 +89,10 @@ impl Stage {
     fn write(&self, name: &str, text: &str) {
         let path = self.work().join(name);
         fs::create_dir_all(path.parent().expect("a folder")).expect("a folder");
-        fs::write(path, text).expect("a file");
+        // Whole under its name, as a session writes a request: a desk that looks now sees all of it or nothing.
+        let part = path.with_added_extension("part");
+        fs::write(&part, text).expect("a file");
+        fs::rename(part, path).expect("its name");
     }
 
     /// Git in a folder of the stage, as the session's app.
@@ -1300,20 +1304,22 @@ fn the_desk_serves_until_the_session_ends() {
     let over = AtomicBool::new(false);
     std::thread::scope(|scope| {
         let (over, stage) = (&over, &stage);
-        scope.spawn(move || {
-            let session = stage.session("builder", "code");
-            let name = "00000000-0000-4000-a000-000000000001";
-            std::thread::sleep(Duration::from_millis(300));
-            stage.write(&format!(".pulsar-run/asks/{name}.json"), r#"{"do": "held"}"#);
-            for _ in 0..1000 {
-                if session.answer(name).is_some() {
-                    break;
+        session.with_desk(|desk| {
+            // The desk is open, so this request is one of its session.
+            scope.spawn(move || {
+                let session = stage.session("builder", "code");
+                let name = "00000000-0000-4000-a000-000000000001";
+                stage.write(&format!(".pulsar-run/asks/{name}.json"), r#"{"do": "held"}"#);
+                for _ in 0..1000 {
+                    if session.answer(name).is_some() {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(20));
                 }
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            over.store(true, Ordering::Relaxed);
+                over.store(true, Ordering::Relaxed);
+            });
+            desk.serve(over);
         });
-        session.with_desk(|desk| desk.serve(over));
     });
     assert_eq!(session.answer("00000000-0000-4000-a000-000000000001"), Some(Ok("{}".into())));
     assert_eq!(session.answer(&left), None, "what a cut session left is not done now");
@@ -1427,6 +1433,37 @@ fn a_draft_and_a_list_of_files_that_github_cut_short_do_not_merge() {
     stage.github.answer(&checks, 200, json!({"check_runs": [{"status": "completed", "conclusion": "success"}]}));
     session.types("merge", 9, false, &[]);
     assert!(session.does(&merge).contains("#9 merged"), "the honest one");
+}
+
+#[test]
+fn a_job_for_a_strangers_issue_is_refused() {
+    let stage = Stage::new();
+    let sha = stage.on_github(&format!("{MINE}/issue-6"), "src/a.py");
+    let session = stage.session("builder", "code");
+    place_here(&session.computer);
+    let job = |issue: u64| json!({"do": "job", "sha": sha, "name": "x", "run": ["true"], "hours": 0.1, "short": true, "issue": issue});
+    stage.issue(6, stranger(), &["in-progress"]);
+    session.refused(&job(6), "not trusted");
+    // The same request for an issue of the app passes, so the refusal is about the author.
+    stage.issue(5, bot(), &["in-progress"]);
+    session.does(&job(5));
+}
+
+/// A place on this computer whose box passed its test.
+fn place_here(computer: &Computer) {
+    let file = computer.config.join("places/near.toml");
+    let text = "kind = \"here\"\nprojects = [\"acme/demo\"]\nabout = \"near\"\n[box]\nkind = \"bwrap\"\n[limits]\nhours = 5\n";
+    fs::create_dir_all(computer.config.join("places")).expect("a folder");
+    fs::write(&file, text).expect("a file");
+    for (path, mode) in [(computer.config.join("places"), 0o700), (file, 0o600)] {
+        fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(mode)).expect("private");
+    }
+    let place = Place::read(computer, &Nickname::new("near").expect("a name")).expect("the place");
+    let has = ["bwrap", "flock", "setsid", "tar", "timeout", "du", "sha256sum"];
+    let seen = json!({"at": jobs::store::now(), "home": "/home/zofia", "real": ["/home/zofia", "/srv/jobs"], "user": "zofia", "uid": 1001, "gid": 1001,
+                      "free_kb": 900, "has": has, "hosts": [], "gpus": [], "tested": place.digest()});
+    fs::create_dir_all(computer.state.join("jobs/places")).expect("a folder");
+    fs::write(computer.state.join("jobs/places/near.json"), seen.to_string()).expect("what is known of the place");
 }
 
 #[test]

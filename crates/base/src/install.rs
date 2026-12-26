@@ -120,12 +120,24 @@ fn take(computer: &Computer, release: &Release, here: &Version, fetch: Fetch) ->
     } else if fs::read(computer.installed()).is_ok_and(|there| release.is(&there)) {
         computer.tell(format!("{} is the program of the release {version} already", computer.installed().display()));
     } else {
+        // A repair of a file that was changed here is no news. Another program under the version that was installed is.
+        let again = installed_version(computer).as_ref() == Some(version) && whole(computer).is_ok();
         let done = release.program(fetch).and_then(|program| install_bytes(computer, &program, Some(version)));
-        done.map_err(|fault| Fault::new(format!("nothing is installed, and what was there stays: {fault}")))?;
-        computer.tell(format!(
-            "installed {}, version {version}. `pulsar update --back` returns to the one before",
-            computer.installed().display()
-        ));
+        match done.map_err(|fault| Fault::new(format!("nothing is installed, and what was there stays: {fault}")))? {
+            Put::Newer(newer) => computer.tell(format!("the program here is {newer}, newer than the plugin's: it stays")),
+            Put::Installed => {
+                if again {
+                    computer.tell(format!(
+                        "the release {version} names another program than the one installed under that version: it was published \
+                         again, and it takes its place"
+                    ));
+                }
+                computer.tell(format!(
+                    "installed {}, version {version}. `pulsar update --back` returns to the one before",
+                    computer.installed().display()
+                ));
+            }
+        }
     }
     link_for_terminal(computer)
 }
@@ -182,15 +194,27 @@ pub fn installed_version(computer: &Computer) -> Option<Version> {
 
 /// Make this program the installed one, in one step. One that does not start changes nothing.
 pub fn put(computer: &Computer, program: &[u8]) -> Result<()> {
-    install_bytes(computer, program, None)
+    install_bytes(computer, program, None).map(drop)
 }
 
-/// The same, and with `expected` a program that says another version changes nothing.
-fn install_bytes(computer: &Computer, program: &[u8], expected: Option<&Version>) -> Result<()> {
+/// What became of a program that was to be installed.
+enum Put {
+    Installed,
+    /// This newer one is installed, so nothing changed.
+    Newer(Version),
+}
+
+/// The same, and with `expected` a program that says another version changes nothing, and neither does one that is older
+/// than the installed one.
+fn install_bytes(computer: &Computer, program: &[u8], expected: Option<&Version>) -> Result<Put> {
     let (link, versions) = (computer.installed(), versions(computer));
     let _alone = files::lock(computer, "install.lock", true)?;
+    // Under the lock: another update may have installed a newer one while this one was downloaded.
+    if let Some(newer) = expected.and_then(|expected| installed_version(computer).filter(|installed| installed > expected)) {
+        return Ok(Put::Newer(newer));
+    }
     if link.is_symlink() && holds(&link, program) {
-        return Ok(());
+        return Ok(Put::Installed);
     }
     let part = versions.join(".part");
     let made = place(&versions, &part, program, expected);
@@ -205,7 +229,7 @@ fn install_bytes(computer: &Computer, program: &[u8], expected: Option<&Version>
     point_to(computer, &name)?;
     let kept: Vec<PathBuf> = std::iter::once(place).chain(before.map(|before| versions.join(before))).collect();
     forget_old(&versions, &kept);
-    Ok(())
+    Ok(Put::Installed)
 }
 
 /// Move the link onto the program of one folder of the versions, in one step.

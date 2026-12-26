@@ -789,6 +789,51 @@ mod checkouts {
         }
     }
 
+    /// Issue 5 is the owner's own, so only the way of asking is wrong with a command on it.
+    struct Owners;
+
+    impl GitHub for Owners {
+        fn get(&self, path: &str) -> std::result::Result<Value, String> {
+            let owner = serde_json::json!({"login": "acme", "id": 1, "type": "User"});
+            Ok(match path {
+                "repos/{owner}/{repo}" => serde_json::json!({"owner": owner}),
+                "repos/{owner}/{repo}/issues/5" => serde_json::json!({"number": 5, "node_id": "I", "user": owner, "labels": []}),
+                _ => return Err(format!("no answer to {path}")),
+            })
+        }
+        fn about(&self, _: &str, _: &[&str]) -> std::result::Result<Value, String> {
+            let none = serde_json::json!({"totalCount": 0, "filteredCount": 0, "nodes": []});
+            Ok(serde_json::json!({"data": {"nodes": [{"id": "I", "userContentEdits": none, "timelineItems": none}]}}))
+        }
+    }
+
+    /// A question with its context is the one way to a person: no label, script or record asks in its place.
+    #[test]
+    fn a_session_knows_no_other_way_to_ask_a_person() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let top = folder.path().canonicalize().expect("it");
+        let work = top.join("work");
+        std::fs::create_dir(&work).expect("a folder");
+        let note = r#"{"can": "plan", "repository": "acme/demo", "protect": [], "labels": {"ready-for-human": "needs-human"}}"#;
+        std::fs::write(top.join("session.json"), note).expect("a note");
+        let places = Places { home: top.join("home"), state: top.join("state"), temporary: top.join("tmp") };
+        let given = Given { work: &work, places: &places, github: &Owners, efforts: &[] };
+        let answer = |command: &str| check(&Asked { call: Call::Command(command.into()), cwd: None, unasked: true }, &given);
+        for command in [
+            "python3 .skills/azimuth/tools/set_state.py 5 ready-for-human",
+            "python3 .skills/azimuth/tools/edit_ticket.py 5 --state=ready-for-human",
+            "pulsar record 5 --ask q.md",
+            "gh api repos/acme/demo/issues/5/labels -f 'labels[]=ready-for-human'",
+            "gh api repos/acme/demo/issues -f title=x -f 'labels[]=needs-human'",
+            "gh issue edit 5 --add-label needs-human",
+            "gh issue create -t x -b y --label needs-human",
+        ] {
+            let refused = format!("{:?}", answer(command).expect_err(command));
+            assert!(refused.contains("a person is asked with `pulsar ask"), "{command}: {refused}");
+        }
+        assert_eq!(answer("pulsar ask 5 --text \"Go on?\" --context c.md --yes-no \"It goes on.\" \"It stops.\"").err(), None);
+    }
+
     #[test]
     fn a_typed_number_is_claimed() {
         for front in ["git checkout -q --detach", "git switch --detach", "git worktree add .pulsar-run/before", "git checkout -b $name"] {

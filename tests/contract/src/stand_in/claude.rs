@@ -58,6 +58,12 @@ fn session(world: &Path, args: &[String]) -> i32 {
 
     from_repository(args, &work);
     std::thread::sleep(Duration::from_secs_f64(scene["sleep"].as_f64().unwrap_or(0.0)));
+    if let Some(name) = scene["until"].as_str() {
+        let end = now() + 120.0; // a case that fails leaves no program behind
+        while !world.join(name).exists() && now() < end {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
     if let Some(said) = scene["dies"].as_str() {
         eprintln!("{said}");
         return 1;

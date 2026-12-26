@@ -64,3 +64,35 @@ fn about(computer: &Computer, place: &Place) -> Result<Value> {
         "needs_login": facts.away.as_ref().is_some_and(|away| away.login), "ready": there.is_ready(),
     }))
 }
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
+    use base::systemd::Systemd;
+
+    use super::*;
+
+    /// `the_page_and_the_agent_read_no_private_word`, the page's side.
+    #[test]
+    fn the_page_reads_no_private_word_of_a_place() {
+        let made = tempfile::tempdir().expect("a folder");
+        let at = |name: &str| made.path().join(name);
+        let timer = Systemd { units: at("units"), live: false };
+        let computer = Computer::at(&at("home"), at("state"), at("config"), timer, Vec::new());
+        fs::create_dir_all(at("config/places")).expect("a folder");
+        let file = at("config/places/near.toml");
+        let place = "kind = \"here\"\nprojects = [\"acme/demo\"]\nabout = \"near secretword\"\n[private]\nhide = [\"secretword\"]\n\
+                     [box]\nkind = \"bwrap\"\n[limits]\nhours = 5\n";
+        fs::write(&file, place).expect("the place");
+        fs::set_permissions(at("config/places"), fs::Permissions::from_mode(0o700)).expect("a private folder");
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).expect("a private file");
+        let job = json!({"id": "j00000001", "asked": "", "name": "run secretword", "run": ["true"], "hours": 1.0, "results": "out",
+                         "repo": "demo", "place": "near", "note": "died on SecretWord"});
+        let job: Job = serde_json::from_value(job).expect("a job");
+        let shown = [facts_of(&computer, &job).expect("the job"), json!(places(&computer, "acme/demo").expect("the places"))];
+        let text = json!(shown).to_string();
+        assert!(text.contains("near [hidden]") && !text.to_lowercase().contains("secretword"), "{text}");
+    }
+}

@@ -18,23 +18,50 @@ main() {
     done
     site="${PULSAR_SITE:-https://github.com/LuCazzola/pulsar}"
     digests="${PULSAR_DIGESTS:-https://raw.githubusercontent.com/LuCazzola/pulsar/main/.claude-plugin/release}"
+    # From an HTTPS address no redirect leads to a line that others can change. No file of a release is near the limit.
+    get() {
+        case "$1" in https://*) only="--proto =https" ;; *) only="" ;; esac
+        # shellcheck disable=SC2086 # the two words of `only`, or none
+        curl $only -fsSL --max-filesize 200000000 --max-time 600 "$1" -o "$2"
+    }
     new="$(mktemp -d)"
     trap 'rm -rf "$new"' EXIT
-    curl -fsSL "$digests" -o "$new/release" || stop "the digests at $digests did not come. Is there a connection?"
+    get "$digests" "$new/release" || stop "the digests at $digests did not come. Is there a connection?"
+    # The same rules as `pulsar update`: a line in another form, a second version or a second digest is a fault, because
+    # a file that is read in part could name an old program.
     version="" sum="" first=""
-    while read -r first second rest || [ -n "$first" ]; do
-        if [ "$first" = version ]; then
-            version="$second"
-        elif [ "$second" = "pulsar-$cpu-linux" ]; then
-            sum="$first"
-        fi
-        first=""
+    spaces="$(printf ' \t\r')"
+    bad() { stop "$digests has a line that is no version and no digest, or one twice"; }
+    # `\r` is no white space for `IFS` in every shell, so a line can have words and no first one. No such line passes, also
+    # not the last one without a line end.
+    while IFS="$spaces" read -r first second rest || [ -n "$first$second$rest" ]; do
+        case "$first" in
+            "") [ -z "$second$rest" ] || bad ;;
+            "#"*) ;;
+            version)
+                [ -z "$version" ] && [ -n "$second" ] && [ -z "$rest" ] || bad
+                version="$second" ;;
+            *)
+                case "$first" in *[!0-9a-f]*) bad ;; esac
+                [ "${#first}" -eq 64 ] && [ -n "$second" ] && [ -z "$rest" ] || bad
+                if [ "$second" = "pulsar-$cpu-linux" ]; then
+                    [ -z "$sum" ] || bad
+                    sum="$first"
+                fi ;;
+        esac
+        first="" second="" rest=""
     done <"$new/release"
+    # Three numbers, and after a `-` what it is before its release.
     case "$version" in "" | *[!0-9A-Za-z.-]*) stop "$digests names no version" ;; esac
-    case "$sum" in *[!0-9a-f]*) sum="" ;; esac
-    [ "${#sum}" -eq 64 ] || stop "$digests has no digest for pulsar-$cpu-linux"
+    case "${version%%-*}" in
+        *[!0-9.]* | .* | *. | *..* | *.*.*.*) stop "$digests names no version" ;;
+        *.*.*) ;;
+        *) stop "$digests names no version" ;;
+    esac
+    case "$version" in *-*) case "${version#*-}" in "" | .* | *. | *..*) stop "$digests names no version" ;; esac ;; esac
+    [ -n "$sum" ] || stop "$digests has no digest for pulsar-$cpu-linux"
     address="$site/releases/download/v$version/pulsar-$cpu-linux"
-    curl -fsSL "$address" -o "$new/pulsar" || stop "$address did not come whole"
+    get "$address" "$new/pulsar" || stop "$address did not come whole"
     printf '%s  %s\n' "$sum" "$new/pulsar" | sha256sum -c >/dev/null 2>&1 || stop "$address is not the program of the release $version"
     chmod 755 "$new/pulsar"
     "$new/pulsar" install

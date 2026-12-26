@@ -151,7 +151,9 @@ impl Place {
 
     fn lines(&self, name: &str) -> Vec<Value> {
         let text = files::text(&self.path(name)).expect("a file").unwrap_or_default();
-        text.lines().map(|line| serde_json::from_str(line).expect("JSON")).collect()
+        // A stand-in may still write the last one: a line counts once its end is there.
+        let whole = text.split_inclusive('\n').filter(|line| line.ends_with('\n'));
+        whole.map(|line| serde_json::from_str(line).expect("JSON")).collect()
     }
 
     /// What each session was given and saw.

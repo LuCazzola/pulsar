@@ -6,7 +6,7 @@ use base::lines::WORK_STATES;
 use base::ordered::{Json, Ordered};
 use base::repository::COLLECT;
 use base::team::{self, AGENTS};
-use base::text::{ascii_json, line_of, mark_of, plain_line, sha256};
+use base::text::{as_written, ascii_json, line_of, mark_of, plain_line, sha256};
 use base::{Computer, Fault, Result, Table, claude_code, fail, files, tables};
 use github::app;
 use github::milestones::BUCKET;
@@ -143,6 +143,29 @@ struct Draft<'a> {
     notes: Vec<String>,
 }
 
+/// The lines that a person reads. The repository chose some of the words in them, so a line goes in as one line: a line break
+/// in a value shows as `?`, and no value makes a line that looks like one of pulsar's.
+#[derive(Default)]
+struct Page(Vec<String>);
+
+impl Page {
+    fn line(&mut self, line: impl AsRef<str>) {
+        self.0.push(plain_line(line.as_ref()));
+    }
+
+    fn lines<T: AsRef<str>>(&mut self, lines: impl IntoIterator<Item = T>) {
+        lines.into_iter().for_each(|line| self.line(line));
+    }
+
+    fn gap(&mut self) {
+        self.0.push(String::new());
+    }
+
+    fn text(&self) -> String {
+        self.0.join("\n")
+    }
+}
+
 /// The texts of a list, or a word for an empty one.
 fn listed(all: &[String], none: &str) -> String {
     if all.is_empty() { none.into() } else { all.join(", ") }
@@ -153,7 +176,8 @@ fn after_comma(all: &[String]) -> String {
 }
 
 impl Draft<'_> {
-    /// A yes is for exactly this program and exactly these settings, so both are part of the number.
+    /// A yes is for exactly this program and exactly these settings, so both are part of the number. The settings of the setup
+    /// command can come from a `pulsar-init` that is not on the default branch, so they are part of it too.
     fn number(&self) -> Number {
         let then: Vec<_> = self.protect.iter().flatten().map(|one| (&one.branch, &one.then)).collect();
         let version = env!("CARGO_PKG_VERSION");
@@ -161,6 +185,7 @@ impl Draft<'_> {
             vec![json!(version), json!(self.program), json!(self.project.url), json!(self.answers), json!(self.project.settings())];
         all.extend([json!(then), json!(self.labels())]);
         all.extend(self.events.then(policy));
+        all.extend((!self.environment.is_empty()).then(|| json!(self.environment)));
         Number(mark_of(&all)[..DIGITS].into())
     }
 
@@ -224,201 +249,213 @@ impl Draft<'_> {
         let commands: Vec<&str> = answers.checks.0.iter().map(|(_, command)| command.as_str()).collect();
         let checks = if commands.is_empty() { "azimuth's checks".into() } else { commands.join(", ") };
         let (setup, sandbox) = (&answers.environment.setup, &answers.sandbox);
-        let mut out = vec![
-            format!(
-                "Pulsar for {}/{}: agents work here on a timer, and you merge what they make.\n",
-                self.project.owner, self.project.name
-            ),
-            format!("- Checks that must pass: {}", line_of(&checks, 80)),
-        ];
+        let mut out = Page::default();
+        let (owner, name) = (&self.project.owner, &self.project.name);
+        out.line(format!("Pulsar for {owner}/{name}: agents work here on a timer, and you merge what they make."));
+        out.gap();
+        out.line(format!("- Checks that must pass: {}", as_written(&checks, 80)));
         if !setup.is_empty() {
             let place = if self.boxed { "" } else { " outside any sandbox" };
-            out.push(format!("- Before each session, this runs{place}: {}", line_of(setup, 160)));
+            out.line(format!("- Before each session, this runs{place}: {}", as_written(setup, 160)));
         }
         let (reads, writes) = (listed(&sandbox.allow_read, "nothing"), listed(&sandbox.allow_write, "nothing"));
-        out.push(format!("- The sandbox opens to read: {}. To write: {}", line_of(&reads, 160), line_of(&writes, 120)));
+        out.line(format!("- The sandbox opens to read: {}. To write: {}", as_written(&reads, 160), as_written(&writes, 120)));
+        if !setup.is_empty() && self.boxed {
+            for (does, paths) in self.opened_to_setup() {
+                out.line(format!("- The setup command also {does}: {}", as_written(&paths, 160)));
+            }
+        }
         if !self.project.unaccepted().is_empty() {
-            out.push(
+            out.line(
                 "- READ FIRST: the repository holds settings that this computer did not accept yet, and they decide what runs here. \
-                 They stand below, and in `details`"
-                    .into(),
+                 They stand below, and in `details`",
             );
         }
         let (starts, agent) = (self.timers(), claude_code::NAME);
-        out.push(format!("- This computer: the runner and {starts} timers. They run while you are logged out, on your {agent} plan"));
-        out.push(if self.installed() {
-            "- GitHub: what is missing of the labels, the agents' branch and the protection".into()
+        out.line(format!("- This computer: the runner and {starts} timers. They run while you are logged out, on your {agent} plan"));
+        out.line(if self.installed() {
+            "- GitHub: what is missing of the labels, the agents' branch and the protection".to_string()
         } else {
             let first = if self.project.is_empty() { format!(", a first commit on `{branch}`") } else { String::new() };
             format!("- GitHub: labels, the branch `{BRANCH}`{first} and a pull request")
         });
-        out.push(if self.protect.is_some() {
+        out.line(if self.protect.is_some() {
             let other = if answers.second_person { ", which another person approves" } else { "" };
             format!("- After your merge: you change `{branch}` only through pull requests{other}")
         } else {
             format!("- After your merge: pulsar holds `{branch}`. GitHub protects no branch of a private repository on a free plan")
         });
-        out.push(format!("- You: {}", self.persons_part().join(", then ")));
+        out.line(format!("- You: {}", self.persons_part().join(", then ")));
         if issues > 0 {
-            out.push(format!(
+            out.line(format!(
                 "- Your open issues, {issues} with the pull requests: the planner sorts them, and closes what the code has overtaken"
             ));
         }
-        out.join("\n")
+        out.text()
+    }
+
+    /// What the settings of the repository open to the box of the setup command: the word for it, and the paths.
+    fn opened_to_setup(&self) -> Vec<(&'static str, String)> {
+        let opened = |(key, does): (&str, &'static str)| {
+            let all = self.environment.get(key).and_then(Value::as_array).into_iter().flatten();
+            let paths: Vec<&str> = all.filter_map(Value::as_str).filter(|path| !path.is_empty()).collect();
+            (!paths.is_empty()).then(|| (does, paths.join(", ")))
+        };
+        [("setup_reads", "reads"), ("setup_writes", "writes in")].into_iter().filter_map(opened).collect()
     }
 
     fn text(&self, number: &Number) -> Result<String> {
         let project = self.project;
-        let mut out = vec![
-            format!("Pulsar setup for {}/{}, plan {number}\n", project.owner, project.name),
-            "Scheduled agents will work on this repository. Their work waits on `agents/pulsar/main` until you take it.\n".into(),
-        ];
+        let mut out = Page::default();
+        out.line(format!("Pulsar setup for {}/{}, plan {number}", project.owner, project.name));
+        out.gap();
+        out.line("Scheduled agents will work on this repository. Their work waits on `agents/pulsar/main` until you take it.");
+        out.gap();
         self.agents_get(&mut out)?;
         self.on_this_computer(&mut out);
         self.in_the_repository(&mut out);
         self.on_github(&mut out);
         if !self.notes.is_empty() {
-            out.push("\nRead this".into());
-            out.extend(self.notes.iter().map(|note| format!("- {note}")));
+            out.gap();
+            out.line("Read this");
+            out.lines(self.notes.iter().map(|note| format!("- {note}")));
         }
-        out.push("\nYour part after the yes".into());
-        out.extend(self.persons_part().iter().map(|part| format!("- {part}")));
+        out.gap();
+        out.line("Your part after the yes");
+        out.lines(self.persons_part().iter().map(|part| format!("- {part}")));
         if !self.installed() {
-            out.push("The setup waits for your merge and goes on by itself".into());
+            out.line("The setup waits for your merge and goes on by itself");
         }
-        // The repository chose some of these words, and a terminal obeys signs that a person does not see.
-        Ok(out.join("\n").split('\n').map(plain_line).collect::<Vec<_>>().join("\n"))
+        Ok(out.text())
     }
 
     fn source(&self, part: &str) -> String {
         self.sources.get(part).map(|from| format!("   (from: {})", line_of(from, 160))).unwrap_or_default()
     }
 
-    fn agents_get(&self, out: &mut Vec<String>) -> Result<()> {
+    fn agents_get(&self, out: &mut Page) -> Result<()> {
         let (project, answers) = (self.project, self.answers);
-        out.push("What the agents get".into());
+        out.line("What the agents get");
         let from = self.source("checks");
         if answers.checks.0.is_empty() {
-            out.push(format!("- check checks: azimuth's{from}"));
+            out.line(format!("- check checks: azimuth's{from}"));
         }
-        out.extend(answers.checks.0.iter().map(|(name, command)| format!("- check {name}: {command}{from}")));
+        out.lines(answers.checks.0.iter().map(|(name, command)| format!("- check {name}: {command}{from}")));
         let setup = &answers.environment.setup;
-        out.push(format!("- setup of a fresh copy: {}{}", if setup.is_empty() { "none" } else { setup }, self.source("environment")));
+        out.line(format!("- setup of a fresh copy: {}{}", if setup.is_empty() { "none" } else { setup }, self.source("environment")));
         if !setup.is_empty() && !self.boxed {
-            out.push("    It runs before each session, outside any sandbox and with your logins (`setup_sandbox = false`)".into());
+            out.line("    It runs before each session, outside any sandbox and with your logins (`setup_sandbox = false`)");
         } else if !setup.is_empty() {
-            out.push("    It runs before each session, in a sandbox of its own: it writes in the copy, and sees no login".into());
-            for (key, does) in [("setup_reads", "reads"), ("setup_writes", "writes in")] {
-                let all = self.environment.get(key).and_then(Value::as_array).into_iter().flatten();
-                let opened: Vec<&str> = all.filter_map(Value::as_str).filter(|path| !path.is_empty()).collect();
-                if !opened.is_empty() {
-                    out.push(format!("    It also {does}: {}", opened.join(", ")));
-                }
+            out.line("    It runs before each session, in a sandbox of its own: it writes in the copy, and sees no login");
+            for (does, paths) in self.opened_to_setup() {
+                out.line(format!("    It also {does}: {paths}"));
             }
         }
         let sandbox = &answers.sandbox;
-        out.push(format!("- network: only {}", sandbox.allowed_domains.join(", ")));
+        out.line(format!("- network: only {}", sandbox.allowed_domains.join(", ")));
         let hidden = listed(&sandbox.deny_read, "only your logins and keys");
-        out.push(format!("- hidden files: {hidden}; open to read: {}", listed(&sandbox.allow_read, "nothing")));
-        out.push(format!("- writes outside their copy: {}", listed(&sandbox.allow_write, "none")));
-        out.push(format!("- files only you change: pulsar's own{}", after_comma(&answers.protect.paths)));
-        out.push(format!("- people they listen to: you{}", after_comma(&answers.trust.people)));
+        out.line(format!("- hidden files: {hidden}; open to read: {}", listed(&sandbox.allow_read, "nothing")));
+        out.line(format!("- writes outside their copy: {}", listed(&sandbox.allow_write, "none")));
+        out.line(format!("- files only you change: pulsar's own{}", after_comma(&answers.protect.paths)));
+        out.line(format!("- people they listen to: you{}", after_comma(&answers.trust.people)));
         if !answers.trust.control.is_empty() {
-            out.push(format!("- people who start and set them from the page: you{}", after_comma(&answers.trust.control)));
+            out.line(format!("- people who start and set them from the page: you{}", after_comma(&answers.trust.control)));
         }
         if !project.unaccepted().is_empty() {
-            out.push(
-                "\nThis is in the repository already, and this computer did not accept it yet. It decides what runs here. Your yes accepts it:"
-                    .into(),
-            );
-            out.extend(project.unaccepted().iter().map(|line| format!("    {line}")));
-            out.push(String::new());
+            out.gap();
+            out.line("This is in the repository already, and this computer did not accept it yet. It decides what runs here. Your yes accepts it:");
+            out.lines(project.unaccepted().iter().map(|line| format!("    {line}")));
+            out.gap();
         }
         let can = |text: &str| team::parse_agent(text).0.remove("can").unwrap_or_else(|| "code".into());
         let agents = team::files_of(project.computer, &project.repo, AGENTS)?;
         let roles: Vec<String> = agents.iter().map(|(name, source)| plain_line(&format!("{name} {}", can(&source.text)))).collect();
-        out.push(format!("- your agents, and what each may do: {}", roles.join(", ")));
+        out.line(format!("- your agents, and what each may do: {}", roles.join(", ")));
         let review = if answers.review.scope == "agents" {
             "no review; a small workflow passes them"
         } else {
             "the reviewer decides them too; a pause stops them"
         };
-        out.push(format!("- your own pull requests: {review}"));
+        out.line(format!("- your own pull requests: {review}"));
         let (by_hand, timed): (Vec<_>, Vec<_>) = answers.schedules.0.iter().partition(|(_, time)| time.is_empty());
         let starts: Vec<String> = timed.iter().map(|(name, time)| format!("{name} {time}")).collect();
-        out.push(format!("- starts, {}: {}", answers.timezone, if starts.is_empty() { "none".into() } else { starts.join("; ") }));
+        out.line(format!("- starts, {}: {}", answers.timezone, if starts.is_empty() { "none".into() } else { starts.join("; ") }));
         let by_hand: Vec<String> = by_hand.iter().map(|(name, _)| name.clone()).collect();
-        out.push(format!("- by hand only: {}", listed(&by_hand, "none")));
-        out.push(format!("- {}: {}{}", claude_code::ACCOUNT_WORD, answers.account, self.source("account")));
-        out.push("- GitHub identity: their own GitHub App".into());
+        out.line(format!("- by hand only: {}", listed(&by_hand, "none")));
+        out.line(format!("- {}: {}{}", claude_code::ACCOUNT_WORD, answers.account, self.source("account")));
+        out.line("- GitHub identity: their own GitHub App");
         Ok(())
     }
 
-    fn on_this_computer(&self, out: &mut Vec<String>) {
+    fn on_this_computer(&self, out: &mut Page) {
         let (computer, agent, timers) = (self.project.computer, claude_code::NAME, self.timers());
-        out.push("\nOn this computer".into());
+        out.gap();
+        out.line("On this computer");
         let (version, place) = (env!("CARGO_PKG_VERSION"), computer.installed());
-        out.push(format!("- install the runner {version} in {}. The SHA-256 of its files: {}", place.display(), self.program));
-        out.push(format!("- run the checks once in the sandbox, on your {agent} plan; then make {timers} timers"));
-        out.push("- let the timers run while you are logged out (linger)".into());
+        out.line(format!("- install the runner {version} in {}. The SHA-256 of its files: {}", place.display(), self.program));
+        out.line(format!("- run the checks once in the sandbox, on your {agent} plan; then make {timers} timers"));
+        out.line("- let the timers run while you are logged out (linger)");
         if claude_code::plugin_folders(computer).is_empty() {
-            out.push(format!("- add pulsar's skills to {agent}"));
+            out.line(format!("- add pulsar's skills to {agent}"));
         }
     }
 
-    fn in_the_repository(&self, out: &mut Vec<String>) {
+    fn in_the_repository(&self, out: &mut Page) {
         if self.installed() {
-            out.push("\nNothing changes in the repository: it has pulsar already".into());
+            out.gap();
+            out.line("Nothing changes in the repository: it has pulsar already");
             return;
         }
-        out.push(format!("\nIn the repository, on the new branch `{BRANCH}`"));
-        out.push(format!("- add {}", own_files::own().collect::<Vec<_>>().join(", ")));
-        out.push("- add a section to CLAUDE.md; everything else in it stays".into());
+        out.gap();
+        out.line(format!("In the repository, on the new branch `{BRANCH}`"));
+        out.line(format!("- add {}", own_files::own().collect::<Vec<_>>().join(", ")));
+        out.line("- add a section to CLAUDE.md; everything else in it stays");
     }
 
-    fn on_github(&self, out: &mut Vec<String>) {
+    fn on_github(&self, out: &mut Page) {
         let branch = &self.project.default;
-        out.push("\nOn GitHub".into());
+        out.gap();
+        out.line("On GitHub");
         if self.project.is_empty() {
-            out.push(format!("- push: the first commit of `{branch}`, with no file in it"));
+            out.line(format!("- push: the first commit of `{branch}`, with no file in it"));
         }
-        out.push(format!("- labels: create the labels {}, and the milestone {BUCKET}", self.labels().join(", ")));
+        out.line(format!("- labels: create the labels {}, and the milestone {BUCKET}", self.labels().join(", ")));
         if self.installed() {
-            out.push(format!("- push: make the branch `{COLLECT}` when it is missing"));
+            out.line(format!("- push: make the branch `{COLLECT}` when it is missing"));
         } else {
-            out.push(format!("- push: push `{BRANCH}`, and after your merge make the branch `{COLLECT}`"));
-            out.push(format!("- pr: open a pull request from `{BRANCH}` into `{branch}`"));
+            out.line(format!("- push: push `{BRANCH}`, and after your merge make the branch `{COLLECT}`"));
+            out.line(format!("- pr: open a pull request from `{BRANCH}` into `{branch}`"));
         }
         match &self.protect {
-            None => out.push(format!(
-                "- protect: nothing. GitHub protects no branch of a private repository on a free plan, so pulsar holds the lock:\n    \
-                 the agents' login reads code and writes none, and the runner checks each push and merge.\n    \
-                 Only you merge into `{branch}`. Nothing on GitHub stops a mistake of your own there"
-            )),
+            None => {
+                out.line("- protect: nothing. GitHub protects no branch of a private repository on a free plan, so pulsar holds the lock:");
+                out.line("    the agents' login reads code and writes none, and the runner checks each push and merge.");
+                out.line(format!("    Only you merge into `{branch}`. Nothing on GitHub stops a mistake of your own there"));
+            }
             Some(all) => {
-                out.push(format!(
+                out.line(format!(
                     "- protect: set branch protection, after your merge. You then change `{branch}` only through pull requests, \
                      administrators too"
                 ));
                 if self.answers.second_person {
-                    out.push(format!(
-                        "    More than one person can push here, so another person approves each pull request into `{branch}`,\n    \
-                         and a new commit takes the approval back. Who pushed the last commit cannot approve it. \
-                         `\"second_person\": false` in the answers leaves this out"
+                    out.line(format!(
+                        "    More than one person can push here, so another person approves each pull request into `{branch}`,"
                     ));
+                    out.line(
+                        "    and a new commit takes the approval back. Who pushed the last commit cannot approve it. \
+                         `\"second_person\": false` in the answers leaves this out",
+                    );
                 }
                 for Protection { branch, now, then } in all {
                     let now = if now.is_empty() { "no protection".into() } else { ascii_json(now) };
-                    out.push(format!("    now  {branch}: {now}"));
-                    out.push(format!("    then {branch}: {}", ascii_json(then)));
+                    out.line(format!("    now  {branch}: {now}"));
+                    out.line(format!("    then {branch}: {}", ascii_json(then)));
                 }
             }
         }
         if self.events {
-            out.push(format!(
-                "- policy: let GitHub start {OWNERS} on `{EVENT}`. GitHub blocks that event in a public repository,\n    \
-                 and without it your own pull requests cannot merge. The workflow runs no code of a pull request"
-            ));
+            out.line(format!("- policy: let GitHub start {OWNERS} on `{EVENT}`. GitHub blocks that event in a public repository,"));
+            out.line("    and without it your own pull requests cannot merge. The workflow runs no code of a pull request");
         }
     }
 }
