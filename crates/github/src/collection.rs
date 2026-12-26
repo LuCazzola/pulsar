@@ -1,7 +1,8 @@
 //! The agents' collected work on its way to the default branch. One pull request is open for each collection branch, and only
 //! the owner merges it. The runner gives its word on it when each part was approved already, so the owner needs no command.
 //!
-//! All of it goes through the person's own `gh`. Nothing here merges, and no function takes a branch to write to.
+//! All of it goes through the person's own `gh`. Nothing here merges into the default branch. A finished goal's branch goes
+//! into another collection branch, by [`Collected::carry`].
 use std::collections::BTreeSet;
 
 use base::repository::{Clone as Cached, collection};
@@ -14,8 +15,9 @@ use serde_json::{Value, json};
 
 use crate::data::{self, Pull};
 use crate::gh::quoted;
-use crate::reviews::{Checks, REVIEW, checks_of, is_approved, last_review};
+use crate::reviews::{Checks, MergeRules, REVIEW, checks_of, is_approved, last_review};
 use crate::trust::Whose;
+use crate::way::Collection;
 use crate::{Gh, Policy};
 
 /// The runner's word on a pull request: the owner can merge it as it is, or why they should look first.
@@ -24,6 +26,16 @@ use crate::{Gh, Policy};
 pub enum Word {
     Given,
     Withheld(String),
+}
+
+/// How the way of a finished goal's branch into the next one went.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[must_use]
+pub enum Carried {
+    /// The next branch has all of it.
+    Nothing,
+    Merged,
+    Held(String),
 }
 
 fn withheld(why: impl Into<String>) -> Result<Word> {
@@ -180,14 +192,78 @@ impl Collected<'_> {
         if let Some(file) = self.protected_file(&settings, head)? {
             return withheld(format!("it changes the protected file {}", plain_line(&file)));
         }
-        let mut open = self.commits(head)?;
-        open.retain(|made| !self.brings_only_the_default_branch(made));
-        self.without_approved(&mut open, target)?;
-        self.without_pushed(&mut open, target)?;
-        match open.first() {
+        match self.unread(target, &self.clone.main(), head, true)?.first() {
             None => Ok(Word::Given),
             Some(made) => withheld(format!("the reviewer did not approve commit {}", &made.commit.0[..7])),
         }
+    }
+
+    /// The commits that `head` of `target` has and `base` lacks, which nobody approved and the owner did not push. With
+    /// `goals` a merge of a goal's branch counts by the commits of that branch.
+    fn unread(&self, target: &str, base: &str, head: &Commit, goals: bool) -> Result<Vec<Made>> {
+        let mut open = self.commits(base, head)?;
+        open.retain(|made| !self.brings_only(made, base));
+        self.without_approved(&mut open, target)?;
+        self.without_pushed(&mut open, target)?;
+        if goals {
+            self.without_goals(&mut open, target)?;
+        }
+        Ok(open)
+    }
+
+    /// Take out each merge of a goal's branch that holds what git makes of the two, and nothing that nobody read. The
+    /// message only says against which branch the approvals are looked up: a false name finds none.
+    fn without_goals(&self, open: &mut Vec<Made>, target: &str) -> Result<()> {
+        let mut left = Vec::new();
+        for made in open.drain(..) {
+            let [ours, brought] = &made.parents[..] else {
+                left.push(made);
+                continue;
+            };
+            let said = self.git(&["log", "-1", "--format=%s", &made.commit.0])?;
+            let named = said.strip_prefix("Merge ").and_then(|said| said.strip_suffix(&format!(" into {target}")));
+            let goal = named.and_then(|name| Collection::of(name, &self.clone.default).ok());
+            let read = match goal.filter(|goal| goal.branch() != target) {
+                Some(goal) if self.is_merge_of(&made, ours, brought) => {
+                    self.unread(goal.branch(), ours, &Commit::try_from(brought.clone())?, false)?.is_empty()
+                }
+                _ => false,
+            };
+            if !read {
+                left.push(made);
+            }
+        }
+        *open = left;
+        Ok(())
+    }
+
+    /// Put a finished goal's branch into the branch where it goes next. Only when nobody has to read it first: each commit
+    /// was approved, it changes no protected file, and the checks passed on the merged result, which is its own head.
+    pub fn carry(&self, goal: &Collection, next: &Collection) -> Result<Carried> {
+        let held = |why: String| Ok(Carried::Held(why));
+        let (from, into) = (format!("refs/remotes/origin/{}", goal.branch()), format!("refs/remotes/origin/{}", next.branch()));
+        if !self.clone.has(&from) || self.git(&["rev-list", "-n1", &format!("{into}..{from}")])?.is_empty() {
+            return Ok(Carried::Nothing);
+        }
+        let settings = consent::accepted_config(self.computer, self.clone)?;
+        if MergeRules::of(&settings)?.branches.iter().any(|branch| branch == next.branch()) {
+            return held(format!("you merge into `{}` yourself", next.branch()));
+        }
+        // What the next branch has and this one lacks comes in first: the checks then run on what merges.
+        self.clone.follow(self.computer, goal.branch(), next.branch())?;
+        let head = Commit::try_from(self.git(&["rev-parse", "--verify", &from])?)?;
+        match checks_of(&self.gh, &head.0)? {
+            Checks::Success => {}
+            other => return held(format!("the checks of its merged result: {}", other.word())),
+        }
+        if let Some(file) = self.protected_file(&settings, &head)? {
+            return held(format!("it changes the protected file {}", plain_line(&file)));
+        }
+        if let Some(made) = self.unread(goal.branch(), &into, &head, false)?.first() {
+            return held(format!("the reviewer did not approve commit {}", &made.commit.0[..7]));
+        }
+        self.clone.take_goal(self.computer, next.branch(), goal.branch(), &head.0)?;
+        Ok(Carried::Merged)
     }
 
     fn git(&self, args: &[&str]) -> Result<String> {
@@ -223,9 +299,9 @@ impl Collected<'_> {
         Ok(String::from_utf8_lossy(&said.out).split('\0').filter(|file| !file.is_empty()).map(str::to_string).collect())
     }
 
-    /// The commits of the collection branch itself that the default branch does not have, the newest first.
-    fn commits(&self, head: &Commit) -> Result<Vec<Made>> {
-        let range = format!("{}..{}", self.clone.main(), head.0);
+    /// The commits of a collection branch itself that `base` does not have, the newest first.
+    fn commits(&self, base: &str, head: &Commit) -> Result<Vec<Made>> {
+        let range = format!("{base}..{}", head.0);
         let listed = self.git(&["rev-list", "--first-parent", "--no-commit-header", "--format=%H %T %P", &range])?;
         let read = |line: &str| {
             let mut names = line.split_whitespace().map(str::to_string);
@@ -235,11 +311,15 @@ impl Collected<'_> {
         listed.lines().map(read).collect()
     }
 
-    /// Whether it is a merge of the default branch that holds exactly what git makes of the two.
-    fn brings_only_the_default_branch(&self, made: &Made) -> bool {
+    /// Whether it is a merge of the default branch, or of `base`, that holds exactly what git makes of the two.
+    fn brings_only(&self, made: &Made, base: &str) -> bool {
         let [ours, brought] = &made.parents[..] else { return false };
-        self.clone.git(&["merge-base", "--is-ancestor", brought, &self.clone.main()]).ok
-            && self.git(&["merge-tree", "--write-tree", "--no-messages", ours, brought]).is_ok_and(|tree| tree == made.tree)
+        let there = |branch: &str| self.clone.git(&["merge-base", "--is-ancestor", brought, branch]).ok;
+        (there(&self.clone.main()) || there(base)) && self.is_merge_of(made, ours, brought)
+    }
+
+    fn is_merge_of(&self, made: &Made, ours: &str, brought: &str) -> bool {
+        self.git(&["merge-tree", "--write-tree", "--no-messages", ours, brought]).is_ok_and(|tree| tree == made.tree)
     }
 
     /// Take out each commit that GitHub made of a pull request which the reviewer approved, for this target and at its last commit.

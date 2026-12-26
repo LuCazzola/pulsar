@@ -153,6 +153,44 @@ impl Clone {
             return Ok(());
         }
         let commit = if !there || contains(&theirs, &ours) { theirs } else { self.merged(target, next, &ours, &theirs)? };
+        self.send(&commit, target)
+    }
+
+    /// Put a finished goal's branch into the branch where it goes next, with a merge commit. `goal` is the whole name of
+    /// the commit that was looked at, and it holds all of `next`, so the merged result is that very tree. A branch that
+    /// moved in the meantime refuses the push.
+    pub fn take_goal(&self, computer: &Computer, next: &str, branch: &str, goal: &str) -> Result<()> {
+        if pause::on(computer, &self.repo) {
+            return fail("pulsar is paused");
+        }
+        if !collection(next) || !collection(branch) || next == self.default || next == branch {
+            return fail(format!("`{branch}` goes into no branch but a collection branch `agents/pulsar/<name>`"));
+        }
+        let ours = format!("refs/remotes/origin/{next}");
+        if !self.git(&["merge-base", "--is-ancestor", &ours, goal]).ok {
+            return fail(format!("`{branch}` does not hold all of `{next}` yet"));
+        }
+        let tip = self.git(&["rev-parse", "--verify", &ours]).text();
+        let tree = self.git(&["rev-parse", "--verify", &format!("{goal}^{{tree}}")]).text();
+        let commit = self.commit(&tree, &[&tip, goal], &format!("Merge {branch} into {next}"))?;
+        self.send(&commit, next)
+    }
+
+    /// A commit of pulsar's own, with these parents.
+    fn commit(&self, tree: &str, parents: &[&str], message: &str) -> Result<String> {
+        let mut args = Vec::new();
+        if self.git(&["config", "user.email"]).text().is_empty() {
+            args.extend(["-c", "user.name=pulsar", "-c", "user.email=pulsar@localhost"]);
+        }
+        args.extend(["commit-tree", tree]);
+        args.extend(parents.iter().flat_map(|parent| ["-p", *parent]));
+        args.extend(["-m", message]);
+        let commit = self.git(&args);
+        if commit.ok { Ok(commit.text()) } else { fail(format!("could not make the commit: {}", last_line(&commit.err))) }
+    }
+
+    /// Put a commit on a collection branch, and only forward.
+    fn send(&self, commit: &str, target: &str) -> Result<()> {
         let pushed = git_far(&self.folder, &["push", "--quiet", "origin", &format!("{commit}:refs/heads/{target}")], FETCH);
         if !pushed.ok {
             return fail(format!("could not push `{target}`: {}", last_line(&pushed.err)));
@@ -177,14 +215,7 @@ impl Clone {
                  the agents start again after that"
             ));
         }
-        let mut args = Vec::new();
-        if self.git(&["config", "user.email"]).text().is_empty() {
-            args.extend(["-c", "user.name=pulsar", "-c", "user.email=pulsar@localhost"]);
-        }
-        let message = format!("Merge {next} into {target}");
-        args.extend(["commit-tree", said.lines().next().unwrap_or(""), "-p", ours, "-p", theirs, "-m", &message]);
-        let commit = self.git(&args);
-        if commit.ok { Ok(commit.text()) } else { fail(format!("could not merge `{next}` into `{target}`: {}", last_line(&commit.err))) }
+        self.commit(said.lines().next().unwrap_or(""), &[ours, theirs], &format!("Merge {next} into {target}"))
     }
 }
 
