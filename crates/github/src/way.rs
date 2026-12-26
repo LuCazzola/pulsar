@@ -107,7 +107,7 @@ impl Way {
 }
 
 /// The choices of a milestone that count: those that no session wrote. While sessions work, those noted before the first of
-/// them count, and [`disown`] keeps a change out after them. A milestone that no program of a person made chooses nothing.
+/// them count, and [`disown`] keeps a change out after them. A milestone that an app made chooses nothing.
 pub fn trusted(computer: &Computer, repo: &str, milestone: &data::Milestone, default: &str) -> Result<Way> {
     Way::of_text(&counted(computer, Some(repo), milestone)?, default)
 }
