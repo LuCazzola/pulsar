@@ -4,6 +4,10 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 
 ## Not released yet
 
+**New**
+
+- A loop on one number for the scientist: a plan with a `## Loop` part, then `pulsar loop`. It keeps a try only when it is better twice, as a commit, and takes each other one back.
+
 **Changed**
 
 - What your computers write into `pulsar-state` is encrypted with a secret that GitHub never gets. On each computer, run `pulsar page`, then scan the new code on each device. A second computer asks for the code that `pulsar page --code` shows on the first.
