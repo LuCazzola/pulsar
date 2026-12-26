@@ -20,6 +20,8 @@ const SCRIPT_TEXTS: [&str; 5] = ["--comment", "--verified", "--where", "--repro"
 const FOUND: [&str; 4] = ["-exec", "-execdir", "-ok", "-okdir"];
 /// The builtins that give a variable to the commands behind them.
 const SETTING: [&str; 5] = ["export", "declare", "typeset", "readonly", "local"];
+/// Programs that run a text again, as a shell does or nearly. `env` does it with `-S`. The guard opens none of these texts.
+const RERUN: [&str; 9] = ["watch", "parallel", "ssh", "su", "runuser", "sg", "script", "tmux", "screen"];
 /// The folder of azimuth's scripts, in a path.
 const SCRIPT_FOLDER: &str = r"azimuth/(\.?/)*tools/";
 /// The variables with which `gh` names another repository.
@@ -37,7 +39,7 @@ impl Unseen {
     /// Refuse a call in these words that has a word which decides and is not written out.
     pub fn in_a_call(&self, words: &[String]) -> Result {
         self.in_the_setting(words)?;
-        if puts_a_name_into_a_call(words) {
+        if runs_a_text_with_a_call(words) {
             return refuse(HOW);
         }
         let script = script_at(words);
@@ -121,46 +123,59 @@ fn only_reads(words: &[String], at: usize) -> bool {
     let program = programs.iter().rfind(|name| **name < at).filter(|_| !programs.contains(&at)).copied();
     program.is_some_and(|name| {
         let base = base(&words[name]);
-        PRINTS.contains(&base) || base == "find" || base == "git" && words.get(name + 1).is_some_and(|verb| verb == "grep")
+        let verb = words.get(name + 1).map_or("", String::as_str);
+        PRINTS.contains(&base) || base == "find" || base == "git" && ["grep", "diff", "add"].contains(&verb) || prints_lines(&words[name..])
     })
 }
 
-/// Whether `find` or `xargs` puts a name into the text of a command that has a judged call. The name is in no rule's sight.
-fn puts_a_name_into_a_call(words: &[String]) -> bool {
-    let replaced = replaced_by(words);
-    words.iter().enumerate().any(|(at, text)| {
-        text.contains(char::is_whitespace)
-            && replaced.iter().any(|name| text.contains(name))
-            // The pattern is made only for such a text: the guard answers each command.
-            && pattern!(r"(^|[^A-Za-z0-9_-])gh([^A-Za-z0-9_-]|$)|set_state\.py|edit_ticket\.py|azimuth/tools/").is_match(text)
-            && !only_reads(words, at)
-    })
+/// `sed -n '1,20p' <files>`: it prints lines. Another script of `sed` can run a command, so no other form counts.
+fn prints_lines(words: &[String]) -> bool {
+    let [sed, quiet, lines, files @ ..] = words else { return false };
+    base(sed) == "sed"
+        && quiet == "-n"
+        && !files.iter().any(|file| file.starts_with('-'))
+        && pattern!(r"^[0-9]+(,([0-9]+|\$))?p$").is_match(lines)
 }
 
-/// What `find` and `xargs` replace in the words behind them: `{}`, or what `-I` and `--replace` name.
-fn replaced_by(words: &[String]) -> Vec<&str> {
-    let mut found = Vec::new();
-    if words.iter().any(|word| FOUND.contains(&word.as_str()) || base(word) == "parallel") {
-        found.push("{}");
+/// Whether a program that runs a text has one that names `gh` or one of azimuth's scripts. What it does with the text, and with
+/// the words that it adds, is in no rule's sight, so the text is refused whatever it says.
+fn runs_a_text_with_a_call(words: &[String]) -> bool {
+    let (mut again, mut handed, mut env) = (false, false, false);
+    for (at, word) in words.iter().enumerate() {
+        let reads = only_reads(words, at);
+        env |= base(word) == "env" && !reads;
+        // `env -S <text>`, also as `-iS<text>` and `--split-string=<text>`.
+        let split = env && (word.starts_with("--s") || word.starts_with('-') && !word.starts_with("--") && word.contains('S'));
+        // `xargs` and `find` give their words on as they are, so behind them a program that only reads stays harmless.
+        if (again || split || handed && !reads) && text_names_a_call(word, split) {
+            return true;
+        }
+        again |= !reads && (split || RERUN.contains(&base(word)));
+        // What stands in front of `-exec` is `find`, which only reads by itself.
+        handed |= FOUND.contains(&word.as_str()) || !reads && base(word) == "xargs";
     }
-    let Some(xargs) = words.iter().position(|word| base(word) == "xargs") else { return found };
-    let mut behind = words[xargs + 1..].iter().map(String::as_str);
-    while let Some(word) = behind.next() {
-        let named = if let Some(long) = word.strip_prefix("--r") {
-            // `--replace`, also cut short.
-            Some(long.split_once('=').map_or("{}", |(_, name)| name))
-        } else {
-            // `-I R`, `-IR`, `-i` and `-iR`, also behind other letters, as `-0I{}`.
-            let letters = word.strip_prefix('-').filter(|letters| !letters.starts_with('-'));
-            letters.and_then(|letters| letters.find(['I', 'i']).map(|at| letters.split_at(at + 1))).and_then(|(option, name)| match name {
-                "" if option.ends_with('I') => behind.next(),
-                "" => Some("{}"),
-                name => Some(name),
-            })
-        };
-        found.extend(named.filter(|name| !name.is_empty()));
+    false
+}
+
+/// Whether the word is a text, and not the bare name of a program or a path, and names a call. The quotes and the `\_` that the program
+/// takes out of the text are taken out first.
+fn text_names_a_call(word: &str, split: bool) -> bool {
+    let attached = match word.strip_prefix('-') {
+        Some(option) if option.starts_with('-') => option.split_once('=').map(|(_, text)| text),
+        Some(option) if split => option.split_once('S').map(|(_, text)| text),
+        _ => None,
+    };
+    let text = attached.unwrap_or(word);
+    if attached.is_none() && text.chars().all(|c| c.is_alphanumeric() || "_-./@".contains(c)) {
+        return false;
     }
-    found
+    let mut plain = text.to_string();
+    for space in ["\\_", "\\t", "\\n"] {
+        plain = plain.replace(space, " ");
+    }
+    plain.retain(|c| !"\"'\\".contains(c));
+    // The pattern is made only for such a text: the guard answers each command.
+    pattern!(r"(^|[^A-Za-z0-9_-])gh([^A-Za-z0-9_-]|$)|set_state\.py|edit_ticket\.py|azimuth/tools/").is_match(&plain)
 }
 
 /// Whether the word at `at` can start a program: of the command, or of what `find` runs for each file.
