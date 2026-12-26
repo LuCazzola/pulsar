@@ -4,7 +4,7 @@
 #[path = "shared/mod.rs"]
 mod shared;
 
-use shared::{computer, git, once_more, script, write};
+use shared::{computer, git, once_more, path_with, script, write};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -53,7 +53,7 @@ fn an_answer_that_names_nobody_is_not_the_person() {
             &folder.path().join("bin/gh"),
             r#"case "$*" in *activity*) printf 'HTTP/2.0 200 OK\r\n\r\n'; cat "$CHILD/record" ;; *) cat "$CHILD/user" ;; esac"#,
         );
-        let path = format!("{}:{}", folder.path().join("bin").display(), std::env::var("PATH").expect("a PATH"));
+        let path = path_with(&folder.path().join("bin"));
         return again("an_answer_that_names_nobody_is_not_the_person", folder.path(), &[("PATH", path)]);
     };
     let computer = computer(&at.join("home"), &at);
@@ -220,7 +220,7 @@ fn an_answer_without_its_list_is_no_empty_list() {
     let Some(at) = child() else {
         let folder = tempfile::tempdir().expect("a folder");
         script(&folder.path().join("bin/gh"), r#"cat "$CHILD/answer""#);
-        let path = format!("{}:{}", folder.path().join("bin").display(), std::env::var("PATH").expect("a PATH"));
+        let path = path_with(&folder.path().join("bin"));
         return again(name, folder.path(), &[("PATH", path)]);
     };
     for answer in [json!({}), json!([]), Value::Null, json!({"message": "odd"}), json!({"check_runs": null})] {
