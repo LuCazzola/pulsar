@@ -202,7 +202,8 @@ pub fn look(computer: &Computer, clone: &Clone, routine: &Routine, idle: &BTreeM
 
     let plans = routines::members(computer, routine)?.iter().any(|step| step.text("can") == "plan");
     let unseen = !news.is_subset(&seen(computer, repo));
-    wake.planner = plans && unseen && !planned_lately(computer, repo);
+    // While another one has the round, its planner would only find it taken.
+    wake.planner = plans && unseen && !planned_lately(computer, repo) && !elsewhere(Name::PlanRound);
     wake.news = news;
     if !wake.lines.is_empty() || wake.planner {
         return Ok(Sight::Wake(wake));

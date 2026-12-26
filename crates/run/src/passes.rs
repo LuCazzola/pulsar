@@ -252,6 +252,8 @@ pub(crate) struct Passed {
     pub blocked: Vec<String>,
     /// The lines of which a coder or reviewer found its work taken. Nobody looked at that work.
     pub unlooked: BTreeSet<String>,
+    /// An agent, also a planner, found its work taken.
+    pub taken: bool,
     /// Set when the run ends with this pass. The record of the pass has it.
     pub over: Option<Over>,
 }
@@ -444,6 +446,7 @@ impl Pass<'_> {
                     }
                     // Another start was faster, which is no fault.
                     How::Busy => {
+                        log.passed.taken = true;
                         if step.text("can") != "plan" {
                             log.passed.unlooked.insert(part.line.as_ref().map_or_else(String::new, |line| line.name.clone()));
                         }

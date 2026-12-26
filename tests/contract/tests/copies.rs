@@ -711,6 +711,23 @@ fn an_answer_stays_news_until_a_planning_round_really_ended() {
 }
 
 #[test]
+fn a_waiting_copy_runs_no_pass_while_another_planner_has_the_round() {
+    let (stage, first, second) = beside_a_run(|stage| {
+        stage.world.lock_elsewhere("plan-round");
+        answered(stage)
+    });
+    let world = &stage.world;
+    waits_for(world, "dev-b", "#6");
+    looks(world, 3);
+    assert_eq!(of_the_copy(world), 0);
+    assert_eq!(world.pulsar(&["stop", "dev-b"]).code, Some(0));
+    let ran = second.end();
+    assert!(ran.lines_with(&["planning round is taken"]).is_empty(), "no pass tried for it: {ran:?}");
+    world.write("go", "");
+    assert_eq!(first.end().code, Some(0));
+}
+
+#[test]
 fn an_approved_pull_request_is_merged_while_the_copies_wait() {
     let (stage, first, second) = beside_a_run(blocked_on_the_held_one);
     let world = &stage.world;
@@ -768,5 +785,9 @@ fn a_line_that_found_the_repair_taken_wakes_when_it_is_free() {
     assert_eq!(sessions_of(world, "builder-b").len(), 0, "another computer repairs it");
     world.git(&["-C", &world.path("demo.git").display().to_string(), "update-ref", "-d", "refs/pulsar/locks/repair"], "");
     world.wait_for("the repair", || sessions_of(world, "builder-b").len() == 1);
-    stops(world, first, second);
+    assert_eq!(world.pulsar(&["stop", "dev-b"]).code, Some(0));
+    let ran = second.end();
+    assert!(!ran.lines_with(&["waits for", "work that another one took"]).is_empty(), "it paused after that pass: {ran:?}");
+    world.write("go", "");
+    assert_eq!(first.end().code, Some(0));
 }
