@@ -6,3 +6,4 @@ pub mod cleanup;
 pub mod compare;
 mod diff;
 pub mod templates;
+pub mod workflow;

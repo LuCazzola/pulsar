@@ -210,21 +210,26 @@ fn a_plan_tells_of_the_settings_on_a_branch_that_is_here_already() {
     }
 }
 
-/// An install of another version is an update, and the setup makes no plan for it.
+/// Settings that this program cannot hold get no plan. The number in the line `version` says nothing.
 #[test]
-fn no_plan_is_made_for_another_version() {
+fn no_plan_is_made_for_settings_that_are_not_known() {
     let refused = |world: &World, reason: &str| {
         let ran = world.pulsar(&["setup", "plan"]);
         assert!(ran.code == Some(1) && ran.out.is_empty() && ran.err.contains(reason), "no {reason:?}: {ran:?}");
     };
     let world = world!();
+    world.write("answers.json", r#"{"checks": {"test": "true"}}"#);
+    let answers = world.path("answers.json").display().to_string();
     let version = Regex::new("(?m)^version = .*$").expect("a pattern");
-    for (have, reason) in [("99.0.0", "update the plugin"), ("0.1.0", "`/pulsar:init` updates it"), ("new", "new")] {
+    for have in ["99.0.0", "0.1.0", "new"] {
         let config = version.replace(CONFIG, format!("version = \"{have}\"")).into_owned();
         assert!(config.contains(have), "CONFIG names no version");
         world.merge(ACME, &[(SETTINGS, &config)]);
-        refused(&world, reason);
+        let ran = world.pulsar(&["setup", "plan", "--answers", &answers]);
+        assert!(ran.code == Some(0), "a repository that has the line goes on: {ran:?}");
     }
+    world.merge(ACME, &[(SETTINGS, &format!("{CONFIG}[review]\nof_a_later_pulsar = 1\n"))]);
+    refused(&world, "pulsar update");
     let world = world!().before_setup();
     world.write("demo/.pulsar/config.toml", "");
     refused(&world, "old `.pulsar/` folder");

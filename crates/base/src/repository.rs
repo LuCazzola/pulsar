@@ -135,16 +135,68 @@ impl Clone {
     /// moved forward when it is only behind, and given a merge commit when both moved. A fault when the two changed the same
     /// lines: a person merges them.
     pub fn follow_default(&self, computer: &Computer, target: &str) -> Result<()> {
+        self.follow(computer, target, &self.default)
+    }
+
+    /// The same for the branch where a collection branch goes next, such as that of a goal before `agents/pulsar/main`.
+    pub fn follow(&self, computer: &Computer, target: &str, next: &str) -> Result<()> {
         if pause::on(computer, &self.repo) {
             return Ok(()); // nothing goes to GitHub in a pause
         }
-        let (ours, theirs) = (format!("refs/remotes/origin/{target}"), self.main());
+        if !collection(target) || target == self.default {
+            return fail(format!("`{target}` is no collection branch `agents/pulsar/<name>`, so pulsar writes nothing there"));
+        }
+        let (ours, theirs) = (format!("refs/remotes/origin/{target}"), format!("refs/remotes/origin/{next}"));
         let contains = |new: &str, old: &str| self.git(&["merge-base", "--is-ancestor", old, new]).ok;
         let there = self.has(&ours);
         if there && contains(&ours, &theirs) {
             return Ok(());
         }
-        let commit = if !there || contains(&theirs, &ours) { theirs } else { self.merged(target, &ours, &theirs)? };
+        let commit = if !there || contains(&theirs, &ours) { theirs } else { self.merged(target, next, &ours, &theirs)? };
+        self.send(&commit, target)
+    }
+
+    /// Whether git cannot merge the two collection branches by itself: both changed the same lines.
+    pub fn conflicts(&self, target: &str, next: &str) -> bool {
+        let [ours, theirs] = [target, next].map(|name| format!("refs/remotes/origin/{name}"));
+        self.has(&ours) && self.has(&theirs) && !self.git(&["merge-tree", "--write-tree", "--no-messages", &ours, &theirs]).ok
+    }
+
+    /// Put a finished goal's branch into the branch where it goes next, with a merge commit. `goal` is the whole name of
+    /// the commit that was looked at, and it holds all of `next`, so the merged result is that very tree. A branch that
+    /// moved in the meantime refuses the push.
+    pub fn take_goal(&self, computer: &Computer, next: &str, branch: &str, goal: &str) -> Result<()> {
+        if pause::on(computer, &self.repo) {
+            return fail("pulsar is paused");
+        }
+        if !collection(next) || !collection(branch) || next == self.default || next == branch {
+            return fail(format!("`{branch}` goes into no branch but a collection branch `agents/pulsar/<name>`"));
+        }
+        let ours = format!("refs/remotes/origin/{next}");
+        if !self.git(&["merge-base", "--is-ancestor", &ours, goal]).ok {
+            return fail(format!("`{branch}` does not hold all of `{next}` yet"));
+        }
+        let tip = self.git(&["rev-parse", "--verify", &ours]).text();
+        let tree = self.git(&["rev-parse", "--verify", &format!("{goal}^{{tree}}")]).text();
+        let commit = self.commit(&tree, &[&tip, goal], &format!("Merge {branch} into {next}"))?;
+        self.send(&commit, next)
+    }
+
+    /// A commit of pulsar's own, with these parents.
+    fn commit(&self, tree: &str, parents: &[&str], message: &str) -> Result<String> {
+        let mut args = Vec::new();
+        if self.git(&["config", "user.email"]).text().is_empty() {
+            args.extend(["-c", "user.name=pulsar", "-c", "user.email=pulsar@localhost"]);
+        }
+        args.extend(["commit-tree", tree]);
+        args.extend(parents.iter().flat_map(|parent| ["-p", *parent]));
+        args.extend(["-m", message]);
+        let commit = self.git(&args);
+        if commit.ok { Ok(commit.text()) } else { fail(format!("could not make the commit: {}", last_line(&commit.err))) }
+    }
+
+    /// Put a commit on a collection branch, and only forward.
+    fn send(&self, commit: &str, target: &str) -> Result<()> {
         let pushed = git_far(&self.folder, &["push", "--quiet", "origin", &format!("{commit}:refs/heads/{target}")], FETCH);
         if !pushed.ok {
             return fail(format!("could not push `{target}`: {}", last_line(&pushed.err)));
@@ -154,9 +206,8 @@ impl Clone {
         if fetched.ok { Ok(()) } else { fail(format!("could not fetch `{target}`: {}", last_line(&fetched.err))) }
     }
 
-    /// A commit that merges the default branch into a collection branch.
-    fn merged(&self, target: &str, ours: &str, theirs: &str) -> Result<String> {
-        let default = &self.default;
+    /// A commit that merges `next` into a collection branch.
+    fn merged(&self, target: &str, next: &str, ours: &str, theirs: &str) -> Result<String> {
         let tree = self.git(&["merge-tree", "--write-tree", ours, theirs]);
         let said = tree.text();
         if !tree.ok {
@@ -166,18 +217,11 @@ impl Clone {
             files.truncate(5);
             let what = if files.is_empty() { "the same lines".to_string() } else { files.join(", ") };
             return fail(format!(
-                "`{target}` cannot take `{default}`: both changed {what}. Merge `{default}` into `{target}` by hand and push it; \
+                "`{target}` cannot take `{next}`: both changed {what}. Merge `{next}` into `{target}` by hand and push it; \
                  the agents start again after that"
             ));
         }
-        let mut args = Vec::new();
-        if self.git(&["config", "user.email"]).text().is_empty() {
-            args.extend(["-c", "user.name=pulsar", "-c", "user.email=pulsar@localhost"]);
-        }
-        let message = format!("Merge {default} into {target}");
-        args.extend(["commit-tree", said.lines().next().unwrap_or(""), "-p", ours, "-p", theirs, "-m", &message]);
-        let commit = self.git(&args);
-        if commit.ok { Ok(commit.text()) } else { fail(format!("could not merge `{default}` into `{target}`: {}", last_line(&commit.err))) }
+        self.commit(said.lines().next().unwrap_or(""), &[ours, theirs], &format!("Merge {next} into {target}"))
     }
 }
 

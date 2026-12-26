@@ -95,7 +95,10 @@ impl Desk<'_> {
         if !was.is_empty() && !force && !commits.contains(&sha, was) {
             return fail("this push would drop commits that are on GitHub. After a rebase of your own branch, use `pulsar push --force`");
         }
-        let changed = commits.changed(&sha, self.project.routine.text("target"))?;
+        // Before the push: a milestone that cannot be read holds its task, and nothing of it goes to GitHub.
+        let task = issue.map(|issue| now.target_of(Some(issue)).map(|target| (issue, target))).transpose()?;
+        let into = task.as_ref().map_or_else(|| self.project.routine.text("target"), |(_, target)| target.branch());
+        let changed = commits.changed(&sha, into)?;
         let touched = protected(&changed, self.project.protected);
         if !touched.is_empty() {
             return fail(format!(
@@ -125,6 +128,9 @@ impl Desk<'_> {
         // Without a clear answer the task counts: the branch can be there.
         self.settled(counted, !matches!(done, Err(NotPushed::Moved | NotPushed::Declined(_))))?;
         done.map_err(|why| not_pushed(branch, why))?;
+        if let Some((issue, target)) = &task {
+            now.start(*issue, target)?;
+        }
         Ok(format!("{branch} is at {short} on GitHub"))
     }
 
@@ -140,7 +146,8 @@ impl Desk<'_> {
     pub(crate) fn pull(&mut self, now: &Now, branch: &str, title: &str, body: &str) -> Result<String> {
         self.is_for(&[Role::Code])?;
         self.own_branch(now, branch)?;
-        let (target, title, body) = (now.target()?, one_spaced(title), body.trim());
+        let (title, body) = (one_spaced(title), body.trim());
+        let target = now.target_of(issue_of(branch)?)?;
         let sha = now.tip(branch);
         if sha.is_empty() {
             return fail(format!("`{branch}` is not on GitHub: `pulsar push` first"));
