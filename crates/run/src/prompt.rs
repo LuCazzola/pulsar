@@ -65,10 +65,17 @@ impl Prompt<'_> {
             );
         }
         let tasks = self.routine.0.get("max_tasks").and_then(Value::as_i64).unwrap_or(1);
-        out += &format!(
-            "\n\nTake {tasks} task(s) at most. This session is stopped at {}; finish and record before then.",
-            self.ends.strftime("%H:%M")
-        );
+        let next = match self.routine.text("can") {
+            "plan" | "review" | "challenge" => format!("Take {tasks} task(s) at most."),
+            can => {
+                let pull = if can == "research" { "" } else { ", once the one before has its pull request" };
+                format!(
+                    "Take a next task while more than half of your time is left{pull}. In the second half, take one only while you have \
+                     fewer than {tasks} task(s)."
+                )
+            }
+        };
+        out += &format!("\n\n{next} This session is stopped at {}; finish and record before then.", self.ends.strftime("%H:%M"));
         if !self.ranking.is_empty() && !self.goes_on {
             out += &format!("\n\n{}", self.ranking);
         }

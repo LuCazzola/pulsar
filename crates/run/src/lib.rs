@@ -15,6 +15,7 @@ mod again;
 pub mod beside;
 pub mod disk;
 mod goals;
+mod measures;
 pub mod one;
 pub mod passes;
 pub mod preflight;

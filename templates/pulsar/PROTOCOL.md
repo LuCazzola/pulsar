@@ -10,7 +10,7 @@ Software holds many rules here. **A refused command is a rule.** The refusal say
    Done when you can name the work you will take and why it is next.
 2. **Work.** Follow the loop in your role file, one task at a time.
 3. **Record.** On every issue or pull request you touched: `pulsar record <n> --done "..." --left "..."`. `{pulsar}/RECORD.md` has the format.
-4. **Continue or stop.** Take another task while you are under both your number of tasks and your time, which the prompt gives. Else write a summary of three lines to `.pulsar-run/report.md`, and give the same text as your last message.
+4. **Continue or stop.** Take another task when your prompt allows one: it says how your time and your number of tasks count. Else write a summary of three lines to `.pulsar-run/report.md`, and give the same text as your last message.
    - You found no work: the first line is exactly `nothing to do`.
    - You could not work at all, such as with no login, a broken setup or a hidden tool. The first line is `blocked: <the exact error>`. Never report that as work done, or as `nothing to do`.
 
@@ -30,7 +30,7 @@ An issue carries one state at a time, as a label:
 
 | State | Meaning | Who moves it on |
 |---|---|---|
-| `ready-for-agent` | Small, has acceptance checks, free to take | a `code` agent claims it |
+| `ready-for-agent` | Has acceptance checks, free to take | a `code` agent claims it |
 | `in-progress` | Claimed; the branch exists | its author opens a pull request |
 | `in-review` | Pull request open, or the result of an open question | the reviewer merges it or sends it back; `reviewer-2` tries to break a result |
 | `changes-requested` | Review found problems | a `code` agent reworks the same branch |
