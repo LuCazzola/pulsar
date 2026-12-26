@@ -357,10 +357,11 @@ impl Session<'_> {
             }
         }
         // The rules below know a printer by its name. A line that gives the name another meaning hides what really runs.
-        if parts.iter().any(|part| part.redefines || shell::aliases_a_printer(&part.words)) {
+        if parts.iter().any(|part| part.redefines || shell::renames_a_printer(&part.words)) {
             return refuse(ANOTHER_NAME);
         }
         self.line = written::Line::of(&parts);
+        written::fed_a_call(&parts, &self.line)?;
         for part in &parts {
             for (name, args) in pulsar_calls(&part.words) {
                 if OWNER_COMMANDS.contains(&name) {

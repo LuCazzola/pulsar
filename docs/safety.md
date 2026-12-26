@@ -202,7 +202,7 @@ What is not covered:
   - A name that comes whole from a variable, such as `$x pr list`, or that the call makes itself with an alias or a copy. A reader of the text does not know the value. `$SHELL` and `$BASH` are known, and count as shells. A function or an alias with the name of a program that only reads or prints, such as `echo`, is refused.
   - A script in a file: `bash f` and `bash < f` run it. The guard does not read files.
   - What a command puts out, given to a shell as its text: `echo 'gh pr list' | bash -c "$(cat)"`.
-  - A shell by a way that the guard does not know: `echo 'gh pr list' | $0`, or `| script -qc bash /dev/null`.
+  - A shell by a way that the guard does not know: `echo 'gh pr list' | $0`.
   - A variable that has the text of a command: `eval "$x"`, `x='$(gh pr list)'; test -v "a[$x]"`, and `read x <<'E'` with the line `a[$(gh pr list)]`, then `((x))`.
   - `bash -n $x` passes, because it checks a script and runs nothing. It runs its input when `x` is `+n`. So does `xargs bash -n`, when its input begins with `+n`.
   - A command that a variable or a setting names for a program to start, such as `PAGER='…' git log`, `git -c core.pager=…` or `PROMPT_COMMAND=… bash -i`.
@@ -212,14 +212,15 @@ What is not covered:
   - Words that `echo`, `printf` or `cat` puts into a file, which a shell runs later, as `echo GH_REPO=o/r gh label list > f; bash f`. The same holds for a script of azimuth.
   - A name that `find` or `xargs` puts into a text that does not name `gh` or azimuth's scripts, as `sh -c {}` or `sh -c 'g{}'`. A program in another language that gets the name in its text is a script.
   - A text behind a program that runs it and is not in the list below, as `hyperfine`, `entr`, `npx`, `nix-shell` or `make SHELL=…`.
-  - What comes to a program of the list as its input, as `echo 'gh pr list' | ssh host` or `ssh host <<< 'gh pr list'`.
+  - What comes to a program of the list as its input with no text in the call, as `cat f | ssh host` or `echo "$x" | su`.
   - A text of such a program that names `gh` only by a variable or a quoting that the program undoes, other than quotes, `\` and `\_`.
   - A name of azimuth's script that a pattern or a variable makes, with no `azimuth/tools/` written in front, as after `cd`, or a folder that is a pattern.
   - A body that a pipe or a program makes, such as `jq … | gh api … --input -`. The guard reads a body that the call writes out, or that a file holds. So a label or an `@name` in such a body passes for a new issue or a comment. On an issue that there is, `--input` is refused.
   - A text that is a variable, such as `--body "$text"`: the guard does not see an `@name` in it.
-  - A call that `ssh` puts together again from several words, as `ssh host gh 'issue view 6'`. The other side runs `gh issue view 6`, and no one word here names `gh` in a text.
+  - A link or a copy with the name of a program that only reads or prints, as `ln -s /usr/bin/env cat`. `hash -p`, an alias, a function and `BASH_ALIASES[echo]=` with such a name are refused. The whole table, as `BASH_ALIASES+=([echo]=env)`, is not. A key that `printf -v` or `read` assigns, as `printf -v 'BASH_ALIASES[echo]' env`, is not either.
+  - A call that `watch` puts together again from several words, as `watch gh 'issue view 6'`.
 
-  Behind `env -S`, `watch`, `parallel`, `xargs`, `find -exec`, `ssh`, `su`, `runuser`, `sg`, `script`, `tmux` and `screen`, a text that names `gh` or one of the two scripts is refused, written out or not. The guard does not open these texts. It does read the text of `sh -c` and `flock -c`. Behind `xargs` and `find -exec`, a text that a reading program gets still passes, as in `xargs grep 'gh api'`.
+  Behind `env -S`, `watch`, `parallel`, `xargs`, `find -exec`, `ssh`, `su`, `runuser`, `sg`, `script`, `tmux` and `screen`, a text that names `gh` or one of the two scripts is refused, written out or not. The guard does not open these texts. It does read the text of `sh -c` and `flock -c`. `ssh`, `su`, `runuser`, `sg`, `script` and `tmux` also run their input. So a text that names `gh` or a script is refused when the call writes it into that input, by a pipe, `<<<` or a here-document. `ssh` joins its words, so a `gh` call behind it with a quoted blank or another sign of the shell is refused. Behind `xargs` and `find -exec`, a text that a reading program gets still passes, as in `xargs grep 'gh api'`.
 
   Each other word of a `gh` call, and of azimuth's two scripts, is written out, or the call is refused. An unquoted path with a `?name=value` query is one exception. So is a word in front of `gh` or of a script, or between `env` and a shell, unless it gives a value to a name that is written out. A `gh` counts wherever it stands, unless a program that only reads or prints is in front, as `grep -r gh`, `git diff`, `git add` or `sed -n '1,20p'`. A word there is another state, repository or option than the rules take it for.
 
