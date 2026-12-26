@@ -6,7 +6,6 @@
 //!
 //! An update takes what the plugin brings: a program, or the [`release`] that names one to download. The note
 //! `<state>/bin/before` names the version that was installed before, for the way back. It can be the program in Python.
-use crate::text::hex;
 use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
@@ -16,12 +15,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::SystemTime;
 
-use ring::digest::{SHA256, digest};
-
 use crate::computer::variable;
 use crate::programs::end_of;
 use crate::release::{self, Fetch, Release};
-use crate::text::last_line;
+use crate::text::{last_line, sha256};
 use crate::version::Version;
 use crate::{Computer, Fault, Result, claude_code, fail, files, old_runs};
 
@@ -188,9 +185,7 @@ fn versions(computer: &Computer) -> PathBuf {
 
 /// The version of the installed program, None without one.
 pub fn installed_version(computer: &Computer) -> Option<Version> {
-    let program = computer.installed().canonicalize().ok()?;
-    let folder = program.strip_prefix(versions(computer).canonicalize().ok()?).ok()?.iter().next()?;
-    Version::of(folder.to_str()?.rsplit_once('-')?.0)
+    Version::of(&version_of(&installed_folder(computer)?))
 }
 
 /// Make this program the installed one, in one step. One that does not start changes nothing.
@@ -351,7 +346,7 @@ pub fn is_the_plugins(computer: &Computer, plugin: &Path) -> Result<()> {
 
 /// The start of the hash of a program, which is in the name of its folder.
 fn mark(program: &[u8]) -> String {
-    hex(&digest(&SHA256, program).as_ref()[..6])
+    sha256(program)[..12].to_string()
 }
 
 /// Whether the file is this program, byte for byte.

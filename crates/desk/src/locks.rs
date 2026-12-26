@@ -12,8 +12,7 @@ use std::fmt;
 use std::str::FromStr;
 use std::sync::LazyLock;
 
-use base::text::random;
-use base::text::{pattern, plain_line, slug};
+use base::text::{pattern, plain_line, random, slug};
 use base::trouble::time;
 use base::{Computer, Fault, Result, files, tables, trouble};
 use jiff::Timestamp;

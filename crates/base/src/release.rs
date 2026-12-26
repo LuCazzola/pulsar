@@ -10,11 +10,11 @@
 //!
 //! The file leads to one address for each name, on pulsar's own release page. A download counts only with the digest of
 //! this file, so no other place and no changed byte can bring a program.
-use crate::text::sha256;
 use std::fs;
 use std::path::Path;
 
 use crate::computer::variable;
+use crate::text::sha256;
 use crate::version::Version;
 use crate::{Fault, Result, fail};
 

@@ -7,8 +7,7 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
-use base::text::sha256;
-use base::text::{ascii_json, pattern, printable};
+use base::text::{ascii_json, pattern, printable, sha256};
 use base::{Computer, Fault, Result, Table, fail, files, tables};
 use regex::Regex;
 use serde::{Deserialize, Serialize};

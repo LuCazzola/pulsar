@@ -5,8 +5,7 @@
 use std::fs;
 
 use base::computer::seconds_now;
-use base::text::hex;
-use base::text::sha256;
+use base::text::{hex, sha256};
 use base::{Computer, Fault, Result, files};
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};

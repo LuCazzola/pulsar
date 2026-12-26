@@ -136,7 +136,6 @@ pub fn ascii_json(value: &impl Serialize) -> String {
     out
 }
 
-/// The SHA-256 of these bytes, in hexadecimal digits.
 /// Two hexadecimal digits for each byte.
 pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()

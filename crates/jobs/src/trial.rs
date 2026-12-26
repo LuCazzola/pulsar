@@ -112,8 +112,7 @@ mod tests {
             "c977f2902fea1701d429eb4a34926675258789e28dfc6f55bfaac6c5485d3f61",
         ];
         for (text, fixed) in [include_str!("far.sh"), TRIES].into_iter().zip(fixed) {
-            let digest = ring::digest::digest(&ring::digest::SHA256, text.as_bytes());
-            let digest = base::text::hex(digest.as_ref());
+            let digest = base::text::sha256(text.as_bytes());
             assert_eq!(digest, fixed, "{text}");
         }
     }

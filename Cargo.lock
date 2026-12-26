@@ -367,7 +367,6 @@ dependencies = [
  "github",
  "jiff",
  "regex",
- "ring",
  "rustix",
  "serde",
  "serde_json",
@@ -539,7 +538,6 @@ version = "0.4.0-dev"
 dependencies = [
  "base",
  "regex",
- "ring",
  "serde",
  "serde_json",
  "tempfile",

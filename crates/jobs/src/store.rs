@@ -6,8 +6,7 @@ use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
-use base::text::random;
-use base::text::{ascii_json, pattern};
+use base::text::{ascii_json, pattern, random};
 use base::{Computer, Fault, Result, Table, files, routines};
 use jiff::Timestamp;
 use regex::Regex;

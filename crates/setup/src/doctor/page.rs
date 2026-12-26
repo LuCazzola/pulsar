@@ -1,5 +1,4 @@
 //! The control page: who may ask for something there, its private state repository, and whether this computer keeps it going.
-
 use base::computer::seconds_now;
 use base::repository::Clone;
 use base::text::plain_line;

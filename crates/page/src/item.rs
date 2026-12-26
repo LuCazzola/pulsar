@@ -1,6 +1,5 @@
 //! One thing that an agent shows a person, with the task that it belongs to.
-use base::text::json;
-use base::text::sha256;
+use base::text::{json, sha256};
 use base::{Fault, Result, Table, fail};
 use serde::ser::SerializeMap;
 use serde::{Serialize, Serializer};

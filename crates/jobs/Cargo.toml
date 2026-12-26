@@ -11,7 +11,6 @@ base = { path = "../base", version = "0.4.0-dev" }
 github = { path = "../github", version = "0.4.0-dev" }
 jiff = { version = "0.2", default-features = false, features = ["std", "tz-system"] }
 regex = "1"
-ring = "0.17"
 rustix = { version = "1", features = ["fs", "process", "system"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

@@ -4,8 +4,7 @@ use std::path::Path;
 use std::sync::LazyLock;
 
 use base::programs::{command, end_of};
-use base::text::hex;
-use base::text::{ascii_json, cut, last_line, pattern, plain_text};
+use base::text::{ascii_json, cut, hex, last_line, pattern, plain_text};
 use base::{Fault, Result, fail, files};
 use guard::writing::{WORDS_MOST, count};
 use regex::Regex;

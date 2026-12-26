@@ -8,8 +8,7 @@ use std::sync::LazyLock;
 
 use base::computer::seconds_now;
 use base::routines::{self, full_name, github_name};
-use base::text::sha256;
-use base::text::{ascii_json, json, pattern, plain_text};
+use base::text::{ascii_json, json, pattern, plain_text, sha256};
 use base::trouble::time;
 use base::{Computer, Fault, Result, Table, fail, files, tables, trouble};
 use desk::identity::Identity;

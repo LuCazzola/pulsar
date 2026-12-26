@@ -13,8 +13,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, sync_channel};
 use std::time::{Duration, Instant};
 
 use base::programs::end_of;
-use base::text::pattern;
-use base::text::random;
+use base::text::{pattern, random};
 use base::{Computer, Fault, Result};
 use regex::Regex;
 use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid};
