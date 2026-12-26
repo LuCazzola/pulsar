@@ -209,7 +209,7 @@ before the first night, or a smaller model.
 
 ## Update
 
-Run `pulsar update` in a terminal on each computer. It takes the newest plugin, then the program. The page names
+Run `pulsar update` in a terminal on each computer. It takes the newest plugin, then the program of its release, which must have the owner's seal. The page names
 the computers that are behind.
 
 `pulsar update` of 0.3 does not reach 0.4.0. A computer with 0.3.22 runs `install.sh` once, by the command of

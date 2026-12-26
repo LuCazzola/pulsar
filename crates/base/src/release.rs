@@ -10,16 +10,29 @@
 //!
 //! The file leads to one address for each name, on pulsar's own release page. A download counts only with the digest of
 //! this file, so no other place and no changed byte can bring a program.
+//!
+//! Beside it is `release.sig`, the owner's seal over its exact bytes: `ssh-keygen -Y sign`, namespace [`NAMESPACE`]. The
+//! file counts only when `ssh-keygen -Y verify` takes the seal for one of the owner's [`KEYS`], so who can write to a
+//! repository still cannot name another program. The keys are a part of the program: no variable and no file adds one.
 use std::fs;
 use std::path::Path;
+use std::process::Command;
 
 use crate::computer::variable;
+use crate::programs::{answer_to, find};
 use crate::text::sha256;
 use crate::version::Version;
 use crate::{Fault, Result, fail};
 
 /// Where the plugin has it, from the plugin's folder.
 pub const FILE: &str = ".claude-plugin/release";
+
+/// The owner's public keys, one a line. Only a test gives others, to the functions themselves.
+pub const KEYS: &str = include_str!("../../../release/keys");
+/// What a seal is for. A seal that the same key made for another use counts for nothing.
+const NAMESPACE: &str = "pulsar-release";
+/// The name that the seal is checked under.
+const SIGNER: &str = "pulsar-release";
 
 /// Bring the whole file at an address. The caller has the network: this crate has none.
 pub type Fetch<'a> = &'a dyn Fn(&str) -> Result<Vec<u8>>;
@@ -37,9 +50,14 @@ pub fn name() -> String {
 }
 
 impl Release {
+    /// The release that the file at `path` names, when its seal is of one of `keys`. `aside` is a folder of this person
+    /// alone, for what `ssh-keygen` reads. The bytes that were checked are the ones that are read.
+    ///
     /// A line in another form is a fault: a file that is read in part could name an old program.
-    pub fn read(path: &Path) -> Result<Release> {
-        let text = fs::read_to_string(path).map_err(|error| Fault::at(path, error))?;
+    pub fn read(path: &Path, keys: &str, aside: &Path) -> Result<Release> {
+        let bytes = fs::read(path).map_err(|error| Fault::at(path, error))?;
+        sealed(path, &bytes, keys, aside)?;
+        let text = String::from_utf8(bytes).map_err(|_| Fault::at(path, "is no text"))?;
         let (mut version, mut digests) = (None, Vec::new());
         for line in text.lines().map(str::trim).filter(|line| !line.is_empty() && !line.starts_with('#')) {
             let words: Vec<&str> = line.split_whitespace().collect();
@@ -88,4 +106,35 @@ impl Release {
         }
         Ok(program)
     }
+}
+
+/// A fault unless the file beside `path`, `<name>.sig`, is the seal of one of `keys` over `bytes`.
+fn sealed(path: &Path, bytes: &[u8], keys: &str, aside: &Path) -> Result<()> {
+    let signers: String = keys
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(|key| format!("{SIGNER} namespaces=\"{NAMESPACE}\" {key}\n"))
+        .collect();
+    if signers.is_empty() {
+        return Err(Fault::at(path, "cannot be checked: this program has no key for the owner's seal, so it takes no release"));
+    }
+    let path_variable = std::env::var_os("PATH").unwrap_or_default();
+    let Some(program) = find("ssh-keygen", &path_variable) else {
+        return Err(Fault::at(
+            path,
+            "cannot be checked for the owner's seal: ssh-keygen is missing. Install it (the package openssh-client), then run this again",
+        ));
+    };
+    let seal = path.with_added_extension("sig");
+    let seal = fs::read(&seal).ok().filter(|seal| !seal.is_empty()).ok_or_else(|| Fault::at(path, "has no seal of the owner beside it"))?;
+    let own = aside.join(format!("seal-{}", std::process::id()));
+    let (signers_file, seal_file) = (own.join("signers"), own.join("seal"));
+    let written = fs::create_dir_all(&own).and_then(|()| fs::write(&signers_file, signers)).and_then(|()| fs::write(&seal_file, seal));
+    written.map_err(|error| Fault::at(&own, error))?;
+    let mut check = Command::new(program);
+    check.args(["-Y", "verify", "-I", SIGNER, "-n", NAMESPACE, "-f"]).arg(&signers_file).arg("-s").arg(&seal_file);
+    let said = answer_to(check, bytes, Some(60));
+    let _ = fs::remove_dir_all(&own); // two small files of no secret
+    if said.ok { Ok(()) } else { Err(Fault::at(path, "has a seal that is not the owner's over this file, so it is refused")) }
 }

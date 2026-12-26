@@ -4,13 +4,13 @@
 //! `<state>/bin/pulsar`, onto it. That move is a single step, so a timer, a hook or a session that names the link gets the old
 //! program or the new one. The versions are inside `<state>/bin/` because a session's sandbox lets it read that folder.
 //!
-//! An update takes what the plugin brings: a program, or the [`release`] that names one to download. The note
+//! An update takes the [`release`] that the plugin names, with the owner's seal, and downloads its program. It runs no
+//! program that a plugin holds: that one has no seal. The note
 //! `<state>/bin/before` names the version that was installed before, for the way back. It can be the program in Python.
 use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt, symlink};
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::SystemTime;
@@ -29,41 +29,27 @@ const KEEP: usize = 3;
 /// This very program, also when an update has replaced its file since it started.
 const MYSELF: &str = "/proc/self/exe";
 
-/// A program that started and said its version.
-struct Program {
-    path: PathBuf,
-    version: Version,
-}
-
-impl Program {
-    fn at(path: &Path) -> Result<Program> {
-        let mut ask = Command::new(path);
-        ask.arg("--version");
-        let said = end_of(ask, Some(START_SECONDS));
-        let version = said.text().strip_prefix("pulsar ").and_then(Version::of);
-        match version.filter(|_| said.ok) {
-            Some(version) => Ok(Program { path: path.into(), version }),
-            None if said.err.is_empty() => Err(Fault::at(path, "does not start, or does not say its version")),
-            None => Err(Fault::at(path, format!("does not start: {}", last_line(&said.err)))),
-        }
-    }
-
-    /// Let it install itself, in the place of this process.
-    fn installs_itself(&self) -> Fault {
-        Fault::at(&self.path, Command::new(&self.path).arg("install").exec())
+/// The version that the program at `path` says, when it starts.
+fn started(path: &Path) -> Result<Version> {
+    let mut ask = Command::new(path);
+    ask.arg("--version");
+    let said = end_of(ask, Some(START_SECONDS));
+    let version = said.text().strip_prefix("pulsar ").and_then(Version::of);
+    match version.filter(|_| said.ok) {
+        Some(version) => Ok(version),
+        None if said.err.is_empty() => Err(Fault::at(path, "does not start, or does not say its version")),
+        None => Err(Fault::at(path, format!("does not start: {}", last_line(&said.err)))),
     }
 }
 
-/// `pulsar install`: this program becomes the installed one, and a terminal finds it. The installed program itself takes the
-/// newest one that a plugin brought.
+/// `pulsar install`: this program becomes the installed one, and a terminal finds it. The installed program itself stays:
+/// only `pulsar update` replaces it, by a sealed release.
 pub fn install(computer: &Computer) -> Result<()> {
     let installed = computer.installed();
     let me = std::env::current_exe().map_err(|error| Fault::at(Path::new(MYSELF), error))?;
     if versions(computer).canonicalize().is_ok_and(|versions| me.starts_with(versions)) {
-        if let Some(newest) = newest_in_plugins(computer)?.filter(|newest| newest.version > Version::mine()) {
-            return Err(newest.installs_itself());
-        }
-        let newer = newest_release(computer, &Version::mine())?.is_some_and(|release| release.version > Version::mine());
+        tell_of_copies(computer, &Version::mine());
+        let newer = newest_release(computer, &Version::mine(), release::KEYS)?.is_some_and(|release| release.version > Version::mine());
         let why = if newer { "`pulsar update` downloads the newer one of the plugin" } else { "no plugin here has a newer one" };
         computer.tell(format!("{} stays, version {}: {why}", installed.display(), Version::mine()));
     } else {
@@ -75,7 +61,7 @@ pub fn install(computer: &Computer) -> Result<()> {
 }
 
 /// `pulsar update`: the coding agent updates its plugin, and what that plugin brings becomes the installed program.
-pub fn update(computer: &Computer, fetch: Fetch) -> Result<()> {
+pub fn update(computer: &Computer, fetch: Fetch, keys: &str) -> Result<()> {
     let mine = Version::mine();
     if claude_code::plugin_folders(computer).is_empty() {
         return fail(
@@ -95,18 +81,21 @@ pub fn update(computer: &Computer, fetch: Fetch) -> Result<()> {
     }
     // The plugin's own program can run this, beside an installed one that is newer.
     let here = installed_version(computer).map_or(mine.clone(), |installed| installed.max(mine));
-    let newest = newest_in_plugins(computer)?;
-    if let Some(release) = newest_release(computer, &here)?
-        && newest.as_ref().is_none_or(|program| release.version >= program.version)
-    {
-        return take(computer, &release, &here, fetch);
-    }
-    match newest {
-        Some(newest) if newest.version >= here => Err(newest.installs_itself()),
-        _ => {
-            computer.tell(format!("the program here is {here}, newer than the plugin's: it stays"));
+    tell_of_copies(computer, &here);
+    match newest_release(computer, &here, keys)? {
+        Some(release) => take(computer, &release, &here, fetch),
+        None => {
+            computer.tell(format!("no plugin here names a release of the owner that is newer than {here}: it stays"));
             Ok(())
         }
+    }
+}
+
+/// A program inside a plugin has no seal, so it is never run. Who has one is told why nothing came of it.
+fn tell_of_copies(computer: &Computer, here: &Version) {
+    let copies = claude_code::plugin_copies(computer);
+    if let Some(version) = copies.iter().filter_map(|copy| claude_code::version_of_copy(copy)).filter(|version| version > here).max() {
+        computer.tell(format!("the plugin {version} holds a program, which has no seal of the owner: it is not run"));
     }
 }
 
@@ -114,7 +103,10 @@ pub fn update(computer: &Computer, fetch: Fetch) -> Result<()> {
 fn take(computer: &Computer, release: &Release, here: &Version, fetch: Fetch) -> Result<()> {
     let version = &release.version;
     if version < here {
-        computer.tell(format!("the program here is {here}, newer than the plugin's: it stays"));
+        return fail(format!(
+            "the release {version} of the plugin is older than the program here, {here}, so it is refused and {here} stays. \
+             `pulsar update --back` returns to the version before"
+        ));
     } else if fs::read(computer.installed()).is_ok_and(|there| release.is(&there)) {
         computer.tell(format!("{} is the program of the release {version} already", computer.installed().display()));
     } else {
@@ -141,14 +133,14 @@ fn take(computer: &Computer, release: &Release, here: &Version, fetch: Fetch) ->
 }
 
 /// The newest release that a plugin names. A file that cannot be read is a fault when it should be newer than `here`.
-fn newest_release(computer: &Computer, here: &Version) -> Result<Option<Release>> {
+fn newest_release(computer: &Computer, here: &Version, keys: &str) -> Result<Option<Release>> {
     let mut newest: Option<Release> = None;
     for folder in claude_code::plugin_folders(computer) {
         let file = folder.join(release::FILE);
         if !file.exists() {
             continue;
         }
-        match Release::read(&file) {
+        match Release::read(&file, keys, &computer.state) {
             Ok(release) if newest.as_ref().is_none_or(|newest| release.version > newest.version) => newest = Some(release),
             Ok(_) => {}
             Err(fault) => {
@@ -159,24 +151,6 @@ fn newest_release(computer: &Computer, here: &Version) -> Result<Option<Release>
         }
     }
     Ok(newest)
-}
-
-/// The newest program that a plugin brought. An old one that does not start, or that cannot say its version as those in
-/// Python, is passed over. One that should be the newest is a fault: an update that did nothing would look like one that worked.
-fn newest_in_plugins(computer: &Computer) -> Result<Option<Program>> {
-    let (mut newest, mut faults) = (None::<Program>, Vec::new());
-    for path in claude_code::plugin_copies(computer) {
-        match Program::at(&path) {
-            Ok(program) if newest.as_ref().is_none_or(|newest| program.version > newest.version) => newest = Some(program),
-            Ok(_) => {}
-            Err(fault) => faults.push((claude_code::version_of_copy(&path), fault)),
-        }
-    }
-    let best = newest.as_ref().map_or_else(Version::mine, |newest| newest.version.clone().max(Version::mine()));
-    match faults.into_iter().find(|(version, _)| version.as_ref().is_none_or(|version| *version > best)) {
-        Some((_, fault)) => fail(format!("the program of the new plugin is not installed, and what was there stays: {fault}")),
-        None => Ok(newest),
-    }
 }
 
 fn versions(computer: &Computer) -> PathBuf {
@@ -367,7 +341,7 @@ fn place(versions: &Path, part: &Path, program: &[u8], expected: Option<&Version
         to.sync_all() // the computer may stop between the copy and the move
     });
     written.map_err(|error| Fault::at(&file, error))?;
-    let version = Program::at(&file)?.version;
+    let version = started(&file)?;
     if let Some(expected) = expected.filter(|expected| **expected != version) {
         return fail(format!("the downloaded program says version {version}, and the release names {expected}"));
     }
