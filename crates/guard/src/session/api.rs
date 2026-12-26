@@ -9,8 +9,6 @@ pub struct Api {
     pub fields: Vec<(String, String)>,
     /// The file that it sends, "" for none.
     pub input: String,
-    /// An option has a variable as its value. Unquoted, it can give more options than the rules see.
-    pub hidden: bool,
 }
 
 /// The options with a value, by their short name and their long one.
@@ -73,7 +71,7 @@ impl Api {
                 self.fields.push((key.into(), value.into()));
             }
             "input" => self.input = value,
-            _ => self.hidden |= value.starts_with(['$', '`']),
+            _ => {}
         }
     }
 
