@@ -2,6 +2,7 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use base::text::line_of;
+use base::trouble::time;
 use base::{Computer, Result, trouble};
 use github::Policy;
 use jiff::Timestamp;
@@ -122,6 +123,6 @@ fn outcome(id: &str, letter: &Letter, end: Result<String, No>, login: &str, kind
 
 fn told(end: Result<String, No>, login: &str, kind: &str) -> Outcome {
     let (ok, text) = end.map_or_else(|No(why)| (false, why), |said| (true, said));
-    let when = Timestamp::now().strftime("%Y-%m-%dT%H:%M:%SZ").to_string();
+    let when = time(Timestamp::now());
     Outcome { id: String::new(), ok, text, when, by: login.into(), kind: kind.into(), sum: String::new() }
 }

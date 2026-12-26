@@ -2,8 +2,8 @@
 //! the last answer is kept in `github.json`, and the page shows it while GitHub does not answer.
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
 
+use base::computer::seconds_now;
 use base::repository::Clone;
 use base::text::{cut, json};
 use base::version::Version;
@@ -64,10 +64,6 @@ pub struct Task {
     pub mark: Option<String>,
 }
 
-pub(crate) fn seconds() -> f64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |since| since.as_secs_f64())
-}
-
 /// What GitHub says now. When it does not answer, what it said last, and the page tells the person.
 pub fn now(computer: &Computer, repo: &str, url: &str) -> Result<Known> {
     let folder = computer.state.join("page").join(repo);
@@ -76,13 +72,13 @@ pub fn now(computer: &Computer, repo: &str, url: &str) -> Result<Known> {
         Ok(known) => {
             files::write_whole(&file, &json(&known))?;
             // Python makes another mark of the runs, so its loop reads GitHub once more.
-            files::write_whole(&note, &json(&json!({"at": seconds(), "runs": runs_mark(computer, repo)})))?;
+            files::write_whole(&note, &json(&json!({"at": seconds_now(), "runs": runs_mark(computer, repo)})))?;
             trouble::note(computer, repo, "github", "", None)?;
             Ok(known)
         }
         Err(fault) => {
             let mut before = files::note(&note);
-            before.insert("failed".into(), seconds().into());
+            before.insert("failed".into(), seconds_now().into());
             files::write_whole(&note, &json(&before))?;
             let (full, why) = (routines::full_name(url), fault.first_line());
             let said = format!("This computer cannot read {full}, so the tasks and questions here can be old. {why}");
@@ -108,9 +104,9 @@ pub(crate) fn kept(computer: &Computer, repo: &str, url: &str, again: bool) -> R
     let due = again
         || !file.exists()
         || tables::text(&note, "runs") != runs_mark(computer, repo)
-        || seconds() - number("at") > OLD_SECONDS
+        || seconds_now() - number("at") > OLD_SECONDS
         || answered_there(computer, repo, &last_said(&file));
-    if due && (again || seconds() - number("failed") > AGAIN_SECONDS) { now(computer, repo, url) } else { Ok(last_said(&file)) }
+    if due && (again || seconds_now() - number("failed") > AGAIN_SECONDS) { now(computer, repo, url) } else { Ok(last_said(&file)) }
 }
 
 /// Changes when a session starts or ends, so GitHub is read again after each one. Also after an update.
@@ -121,7 +117,7 @@ fn runs_mark(computer: &Computer, repo: &str) -> String {
         format!("{}:{}:{}", routine.id(), last.unwrap_or_default(), ended.unwrap_or_default())
     };
     let all: Vec<String> = routines::of(computer, repo).iter().map(mark).collect();
-    crate::sha256(format!("{} {}", Version::mine(), all.join(" ")).as_bytes())
+    base::text::sha256(format!("{} {}", Version::mine(), all.join(" ")).as_bytes())
 }
 
 /// Whether a pull request that waits for the person's merge changed on GitHub: one call for each.
@@ -301,7 +297,7 @@ pub fn open_questions(computer: &Computer, repo: &str) -> Vec<u64> {
 /// Note that the person asked about an issue or a pull request, and that the question waits for a reply.
 pub fn note_question(computer: &Computer, repo: &str, number: u64) -> Result<()> {
     let mut asked = Asked::of(computer, repo);
-    asked.notes.insert(number, json!({"at": seconds(), "open": true}));
+    asked.notes.insert(number, json!({"at": seconds_now(), "open": true}));
     asked.write()
 }
 
@@ -316,7 +312,7 @@ struct Asked {
 impl Asked {
     fn of(computer: &Computer, repo: &str) -> Asked {
         let file = computer.state.join("page").join(repo).join("questions.json");
-        let fresh = |note: &Value| seconds() - note["at"].as_f64().unwrap_or(0.0) < ASKED_SECONDS;
+        let fresh = |note: &Value| seconds_now() - note["at"].as_f64().unwrap_or(0.0) < ASKED_SECONDS;
         let notes = files::note(&file).into_iter().filter(|(_, note)| fresh(note));
         let notes = notes.filter_map(|(key, note)| Some((key.parse().ok()?, note))).collect();
         Asked { file, notes }

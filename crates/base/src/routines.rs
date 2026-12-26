@@ -10,7 +10,7 @@ use regex::Regex;
 use serde_json::Value;
 
 use crate::lines::Line;
-use crate::programs::{self, ASK, command, end_of};
+use crate::programs::{self, ASK, end_of};
 use crate::text::{last_line, pattern, slug};
 use crate::{Computer, Fault, Result, Table, claude_code, fail, files, local, tables};
 
@@ -111,7 +111,7 @@ pub fn take_name(computer: &Computer, repo: &str, url: &str) -> Result<()> {
 
 /// Where GitHub has a repository now: it follows a new name or a new owner. "" when it is gone.
 fn moved_to(old: &str) -> Result<String> {
-    let said = end_of(command("gh", &["api", &format!("repos/{old}")], None), Some(ASK));
+    let said = end_of(crate::github::gh(None, &[&format!("repos/{old}")]), Some(ASK));
     if said.ok {
         let answer: Value = serde_json::from_slice(&said.out).unwrap_or_default();
         return Ok(answer["full_name"].as_str().unwrap_or("").to_string());

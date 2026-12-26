@@ -6,11 +6,10 @@ use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
-use base::text::{ascii_json, pattern};
+use base::text::{ascii_json, pattern, random};
 use base::{Computer, Fault, Result, Table, files, routines};
 use jiff::Timestamp;
 use regex::Regex;
-use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -291,13 +290,6 @@ pub fn look_now(computer: &Computer) {
 /// The name of a new job.
 pub fn new_id() -> Result<String> {
     Ok(format!("j{}", random::<4>()?))
-}
-
-/// That many random bytes, as hexadecimal digits.
-pub fn random<const BYTES: usize>() -> Result<String> {
-    let mut bytes = [0; BYTES];
-    SystemRandom::new().fill(&mut bytes).map_err(|_| Fault::new("this computer gives no random numbers"))?;
-    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
 pub fn stop(computer: &Computer, job: &Job, why: &str) -> Result<()> {

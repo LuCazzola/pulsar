@@ -5,6 +5,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use rustix::fs::Mode;
 
@@ -142,4 +143,9 @@ impl Computer {
     pub fn warn(&self, line: impl AsRef<str>) {
         self.say(std::io::stderr(), line.as_ref());
     }
+}
+
+/// The seconds since 1970, and 0 for a clock before that.
+pub fn seconds_now() -> f64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |since| since.as_secs_f64())
 }

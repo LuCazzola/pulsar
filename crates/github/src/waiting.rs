@@ -153,7 +153,7 @@ mod tests {
         // As Python makes it, of the same words.
         let words = json!(["Which one?", [context.trim()], []]);
         let sum = ring::digest::digest(&ring::digest::SHA1_FOR_LEGACY_USE_ONLY, words.to_string().replace(",", ", ").as_bytes());
-        let sum: String = sum.as_ref().iter().map(|byte| format!("{byte:02x}")).collect();
+        let sum = base::text::hex(sum.as_ref());
         assert_eq!(open.map(|one| one.question.sum()), Some(sum));
         assert_eq!(ask(&[("app", &form), ("own", "The first."), ("app", "Is it done?")]), None);
         assert_eq!(shown(&ask(&[("own", "The first."), ("app", &form)]))["title"], "Which one?");

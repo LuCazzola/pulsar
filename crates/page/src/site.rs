@@ -5,14 +5,13 @@ use std::collections::BTreeMap;
 use std::io::Read;
 use std::time::{Duration, Instant};
 
-use base::text::pattern;
+use base::text::{pattern, sha256};
 use base::version::Version;
 use base::{Computer, Fault, Result, fail};
 use serde_json::{Value, json};
 
 use crate::github_api::{ask, make};
 use crate::remote::{NotWritten, Remote};
-use crate::sha256;
 use crate::token::agent;
 
 /// In the site: it is pulsar's, and which files it has.
