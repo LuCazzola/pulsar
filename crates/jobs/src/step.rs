@@ -236,10 +236,8 @@ fn step(there: &There, job: &mut Job, word: &str) -> Answer<()> {
             return Ok(());
         }
         let lost = "its place does not know it any more, such as after a new start of the computer";
-        return Ok(match why {
-            Some(why) => end(computer, Some(there), job, State::Stopped, why),
-            None => end(computer, Some(there), job, State::Lost, lost),
-        }?);
+        let (state, note) = why.map_or_else(|| (State::Lost, lost.into()), |why| (State::Stopped, why));
+        return Ok(end(computer, Some(there), job, state, note)?);
     }
     if found.is == Is::Ended {
         return bring_back(there, job, &found);
