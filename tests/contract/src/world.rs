@@ -72,6 +72,15 @@ const STAND_INS: &[&str] = &[
     "xdg-open",
 ];
 
+/// Where a case with boxes has its folder, when cargo's folder for tests is `place`. A box puts an empty folder over
+/// `/tmp`, and that alone would hide the home folder of a case in it. So when `place` is under `/tmp`, as in a checkout
+/// there, it is `/var/tmp`.
+pub fn folder_for_boxes(place: &str) -> PathBuf {
+    fs::create_dir_all(place).expect("cargo's folder for tests"); // cargo makes it once, and not again when it is gone
+    let place = Path::new(place).canonicalize().expect("the folder is there");
+    if place.starts_with("/tmp") { PathBuf::from("/var/tmp") } else { place }
+}
+
 pub struct World {
     folder: TempDir,
     pub github: GitHub,
@@ -119,14 +128,10 @@ impl World {
         World::within(&std::env::temp_dir(), stand_in, config)
     }
 
-    /// Use `world_with_boxes!(config)`. This case has the real `bwrap`, and its folder is in `place`. A box puts an
-    /// empty folder over `/tmp`, and that alone would hide the home folder of a case in it. So when `place` is under
-    /// `/tmp`, as in a checkout there, the folder is in `/var/tmp`.
+    /// Use `world_with_boxes!(config)`. This case has the real `bwrap`, and its folder is in
+    /// [`folder_for_boxes`] of `place`.
     pub fn with_boxes(place: &str, stand_in: &str, config: &str) -> World {
-        fs::create_dir_all(place).expect("cargo's folder for tests"); // cargo makes it once, and not again when it is gone
-        let place = Path::new(place).canonicalize().expect("the folder is there");
-        let place = if place.starts_with("/tmp") { PathBuf::from("/var/tmp") } else { place };
-        let world = World::within(&place, stand_in, config);
+        let world = World::within(&folder_for_boxes(place), stand_in, config);
         fs::remove_file(world.path("bin/bwrap")).expect("the stand-in was there");
         world
     }
