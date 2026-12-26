@@ -34,9 +34,10 @@ const TAIL_SIGNS: usize = 8000;
 /// What stays free on the disk of this computer.
 const ROOM_BYTES: u64 = 5_000_000_000;
 
-/// One pass over the test of a place, and the job as it is then. When another pass runs at this moment, that one does the work.
-pub fn pass_over_test(computer: &Computer, id: &str) -> Result<Job> {
-    let load = || store::read(computer, id)?.ok_or_else(|| Fault::new(format!("the record of the test {id} is gone")));
+/// One pass over one job that the person waits for, such as the test of a place, and the job as it is then. When another pass
+/// runs at this moment, that one does the work.
+pub fn pass_over(computer: &Computer, id: &str) -> Result<Job> {
+    let load = || store::read(computer, id)?.ok_or_else(|| Fault::new(format!("the record of the job {id} is gone")));
     let Some(_pass) = store::lock(computer)? else { return load() };
     let mut job = load()?;
     if job.state.is_active() {

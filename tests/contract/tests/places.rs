@@ -1,5 +1,11 @@
 //! A place for jobs, and a job from a session's request to its end: what stays in the files, and who may change them.
+use std::fs::File;
+use std::io::{Read, Write};
+use std::process::Stdio;
+use std::time::Duration;
+
 use contract::{Ran, World, json_file, program, world};
+use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
 use serde_json::{Value, json};
 
 /// `ssh` to another computer, which is the folder `far/` of the case.
@@ -69,7 +75,13 @@ fn a_tested_place_is_ready_until_its_box_changes() {
     contract::fixed(&world, "place/form.json", &format!("{form:#}\n"));
 
     // Without a person at a terminal nothing changes, and a session of a coding agent has no person.
-    let acts = [&add("mine")[..], &["place", "test", "far"], &["place", "login", "far"], &["place", "remove", "far"]];
+    let acts = [
+        &add("mine")[..],
+        &["place", "test", "far"],
+        &["place", "test", "far", "--real"],
+        &["place", "login", "far"],
+        &["place", "remove", "far"],
+    ];
     let refused =
         |ran: Ran| assert!(ran.code == Some(1) && format!("{}{}", ran.out, ran.err).contains("for a person at a terminal"), "{ran:?}");
     acts.iter().for_each(|act| refused(world.pulsar(act)));
@@ -180,4 +192,185 @@ fn a_job_ends_once_and_a_later_session_reads_its_results() {
         let left: Vec<_> = left.map(|entry| entry.file_name()).filter(|name| name.to_string_lossy().starts_with("job-")).collect();
         assert!(left.is_empty(), "the results stay with the run: {left:?}");
     }
+}
+
+/// A container program that makes no box, and does wrong what the file `how` says. `changed`: a byte more in the result.
+/// `vanishes`: the folder of a job goes while its line is cut. `stays`: a process of the job that is stopped goes on.
+/// `slow`: each job takes a while.
+const BAD_ENGINE: &str = r#"
+[ "$1" = kill ] && exit 0
+for word; do case $word in
+  type=bind,source=*,target=/work) work=${word#type=bind,source=}; work=${work%,target=/work} ;;
+  type=bind,source=*,target=/work/out) out=${word#type=bind,source=}; out=${out%,target=/work/out} ;;
+esac; done
+how=$(cat AT/how 2>/dev/null)
+[ "$how" = slow ] && sleep 4
+case $* in *'try home'*)
+  echo result >"$out/result"
+  printf '%s\n' 'home 0' 'jobs 0' 'socket 0' 'system 0' 'variables 0' 'network 0' 'code 1' 'results 1' 'gpus 0'
+  exit 0 ;;
+esac
+until case $1 in *@sha256:*) true ;; *) false ;; esac; do shift; done
+shift
+cd "$work" || exit 1
+case "$how $3" in
+  'changed cp sent'*) PULSAR_OUT=$out "$@"; printf x >>"$out/back"; exit 0 ;;
+  'vanishes sleep '*'cp sent'*) sleep 1; rm -rf "${work%/work}"; exit 0 ;;
+  'stays sleep 300'*) setsid sh -c 'sleep 40; :' "$4" >/dev/null 2>&1 & ;;
+esac
+PULSAR_OUT=$out exec "$@""#;
+
+const REAL: [&str; 6] = ["place", "test", "zanzibar", "--real", "--cut", "3"];
+/// What no report may name.
+const PRIVATE: [&str; 8] = ["zofia", "bigbox", "secretacct", "secretpart", "zanzibar", "192.0.2.7", "hidden-group", "/srv/"];
+
+/// A place on the other computer, ready to be tested for real. `more`: options of `place add`.
+fn real_place(more: &[&str]) -> World {
+    let world = world!();
+    with_far(&world);
+    world.program("podman", &BAD_ENGINE.replace("AT/", &format!("{}/", world.path("").display().to_string().trim_end_matches('/'))));
+    let image = format!("small=busybox@sha256:{}", "0".repeat(64));
+    let add = ["place", "add", "zanzibar", "--box", "podman", "--image", &image, "--ssh", "zofia@bigbox", "--folder", "~/jobs"];
+    let private = ["--account", "secretacct", "--partition", "secretpart", "--hide", "hidden-group"];
+    done(world.at_terminal(&[&add[..], &private, more].concat(), ""));
+    world
+}
+
+/// The report that the person pastes: it is whole, and names nothing private.
+fn report(said: &str) -> String {
+    let report = said.split_once("--- report ---").and_then(|(_, rest)| rest.split_once("--- end of report ---"));
+    let report = report.unwrap_or_else(|| panic!("no report: {said}")).0.replace('\r', "");
+    for private in PRIVATE {
+        assert!(!report.contains(private), "the report names {private}: {report}");
+    }
+    report
+}
+
+/// The line of the report on the step whose name has `step`.
+fn line<'a>(report: &'a str, step: &str) -> &'a str {
+    report.lines().find(|line| line.contains(step)).unwrap_or_else(|| panic!("no step `{step}`: {report}"))
+}
+
+fn jobs_that_go_on(world: &World) -> Vec<Value> {
+    let folders = std::fs::read_dir(world.path("state/jobs")).expect("the jobs").flatten().map(|entry| entry.path().join("job.json"));
+    let jobs = folders.filter(|path| path.is_file()).map(|path| json_file(&path));
+    jobs.filter(|job| ["queued", "sending", "running"].iter().any(|state| job["state"] == *state) && job["gone"] == "").collect()
+}
+
+/// One command does the four steps at a place with no project, and a second start does them again. The jobs go the way of
+/// each job, so the limits of the place hold: a result that is larger than its limit does not come back.
+#[test]
+fn the_real_test_of_a_place_does_each_step_and_reports_it() {
+    let world = real_place(&[]);
+    let ran = real(&world, None);
+    assert_eq!(ran.code, Some(0), "{}", ran.out);
+    let said = report(&ran.out);
+    assert!(said.contains("date: 20") && said.contains("kind: ssh") && said.contains("pulsar 0."), "{said}");
+    for step in ["the box holds back", "from its start", "line is cut", "is stopped"] {
+        assert!(line(&said, step).starts_with("pass ") && line(&said, step).ends_with(" s)"), "{said}");
+    }
+    assert!(jobs_that_go_on(&world).is_empty());
+
+    let file = world.path("config/places/zanzibar.toml");
+    let text = std::fs::read_to_string(&file).expect("the file of the place");
+    std::fs::write(&file, text.replace("result_gb = 2.0", "result_gb = 0.00001")).expect("a limit of 10 kB");
+    let ran = real(&world, None);
+    assert_eq!(ran.code, Some(1), "{}", ran.out);
+    let said = report(&ran.out);
+    assert!(line(&said, "from its start").starts_with("FAIL ") && said.contains("did not come back"), "{said}");
+
+    std::fs::write(&file, text.replace("hours = 24.0", "hours = 0.001")).expect("a limit of seconds");
+    let ran = real(&world, None);
+    let said = report(&ran.out);
+    assert!(ran.code == Some(1) && line(&said, "the box holds back").contains("takes no such job"), "{said}");
+    assert!(jobs_that_go_on(&world).is_empty());
+}
+
+/// What goes wrong at the place is a failed step, never a passed one: a changed byte, a job that vanished, a process that
+/// goes on.
+#[test]
+fn a_fault_at_the_place_fails_its_step_of_the_real_test() {
+    for (how, step, why) in [
+        ("changed", "from its start", "not the one that was sent"),
+        ("vanishes", "line is cut", "vanished"),
+        ("stays", "is stopped", "goes on after the stop"),
+    ] {
+        let world = real_place(&[]);
+        world.write("how", how);
+        let ran = real(&world, None);
+        assert_eq!(ran.code, Some(1), "{how}: {}", ran.out);
+        let said = report(&ran.out);
+        assert!(line(&said, step).starts_with("FAIL ") && line(&said, step).contains(why), "{how}: {said}");
+        assert!(jobs_that_go_on(&world).is_empty(), "{how}");
+    }
+}
+
+/// What the place and `ssh` say names the computer and the user. None of it gets into the report.
+#[test]
+fn the_report_of_the_real_test_names_nothing_private() {
+    let world = real_place(&[]);
+    let said = "zofia@bigbox 192.0.2.7 secretacct secretpart hidden-group zanzibar /srv/zofia";
+    for answer in [format!("echo '{said}: Permission denied (publickey).' >&2; exit 255"), format!("echo 'pulsar: {said}' >&2; exit 7")] {
+        world.program("ssh", &format!("for last; do case $last in -G | -N) exit 0 ;; -O) exit 1 ;; esac; done\n{answer}"));
+        let ran = real(&world, None);
+        assert_eq!(ran.code, Some(1), "{}", ran.out);
+        let said = report(&ran.out);
+        assert!(line(&said, "the box holds back").starts_with("FAIL "), "{said}");
+        for step in ["from its start", "line is cut", "is stopped"] {
+            assert!(line(&said, step).starts_with("not done "), "{said}");
+        }
+    }
+}
+
+/// Ctrl-C at a terminal is a key that the program reads, so it stops the job of the step before it ends.
+#[test]
+fn ctrl_c_at_each_step_of_the_real_test_leaves_no_job_running() {
+    for step in ["the box holds back", "from its start", "line is cut", "is stopped"] {
+        let world = real_place(&[]);
+        world.write("how", "slow");
+        let ran = real(&world, Some(step));
+        assert_eq!(ran.code, Some(1), "{}", ran.out);
+        let report = report(&ran.out);
+        assert!(line(&report, step).starts_with("FAIL ") && line(&report, step).contains("you pressed Ctrl-C"), "{report}");
+        assert!(report.contains("at the place: no job"), "{report}");
+        assert!(jobs_that_go_on(&world).is_empty(), "{step}");
+    }
+}
+
+/// The real test at a terminal of its own, with no limit of the case on how long it takes: its own longest waits are longer
+/// than the wait of a case. With `press`, a Ctrl-C is typed while the step whose name has these words waits for its job.
+fn real(world: &World, press: Option<&str>) -> Ran {
+    let ours = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).expect("a terminal");
+    grantpt(&ours).and_then(|()| unlockpt(&ours)).expect("the terminal opens");
+    let name = ptsname(&ours, Vec::new()).expect("its name").into_string().expect("a path");
+    let theirs = File::options().read(true).write(true).open(name).expect("the other end of the terminal");
+    let give = || Stdio::from(theirs.try_clone().expect("the same terminal"));
+    let mut command = world.command(&program::under_test());
+    let mut child = command.args(REAL).stdin(give()).stdout(give()).stderr(give()).spawn().expect("PULSAR_BIN can start");
+    drop((command, theirs));
+    let mut ours = File::from(ours);
+    // One that hangs is ended, and the case says what it had said.
+    let pid = rustix::process::Pid::from_child(&child);
+    let (ended, waits) = std::sync::mpsc::channel::<()>();
+    let watch = std::thread::spawn(move || {
+        if waits.recv_timeout(Duration::from_secs(100)).is_err_and(|error| error == std::sync::mpsc::RecvTimeoutError::Timeout) {
+            let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
+        }
+    });
+    let (mut out, mut piece, mut pressed) = (String::new(), [0; 4096], press.is_none());
+    // A closed terminal is an error, after all that it said.
+    while let Ok(read @ 1..) = ours.read(&mut piece) {
+        out.push_str(&String::from_utf8_lossy(&piece[..read]));
+        let at = press.and_then(|step| out.lines().position(|line| line.starts_with("step: ") && line.contains(step)));
+        // The job of the step is under way once a line on its state came.
+        if !pressed && at.is_some_and(|at| out.lines().skip(at + 1).any(|line| line.starts_with("  "))) {
+            ours.write_all(&[3]).expect("the person types");
+            pressed = true;
+        }
+    }
+    drop(ended);
+    watch.join().expect("the watch ends");
+    let code = child.wait().expect("it ends").code();
+    assert!(pressed, "no step for the key: {out}");
+    Ran { code, out, err: String::new() }
 }

@@ -46,6 +46,31 @@ Quote a `~` as above, so that it means the home folder there and not the one her
 2. Run `pulsar place login gpu-1`. The program `ssh` asks its questions in your terminal. Pulsar keeps the open connection, and stores nothing that you type.
 3. When the connection ends, the page says that the place needs a login. Do the two steps again. Jobs that run there go on meanwhile.
 
+## The real test of a place
+
+```sh
+pulsar place test gpu-1 --real
+```
+
+The test of the box runs one short job. With `--real`, pulsar also tries what real work needs, with jobs of its own:
+
+| Step | It passes when |
+|---|---|
+| The box holds back what it must | each line of the test says `pass` |
+| A job from its start to its result | a file goes there, and comes back with the same digest |
+| A job whose line is cut while it runs | pulsar closes its connection and opens none for 30 seconds, and the job's whole result comes after that |
+| A job that is stopped while it runs | it ends as stopped, and no process of it is left there. On a cluster: the queue has none of it |
+
+A place of kind `here` has no line to cut, so the third step says `not done`.
+
+At the end it prints a **report**: the date, the version, the kind of the place, and one line for each step. It names no host, address, user, account, partition, folder or nickname, so you can paste it into an issue. What the place and `ssh` say stays above it, on your terminal.
+
+- It takes about 2 minutes on an idle computer over SSH. On a cluster each job waits in the queue first, 60 minutes at most: `--wait <minutes>` changes that. `--cut <seconds>` changes how long the line is cut.
+- The limits in the file of the place hold for these jobs. They go to the place that you name, also when its file names no project yet.
+- **Ctrl-C** stops the job that runs, and the report says what stays at the place. Then run the command again.
+- After a line that was cut, a login that asks you something asks you again.
+- `--gpus <n>` gives each job so many GPUs.
+
 ## The box
 
 | `--box` | Where | A job uses |
@@ -99,7 +124,7 @@ result_gb = 2                   # what comes back from one job. No line: 2
 | Command | Does |
 |---|---|
 | `pulsar place list` | Each place: ready, needs a login, or what is wrong |
-| `pulsar place test <nickname>` | Tests the box again. `--gpus <n>` and `--image <name>` choose with what |
+| `pulsar place test <nickname>` | Tests the box again. `--gpus <n>` and `--image <name>` choose with what. `--real` runs [real jobs](#the-real-test-of-a-place) too |
 | `pulsar place login <nickname>` | Signs in |
 | `pulsar place remove <nickname>` | Forgets it, and closes the connection. What lies there stays |
 | `pulsar job list`, `show`, `log`, `result` | The jobs of this computer; one of them |
