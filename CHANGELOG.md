@@ -12,8 +12,10 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 
 **Changed**
 
+- A loop on one number counts no run that changed a measuring file and put it back, and no try with an empty folder in `May change`. An empty folder that a run made is deleted. A session that was cut after the push of a try goes on with `pulsar loop` alone.
 - The end of a job's log goes to no issue, also in a private repository, unless the file of the place says `public_log = true`. A text for the control page names no path and no machine of this computer.
 - What your computers write into `pulsar-state` is encrypted with a secret that GitHub never gets. On each computer, run `pulsar page`, then scan the new code on each device. A second computer asks for the code that `pulsar page --code` shows on the first.
+- What you ask from the page is sealed with that secret too, so the token of the page alone orders nothing. Load the page again after the update: a plain request of an older page is refused. After a lost device, `pulsar page --new-secret` locks it out.
 - The question about a merge into your default branch comes when a goal says so. Without a line `Ask:` in its milestone, that is when its last task is closed. `Ask: each change` asks as before, and `Ask: never` not at all. A new third answer, "Not until the goal is done", is kept in the milestone.
 - A session's guard refuses a `gh` call that is hidden behind `hash -p`, `BASH_ALIASES`, or the input or the joined words of `ssh`.
 - After you change a protected file, each open branch of an agent can still take it in. A session has two new commands for that: `pulsar take-in` and `pulsar switch`. `pulsar take-in --abort` takes a merge with conflicts back.

@@ -89,6 +89,33 @@ pub(crate) fn publish_after_the_loop(computer: &Computer, setup: &Setup, repo: &
     Look::of(computer, setup)?.write(repo)
 }
 
+/// Put `new` in the place of `old`, after a device was lost. The note of the change, sealed with `old`, goes out first: it
+/// makes each other computer give `old` up. A fault there changes nothing here. Then this computer writes each of its states
+/// with `new`. Returns why a state could not be written yet, one line for each.
+pub(crate) fn change_secret(computer: &Computer, setup: &Setup, old: &Secret, new: &Secret) -> Result<Vec<String>> {
+    let _alone = PageLock::hold(computer, true)?;
+    let here = StateBox::of(computer, setup.state_repo());
+    let (path, note) = old.keys().change_note()?;
+    let note: Changes = [(path, Some(note))].into();
+    let mut is_told = false;
+    for _ in 0..TRIES {
+        match here.replace(&here.fetch(&written_blobs(&here))?, &note) {
+            Ok(_) => {
+                is_told = true;
+                break;
+            }
+            Err(NotWritten::Moved) => {}
+            Err(NotWritten::Failed(fault)) => return Err(fault),
+        }
+    }
+    if !is_told {
+        return fail(MOVES);
+    }
+    new.keep_as_made(computer)?;
+    let write = |repo: &String| Look::of(computer, setup)?.write(repo).map_err(|fault| fault.after(repo));
+    Ok(setup.repos().iter().filter_map(|repo| write(repo).err().map(|fault| fault.first_line().to_string())).collect())
+}
+
 /// The blobs that this computer wrote there.
 pub fn written_blobs(state: &StateBox) -> BTreeSet<String> {
     blobs_in(&files::note(&state.memory()))
@@ -170,6 +197,19 @@ impl Look<'_> {
         }
     }
 
+    /// A note sealed with this computer's secret says that another computer made a new one. Then this one gives its own up,
+    /// and does nothing more with it.
+    fn still_ours(&mut self, tree: &Tree) -> Result<()> {
+        let Some(keys) = &self.keys else { return Ok(()) };
+        let Some(note) = tree.files.get(&keys.note_path()) else { return Ok(()) };
+        if !keys.says_changed(&self.here.read(Some(note))?) {
+            return Ok(());
+        }
+        Secret::give_up(self.computer)?;
+        self.keys = None;
+        fail(Secret::need(self.computer).err().map_or_else(String::new, |fault| fault.to_string()))
+    }
+
     fn write(&mut self, repo: &str) -> Result<()> {
         self.keys()?;
         self.here.private()?; // before the work, and again at each push
@@ -235,6 +275,7 @@ impl Look<'_> {
         let mut with_pictures = true;
         for _ in 0..TRIES {
             let mut tree = self.here.fetch(&self.blobs())?;
+            self.still_ours(&tree)?;
             self.tell(&tree)?;
             self.put_back(&mut tree);
             // Only now: the first fetch makes the folder that the blobs are kept in.

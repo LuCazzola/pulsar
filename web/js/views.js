@@ -45,11 +45,13 @@ export const tabs = tab => h('nav', {'aria-label': 'Views'}, h('div', {class: 'i
 // --- Requests that went wrong. Each stays until the person has seen it.
 const lost = app => app.waiting.filter(p => p.repo === app.repo && ['silent', 'unsent', 'failed'].includes(p.phase));
 const wrong = (app, view) => view.troubles.length + lost(app).length > 0;
-export const notes = (app, act) => lost(app).map(p =>
+export const notes = (app, act) => [app.lost > 0 && h('div', {class: 'note', key: 'lost', role: 'alert'},
+  h('p', null, h('b', null, app.lost === 1 ? '1 request that waited here was not sent.' : `${app.lost} requests that waited here were not sent.`), h('br'), 'A new sign-in takes none along. Send again what you still want.'),
+  acts(press('Close', () => act.seen()))), ...lost(app).map(p =>
   h('div', {class: 'note', key: p.body.id, role: 'alert'},
     h('p', null, h('b', null, cut(p.label, 80)), h('br'), p.phase === 'silent' ? 'The computer did not answer. It may be off. Your request waits there for 24 hours.'
       : p.phase === 'unsent' ? NOT_SENT[p.text] ?? NOT_SENT.github : p.text || 'This did not work.'),
-    acts(p.phase !== 'failed' && press('Send again', () => act.again(p)), press(p.phase === 'unsent' ? 'Drop it' : 'Close', () => act.drop(p)))));
+    acts(p.phase !== 'failed' && press('Send again', () => act.again(p)), press(p.phase === 'unsent' ? 'Drop it' : 'Close', () => act.drop(p)))))];
 // A computer that this device did not hear of yet. Until the person says yes, nothing of it is shown and nothing is sent to it.
 export const newcomers = (app, act) => app.newcomers.map(m => h('div', {class: 'note', key: `new ${m.at}`, role: 'alert'},
   h('p', null, h('b', null, m.name ? `A new computer, “${m.name}”, writes here.` : 'A new computer writes here.'), h('br'), 'Did you set this page up on it? If you did not, somebody else has your sign-in: say no, and delete ', h('a', {href: TOKENS, ...out}, 'your tokens'), '.'),
@@ -57,12 +59,12 @@ export const newcomers = (app, act) => app.newcomers.map(m => h('div', {class: '
 // A state that the page does not show, and what to do about it.
 const UNREAD = {
   plain: m => [h('b', null, `${m.computer || 'A computer'} needs an update.`), h('br'), 'What it writes is not sealed, so the page does not show it. On it, run ', h('code', null, 'pulsar update'), ', then ', h('code', null, 'pulsar page'), '.'],
-  sealed: () => [h('b', null, 'Something was changed there.'), h('br'), 'A state was changed or moved, so the page does not show it. If it was not you, delete ', h('a', {href: TOKENS, ...out}, 'your tokens'), '.'],
+  sealed: () => [h('b', null, 'Something was changed there.'), h('br'), 'A state was changed or moved, or the secret of the page was changed. So the page does not show it, and what you ask there is not done. After “pulsar page --new-secret”, scan the new code. If that was not you, delete ', h('a', {href: TOKENS, ...out}, 'your tokens'), '.'],
   nosecret: () => [h('b', null, 'This sign-in cannot open a computer’s state.'), h('br'), 'On your computer, run ', h('code', null, 'pulsar page'), ', and scan the new code.'],
 };
 export const unread = app => app.unread.map(m => h('div', {class: 'note', key: `unread ${m.at}`, role: 'alert'}, h('p', null, UNREAD[m.kind](m))));
 // The way over: this sign-in has no secret, so what it shows is not sealed.
-export const readable = app => app.client?.sealed === false && h('div', {class: 'note', key: 'readable'}, h('p', null, h('b', null, 'Your token alone reads this page.'), h('br'),
+export const readable = app => app.client?.sealed === false && h('div', {class: 'note', key: 'readable'}, h('p', null, h('b', null, 'Your token alone reads this page, and it can send nothing.'), h('br'),
   'To seal it, run on each computer ', h('code', null, 'pulsar update'), ', then ', h('code', null, 'pulsar page'), ', and scan the new code.'));
 // What stopped, and why. It stays until it works again: there is nothing to close.
 export const stopped = view => view.troubles.length > 0 && h('div', {class: 'note', key: 'stopped', role: 'alert'},
@@ -75,7 +77,7 @@ export function late(app, view) {
     late.map(m => h('p', {key: m.at}, `${m.name} has ${m.runner}. `, since(m.runner, '0.3.20') ? 'In a terminal on it, run: ' : 'Update the pulsar plugin of the coding agent there, then run: ',
       h('code', null, since(m.runner, '0.3.20') ? 'pulsar update' : 'pulsar install'))));  // before 0.3.20, no command does both
 }
-const NOT_SENT = {offline: 'Not sent: no connection. It goes out when the connection is back.', readonly: 'Not sent: the token may read but not write. Make a new one.', limit: 'Not sent: GitHub asks us to wait. It goes out after that.', github: 'Not sent: GitHub did not take it.'};
+const NOT_SENT = {offline: 'Not sent: no connection. It goes out when the connection is back.', readonly: 'Not sent: the token may read but not write. Make a new one.', limit: 'Not sent: GitHub asks us to wait. It goes out after that.', github: 'Not sent: GitHub did not take it.', nosecret: 'Not sent: this sign-in cannot seal it. Run “pulsar page” on your computer, and scan the new code.'};
 
 // --- Questions. A tap selects a choice, and Confirm sends it. A text is possible too.
 export function needs(view) {
@@ -459,7 +461,7 @@ const HELP = {
   version: 'Update this page, or update pulsar on your computer.',
   framed: 'Another page shows this one inside it. That is not safe.',
   plain: 'On that computer, run “pulsar update”, then “pulsar page”.',
-  sealed: 'What is there was changed or moved, so the page does not show it. If it was not you, delete your tokens on GitHub.',
+  sealed: 'What is there was changed or moved, or the secret of the page was changed. After “pulsar page --new-secret”, scan the new code. If that was not you, delete your tokens on GitHub.',
   nosecret: 'On your computer, run “pulsar page”, and scan the new code.',
 };
 export const wait = (app, act) => {

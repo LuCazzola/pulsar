@@ -160,8 +160,10 @@ export async function connect(kind) {
     },
     // The person merges on GitHub. Here, that takes four seconds.
     opened(n) { setTimeout(() => { s.asks = s.asks.filter(a => a.id !== `merge-${n}`); s.merged.unshift({number: n, title: 'Three changes', when: ago(0), url: `${at}pull/${n}`}); count++; }, 4000); },
-    async send(place, b) {
+    async seal(place, b) { return btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(b)))); },
+    async send(place, id, file) {
       if (kind === 'silent') return;
+      const b = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(file), c => c.charCodeAt(0))));
       setTimeout(() => {
         all[place].results.push({id: b.id, when: ago(0), do: b.do, by: 'example', ...(kind === 'failing' ? {ok: false, text: 'The branch has moved. Look again.'} : {ok: true, text: apply(all[place], b)})}); count++;
       }, 900);

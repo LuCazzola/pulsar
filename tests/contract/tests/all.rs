@@ -66,6 +66,8 @@ mod merge_rules;
 mod names_leave;
 #[path = "../found/page_forged.rs"]
 mod page_forged;
+#[path = "../found/page_requests.rs"]
+mod page_requests;
 #[path = "../found/page_sealed.rs"]
 mod page_sealed;
 #[path = "../found/page_words.rs"]

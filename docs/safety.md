@@ -191,7 +191,7 @@ What is not covered:
   - A cut session compares each protected file. It cannot tell who wrote a new one in a folder that the accepted commit does not have, such as `node_modules`. So it lets that one pass while git does not list it.
 - **A fork's commit by its number.** A session can read a commit of a fork when it knows the whole hash.
 - **The rules of an open question are guidance.** The plan before the numbers, the count of failed tries and the one look of `reviewer-2` stop mistakes. They are no lock against an agent that wants around them. It can write comments with a script, or call a failed try a good one. What holds is the token: such an agent still puts no code on GitHub outside its own branch.
-- **The number of a loop is the session's own word** until `reviewer-2` repeats it from the commit. The command runs in the session, which can reach what it measures with. `pulsar loop` refuses a try that changes a measuring file, also one that git ignores or that a link leads to. It does not see a file that git ignores outside `May change` and `Measured by`, such as a checkpoint or a cache of a run. Such a file can carry a number from one run to the next. The command in a plan runs with no guard of its text, as any script of the session does, in the same sandbox and with the same token.
+- **The number of a loop is the session's own word** until `reviewer-2` repeats it from the commit. The command runs in the session, which can reach what it measures with. `pulsar loop` refuses a try that changes a measuring file, also one that git ignores or that a link leads to. A run that changes a measuring file and puts it back gives no number: the change time of the file shows it. Folders are not compared so, since a cache moves their time. So a run can move a measuring folder away, or a folder or link above a measuring file, and move it back, and nothing shows. The same holds for a file that it adds to a measuring folder and removes again. An empty folder that a run in the session makes is deleted, wherever it is in the working copy. It stays when the session is cut during that run, since nothing then says which folders were there before: in `May change` the next call deletes it or refuses it, elsewhere nothing does. It also stays in a folder that the sandbox closes. In a session, a file system that notes times in whole seconds can hide a quick change. It does not see a file that git ignores outside `May change` and `Measured by`, such as a checkpoint or a cache of a run. Such a file can carry a number from one run to the next. The command in a plan runs with no guard of its text, as any script of the session does, in the same sandbox and with the same token.
 - **The guard reads the text of a command.** It stops drift, not an agent that sets out to get around it. The guard allows what it can read and refuses the rest, by three rules for a shell:
   - **What a shell reads is written in the call.** A shell that can take commands from a pipe, a group or another file number runs only when all of them stand in the call, with no variable, no pattern and no file in them. A word behind the shell that can be empty counts as no file. So do a `~`, a `{}`, and a name that ends in `stdin`, `stdout`, `stderr` or a number, because a `cd` can have gone into `/dev`. One quoted variable, as in `bash "$s"`, is one word, so it counts as a file. It can hold an option all the same, so what the call writes for that shell is read as commands too. The same rule holds for these:
     - A start file: `--rcfile`, `--init-file`, `BASH_ENV`, and `ENV` for a shell that is interactive or has a `-c` text.
@@ -255,33 +255,27 @@ What is not covered:
 
 ## If somebody steals the page's token
 
-GitHub names you as the sender, so the runner cannot tell the thief from you. What the computers write is [sealed](control-page.md#the-sealed-page) with a secret that GitHub never gets. So the thief reads no title, question, cost, answer or picture of it. The thief does see:
+What the computers write and what your devices ask is [sealed](control-page.md#the-sealed-page) with a secret that GitHub never gets. So the thief reads no title, question, cost, answer or wish, and orders nothing: a computer does a request only when it has a good seal. The thief does see:
 
 - The names of the folders, which hold the names of your repositories and a number for each computer, the sizes and the times.
-- The requests that wait there, with their words. They are not sealed yet.
 
 The thief can:
 
 - Put an old state of yours back, or another file in its place. A device with the secret shows nothing of a changed, moved or plain file. An old state opens, because it was real: your page shows its time, and your computer writes its own again within a minute and tells you for 3 days.
 - Show a computer that does not exist. On a device with the secret, only by putting a state of yours back.
 - Stop `pulsar page` in a terminal with a new folder that only looks sealed, when none of your other computers has a state there. A computer without a secret then asks for a code. One with a secret says that your other computers seal with another one. Nothing is written. Delete the folder in the state repository.
-- Start an interview for a milestone and answer it blindly. It reads the whole repository, but its questions and its draft are sealed, so the token alone reads nothing of them.
-- Answer the agents and ask them in your name, and make, change and close milestones. The agents then work on what the thief wrote. Your computer keeps the old text of a milestone, and the numbers of its open tasks in a file that ends in `.issues`.
-- Start runs that use up your plan, up to your `[budget]`. Pause and resume the agents. A pause that the runner made itself stays.
-- Switch a constellation on or off, and plan or undo its stop. Change its schedule. Change the model, the effort, the method, and the time and task limits of each agent. Change its coding agent too, but only to one that is ready on this computer.
-- Rank milestones, change their due dates, move a task to another line, and turn down or put off a question about a merge.
+- Delete files there, such as your requests that wait, or the note that tells your other computers of a new secret. Hold a request back by pushing over it.
+- Send a request again that you sent. A computer does each one once, and none that is older than 24 hours.
 - Put large files into the state repository. Your computer downloads them before it removes them.
-- Stop jobs, and ask about them. The answers are sealed, so the token alone does not read them. No request starts a job, or names a place or a command.
-- Send more than 1000 valid requests, and so push the oldest ones out of your computer's own list. Files that are no request push nothing out.
-- Remove a constellation from a computer, bring it back, change its agents, or make one from the agents that this computer has. No request makes an agent, changes what one may do, or writes a text that one reads: that is a file on your computer. A request can only choose among the methods there.
+- Put files among the requests. Each is refused unread, and the page says so.
 
 The token opens no other repository, so the thief cannot fetch or change code with it. The sign-in checks that, but two permissions have no call that tries them without a change: **Workflows** and **Environments**. The call that tries **Pages** was not tried against the real GitHub. `pulsar-state` has no Pages site: if GitHub answers 404 for that, a token with Pages passes the check. So give the token Contents alone. No request merges into your default branch. No request changes trust, the sandbox, protected files, accounts or tokens. So bad code must still pass the reviewer, the checks and your own merge.
 
 The thief can also put back an old state with an old question about a merge, until your computer writes the state again. So read the pull request on GitHub before you merge: GitHub shows what is really in it.
 
-**With the secret too.** Somebody who holds an unlocked device of yours, or the token and the secret, reads all that the page shows. That includes parts of your project: the questions and the draft of an interview, and what an answer about a job tells of its log, some sentences at a time. The limits below make this slow. They do not stop it.
+**With the secret too.** Somebody who holds an unlocked device of yours, or the token and the secret, can do all that the page does: answer and ask the agents in your name, start and stop runs and jobs, change settings and milestones, and use up your plan up to your `[budget]`. No request merges into your default branch, or changes trust, the sandbox, protected files, accounts or tokens. That somebody also reads all that the page shows. That includes parts of your project: the questions and the draft of an interview, and what an answer about a job tells of its log, some sentences at a time. The limits below make this slow. They do not stop it.
 
-**A device with no secret** is one that signed in with a computer of an older pulsar. It still shows a plain state. So until you scan a new code on it, the thief can show it an invented computer, or change the words of a question there.
+**A device with no secret** is one that signed in with a computer of an older pulsar. It sends nothing. It still shows a plain state, so until you scan a new code on it, the thief can show it an invented computer, or change the words of a question there.
 
 What limits an interview:
 
@@ -294,7 +288,12 @@ What the page says under your name on GitHub calls nobody. Each `@name` and each
 
 **How you see it.** The page lists the last requests under "Work", with their times. It marks each one that this device did not send. Your other devices are marked too. When somebody puts another request in the place of yours, the page says that yours was not done. Your computer keeps its own list of the last 1000, and no request deletes a line of it: `pulsar status` shows its last lines. It also tells you, on the page, about files that it refused unread.
 
-Delete the token on [GitHub](https://github.com/settings/personal-access-tokens), then run `pulsar pause`. Look through the list of requests, and undo each one that is not yours.
+**After a lost phone,** or when a token or the secret may be known, in this order:
+
+1. Delete the device's token on [GitHub](https://github.com/settings/personal-access-tokens). Now it reaches the state repository no more.
+2. On one computer, run `pulsar page --new-secret` in a terminal, and scan the new code on each device that you still have. From now on, no old device and no old request does anything there.
+3. On each other computer, once it says in `pulsar status` that the secret changed, run `pulsar page`, and type the code that `pulsar page --code` shows on the first one. Until a computer has read the note of the change, it still takes the old secret, so look there too.
+4. Look through "Last requests" under "Work", and undo each one that is not yours.
 
 ## If somebody steals the app's key
 
