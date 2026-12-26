@@ -104,6 +104,10 @@ impl Request {
         serde_json::from_slice(words).map_err(|error| Fault::new(format!("this is no request that pulsar knows: {error}")))
     }
 
+    pub(crate) fn is_job(&self) -> bool {
+        matches!(self, Request::Job(_))
+    }
+
     /// Whether each session may ask it, whatever its role is: it only reads, or holds a lock.
     pub fn is_for_all(&self) -> bool {
         matches!(self, Request::Take { .. } | Request::Held {} | Request::Log { .. })

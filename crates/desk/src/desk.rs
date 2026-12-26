@@ -160,6 +160,10 @@ impl<'a> Desk<'a> {
                     self.scratch_of(&now, task);
                 }
             }
+            // The answer to a job is data that the program reads: nothing is added to it.
+            if runner::words(self.work, &name).and_then(|words| Request::read(&words).ok()).is_some_and(|one| one.is_job()) {
+                self.also.clear();
+            }
             for more in self.also.drain(..).filter(|_| ok) {
                 text = if text.is_empty() { more } else { format!("{text}\n{more}") };
             }

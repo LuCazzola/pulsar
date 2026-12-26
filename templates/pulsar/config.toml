@@ -116,7 +116,7 @@ free_gb = 5
 # 0 means no limit.
 run_gb = 0
 # The most that the scratch folder of one task may hold. Sessions on the task hand it on.
-scratch_gb = 2
+# scratch_gb = 2
 
 [schedule]
 # The schedules of constellations are systemd calendar expressions in this time zone.
