@@ -1,5 +1,6 @@
 //! What the files on the default branch say: the settings, who is trusted, and what an older pulsar left.
 use base::repository::{CONFIG, Clone};
+use base::sync::is_verified;
 use base::text::{ascii_json, plain_line};
 use base::version::Version;
 use base::{Result, Table, consent, fail, files, github as asked, places, tables};
@@ -48,7 +49,7 @@ pub fn look(install: &Install, clone: &Clone, report: &mut Report) -> Table {
 
 /// Anybody can write a date into the settings, so the proof is this computer's own note of its test.
 fn verified(install: &Install, clone: &Clone, config: &Table) -> Found {
-    let Some(date) = tables::table(config, "sandbox").get("verified").filter(|date| tables::says(Some(date))) else {
+    let Some(date) = tables::table(config, "sandbox").get("verified").filter(|_| is_verified(config)) else {
         return Found::Wrong("no session tested the checks in its sandbox yet: finish `/pulsar:init`".into());
     };
     let setup = files::note(&install.computer.state.join("setup").join(format!("{}.json", install.repo)));

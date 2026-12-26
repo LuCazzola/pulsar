@@ -2,7 +2,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use base::lines::WORK_STATES;
 use base::ordered::{Json, Ordered};
 use base::repository::COLLECT;
 use base::team::{self, AGENTS};
@@ -14,7 +13,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::answers::{Answers, Sources, propose};
-use crate::project::{BRANCH, Project, Protection};
+use crate::project::{BRANCH, Project, Protection, wanted_labels};
 use crate::protection::{App, EVENT, OWNERS, needs_policy, policy};
 use crate::{facts, files as own_files};
 
@@ -183,15 +182,10 @@ impl Draft<'_> {
         let version = env!("CARGO_PKG_VERSION");
         let mut all =
             vec![json!(version), json!(self.program), json!(self.project.url), json!(self.answers), json!(self.project.settings())];
-        all.extend([json!(then), json!(self.labels())]);
+        all.extend([json!(then), json!(wanted_labels(self.project.has_azimuth()))]);
         all.extend(self.events.then(policy));
         all.extend((!self.environment.is_empty()).then(|| json!(self.environment)));
         Number(mark_of(&all)[..DIGITS].into())
-    }
-
-    fn labels(&self) -> Vec<&'static str> {
-        let states: &[&str] = if self.project.has_azimuth() { &[] } else { &WORK_STATES };
-        std::iter::once("ci").chain(states.iter().copied()).collect()
     }
 
     fn installed(&self) -> bool {
@@ -419,7 +413,10 @@ impl Draft<'_> {
         if self.project.is_empty() {
             out.line(format!("- push: the first commit of `{branch}`, with no file in it"));
         }
-        out.line(format!("- labels: create the labels {}, and the milestone {BUCKET}", self.labels().join(", ")));
+        out.line(format!(
+            "- labels: create the labels {}, and the milestone {BUCKET}",
+            wanted_labels(self.project.has_azimuth()).join(", ")
+        ));
         if self.installed() {
             out.line(format!("- push: make the branch `{COLLECT}` when it is missing"));
         } else {
