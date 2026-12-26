@@ -317,7 +317,9 @@ impl Copy {
         let gone = entries.iter().filter(|entry| entry.mode == "0" && self.0.join(&entry.path).exists());
         let gone: Vec<PathBuf> = gone.map(|entry| entry.path.clone()).collect();
         self.ignore(gone.iter().map(PathBuf::as_path))?;
-        other.extend(gone);
+        // A placeholder is no version of the file.
+        let placeholder = |path: &PathBuf| fs::symlink_metadata(self.0.join(path)).is_ok_and(|about| about.file_type().is_char_device());
+        other.extend(gone.into_iter().filter(|path| !placeholder(path)));
         Ok(other)
     }
 
