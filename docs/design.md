@@ -193,6 +193,17 @@ Milestones go by the owner's ranking: a line `Rank: 2` at the end of the milesto
 | `research` | have its own branch pushed, start jobs, write issues. No pull request | scientist |
 | `challenge` | write its points on a result, once for each question. Its token writes nothing | reviewer-2 |
 
+**How strict the work is** has three values. A constellation's file has them as `finish_line`, `task_size` and `security`, and `pulsar set` changes them on one computer. A milestone may set others under `## How to work`, such as `- Finish line: open. Why.`. The first value of each is the usual one. The prompt names all three, with who set each.
+
+| Name | Values | Held by |
+|---|---|---|
+| Finish line | `closed`, `open` | the runner |
+| Task size | `large`, `small` | the planner, by its prompt. No program can judge it |
+| Security | `listed`, `open` | the runner |
+
+- **A closed finish line.** A task of the agents joins a milestone only with a line `Proves: <the first words of a "Done when" line>` that the milestone's text on GitHub has. A new issue and a moved one are asked the same. `Issueless` and a task of a person are not.
+- **Listed security work.** A task with "Attack cases" enters the queue only with a numbered list under them, also a new one that brings the label. The call is judged as it leaves the task, so what it cannot place is refused: an input that it cannot read, a field beside `--input`, and an issue of `gh issue edit` that is not named by its number or its address. A verdict that sends it back has a line `Fails: <n>`, `Fails: check <words>` or `Fails: the last release refused <what>`, or nothing is posted. A failed CI run needs no such line.
+
 - **A milestone** stays open when it is finished, because work can come back to it. Only you close it, on the page or on GitHub.
 - **`Issueless`** holds every open issue that no other open milestone claims. When you close or delete a milestone, the runner moves its open issues there. It has no date, comes last, and is always there: the runner makes it again.
 - **A ticket is not a task.** A ticket records something noticed. A task has acceptance checks. The planner makes the one into the other.
@@ -255,6 +266,8 @@ One GitHub App for each repository, made by the owner with `pulsar app`. Without
 **Whose words.** GitHub names the author of an issue also after somebody else changed it. So `github::writers` asks who wrote the present title and text. A stranger's hand makes the issue a stranger's. An agent's hand is told to the reader. Comments and reviews are read the same way.
 
 **Asking GitHub is an allow-list.** `may_read` in `guard` names the parts of the repository that no stranger writes. A list of what is refused would miss the next path that GitHub adds.
+
+**The session takes a branch in itself.** The sandbox holds each protected file with a mount, and git cannot replace one. So `pulsar take-in` and `pulsar switch` let git move all other files (`session::take_in`). A held file stays in the working copy as it is. The list of files gets the other side's version, marked `skip-worktree`, so a later `git commit -a` keeps it. In a conflict, a held file is the other side's. `git merge --abort` stops at a held file that the merge changed, so `pulsar take-in --abort` gives the list `HEAD`'s version of those first. A path is held when git could not replace it, also when a placeholder device stands where the file is missing. The runner could do the merge instead, but it would then write into a folder that the session writes. The session's own command needs no new right, opens no path, and the push still refuses a protected file that is neither the default branch's nor the target's.
 
 **Instruction files are protected.** A coding agent loads a `CLAUDE.md` when it reads a file beside it. So the reviewer would follow one that the change under review brings.
 

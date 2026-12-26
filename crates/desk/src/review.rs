@@ -14,6 +14,7 @@ use github::{Asks, Policy, Session, reading};
 use guard::note::{Note, Role, beside};
 use guard::notebook::{self, Entry};
 use guard::session::runner as memory;
+use guard::strict;
 use guard::trust::Standing;
 use guard::writing::is_header;
 use serde::Deserialize;
@@ -30,6 +31,9 @@ use crate::{Desk, Name};
 const AGAIN_SECONDS: i64 = 3600;
 /// In the comment of each verdict that sends back, in front of the commit. It counts only with that commit's failed status.
 const SENT_BACK: &str = "<!-- pulsar-sent-back ";
+const HOW_TO_NAME_THE_FAILURE: &str = "security work is listed here, so a send-back names what fails, in a line of its own: \
+    `Fails: <the number of a line under \"Attack cases\">`, `Fails: check <the first words of an acceptance check>`, or \
+    `Fails: the last release refused <what>`. A new form of attack that was open before is a ticket. Nothing was posted";
 const RULE_HEADING: &str = "## General rule";
 const HOW_TO_NAME_THE_RULE: &str = "this pull request was sent back before, so name the general rule that it breaks: the next change \
     then covers each case of it, and not only your last example. Write it under a line `## General rule`. Nothing was posted";
@@ -103,6 +107,9 @@ impl Desk<'_> {
         } else if conflict {
             format!("{}\n\n{}", take_in(&pull.base.branch), body.trim())
         } else {
+            if of_an_agent && self.names_no_failure(now, &pull, body)? {
+                return fail(HOW_TO_NAME_THE_FAILURE);
+            }
             if rounds_before(now.hands.github(), &now.policy, number, sha)? > 0 && !names_a_rule(body) {
                 return fail(HOW_TO_NAME_THE_RULE);
             }
@@ -137,6 +144,24 @@ impl Desk<'_> {
         } else {
             format!("#{number} is sent back")
         })
+    }
+
+    /// Whether a verdict on listed security work does not name what fails. Work whose checks failed needs no such line.
+    fn names_no_failure(&self, now: &Now, pull: &Pull, verdict: &str) -> Result<bool> {
+        let Some(number) = issue_of(&pull.head.branch)? else { return Ok(false) };
+        let issue: Issue = now.hands.github().get(&format!("/issues/{number}"))?;
+        let body = issue.body.as_deref().unwrap_or("").replace("\r\n", "\n");
+        if !strict::has_attacks(&body) || matches!(checks_of(now.hands.github(), &pull.head.sha)?, Checks::Failure) {
+            return Ok(false);
+        }
+        let of_milestone = issue.milestone.as_ref().map(|one| {
+            let by = one.creator.as_ref();
+            let (kind, login) = by.map_or(("", ""), |by| (by.kind.as_str(), by.login.as_str()));
+            strict::set_by(kind, login, one.description.as_deref().unwrap_or(""))
+        });
+        let chosen = of_milestone.transpose().map_err(Fault::new)?.unwrap_or_default();
+        let listed = strict::SECURITY.holds(&chosen, &Note::of(self.work).map_err(no)?.strict).0 == "listed";
+        Ok(listed && !strict::names_a_failure(verdict, &body))
     }
 
     /// Merge what the reviewer approved, at the approved commit.

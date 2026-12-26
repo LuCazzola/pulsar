@@ -44,6 +44,7 @@ The interview is done when no branch is open, nothing is assumed in silence, and
 | **Out of scope** | What a reasonable agent would add and must not. |
 | **Decisions** | Every choice with more than one sensible answer: an interface, a format, a library, a name the user will see, what happens on bad input. |
 | **Limits** | What must not change: a public interface, a file format, a dependency, a performance bound. |
+| **How to work** | The usual values hold: finish line `closed`, task size `large`, security `listed`. Ask only when the goal needs another, and write only that one. |
 | **Order** | What must exist first, and a due date. The agents follow the owner's ranking on the control page. A new milestone has no rank: it comes after the ranked ones, by due date. |
 
 Push back on a vague answer before you go on. When two answers contradict each other, say so and ask which one holds.
@@ -86,9 +87,12 @@ Due: <YYYY-MM-DD>
 
 ## Limits
 - <what must not change>
+
+## How to work
+- <only a value that differs, such as `Finish line: open. Why.`>
 ```
 
-Leave out "Out of scope", "Decisions" or "Limits" when it has nothing in it. Run `pulsar milestone create <file> --check`: it names each gap, and you close it with one more question. Then show the title, the outcome, the evidence, the number of tasks and the due date, in ten lines at most. Offer the full text. Create nothing until the user says yes.
+Leave out "Out of scope", "Decisions", "Limits" or "How to work" when it has nothing in it. Run `pulsar milestone create <file> --check`: it names each gap, and you close it with one more question. Then show the title, the outcome, the evidence, the number of tasks and the due date, in ten lines at most. Offer the full text. Create nothing until the user says yes.
 
 ## 5. Create it
 

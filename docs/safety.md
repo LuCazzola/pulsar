@@ -175,6 +175,7 @@ What is not covered:
 - **Your own sessions.** A session that you start in the repository loads its `.claude/settings.json`, with the hooks in it, as it does without pulsar.
 - **What a session reads.** Its prompt names the `CLAUDE.md` and the skills of the commit that you accepted. The session reads the files themselves in its working copy, as text.
 - **Your own `CLAUDE.md`, settings and plugins** for the coding agent are loaded into each session too, with their hooks. A private note there can reach an agent that writes in public.
+- **Whether a task proves its line.** With a closed finish line, the guard sees that the "Done when" line is in the milestone. It cannot see that the task proves it, and a script gets past the guard, as past each of its rules. So does a file of `--input` that the same command writes again before `gh` reads it. The values come from the person's own files and milestones, never from a task, a comment or the working copy.
 - **`curl` and other programs** can read any page of the hosts in `allowed_domains`, also a stranger's issue. The guard refuses the plain forms, and a script gets past it.
 - **What the code brings.** Dependencies, commit messages, and a file that an instruction file names are read as they are. So is the output of the CI.
 - **azimuth's `open_ticket.py`** can print the title of a similar open issue, also a stranger's.
@@ -239,6 +240,7 @@ What is not covered:
   Each other word of a `gh` call, and of azimuth's two scripts, is written out, or the call is refused. An unquoted path with a `?name=value` query is one exception. So is a word in front of `gh` or of a script, or between `env` and a shell, unless it gives a value to a name that is written out. A `gh` counts wherever it stands, unless a program that only reads or prints is in front, as `grep -r gh`, `git diff`, `git add` or `sed -n '1,20p'`. A word there is another state, repository or option than the rules take it for.
 
   Such a command still cannot put code on GitHub. It can change issues, labels and milestones.
+- **A held file can be old in a session.** After `pulsar take-in` or `pulsar switch`, the commit has the other side's protected file, and the working copy still has the one from before. The session's own checks run with that one. The checks on GitHub run with the file of the commit.
 - **A second name of a file**, made with `ln`, leads a file tool to a protected or hidden file. The runner still pushes no branch that changes a protected file.
 - **A session can change the text of your milestone** that way, and GitHub does not say who did it. The runner compares the milestones before and after each session. It keeps the old text and tells you, also on the page for 3 days.
   - The old texts are in `~/.local/share/pulsar/milestones/before/`. `pulsar milestone edit <n> <file>` puts one back.

@@ -20,7 +20,7 @@ mod update;
 mod verify;
 
 use std::io::{IsTerminal, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
@@ -33,7 +33,7 @@ use github::download;
 use run::restless::{Asked, GoingOn};
 use run::{passes, preflight, restless, review, stop};
 use serde_json::json;
-use session::agent;
+use session::{agent, take_in};
 
 /// Local routines for coding agents.
 #[derive(Parser)]
@@ -240,6 +240,16 @@ enum Command {
         #[command(subcommand)]
         action: place::Action,
     },
+    /// Merge a branch into what is checked out, and leave each file that the sandbox holds (for an agent session)
+    TakeIn {
+        #[arg(required_unless_present = "abort")]
+        branch: Option<String>,
+        /// Take back a merge that is not finished
+        #[arg(long, conflicts_with = "branch")]
+        abort: bool,
+    },
+    /// Check out a branch, and leave each file that the sandbox holds (for an agent session)
+    Switch { branch: String },
     /// Where this project's jobs can run, and how to start one (for an agent session)
     Places,
     /// A long command in a closed box, at a place that the person connected
@@ -456,6 +466,15 @@ fn run(computer: &Arc<Computer>, command: Command) -> Result<ExitCode> {
         }
         Command::Constellation { action } => constellation(computer, &action)?.ends(),
         Command::Place { action } => place::place(computer, action)?.ends(),
+        // Without a branch there is `--abort`: the parser asks for one of the two.
+        Command::TakeIn { branch, abort: _ } => said(
+            computer,
+            match branch {
+                Some(branch) => take_in::take_in(Path::new("."), &branch)?,
+                None => take_in::abort(Path::new("."))?,
+            },
+        ),
+        Command::Switch { branch } => said(computer, take_in::switch(Path::new("."), &branch)?),
         Command::Places => job::places(computer)?.ends(),
         Command::Job { action } => job::job(computer, action)?.ends(),
         Command::JobLook => jobs::watcher::watch(computer)?.ends(),
@@ -485,6 +504,12 @@ impl Ends for bool {
     fn ends(self) -> ExitCode {
         if self { ExitCode::SUCCESS } else { ExitCode::FAILURE }
     }
+}
+
+/// A command whose whole work is what it says.
+fn said(computer: &Computer, text: String) -> ExitCode {
+    computer.tell(text);
+    ExitCode::SUCCESS
 }
 
 /// `pulsar set --json`: one JSON object on standard output, also for a fault.

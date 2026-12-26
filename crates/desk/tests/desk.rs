@@ -891,6 +891,39 @@ fn a_second_send_back_names_the_rule_that_is_broken() {
     assert_eq!(reviewer.does(&named), "#9 is sent back");
 }
 
+/// With listed security work, a send-back of a task with attack cases names the line that fails, or posts nothing.
+#[test]
+fn a_send_back_of_listed_security_work_names_what_fails() {
+    let stage = Stage::new();
+    let work = stage.finished(9);
+    stage.pulls(&[&work]);
+    let task = |milestone: Value| {
+        let body = "## Acceptance checks\n\n- it refuses the write\n\n**Attack cases:**\n  1. no write\n  2. no read\n";
+        stage.answers(
+            "/issues/9",
+            json!({"number": 9, "node_id": "I_9", "title": "x", "user": bot(), "state": "open", "labels": [], "milestone": milestone,
+                   "assignees": [], "body": body}),
+        );
+    };
+    task(Value::Null);
+    let reviewer = stage.session("reviewer", "review");
+    let sends = |body: &str| {
+        let mut request = verdict(&work, false);
+        request["body"] = json!(body);
+        reviewer.types("verdict", 9, false, &[&work.sha]);
+        request
+    };
+    for body in ["It fails.", "Fails: 3", "Fails: check it opens"] {
+        reviewer.refused(&sends(body), "names what fails");
+    }
+    assert!(stage.sent("POST", "/issues/9/comments").is_empty() && stage.sent("POST", &format!("/statuses/{}", work.sha)).is_empty());
+    assert_eq!(reviewer.does(&sends("Fails: 2\n\nA read passes.")), "#9 is sent back");
+    let open = json!({"number": 2, "title": "x", "html_url": "u", "open_issues": 1, "closed_issues": 0,
+                      "creator": {"login": "acme", "id": 1, "type": "User"}, "description": "## How to work\n- Security: open"});
+    task(open);
+    assert_eq!(reviewer.does(&sends("It fails.")), "#9 is sent back");
+}
+
 #[test]
 fn a_conflict_after_the_approval_is_no_review_round() {
     let stage = Stage::new();

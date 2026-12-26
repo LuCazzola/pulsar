@@ -25,6 +25,7 @@ That is for all projects. `~/.config/pulsar/<repo>/constellations/` is for this 
 - Lines, in place of `agents` and `loop`: `first = ["planner"]`, then a table for each line, `[branches.<name>]` with its `agents`. After the first agents, only a line with a ready task runs. `mark = "<label>"` gives a line the issues with that label; one line has no mark and takes the others. The planner sets the marks. The agents of a line run again up to `max_rounds` times.
 - `runs`: how many runs follow one another at each start, 1 by default.
 - `schedule`: a systemd calendar expression in the repository's time zone. Check it with `systemd-analyze calendar "<expression>"`. Leave it out for one that runs only by hand.
+- `finish_line` (`closed` or `open`), `task_size` (`large` or `small`), `security` (`listed` or `open`): how strict the work is. The first one of each is the usual one. A milestone may set others under `## How to work`.
 - `prefer`: titles of milestones to move first. The agents take other work when those have nothing ready.
 - `target`: the collection branch its pull requests merge into, `agents/pulsar/main` when left out. A release line gets its own, such as `agents/pulsar/release-1.1`: the runner makes it. A target outside `agents/pulsar/` must exist already.
 

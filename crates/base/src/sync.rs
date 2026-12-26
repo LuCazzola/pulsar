@@ -230,6 +230,9 @@ impl Sync<'_> {
             let mut routine = json!({"id": id, "repo": clone.repo, "url": self.url, "constellation": name, "description": spec.description,
                                      "agents": spec.agents(), "loop": spec.again, "max_rounds": rounds, "target": target, "runs": spec.runs,
                                      "schedule": self.time(&spec.schedule).map_err(|fault| wrong(fault.to_string()))?, "prefer": spec.prefer});
+            for (key, value) in &spec.strict {
+                routine[key] = json!(value);
+            }
             if !spec.lines.is_empty() {
                 routine["first"] = json!(spec.first);
                 routine["lines"] = json!(spec.lines);
