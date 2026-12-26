@@ -10,11 +10,14 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 - A loop on one number for the scientist: a plan with a `## Loop` part, then `pulsar loop`. It keeps a try only when it is better twice, as a commit, and takes each other one back.
 - A try of that loop can be a job at a place, with the line `- Job:` in `## Loop`, so that it may take hours.
 - How strict the work is: `finish_line`, `task_size` and `security` in a constellation, or `## How to work` in a milestone. With the usual values, a task of the agents joins a milestone only with a line `Proves:` of one of its "Done when" lines.
+- `pulsar unblock` names each blocked task whose blocker it cannot read, with the line that frees it. The first screen and `pulsar status` name such a task too.
 - Each task has a scratch folder that its next session finds again, in `$PULSAR_SCRATCH/<issue>/`, until the task is closed. `[limits] scratch_gb` (2) limits one.
 
 **Changed**
 
 - The guard reads a file before the command runs, so it refuses a text from a file that the same command can change: write the file first, then send it in a command of its own. This holds for a task that is queued or joins a milestone, and for a comment.
+- A session that was cut goes on also after it checked out a branch of an agent with other versions of protected files, and after your change of a protected program or workflow. After your change of a text or of the list under `[protect]`, the new session gets the branch, commits and notes of the cut one.
+- A `git clone`, `fetch` or push of the runner that failed is tried again, three times at most. A refusal is not.
 - A loop on one number counts no run that changed a measuring file and put it back, and no try with an empty folder in `May change`. An empty folder that a run made is deleted. A session that was cut after the push of a try goes on with `pulsar loop` alone.
 - The end of a job's log goes to no issue, also in a private repository, unless the file of the place says `public_log = true`. A text for the control page names no path and no machine of this computer.
 - What your computers write into `pulsar-state` is encrypted with a secret that GitHub never gets. On each computer, run `pulsar page`, then scan the new code on each device. A second computer asks for the code that `pulsar page --code` shows on the first.

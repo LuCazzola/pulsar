@@ -297,6 +297,11 @@ fn a_cut_session_starts_new_after_a_change_of_what_binds_it() {
         world.merge(ACME, &[(SETTINGS, &one_more_host())]);
     });
     starts_new(&cut, &next, "the owner changed the rules");
+    // It gets what the cut one left.
+    let prompt = next["prompt"].as_str().expect("a prompt");
+    assert!(prompt.contains("you start anew because the files that bind the agents changed") && prompt.contains(SETTINGS), "{prompt}");
+    let left = std::fs::read_to_string(folder(&next).join(".pulsar-run/cut/about.md")).expect("what it left");
+    assert!(left.contains("branch: "), "{left}");
 }
 
 /// The note of the cut session `zoe`, which the next run reads.

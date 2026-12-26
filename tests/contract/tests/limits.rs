@@ -103,6 +103,7 @@ fn a_restless_run_goes_on_when_the_limit_ends_and_its_cut_session_too() {
     let at = |turn: usize| sessions[turn]["at"].as_f64().expect("its time");
     assert!(at(0) < ends && at(1) >= ends, "it did not wait for the limit: {ran:?}");
     assert_eq!((&sessions[1]["resumed"], &sessions[1]["work"]), (&json!(true), &sessions[0]["work"]));
+    assert!(format!("{}{}", ran.out, ran.err).contains("demo-zoe: the cut session goes on"), "{ran:?}");
 }
 
 #[test]

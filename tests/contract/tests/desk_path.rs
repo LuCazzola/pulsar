@@ -230,3 +230,26 @@ fn a_block_that_a_person_sets_again_by_hand_is_not_released() {
     let moved = |number: u64| stage.sent("PATCH", &format!("/issues/{number}")).len();
     assert_eq!((moved(5), moved(6), moved(7)), (0, 1, 1), "{ran:?}");
 }
+
+/// A blocked issue whose blocker cannot be read is named with the reason. One that waits for an open issue or a job is not.
+#[test]
+fn unblock_names_each_blocked_issue_whose_blocker_it_cannot_read() {
+    let stage = Stage::new(world!(&config()));
+    let held: Vec<_> = (5..=9).map(|number| stage.issue(number, bot(), &["blocked"])).collect();
+    stage.world.github.answer("GET /repos/acme/demo/issues", 200, json!(held));
+    stage.world.github.answer("GET /repos/acme/demo/issues/1", 200, stage.issue(1, bot(), &[]));
+    let (waits, freed) = ("Blocked by #1. Was: ready-for-agent.", "Unblocked: #1 closed.");
+    stage.comments(5, &[(owner(), "- **Blocked by:** #1")]);
+    stage.comments(6, &[(bot(), waits), (bot(), freed), (owner(), "Hold this one for now.")]);
+    stage.comments(7, &[(stranger(), waits)]);
+    stage.comments(8, &[(bot(), waits)]);
+    stage.comments(9, &[(bot(), "Blocked by job ab12. Was: in-progress.")]);
+    let ran = stage.world.pulsar(&["unblock"]);
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    let named: Vec<&str> = ran.out.lines().filter(|line| line.contains("stays blocked")).collect();
+    assert_eq!(named.len(), 3, "{ran:?}");
+    for (line, number) in named.iter().zip(5..) {
+        assert!(line.contains(&format!("#{number} ")) && line.contains("Blocked by #<n>. Was: ready-for-agent."), "{line}");
+    }
+    assert!((5..=9).all(|number| stage.sent("PATCH", &format!("/issues/{number}")).is_empty()), "{ran:?}");
+}

@@ -49,6 +49,12 @@ The last three versions stay. A session keeps the version that it started with. 
 
 **A cut session** (a spent limit, a timeout) goes on where it stopped, three times at most. It does so only when nothing that decides what runs was changed in that copy (`session::cut`). The protocol does not depend on it: agents push after each green step.
 
+- **A checked-out branch is no change.** The protected files may be those of one commit that the runner fetched: the default branch, or a branch of the agents.
+- **A change of yours stops it only when it can tell the session what to do.** A protected program or CI workflow does not: the ending of its name says so (`PROGRAMS`). All in `.claude/` and `.skills/` does, and every other ending.
+- **What it left goes to the new session** as data, in `.pulsar-run/cut/`: the branch, the commits, the open changes and the notes. That is so only when your change alone stops it, so nothing is read from a copy that failed a check. A changed list under `[protect]` is such a change: the list of the session's start judges what it did. Each answer of git is read up to 4 MB. A start that is refused loses it.
+
+**A cut connection is tried again** (`base::repository::far`): a clone, a fetch and a push of the runner that failed, three times at most. A refused login, a missing repository, a wrong host key and a refused branch are not. Nor is a clone that had no end in its time. `PULSAR_FETCH_RETRIES` has the waits in seconds.
+
 **What holds everything back** is in three small modules. `base::pause` has the one pause flag, with the runner's reason when it set the flag. `run::spend` has a ledger of each paid session, written before it starts, so a killed one is not free. `desk::watch` compares GitHub's push record with its own note. It sets the pause first and writes the note after, so a crash between the two tells it again.
 
 **No stop is silent.** A run that does not start, breaks, or ends with the computer is recorded. The page shows it with its reason. When GitHub itself is out of reach, `pulsar doctor` tells it.
@@ -182,7 +188,7 @@ Some work has no acceptance check: nobody can say beforehand what a good result 
 
 ## From a milestone to a merge
 
-Milestones go by the owner's ranking: a line `Rank: 2` at the end of the milestone's text, set on the page. `pulsar issues` lists the tasks in that order, and the prompt names it. Without a rank, they go by due date. A task is an issue that moves through azimuth's work states: `ready-for-agent`, `in-progress`, `in-review`, then merged. The side states are `changes-requested`, `blocked` and `ready-for-human`. A block begins with the label and a line `Blocked by #<n>.`, and the runner or `pulsar unblock` ends it with a comment `Unblocked:` when each blocker is closed. A block that a person sets again by hand, with no new line, is theirs to end.
+Milestones go by the owner's ranking: a line `Rank: 2` at the end of the milestone's text, set on the page. `pulsar issues` lists the tasks in that order, and the prompt names it. Without a rank, they go by due date. A task is an issue that moves through azimuth's work states: `ready-for-agent`, `in-progress`, `in-review`, then merged. The side states are `changes-requested`, `blocked` and `ready-for-human`. A block begins with the label and a line `Blocked by #<n>.`, and the runner or `pulsar unblock` ends it with a comment `Unblocked:` when each blocker is closed. A block that a person sets again by hand, with no new line, is theirs to end. `pulsar unblock` names each blocked issue whose blocker it cannot read, with the reason, and leaves it blocked.
 
 | Role (`can`) | May | Agents |
 |---|---|---|
@@ -339,7 +345,7 @@ A move from an older layout is still a text in `/pulsar:init`, with `pulsar comp
 
 ## The control page
 
-**What holds the first goal back** is one sentence, made by the runner from GitHub and the computer with no model (`page::goal`). The first goal is the first milestone of the owner's ranking with an open issue of a trusted person or of the agents. One cause shows, in this order: a pause or a usage limit of this computer, a red branch that collects the goal (its milestone's `Branch:`, else the constellation's target), "it moves" (a task is ready, or somebody holds one), a question or a pull request that waits for the person, a circle of `Blocked by` lines, the open issue at the end of a chain, a review or a rework that nobody holds. A merge into the default branch holds no goal: the agents go on. The sentence has numbers and the goal's short name, and no title of an issue. Its time is that of the thing that holds, so two computers say the same, but for a pause and a limit, which are a computer's own. A `Blocked by` comment is read again only when its issue changed.
+**What holds the first goal back** is one sentence, made by the runner from GitHub and the computer with no model (`page::goal`). The first goal is the first milestone of the owner's ranking with an open issue of a trusted person or of the agents. One cause shows, in this order: a pause or a usage limit of this computer, a red branch that collects the goal (its milestone's `Branch:`, else the constellation's target), "it moves" (a task is ready, or somebody holds one), a question or a pull request that waits for the person, a circle of `Blocked by` lines, the open issue at the end of a chain, a review or a rework that nobody holds, a task whose blocker cannot be read. A merge into the default branch holds no goal: the agents go on. The sentence has numbers and the goal's short name, and no title of an issue. Its time is that of the thing that holds, so two computers say the same, but for a pause and a limit, which are a computer's own. A `Blocked by` comment is read again only when its issue changed.
 
 **No server.** Page and computer meet in one small private repository, `pulsar-state`. The page reads `state.json`, and writes one file for each request.
 
