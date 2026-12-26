@@ -277,6 +277,9 @@ fn a_place_is_reached_in_one_fixed_way_and_its_box_is_locked() {
 fn the_issue_of_a_job_gets_its_end_and_no_private_word() {
     let world = far();
     reached(&world, "podman");
+    let place = world.path("config/places/far.toml");
+    let settings = fs::read_to_string(&place).expect("the file of the place");
+    fs::write(&place, format!("public_log = true\n{settings}")).expect("the file of the place"); // the person opens the log
     let acme = json!({"login": "acme", "id": 1, "type": "User"});
     let about = json!({"id": 10, "name": "demo", "full_name": "acme/demo", "private": true, "owner": acme, "default_branch": "main"});
     world.github.answer("GET /repos/acme/demo", 200, about);

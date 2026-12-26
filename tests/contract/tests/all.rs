@@ -27,6 +27,7 @@ mod runs;
 mod setup;
 mod state;
 mod stops;
+mod update;
 
 #[path = "../found/attack_install.rs"]
 mod attack_install;

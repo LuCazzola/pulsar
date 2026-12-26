@@ -4,7 +4,7 @@ name: tests
 on:
   pull_request:
   push:
-    branches: [main, agents/pulsar/main]
+    branches: [main, 'agents/pulsar/*']  # the star matches no slash: the agents' work branches get no second run
 permissions:
   contents: read
 concurrency:

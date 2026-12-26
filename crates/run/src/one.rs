@@ -252,18 +252,22 @@ impl Attempt<'_> {
 
         let given = routine.0.get("max_minutes").and_then(Value::as_u64).filter(|minutes| *minutes > 0).unwrap_or(USUAL);
         let minutes = given.min(60 * 24 * 7);
-        let goals = Goals::before(computer, &clone, role == Role::Plan);
+        let mut goals = Goals::before(computer, &clone, role == Role::Plan);
         let (now, own) = (Zoned::now(), Duration::from_secs(minutes * 60));
         let left = self.start.deadline.map(|deadline| Duration::try_from(deadline.duration_since(&now)).unwrap_or_default());
         let time = left.map_or(own, |left| left.min(own));
         let ends = SignedDuration::try_from(time).and_then(|time| now.checked_add(time));
         let command_minutes = command_minutes(&settings, COMMAND);
         env.set("PULSAR_COMMAND_MINUTES", command_minutes.to_string()); // a loop refuses a try that is longer
+        // What a run adds to the prompt: what the person prefers, and the branches of the goals.
+        let branches = goals.branches(computer, &clone, routine, matches!(role, Role::Code | Role::Plan));
+        let extra = [self.start.preference.words.as_str(), branches.as_str()].into_iter().filter(|words| !words.is_empty());
+        let extra = extra.collect::<Vec<_>>().join("\n\n");
         let prompt = Prompt {
             goes_on: place.goes_on(),
             routine,
             briefing: &briefing,
-            extra: &self.start.preference.words,
+            extra: &extra,
             project: &project_words(&clone, &commit, agent.as_ref())?,
             identity: &bot.login,
             tag: self.tag,
@@ -299,15 +303,22 @@ impl Attempt<'_> {
         let ledger = Ledger::of(computer, repo);
         let by = self.start.of.as_ref().map_or("", |(by, _)| by);
         let spending = ledger.begin(routine.agent().unwrap_or(routine.id()), by, session.limit)?;
-        // The last thing that can hold the session back: from here on, the locks are given back below.
-        if role == Role::Plan
-            && let Err(why) = desk.plan()
-        {
-            let how = if matches!(why, NotTaken::Taken(_)) { How::Busy } else { How::PreflightFailed };
+        // The last things that can hold the session back: from here on, the locks are given back below.
+        let planned = if role == Role::Plan { desk.plan() } else { Ok(()) };
+        let held = match planned {
+            Err(why @ NotTaken::Taken(_)) => Some((How::Busy, why.to_string())),
+            Err(why) => Some((How::PreflightFailed, why.to_string())),
+            Ok(()) => goals.watch(computer, routine).err().map(|fault| {
+                let why = format!("no session starts: pulsar could not note the milestones first, the next run tries again: {fault}");
+                (How::PreflightFailed, why)
+            }),
+        };
+        if let Some(held) = held {
             self.is_over(desk, place.goes_on()); // the note of a cut session stays, and so do its locks
             ledger.end(spending, Some(0.0))?;
-            return Ok((how, why.to_string()));
+            return Ok(held);
         }
+        // Nothing returns from here to `changed`.
         let end = while_it_works(&mut login, RENEWAL, || app.token(Api::here(), url, role), &mut desk, || fit.run(computer, &session));
         drop(login);
         let usd = end.as_ref().ok().and_then(End::cost_usd);

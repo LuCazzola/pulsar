@@ -11,12 +11,15 @@ use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
 
+use base::repository::Clone;
 use base::{Computer, files};
-use github::collection::{Word, keep_open};
+use github::collection::{Carried, Collected, Word, keep_open};
+use github::way::Collection;
 use serde_json::{Map, Value, json};
 
 const URL: &str = "https://github.com/acme/demo.git";
 const MAIN: &str = "agents/pulsar/main";
+const GOAL: &str = "agents/pulsar/rust";
 const CHILD: &str = "PULSAR_TEST_COLLECTS";
 const CONFIG: &str = "[identity]\ngithub_app = \"pulsar-acme-demo\"\n";
 const SETTINGS: &str = ".skills/pulsar/config.toml";
@@ -143,12 +146,52 @@ impl Place {
 
     /// GitHub says that `commit` came from an approved pull request.
     fn merged(&mut self, number: u64, commit: &str) {
-        let mut pull = pull(number, app(), &format!("agents/pulsar/builder/issue-{number}"), MAIN, &reviewed(number));
+        self.merged_into(number, commit, MAIN);
+    }
+
+    fn merged_into(&mut self, number: u64, commit: &str, target: &str) {
+        let mut pull = pull(number, app(), &format!("agents/pulsar/builder/issue-{number}"), target, &reviewed(number));
         for (key, value) in [("state", "closed"), ("merged_at", "2026-12-22T00:00:00Z"), ("merge_commit_sha", commit)] {
             pull[key] = value.into();
         }
         self.closed.push(pull);
-        self.reviews(&reviewed(number), json!([review("success", app(), &format!("The reviewer approved #{number} into {MAIN}"))]));
+        let says = format!("The reviewer approved #{number} into {target}");
+        self.reviews(&reviewed(number), json!([review("success", app(), &says)]));
+    }
+
+    /// A goal's branch from the collection branch, with one approved pull request on it. It is on GitHub.
+    fn goal(&mut self) -> String {
+        self.git(&["switch", "-q", "-c", GOAL]);
+        let commit = self.commit(&[("goal.py", "one")]);
+        self.merged_into(2, &commit, GOAL);
+        self.git(&["push", "-q", "origin", GOAL]);
+        self.git(&["switch", "-q", MAIN]);
+        commit
+    }
+
+    /// The checks of a commit ended so.
+    fn checks(&mut self, commit: &str, end: &str) {
+        let runs = json!({"check_runs": [{"status": "completed", "conclusion": end}]});
+        self.answers.insert(format!("GET {REPO}/commits/{commit}/check-runs"), runs);
+        self.answers.insert(format!("GET {REPO}/commits/{commit}/status"), json!({"statuses": []}));
+    }
+
+    /// The way of the goal's branch into the collection branch, in the words of the child.
+    fn carried(&self) -> String {
+        self.publish();
+        let done = self
+            .command(std::env::current_exe().expect("this program"))
+            .args(["--exact", "a_look_in_a_process_of_its_own", "--nocapture"])
+            .env(CHILD, "carry")
+            .output();
+        let said = said(done.expect("the look starts"));
+        let line = said.lines().find_map(|line| line.strip_prefix("said: ")).unwrap_or_else(|| panic!("no look: {said}"));
+        serde_json::from_str(line).expect("its words")
+    }
+
+    /// The commit of a branch on GitHub.
+    fn there(&self, branch: &str) -> String {
+        self.git(&["ls-remote", "origin", &format!("refs/heads/{branch}")]).split_whitespace().next().unwrap_or("").to_string()
     }
 
     fn reviews(&mut self, commit: &str, statuses: Value) {
@@ -251,6 +294,29 @@ fn a_look_in_a_process_of_its_own() {
         return;
     }
     let computer = Computer::here().expect("a computer");
+    if std::env::var(CHILD).is_ok_and(|what| what == "carry") {
+        let clone = Clone::open(&computer, "demo", URL).expect("a clone");
+        let [goal, next] = [GOAL, MAIN].map(|name| Collection::of(name, "main").expect("a collection branch"));
+        let said = Collected::of(&computer, &clone).and_then(|work| {
+            let said = work.carry(&goal, &next, None)?;
+            if said == Carried::Conflict {
+                let task = work.ask_for_merge(&goal, &next, 3, "ready-for-agent")?;
+                println!("\nasked: {task:?}");
+            }
+            Ok(said)
+        });
+        println!(
+            "\nsaid: {}",
+            json!(match said {
+                Ok(Carried::Merged) => "merged".to_string(),
+                Ok(Carried::Nothing) => "nothing".to_string(),
+                Ok(Carried::Conflict) => "conflict".to_string(),
+                Ok(Carried::Held(why)) => why,
+                Err(fault) => format!("fault: {fault}"),
+            })
+        );
+        return;
+    }
     let why = match keep_open(&computer, "demo") {
         Ok(kept) => kept.into_iter().find(|(target, _)| target == MAIN).map(|(_, word)| word),
         Err(fault) => Some(Err(fault)),
@@ -626,5 +692,120 @@ fn a_pause_that_comes_in_the_middle_stops_each_write() {
         let seen = place.rust();
         assert_eq!((seen.why.contains("pulsar is paused"), seen.calls()), (true, calls.iter().map(ToString::to_string).collect()), "{at}");
         fs::remove_file(place.at().join("state/paused/demo")).expect("the pause ends");
+    }
+}
+
+// --- the branch of a goal -----------------------------------------------------
+
+#[test]
+fn a_merge_of_a_goals_branch_counts_by_the_approvals_of_that_branch() {
+    let mut place = Place::new();
+    place.goal();
+    place.git(&["merge", "-q", "--no-ff", "-m", &format!("Merge {GOAL} into {MAIN}"), GOAL]);
+    place.gets_the_word();
+}
+
+#[test]
+fn a_commit_that_nobody_approved_is_refused_also_over_a_goals_branch() {
+    let mut place = Place::new();
+    place.goal();
+    place.git(&["switch", "-q", GOAL]);
+    place.commit(&[("unread.py", "nobody saw this")]);
+    place.git(&["switch", "-q", MAIN]);
+    place.git(&["merge", "-q", "--no-ff", "-m", &format!("Merge {GOAL} into {MAIN}"), GOAL]);
+    let merge = place.head();
+    place.is_refused(&format!("did not approve commit {}", &merge[..7]));
+}
+
+#[test]
+fn a_merge_that_calls_a_branch_a_goal_needs_approvals_for_that_name() {
+    let mut place = Place::new();
+    place.goal();
+    place.git(&["merge", "-q", "--no-ff", "-m", &format!("Merge agents/pulsar/other into {MAIN}"), GOAL]);
+    let merge = place.head();
+    place.is_refused(&format!("did not approve commit {}", &merge[..7]));
+}
+
+#[test]
+fn a_finished_goal_goes_into_the_next_branch_after_green_checks_only() {
+    let mut place = Place::new();
+    let tip = place.goal();
+    let before = place.head();
+    place.git(&["push", "-q", "origin", MAIN]);
+    for end in ["failure", "none"] {
+        place.checks(&tip, end);
+        let said = place.carried();
+        assert!(said.contains("checks of its merged result"), "{end}: {said}");
+        assert_eq!(place.there(MAIN), before, "{end}");
+    }
+    place.checks(&tip, "success");
+    assert_eq!(place.carried(), "merged");
+    let merge = place.there(MAIN);
+    place.git(&["fetch", "-q", "origin"]);
+    assert_eq!(place.git(&["log", "-1", "--format=%P", &merge]), format!("{before} {tip}"));
+    assert_eq!(place.git(&["log", "-1", "--format=%s", &merge]), format!("Merge {GOAL} into {MAIN}"));
+    place.git(&["merge", "-q", "--ff-only", &merge]); // `publish` pushes the local branch
+    assert_eq!(place.carried(), "nothing", "a second pass does nothing");
+}
+
+#[test]
+fn a_goals_branch_with_a_commit_that_nobody_approved_stays() {
+    let mut place = Place::new();
+    place.goal();
+    place.git(&["push", "-q", "origin", MAIN]);
+    place.git(&["switch", "-q", GOAL]);
+    let unread = place.commit(&[("unread.py", "nobody saw this")]);
+    place.git(&["push", "-q", "origin", GOAL]);
+    place.git(&["switch", "-q", MAIN]);
+    place.checks(&unread, "success");
+    let before = place.there(MAIN);
+    let said = place.carried();
+    assert!(said.contains(&format!("did not approve commit {}", &unread[..7])), "{said}");
+    assert_eq!(place.there(MAIN), before);
+}
+
+#[test]
+fn a_conflict_on_the_way_becomes_one_task_for_a_builder() {
+    let mut place = Place::new();
+    place.goal();
+    place.approved(3, "goal.py", "another");
+    place.git(&["push", "-q", "origin", MAIN]);
+    let before = place.there(MAIN);
+    place.answers.insert(format!("GET {REPO}/issues"), json!([]));
+    place.answers.insert(format!("POST {REPO}/issues"), json!({"number": 31}));
+    assert_eq!(place.carried(), "conflict");
+    let log = place.log();
+    let asked: Vec<&Value> = log.iter().filter(|call| call[0] == "POST" && call[1] == REPO[1..].to_string() + "/issues").collect();
+    let [task] = &asked[..] else { panic!("one task: {log:?}") };
+    let task = task.to_string();
+    assert!(task.contains(&format!("Merge `{MAIN}` into `{GOAL}`")) && task.contains("ready-for-agent"), "{task}");
+    assert_eq!(place.there(MAIN), before);
+    // It is there now, so a second pass makes none.
+    let there = json!([{"number": 31, "node_id": "I", "title": format!("Merge `{MAIN}` into `{GOAL}`"), "user": owner(), "state": "open", "labels": [],
+                        "milestone": {"number": 3, "title": "Rust", "html_url": "", "open_issues": 1, "closed_issues": 0}}]);
+    place.answers.insert(format!("GET {REPO}/issues"), there);
+    assert_eq!(place.carried(), "conflict");
+    assert!(!place.log().iter().any(|call| call[0] == "POST"));
+}
+
+#[test]
+fn a_merge_commit_of_a_pull_request_counts_when_it_holds_the_reviewed_tree_alone() {
+    for (more, ok) in [(false, true), (true, false)] {
+        let mut place = Place::new();
+        // The builder's branch settled the merge, and its pull request went in with a merge commit.
+        place.git(&["switch", "-q", "-c", "work"]);
+        let head = place.commit(&[("c.py", "settled")]);
+        place.git(&["switch", "-q", MAIN]);
+        place.git(&["merge", "-q", "--no-ff", "--no-commit", "work"]);
+        let merge = if more { place.commit(&[("d.py", "nobody saw this")]) } else { place.commit(&[]) };
+        place.merged(2, &merge);
+        let closed = place.closed.last_mut().expect("the pull request");
+        closed["head"]["sha"] = json!(head);
+        place.reviews(&head, json!([review("success", app(), &format!("The reviewer approved #2 into {MAIN}"))]));
+        if ok {
+            place.gets_the_word();
+        } else {
+            place.is_refused(&format!("did not approve commit {}", &merge[..7]));
+        }
     }
 }

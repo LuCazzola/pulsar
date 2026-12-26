@@ -8,7 +8,6 @@ use base::programs::{ASK, git, git_far};
 use base::repository::{COLLECT, CONFIG, Clone, collection};
 use base::sync::is_linked;
 use base::team::CONSTELLATIONS;
-use base::version::Version;
 use base::{Computer, Fault, Result, Table, fail, files, github, local, routines, tables, team};
 use serde_json::Value;
 
@@ -38,8 +37,6 @@ pub struct Project<'a> {
     on_github: OnGithub,
     /// The answers of an earlier setup on this computer.
     pub answered: Option<Json>,
-    /// Whether all its gates passed.
-    finished: bool,
 }
 
 /// The default branch, as the runner's own clone has it.
@@ -87,13 +84,12 @@ impl<'a> Project<'a> {
             let (text, config) = (clone.text(CONFIG)?.unwrap_or_default(), clone.config()?.unwrap_or_default());
             (clone.default.clone(), OnGithub::There(Box::new(There { clone, config, text, shown })))
         };
-        let (file, mut answered, mut finished) = (record_file(computer, &repo), None, false);
+        let (file, mut answered) = (record_file(computer, &repo), None);
         if let Some(text) = files::text(&file)? {
             let record: Json = serde_json::from_str(&text).map_err(|error| Fault::at(&file, format!("is damaged: {error}")))?;
             answered = record.get("answers").filter(|answers| says(answers)).cloned();
-            finished = record.get("ready").is_some_and(says);
         }
-        Ok(Project { computer, material: Material::at(&root)?, url, owner, name, repo, default, on_github, answered, finished })
+        Ok(Project { computer, material: Material::at(&root)?, url, owner, name, repo, default, on_github, answered })
     }
 
     fn there(&self) -> Option<&There> {
@@ -137,33 +133,12 @@ impl<'a> Project<'a> {
         found.as_ref().and_then(Value::as_array).map_or(1, |all| all.iter().filter(pushes).count())
     }
 
-    /// An install of another version is an update, which the setup does not do.
-    pub fn refuse_other_version(&self) -> Result<()> {
+    /// Settings that this program cannot hold, or a layout from before 0.2, are no base for a setup.
+    pub fn refuse_what_it_cannot_hold(&self) -> Result<()> {
         if self.root().join(".pulsar").is_dir() {
             return fail("this repository has an old `.pulsar/` folder. `/pulsar:init` moves it: this is an update, not a setup");
         }
-        let have = self.there().map_or("", |there| tables::text(&there.config, "version"));
-        if have.is_empty() {
-            return Ok(());
-        }
-        let mine = Version::mine();
-        let Some(theirs) = Version::of(have) else {
-            return fail(format!(
-                "{CONFIG} on the default branch names the version {have:?}, which is none. Correct it, then run this again"
-            ));
-        };
-        if theirs > mine {
-            return fail(format!("the repository's pulsar files are version {theirs} and this program is {mine}: update the plugin"));
-        }
-        // Older than what this program writes. The templates get the version of the program at its release, and not before.
-        let written = tables::parse(repository::templates::CONFIG.text).ok();
-        let written = written.and_then(|config| Version::of(tables::text(&config, "version"))).unwrap_or_else(Version::mine);
-        if theirs < written && (self.answered.is_none() || self.finished) {
-            return fail(format!(
-                "pulsar {theirs} is installed here, and this is {mine}. `/pulsar:init` updates it; setup changes nothing"
-            ));
-        }
-        Ok(())
+        self.there().map_or(Ok(()), |there| run::preflight::is_new_enough(&there.config))
     }
 
     /// The settings on the default branch that decide what runs here. A yes to the plan is a yes to them.

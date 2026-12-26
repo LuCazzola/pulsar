@@ -678,3 +678,49 @@ fn the_installer_has_the_keys_of_the_program() {
     let (keys, _) = rest.split_once("\"\n").expect("their end");
     assert_eq!(lines(keys), lines(base::release::KEYS));
 }
+
+/// The program of a release that writes down how it was started.
+fn notes(version: &str, at: &Path) -> Vec<u8> {
+    format!("#!/bin/sh\n[ \"$1\" = --version ] && echo 'pulsar {version}' || echo \"$*\" >> '{}'\n", at.display()).into_bytes()
+}
+
+/// The stand-in for the coding agent brings the newer plugin itself. After the new program is installed, the update starts it
+/// for what only it knows. A line that is cut between the two halves says so, and a second update finishes.
+#[test]
+fn an_update_brings_plugin_and_program_and_a_second_one_finishes_a_cut_one() {
+    let here = Here::new();
+    assert!(here.start(Path::new(MINE), &["install"]).status.success());
+    let before = here.installed();
+    let asked = here.path("after");
+    let new = notes("9.0.0", &asked);
+    here.plugin("9.0.0", &release("9.0.0", &new));
+    let (there, waits) = (here.path("home").join(COPIES).join("9.0.0"), here.path("newer"));
+    fs::rename(&there, &waits).expect("the plugin that the marketplace has");
+    fs::create_dir(here.path("home").join(COPIES).join("0.1.0")).expect("the plugin that is here");
+    let brings = format!("#!/bin/sh\n[ -d '{0}' ] && mv '{0}' '{1}'\nexit 0\n", waits.display(), there.display());
+    program(&here.path("bin/claude"), brings.as_bytes());
+
+    here.site.put(&download("9.0.0"), &new, true);
+    let cut = here.update();
+    let said = text(&cut);
+    assert!(!cut.status.success() && said.contains("the plugin is 9.0.0 now"), "{said}");
+    assert!(said.contains("run `pulsar update` again"), "{said}");
+    assert!(there.exists() && here.installed() == before && !asked.exists(), "{said}");
+
+    here.site.put(&download("9.0.0"), &new, false);
+    let done = here.update();
+    assert!(done.status.success(), "{}", text(&done));
+    assert_eq!(fs::read(here.installed()).expect("it"), new);
+    assert_eq!(fs::read_to_string(&asked).expect("the new program ran"), "update --after\n");
+}
+
+/// `pulsar update` in a session of an agent, and its second half there.
+#[test]
+fn no_session_of_an_agent_updates() {
+    let here = Here::new();
+    for args in [&["update"][..], &["update", "--after"]] {
+        let mut command = here.command(Path::new(MINE), "/usr/bin:/bin");
+        let done = command.env("PULSAR_CAN", "code").args(args).output().expect("it starts");
+        assert!(!done.status.success() && text(&done).contains("an agent session does not run them"), "{}", text(&done));
+    }
+}

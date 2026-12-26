@@ -315,7 +315,7 @@ pub fn apply(computer: &Computer, folder: &Path, asked: Option<&Apply>) -> Resul
     if accept::first_commit(&project)? {
         project = Project::of(computer, folder)?;
     }
-    project.refuse_other_version()?;
+    project.refuse_what_it_cannot_hold()?;
     let repo = project.repo.clone();
     let mut setup = Setup::new(project, persons)?;
     let states = gates::walk(&mut setup, Some(&person));

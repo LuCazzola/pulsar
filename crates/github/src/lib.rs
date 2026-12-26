@@ -48,6 +48,7 @@ pub mod session;
 pub mod trust;
 pub mod unblock;
 pub mod waiting;
+pub mod way;
 pub mod writers;
 pub mod writing;
 

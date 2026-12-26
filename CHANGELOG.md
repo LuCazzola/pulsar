@@ -10,6 +10,9 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 
 **Changed**
 
+- `pulsar update` alone brings a computer up to date: no repository needs a change for a version. It opens one pull request where the owner's workflow is an untouched older one. A new repository gets no line `version`, and an older line decides nothing.
+- A setting that the program does not know in a table on safety, such as `[sandbox]` or `[review]`, stops the start and says `pulsar update`.
+- Settings without `[sandbox] deny_read` now hide the home folder, as the template does.
 - `pulsar update` and `install.sh` take only a release with the owner's seal. They need `ssh-keygen` (the package `openssh-client`).
 - `pulsar update` refuses a release that is older than the installed program. It runs no program that a plugin holds. `pulsar update --back` still returns to the version before, with no network.
 
