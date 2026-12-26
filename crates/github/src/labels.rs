@@ -31,10 +31,16 @@ impl Labels {
 
     /// The labels of an issue with those of its states taken out, and the one of `state` put in.
     pub fn moved(&self, now: &[&str], state: &str) -> Vec<String> {
+        let mut labels = self.cleared(now);
+        labels.push(self.name(state));
+        labels
+    }
+
+    /// The labels of an issue without those of its states.
+    pub fn cleared(&self, now: &[&str]) -> Vec<String> {
         let states = WORK_STATES.iter().chain(&["needs-triage"]);
         let ours: Vec<String> = states.flat_map(|state| [(*state).to_string(), self.name(state)]).collect();
-        let others = now.iter().filter(|name| !ours.iter().any(|our| our == *name)).map(|name| (*name).to_string());
-        others.chain([self.name(state)]).collect()
+        now.iter().filter(|name| !ours.iter().any(|our| our == *name)).map(|name| (*name).to_string()).collect()
     }
 }
 

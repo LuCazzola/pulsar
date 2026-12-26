@@ -1,12 +1,19 @@
 //! What the runner does by itself after a pass. No model takes part, and nothing happens in a pause.
 use std::collections::BTreeSet;
 
-use base::Result;
-use base::text::cut;
+use base::lines::labels;
+use base::text::{cut, pattern};
+use base::{Fault, Result};
 use github::Asks;
-use github::data::Pull;
+use github::data::{Comment, Issue, Pull};
+use github::labels::Labels;
+use github::trust::Whose;
+use github::unblock::{Waiting, release};
+use guard::trust::Standing;
+use serde::Deserialize;
+use serde_json::json;
 
-use crate::project::PREFIX;
+use crate::project::{Now, PREFIX, issue_of};
 use crate::review::{Merging, merge_one};
 use crate::{Locks, Project};
 
@@ -40,6 +47,119 @@ pub fn merge_approved(project: &Project) -> Vec<String> {
         lines.push(format!("approved pull requests were not looked at: {}", cut(fault.first_line(), 160)));
     }
     lines
+}
+
+/// Close the task of each pull request of the agents that merged into the target, and free what waited for it. This finds
+/// what the owner merged by hand, and what GitHub did not answer at the merge.
+pub fn close_merged(project: &Project) -> Vec<String> {
+    let mut lines = Vec::new();
+    if project.is_paused() {
+        return lines;
+    }
+    let mut each = || -> Result<()> {
+        let now = project.open()?;
+        if now.target().is_err() {
+            return Ok(());
+        }
+        let mut closed: Vec<Pull> = now.hands.github().get("/pulls?state=closed&sort=updated&direction=desc&per_page=100")?;
+        closed.retain(|pull| pull.merged_at.is_some());
+        lines = close(&now, &closed, false)?;
+        Ok(())
+    };
+    if let Err(fault) = each() {
+        lines.push(format!("merged tasks were not closed: {}", cut(fault.first_line(), 160)));
+    }
+    lines
+}
+
+/// The same for these merged pull requests. GitHub closes nothing itself: `Fixes #<n>` counts on the default branch only.
+/// `just_now`: the runner merged them in this act, so nobody can have opened their issues again since.
+pub(crate) fn close(now: &Now, merged: &[Pull], just_now: bool) -> Result<Vec<String>> {
+    let target = now.target()?;
+    let tasks: Vec<(&Pull, u64)> = merged
+        .iter()
+        .filter(|pull| now.policy.whose(pull) == Whose::Agent && pull.base.branch == target.branch())
+        .filter_map(|pull| Some((pull, issue_of(&pull.head.branch).ok()??)))
+        .collect();
+    let mut lines = Vec::new();
+    if tasks.is_empty() || now.project.is_paused() {
+        return Ok(lines);
+    }
+    let github = now.hands.github();
+    let azimuth = now.clone.text(".skills/azimuth/azimuth.toml")?;
+    let labels = Labels::noted(&labels(azimuth.as_deref()));
+    let open: Vec<Issue> = github.all("/issues?state=open")?;
+    let mut ended = BTreeSet::new();
+    for (pull, number) in tasks {
+        let Some(issue) = open.iter().find(|issue| issue.number == number) else {
+            ended.insert(number);
+            continue;
+        };
+        if issue.pull_request.is_some() || !now.policy.trusts(issue.user.as_ref()) || ended.contains(&number) {
+            continue;
+        }
+        if !pattern(&format!(r"^Fixes #{number}: \S")).is_match(pull.body.as_deref().unwrap_or("")) {
+            let (by, branch) = (pull.number, &pull.head.branch);
+            lines.push(format!("#{number} stays open: #{by} merged from `{branch}`, and its text does not start with `Fixes #{number}:`"));
+            continue;
+        }
+        match close_one(now, pull, issue, &labels, just_now) {
+            Ok(true) => {
+                lines.push(format!("#{number} closed: #{} merged", pull.number));
+                ended.insert(number);
+            }
+            Ok(false) => {}
+            Err(fault) => lines.push(format!("#{number} was not closed: {}", cut(fault.first_line(), 160))),
+        }
+    }
+    let freed = release(github, &now.policy, &labels, &Waiting::For(&ended), |number, back, by| {
+        let by: Vec<String> = by.iter().map(|one| format!("#{one}")).collect();
+        let is = if back == "ready-for-agent" { "ready" } else { back };
+        lines.push(format!("#{number} is {is}: {} closed", by.join(", ")));
+    });
+    if let Err(fault) = freed {
+        lines.push(format!("waiting tasks were not looked at: {}", cut(fault.first_line(), 160)));
+    }
+    Ok(lines)
+}
+
+/// False when a person opened it again after the merge: it stays theirs.
+fn close_one(now: &Now, pull: &Pull, issue: &Issue, labels: &Labels, just_now: bool) -> Result<bool> {
+    let (github, number) = (now.hands.github(), issue.number);
+    if !just_now && opened_after(now, number, pull.merged_at.as_deref().unwrap_or(""))? {
+        return Ok(false);
+    }
+    // The comment comes first: a second try after a cut line finds it, and finds the issue still open.
+    let start = format!("#{} is merged", pull.number);
+    let comments: Vec<Comment> = github.all(&format!("/issues/{number}/comments"))?;
+    let said = |one: &Comment| now.policy.standing(one.user.as_ref()) == Some(Standing::Agents) && one.text().starts_with(&start);
+    if !comments.iter().any(said) {
+        let commit = pull.merge_commit_sha.as_deref().unwrap_or(&pull.head.sha);
+        let body = format!("{start} as `{}`, so this task is closed.", commit.chars().take(10).collect::<String>());
+        github.post(&format!("/issues/{number}/comments"), &json!({"body": body}))?;
+    }
+    let left = labels.cleared(&issue.label_names());
+    github.patch(&format!("/issues/{number}"), &json!({"state": "closed", "state_reason": "completed", "labels": left}))?;
+    Ok(true)
+}
+
+/// Whether somebody opened the issue again after this time. Both times are GitHub's.
+fn opened_after(now: &Now, number: u64, merged_at: &str) -> Result<bool> {
+    #[derive(Deserialize)]
+    struct Event {
+        event: Option<String>,
+        created_at: Option<String>,
+    }
+    let time =
+        |text: &str| text.parse::<jiff::Timestamp>().map_err(|_| Fault::new(format!("GitHub gave no time of an event of #{number}")));
+    let merged = time(merged_at)?;
+    let events: Vec<Event> = now.hands.github().all(&format!("/issues/{number}/events"))?;
+    for one in events.iter().filter(|one| one.event.as_deref() == Some("reopened")) {
+        if time(one.created_at.as_deref().unwrap_or(""))? >= merged {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Delete each work branch whose pull request ended at its last commit. No session has to remember it.
