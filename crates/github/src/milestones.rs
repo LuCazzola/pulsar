@@ -310,6 +310,20 @@ pub fn set_ranks(computer: &Computer, gh: &Gh, order: &[Vec<u64>]) -> Result<()>
     Ok(())
 }
 
+/// The person puts the question off until the goal is done. The choice is kept in the milestone, so it holds on each computer.
+pub fn ask_when_done(computer: &Computer, gh: &Gh, number: u64) -> Result<()> {
+    let path = format!("/milestones/{number}");
+    let before: data::Milestone = gh.get(&path)?;
+    if before.state.as_deref() == Some("closed") {
+        return fail(format!("milestone {number} is closed"));
+    }
+    let text = way::when_done(computer, &before)?;
+    keep(computer, number, &before)?;
+    let text = with_rank(&text, rank_of(&before));
+    let made = note(computer, gh.patch(&path, &json!({"description": text}))?)?;
+    way::vouch(computer, &made)
+}
+
 /// Change the due date alone. None: it has none any more.
 pub fn set_due(computer: &Computer, gh: &Gh, number: u64, day: Option<Date>) -> Result<()> {
     if let Some(day) = day.filter(|day| *day < today()) {

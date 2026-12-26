@@ -12,6 +12,7 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 **Changed**
 
 - What your computers write into `pulsar-state` is encrypted with a secret that GitHub never gets. On each computer, run `pulsar page`, then scan the new code on each device. A second computer asks for the code that `pulsar page --code` shows on the first.
+- The question about a merge into your default branch comes when a goal says so. Without a line `Ask:` in its milestone, that is when its last task is closed. `Ask: each change` asks as before, and `Ask: never` not at all. A new third answer, "Not until the goal is done", is kept in the milestone.
 - `pulsar update` alone brings a computer up to date: no repository needs a change for a version. It opens one pull request where the owner's workflow is an untouched older one. A new repository gets no line `version`, and an older line decides nothing.
 - A setting that the program does not know in a table on safety, such as `[sandbox]` or `[review]`, stops the start and says `pulsar update`.
 - Settings without `[sandbox] deny_read` now hide the home folder, as the template does.

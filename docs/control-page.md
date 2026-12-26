@@ -97,6 +97,10 @@ The page sets no cookies and tracks nobody. It keeps three things in the browser
 
 ## A merge
 
+The question comes when a goal says so: at its end, at each change, or never. A milestone says it in a line `Ask:`, and without one it is at the end.
+
+"Not now" holds until there is new work. Where a goal asks at each change, "Not until the goal is done" writes that choice into its milestone.
+
 The page never merges. "OK" opens the pull request on GitHub, in a new tab, and you merge it there. The page goes to the next question at once. A line below it stays until your computer has seen the merge. After 10 minutes without one, the page asks again.
 
 ## What it does when

@@ -255,7 +255,7 @@ The thief can:
 - Answer the agents and ask them in your name, and make, change and close milestones. The agents then work on what the thief wrote. Your computer keeps the old text of a milestone, and the numbers of its open tasks in a file that ends in `.issues`.
 - Start runs that use up your plan, up to your `[budget]`. Pause and resume the agents. A pause that the runner made itself stays.
 - Switch a constellation on or off, and plan or undo its stop. Change its schedule. Change the model, the effort, the method, and the time and task limits of each agent. Change its coding agent too, but only to one that is ready on this computer.
-- Rank milestones, change their due dates, move a task to another line, and turn down a question about a merge.
+- Rank milestones, change their due dates, move a task to another line, and turn down or put off a question about a merge.
 - Put large files into the state repository. Your computer downloads them before it removes them.
 - Stop jobs, and ask about them. The answers are sealed, so the token alone does not read them. No request starts a job, or names a place or a command.
 - Send more than 1000 valid requests, and so push the oldest ones out of your computer's own list. Files that are no request push nothing out.
