@@ -265,9 +265,6 @@ impl Keys<'_> {
     }
 }
 
-/// The most signs in the name of a new constellation, and in a mark.
-const SHORT: usize = 40;
-
 fn setting(keys: &Keys) -> Result<Setting, Wrong> {
     let agent = keys.take("agent", |value| if value.is_null() { Some(None) } else { name(value).map(Some) })?;
     const OF_AGENT: [&str; 6] = ["harness", "model", "effort", "method", "max_minutes", "max_tasks"];
@@ -297,6 +294,9 @@ fn name(value: &Value) -> Option<Name> {
     static NAME: LazyLock<Regex> = LazyLock::new(|| pattern("^[a-z0-9][a-z0-9-]{0,80}$"));
     value.as_str().filter(|text| NAME.is_match(text)).map(|text| Name(text.into()))
 }
+
+/// The most signs in the name of a new constellation, and in a mark.
+const SHORT: usize = 40;
 
 fn short_name(value: &Value) -> Option<Name> {
     name(value).filter(|name| name.len() <= SHORT)
