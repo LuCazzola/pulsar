@@ -176,8 +176,9 @@ fn a_strangers_issue_is_read_in_no_form_of_the_command() {
         "gh issue view --json title 5 2>/dev/null",
         "gh -R acme/demo issue view 5 > x.md",
         "gh issue view --help",
-        "gh api repos/$repo/issues/5",
     ]);
+    // The repository decides whose issue it is.
+    run.refuses("judged by its words", &["gh api repos/$repo/issues/5"]);
 }
 
 #[test]

@@ -7,6 +7,7 @@ mod from_python_turns;
 mod github;
 mod memory;
 pub mod runner;
+mod written;
 
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -57,6 +58,7 @@ pub fn check(asked: &Asked, given: &Given) -> Result<Next> {
         typed: String::new(),
         unwritten: false,
         splits: Vec::new(),
+        unseen: written::Unseen::default(),
     };
     let answer = match &asked.call {
         Call::Command(command) => session.command(command),
@@ -120,6 +122,8 @@ struct Session<'a> {
     /// A word of the command at hand is not written out, and one of them can become several words.
     unwritten: bool,
     splits: Vec<String>,
+    /// The words of the command at hand that are not written out.
+    unseen: written::Unseen,
 }
 
 /// `labels[]=note`, without quotes too: the parser takes its `[]` for a pattern of file names, and no shell does, because no
@@ -365,6 +369,7 @@ impl Session<'_> {
             self.unwritten = appends.is_some() || !hidden.is_empty();
             let split = hidden.iter().filter(|at| !part.one_word.contains(at)).map(|at| &part.words[*at]);
             self.splits = split.chain(appends).cloned().collect();
+            self.unseen = written::Unseen { several: part.several.clone(), hidden };
             self.on_github(&part.words)?;
         }
         Ok(())

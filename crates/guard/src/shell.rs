@@ -92,6 +92,8 @@ pub struct Part {
     pub hidden: Vec<usize>,
     /// Which of its words are one quoted variable, such as `"$x"`: one word, whatever the value is.
     pub one_word: Vec<usize>,
+    /// Which of its words the shell can make into several words: an expansion or a pattern of file names that no quotes hold.
+    pub several: Vec<usize>,
     /// Its input is not written out: it has an expansion.
     pub hidden_input: bool,
     /// Its input comes from a file.
@@ -108,6 +110,7 @@ impl Part {
             words: self.words[at..].to_vec(),
             hidden: moved(&self.hidden),
             one_word: moved(&self.one_word),
+            several: moved(&self.several),
             outputs: moved(&self.outputs),
             ..self.clone()
         }
@@ -904,6 +907,8 @@ struct Reader {
     expands: bool,
     /// The word is one quoted variable and nothing else.
     one_word: bool,
+    /// The word can become several words.
+    several: bool,
     /// This command is a `case` of the shell, and whether it had begun in front of this word.
     header: bool,
     begun_before: bool,
@@ -966,6 +971,11 @@ fn is_one_variable(text: &str) -> bool {
     name.is_some_and(|name| !name.is_empty() && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_'))
 }
 
+/// Whether a text in `"..."` can become several words all the same: `$@`, `${x[@]}`, and `${!x}`, which can name either.
+fn gives_a_list(text: &str) -> bool {
+    ["$@", "${@", "[@]", "@}", "${!"].iter().any(|sign| text.contains(sign))
+}
+
 /// Whether the shell puts something into this text, which it expands.
 fn has_expansion(text: &str) -> bool {
     let (bytes, mut at) = (text.as_bytes(), 0);
@@ -984,6 +994,7 @@ impl Reader {
     fn expand(&mut self) {
         self.shape.0.push(Shape::EXPANSION);
         self.expands = true;
+        self.several = true; // no quotes hold it
     }
 
     fn add(&mut self, text: &str) {
@@ -1004,6 +1015,7 @@ impl Reader {
         let glob = std::mem::take(&mut self.glob);
         let expands = std::mem::take(&mut self.expands);
         let one_word = std::mem::take(&mut self.one_word);
+        let several = std::mem::take(&mut self.several);
         self.bracket = false;
         match std::mem::take(&mut self.want) {
             "" => {
@@ -1036,6 +1048,9 @@ impl Reader {
                 }
                 if one_word {
                     self.now.one_word.extend(all.clone());
+                }
+                if several || glob {
+                    self.now.several.extend(all.clone());
                 }
                 if expands || glob {
                     self.now.hidden.extend(all);
@@ -1277,6 +1292,7 @@ fn read_at(text: &str, level: usize) -> Result<Script, Unsure> {
                 to.shape.0.push(Shape::QUOTE);
                 to.shape.quoted(inside)?;
                 to.expands |= has_expansion(inside);
+                to.several |= gives_a_list(inside);
                 to.shape.0.push(Shape::QUOTE);
                 to.quoted = true;
                 to.sleeps |= inside.contains("\\$") || inside.contains("\\`");
