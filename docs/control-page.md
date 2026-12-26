@@ -135,6 +135,7 @@ The page never merges. "OK" opens the pull request on GitHub, in a new tab, and 
 | A state was changed, moved, or is not sealed | The page shows nothing of it, and names the computer that needs an update. What waited for that computer is told as not done. |
 | Somebody else changed the state | A push of your computer that fails does not count. Your computer writes its own again within a minute, and the page says so for 3 days. |
 | Something stopped | It says what, why, and since when. The note goes when it works again. |
+| Something happened and is over, such as settings that this computer took | It is under "News", apart from what stopped. "Close" closes it on each device, and it goes by itself after a few days. |
 
 ## How it stays safe
 

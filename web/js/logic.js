@@ -59,7 +59,7 @@ export function read(raw, repo) {
     agents: rows(ready.agents, a => ({id: str(a.id), name: str(a.name) || str(a.id), ready: a.ready === true, why_not: str(a.why_not),
       models: rows(a.models, m => ({id: str(m.id), name: str(m.name) || str(m.id)})), efforts: strs(a.efforts)})),
     computer: str(list(raw.computers, obj).find(c => c.serves === true)?.name, 60),
-    troubles: rows(raw.troubles, t => ({text: str(t.text), since: str(t.since)})).filter(t => t.text),
+    troubles: rows(raw.troubles, t => ({text: str(t.text), since: str(t.since), news: str(t.news, 90)})).filter(t => t.text),
     asks: rows(raw.asks, ask).filter(a => a.id),
     constellations: rows(raw.constellations, c => {
       const r = c.running;
@@ -147,7 +147,7 @@ export const reply = (a, value, runner) => ({ask: a.id, value, ...(since(runner,
 
 // Two requests about the same thing have one slot: the later one takes the place of one that still waits.
 const ABOUT = {resume: 'pause', 'stop-round': 'stop', 'stop-undo': 'stop'};
-export const slot = b => [word(ABOUT, b.do) ?? b.do, b.do === 'ask-about' ? b.id : '', b.constellation, b.agent, b.key, b.ask, b.number, b.talk, b.job].join(' ');
+export const slot = b => [word(ABOUT, b.do) ?? b.do, b.do === 'ask-about' ? b.id : '', b.constellation, b.agent, b.key, b.ask, b.number, b.talk, b.job, b.news].join(' ');
 
 const answered = (state, p) => {
   const b = p.body, t = state.talks.find(x => x.id === b.talk);

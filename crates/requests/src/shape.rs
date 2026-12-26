@@ -200,6 +200,8 @@ requests! {
     "ask-about" => AskAbout { item: Item = item, text: Words = words(1, 4000), at: Option<f64> = second };
     "job-stop" => JobStop { job: String = matching(&JOB) };
     "job-ask" => JobAsk { job: String = matching(&JOB), text: Words = words(1, 2000) };
+    /// `since` is the time of the news as the person saw it, so that newer news under that name stays.
+    "news-close" => NewsClose { news: Name = name, since: String = matching(&SINCE) };
 }
 
 impl Request {
@@ -337,6 +339,7 @@ fn second(value: &Value) -> Option<Option<f64>> {
 
 // `$` of a pattern is the end of the text here, and not also the place before a last new line.
 static JOB: LazyLock<Regex> = LazyLock::new(|| pattern("^j[0-9a-f]{8}$"));
+static SINCE: LazyLock<Regex> = LazyLock::new(|| pattern("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"));
 static HEAD: LazyLock<Regex> = LazyLock::new(|| pattern("^[0-9a-f]{40,64}$"));
 static MODEL: LazyLock<Regex> = LazyLock::new(|| pattern(r"^[A-Za-z0-9][\w.:/\[\]-]{0,80}$"));
 static EFFORT: LazyLock<Regex> = LazyLock::new(|| pattern("^[a-z]{1,12}$"));

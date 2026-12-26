@@ -3,7 +3,7 @@ use base::constellations::{self, Action};
 use base::repository::Clone as Cached;
 use base::runs::{self, After};
 use base::text::first_written;
-use base::{Fault, Result, Routine, claude_code, pause, routines, set, tables};
+use base::{Fault, Result, Routine, claude_code, pause, routines, set, tables, trouble};
 use github::{Gh, data, lines, milestones};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
@@ -120,6 +120,12 @@ impl<'a> Actions<'a> {
                 let found = self.job(job)?;
                 Ok(self.desk.talks.ask_about(&talk::Id::of(&found.id)?, text.trim())?)
             }
+            // It starts nothing, so it works in a pause too.
+            Act::NewsClose { news, since } => match trouble::close(computer, repo, news, since)? {
+                trouble::Closed::Done | trouble::Closed::Gone => Ok("It is closed.".into()),
+                trouble::Closed::Newer => No::because("That news changed after you saw it. Read it again."),
+                trouble::Closed::Stop => No::because("That is not news: it goes when it works again."),
+            },
             Act::TalkStart { talk, about, wish } => Ok(self.desk.talks.start(&talk::Id::of(talk)?, *about, wish.trim())?),
             Act::TalkAnswer { talk, count, value } => {
                 let count = u32::try_from(*count).unwrap_or(u32::MAX);

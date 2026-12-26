@@ -667,6 +667,20 @@ describe('the control page', {concurrency: 6, timeout: 120e3}, () => {
     assert.deepEqual(await sent(page), {do: 'set', constellation: 'nightly', agent: 'builder', key: 'effort', value: 'low'});
   });
 
+  it('news stands apart from what stopped, and only news can be closed', async t => {
+    const since = '2026-12-01T00:00:00Z', troubles = [{text: 'No state.', since}, {text: 'This computer took your settings.', since, news: 'settings-taken'}];
+    const page = await signed(t, {github: new GitHub(state({troubles}))});
+    await page.says('Something needs a look');
+    assert.deepEqual(await page.js(`[...document.querySelectorAll('main .note')].map(n => [n.textContent.includes('No state.'), n.textContent.includes('your settings'), [...n.querySelectorAll('button')].map(b => b.textContent)]).filter(n => n[0] || n[1])`),
+      [[true, false, []], [false, true, ['Close']]]);
+    await page.press('Close');
+    assert.deepEqual(await sent(page), {do: 'news-close', news: 'settings-taken', since});
+    assert.equal(await page.js(`document.querySelector('main').textContent.includes('your settings')`), false);
+    page.github.result(true, 'It is closed.', {troubles: [troubles[0]]});
+    await page.says('Something needs a look');
+    assert.equal(await page.js(`document.querySelector('main').textContent.includes('your settings')`), false);
+  });
+
   it('a refused request shows its reason, and the question is back', async t => {
     const page = await signed(t);
     await page.press('Yes');
