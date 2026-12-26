@@ -139,6 +139,12 @@ pub fn install(setup: &mut Setup, _: &dyn Person) -> Result<(), Stop> {
              plugin in a terminal",
             installed.display()
         ))),
+        // A person or another program put this file there, so it is not the setup's to replace.
+        None if installed.exists() => Err(Stop::yours(format!(
+            "{} is no version of an install: `pulsar install` did not put it there. To replace it, run `pulsar install` from the \
+             plugin in a terminal",
+            installed.display()
+        ))),
         _ => Ok(setup.computer.hushed(|| installs::install(setup.computer))?),
     }
 }

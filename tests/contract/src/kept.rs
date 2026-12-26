@@ -72,8 +72,10 @@ impl Kept {
                     one["creator"] = if request.who == "owner" { owner() } else { bot() };
                 }
                 if *kind == "pulls" {
-                    let head = json!({"ref": body["head"], "sha": "0".repeat(40), "repo": {"full_name": REPOSITORY}});
-                    one = with(&one, &json!({"head": head, "base": {"ref": body["base"]}}));
+                    let repo = json!({"id": 10, "full_name": REPOSITORY});
+                    let head = json!({"ref": body["head"], "sha": "0".repeat(40), "repo": repo});
+                    let base = json!({"ref": body["base"], "repo": repo});
+                    one = with(&one, &json!({"node_id": format!("P_{number}"), "head": head, "base": base}));
                 }
                 all.push(one.clone());
                 Some((201, one))

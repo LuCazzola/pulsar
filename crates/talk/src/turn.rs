@@ -103,7 +103,7 @@ impl Talks {
         let around = self.store.around(id);
         let record = around.join("said");
         fs::create_dir_all(&record).map_err(|error| Fault::at(&record, error))?;
-        let guard = [self.computer.program()?.display().to_string(), "talk-guard".into(), work.folder().display().to_string()];
+        let guard = [self.computer.running()?.display().to_string(), "talk-guard".into(), work.folder().display().to_string()];
         let effort = planner.text("effort");
         let limit = computer::variable("PULSAR_TALK_SECONDS").and_then(|seconds| seconds.parse().ok()).unwrap_or(LIMIT);
         let session = Session {

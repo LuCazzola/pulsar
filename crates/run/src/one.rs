@@ -241,7 +241,7 @@ impl Attempt<'_> {
         // Only the planner hears what the person asked. A session that goes on hears it too: it can be newer than its start.
         let is_planner = routines::planner_of(computer, repo).is_some_and(|planner| planner.id() == routine.id());
         let questions = if is_planner { page::open_questions(computer, repo) } else { Vec::new() };
-        let program = computer.program()?;
+        let program = computer.running()?;
         let me = base::github::me(&clone.folder);
         let hands = Box::new(|| Hands::open(computer, repo, url));
         let project = Project { computer, routine, settings: &settings, protected: &protected, bot, me, hands };

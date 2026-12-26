@@ -11,9 +11,11 @@ mod github;
 mod held;
 mod isolation;
 mod kept_runner;
+mod kept_setup;
 mod kept_steady;
 mod kept_teams;
 mod page;
+mod page_live;
 mod passes;
 mod places;
 mod plans;
@@ -70,6 +72,8 @@ mod requests;
 mod role_guard;
 #[path = "../found/run.rs"]
 mod run;
+#[path = "../found/runner_file.rs"]
+mod runner_file;
 #[path = "../found/runner_killed.rs"]
 mod runner_killed;
 #[path = "../found/scheduler.rs"]

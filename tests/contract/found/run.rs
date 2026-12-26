@@ -98,3 +98,20 @@ fn a_cut_session_that_waits_for_its_usage_limit_keeps_its_lock() {
     let locks = world.git(&["-C", &hub, "for-each-ref", "--format=%(refname:lstrip=3)", "refs/pulsar/locks"], "");
     assert_eq!(locks.trim(), if python() { "" } else { "plan-round" });
 }
+
+/// An update moves the installed link. A session that runs keeps the version that it started with, so its guards name the
+/// file of that version and not the link.
+#[test]
+fn a_session_names_the_version_that_it_started_with() {
+    let world = squad();
+    let installed = world.pulsar(&["install"]);
+    assert_eq!(installed.code, Some(0), "{installed:?}");
+    world.plays("zoe", json!([{"report": "Did it."}]));
+    let ran = world.start_installed(&["run", "demo-zoe"]).end();
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    let hooks = world.sessions()[0]["settings"]["hooks"].to_string();
+    let (link, versions) = (world.path("state/bin/pulsar"), world.path("state/bin/versions"));
+    let named = [versions, link].map(|path| hooks.contains(&path.display().to_string()));
+    // Python's hooks name the link, and each of them starts the version that the note of the session names.
+    assert_eq!(named, if python() { [false, true] } else { [true, false] }, "{hooks}");
+}
