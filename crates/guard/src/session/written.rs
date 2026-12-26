@@ -3,10 +3,11 @@
 //! The judged calls are each `gh` and azimuth's two scripts. A word with a variable, a `$(...)` or a pattern of file names can be
 //! another state, repository or option than the rules take it for. So it passes only where it is a text, whatever it says, and
 //! where the shell keeps it one word.
+use super::Session;
 use super::api::Api;
-use super::github::{is_script, noun_and_verb, runs, script_at};
-use crate::running::{LEADS, PRINTS, is_assignment};
-use crate::shell::{base, is_shell, names};
+use super::github::{HOW_TO_STAY, git_verb, is_script, noun_and_verb, runs, script_at};
+use crate::running::{LEADS, PRINTS, is_assignment, is_language};
+use crate::shell::{Part, base, is_shell, names};
 use crate::{Result, pattern, refuse};
 
 const HOW: &str = "a call to GitHub is judged by its words, so write out each word of the call, with no variable and no `*` or `?` \
@@ -29,6 +30,10 @@ const RERUN: [&str; 9] = ["watch", "parallel", "ssh", "su", "runuser", "sg", "sc
 const SCRIPT_FOLDER: &str = r"azimuth/(\.?/)*tools/";
 /// The variables with which `gh` names another repository.
 const ELSEWHERE: [&str; 2] = ["GH_REPO", "GH_HOST"];
+/// The variables that move the folder of `gh`'s settings. Each program uses them, so they count only for a call to GitHub.
+const SETTINGS_FOLDER: [&str; 2] = ["HOME", "XDG_CONFIG_HOME"];
+const HOW_TO_KEEP: &str = "`HOME` and `XDG_CONFIG_HOME` say where `gh` reads its settings, and those can name another repository. Leave \
+    them as they are for a call to GitHub. Another program can get its own: write it as a command without the call";
 
 /// The places of the words of one command that are not written out.
 #[derive(Debug, Default)]
@@ -41,7 +46,6 @@ pub struct Unseen {
 impl Unseen {
     /// Refuse a call in these words that has a word which decides and is not written out.
     pub fn in_a_call(&self, words: &[String]) -> Result {
-        self.in_the_setting(words)?;
         if runs_a_text_with_a_call(words) {
             return refuse(ALONE);
         }
@@ -81,33 +85,6 @@ impl Unseen {
         Ok(())
     }
 
-    /// Refuse a variable that can name another repository for a later `gh`: its name or its value is not written out. It holds
-    /// also in a command of its own, and in front of a shell, whose text has the `gh`.
-    fn in_the_setting(&self, words: &[String]) -> Result {
-        let only = words.iter().all(|word| is_assignment(word));
-        let leads = |word: &String| LEADS.contains(&word.as_str()) || word.starts_with('-') || is_assignment(word);
-        let builtin = words.iter().position(|word| !leads(word)).filter(|at| SETTING.contains(&words[*at].as_str()));
-        for (at, word) in words.iter().enumerate() {
-            let hidden = self.hidden.contains(&at);
-            let name = assigned(word);
-            // `GH_REPO+=x` sets an empty variable, and the older rule reads `GH_REPO=` only.
-            let named = name.is_some_and(|name| ELSEWHERE.contains(&name))
-                && (hidden || word.contains("+="))
-                && (only || builtin.is_some() || starts(words, at) || self.stands_before_gh(words, at));
-            // `export "$x"`: the value of `x` has the name.
-            let unnamed = hidden && builtin.is_some_and(|builtin| at > builtin) && name.is_none() && !word.starts_with('-');
-            if named || unnamed {
-                return refuse(HOW);
-            }
-        }
-        Ok(())
-    }
-
-    /// Whether a `gh`, or a shell that can run one, stands behind the word at `at`, also behind a wrapper that no list knows.
-    fn stands_before_gh(&self, words: &[String], at: usize) -> bool {
-        !only_reads(words, at) && words[at + 1..].iter().any(|word| base(word) == "gh" || is_shell(word))
-    }
-
     /// Whether the unwritten word at `place`, in front of a program, is the value of a variable that is written by its name. The
     /// shell keeps it one word in front of the command, and behind `env` only when quotes hold it.
     fn is_a_value(&self, words: &[String], place: usize) -> bool {
@@ -116,13 +93,139 @@ impl Unseen {
     }
 }
 
+/// What all the commands of one line do, for a setting that lasts beyond its own command.
+#[derive(Debug, Default)]
+pub struct Line {
+    /// One of them calls GitHub.
+    calls: bool,
+    /// One of them is a shell that reads its input, and a text of the line names a call.
+    feeds: bool,
+    /// A text of the line names a call.
+    names: bool,
+    /// Something in the line runs what another command prints, so there even `echo` gives its words on.
+    pub piped: bool,
+}
+
+impl Line {
+    pub fn of(parts: &[Part]) -> Line {
+        let takes = |word: &String| ["xargs", "parallel", "source", "."].contains(&base(word));
+        let runs = |words: &[String]| names(words).0.into_iter().any(|at| takes(&words[at]));
+        let piped = parts.iter().any(|part| part.input.is_empty() && reads_input(&part.words) || runs(&part.words));
+        // The line is read further only for a command that moves the folder: the guard answers each command.
+        let moves = |word: &String| assigned(word).is_some_and(|name| SETTINGS_FOLDER.contains(&name));
+        if !parts.iter().any(|part| part.words.iter().any(moves)) {
+            return Line { piped, ..Line::default() };
+        }
+        let names = parts.iter().any(|part| names_a_call(part.words.iter().chain(&part.input)));
+        Line { calls: parts.iter().any(|part| calls(&part.words, 0, piped)), feeds: names && piped, names, piped }
+    }
+}
+
+impl Session<'_> {
+    /// The one rule for a setting that points `gh` elsewhere, with a value that is written out or not. A word that gives one of
+    /// these variables a value counts wherever it stands, unless the program in front only reads or carries it: a wrapper,
+    /// a block or a shell in front changes nothing.
+    pub(super) fn in_the_setting(&self, words: &[String]) -> Result {
+        let leads = |word: &String| LEADS.contains(&word.as_str()) || word.starts_with('-') || is_assignment(word);
+        let builtin = words.iter().position(|word| !leads(word)).filter(|at| SETTING.contains(&words[*at].as_str()));
+        // Such a setting holds for the commands behind it, too.
+        let lasts = builtin.is_some() || words.iter().all(leads);
+        for (at, word) in words.iter().enumerate() {
+            let hidden = self.unseen.hidden.contains(&at);
+            let Some(name) = assigned(word) else {
+                // `export "$x"`: the value of `x` has the name.
+                if hidden && builtin.is_some_and(|builtin| at > builtin) && !word.starts_with('-') {
+                    return refuse(HOW);
+                }
+                continue;
+            };
+            if carried(words, at, self.line.piped) {
+                continue;
+            }
+            if ELSEWHERE.contains(&name) {
+                // `GH_REPO+=x` adds to what the guard does not know.
+                if hidden || word.contains("+=") {
+                    return refuse(HOW);
+                }
+                let value = word.split_once('=').map_or("", |(_, value)| value);
+                if self.is_foreign_setting(name, value) {
+                    return refuse(HOW_TO_STAY);
+                }
+            } else if SETTINGS_FOLDER.contains(&name) && self.gets_a_call(words, at, lasts) {
+                return refuse(HOW_TO_KEEP);
+            }
+        }
+        Ok(())
+    }
+
+    fn is_foreign_setting(&self, name: &str, value: &str) -> bool {
+        if name == "GH_HOST" {
+            return !value.eq_ignore_ascii_case("github.com");
+        }
+        // `gh` also takes `HOST/OWNER/REPO`: only the host of GitHub can stand in front.
+        let value = value.trim_end_matches('/');
+        let value = value.strip_prefix("https://").unwrap_or(value);
+        self.is_foreign_name(value.strip_prefix("github.com/").unwrap_or(value))
+    }
+
+    /// Whether a call to GitHub gets the value that the word at `at` gives: a `gh` or a script behind it, or a shell behind
+    /// it whose text has one. A setting that lasts also reaches the other commands of the line.
+    fn gets_a_call(&self, words: &[String], at: usize, lasts: bool) -> bool {
+        let rest = &words[at + 1..];
+        let shell = rest.iter().any(|word| runs_a_text(word));
+        calls(words, at + 1, self.line.piped)
+            || shell && (names_a_call(rest.iter().chain([&self.typed])) || self.typed.is_empty() && reads_input(rest) && self.line.names)
+            || lasts && (self.line.calls || self.line.feeds)
+    }
+}
+
+/// Whether a `gh` or a script of azimuth runs from the word at `from` on.
+fn calls(words: &[String], from: usize, piped: bool) -> bool {
+    (from..words.len()).any(|at| (base(&words[at]) == "gh" || is_script(&words[at])) && !carried(words, at, piped))
+}
+
+fn runs_a_text(word: &str) -> bool {
+    is_shell(word) || ["eval", "flock"].contains(&base(word))
+}
+
+/// Whether one of these words is a shell that runs what it gets as input: with options only behind it, with `-s`, or with
+/// `/dev/stdin` as its script.
+fn reads_input(words: &[String]) -> bool {
+    let Some(shell) = words.iter().rposition(|word| is_shell(word)) else { return false };
+    let rest = &words[shell + 1..];
+    rest.iter().all(|word| word.starts_with('-')) || rest.iter().any(|word| word == "-s" || word == "/dev/stdin")
+}
+
+fn names_a_call<'a>(mut texts: impl Iterator<Item = &'a String>) -> bool {
+    texts.any(|text| base(text) == "gh" || is_script(text) || text_names_a_call(text, false))
+}
+
+/// The commands of `git` that run none of their words. `bisect run` and `rebase -x` do.
+const GIT_CARRIES: [&str; 8] = ["add", "commit", "diff", "grep", "log", "merge", "notes", "tag"];
+
+/// Whether the word at `at` only goes to a program that runs none of its words: one that reads or prints, a command of `git`
+/// that carries them, `gh`, `pulsar`, or a script of azimuth. What prints does not count in a line that runs what is printed.
+fn carried(words: &[String], at: usize, piped: bool) -> bool {
+    if !piped && only_reads(words, at) {
+        return true;
+    }
+    let programs = names(words).0;
+    let program = programs.iter().rfind(|name| **name < at).filter(|_| !programs.contains(&at)).copied();
+    program.is_some_and(|name| {
+        let base = base(&words[name]);
+        base == "git" && GIT_CARRIES.contains(&git_verb(&words[name..]))
+            || ["gh", "pulsar"].contains(&base)
+            || is_language(base) && words[name + 1..at].iter().any(|word| is_script(word))
+    })
+}
+
 /// The name in `NAME=value` or `NAME+=value`.
 fn assigned(word: &str) -> Option<&str> {
     is_assignment(word).then(|| word.split(['=', '+', '[']).next()).flatten()
 }
 
 /// Whether a program that only reads or prints stands in front of the word at `at`: `grep -r gh`, `git grep gh`, `find -name gh`.
-fn only_reads(words: &[String], at: usize) -> bool {
+pub(super) fn only_reads(words: &[String], at: usize) -> bool {
     let programs = names(words).0;
     // What `find` runs is a program, though `find` stands in front of it.
     let program = programs.iter().rfind(|name| **name < at).filter(|_| !programs.contains(&at)).copied();

@@ -182,6 +182,8 @@ What is not covered:
   - **The end of `$(...)` is sure.** A word that is split over two lines, a `)` in an open index or a `#` behind a `)` makes it doubtful, and the call is refused.
   - **The name of a program is no pattern.** `?h`, `*` and `@(gh)` are refused.
 
+  - **A setting that points `gh` elsewhere counts wherever it stands:** in front of a shell, behind a wrapper, in a block or in a function. Only a program that runs none of its words carries it as text, such as `echo`, `grep`, `git commit` or `gh`. `HOME` and `XDG_CONFIG_HOME` count only where a `gh`, a script of azimuth or a shell with one of them gets the value.
+
   What stays open, each for a reason:
   - A name that comes whole from a variable, such as `$x pr list`, or that the call makes itself with an alias or a copy. A reader of the text does not know the value. `$SHELL` and `$BASH` are known, and count as shells.
   - A script in a file: `bash f` and `bash < f` run it. The guard does not read files.
@@ -191,8 +193,9 @@ What is not covered:
   - `bash -n $x` passes, because it checks a script and runs nothing. It runs its input when `x` is `+n`. So does `xargs bash -n`, when its input begins with `+n`.
   - A command that a variable or a setting names for a program to start, such as `PAGER='…' git log`, `git -c core.pager=…` or `PROMPT_COMMAND=… bash -i`.
   - A variable for the number of a milestone, in quotes, on a read: `gh api "repos/{owner}/{repo}/milestones/$n"`. Its value can be a longer path, such as `../issues/6`, and show a stranger's text.
-  - `GH_REPO` or `GH_HOST` that another builtin of the shell sets, as in `read GH_REPO`, `printf -v GH_REPO`, `for GH_REPO in …` or `set -a` with a file. The guard judges `export`, `declare`, `typeset`, `local`, `readonly` and a value in front of a command.
-  - `GH_REPO` or `GH_HOST` written out in front of a shell, as in `GH_REPO=o/r bash -c 'gh label list'`. The rule for a written name looks at the command with the `gh`.
+  - `GH_REPO`, `GH_HOST`, `HOME` or `XDG_CONFIG_HOME` that gets its value with no `NAME=` in the call, as with `read GH_REPO`, `printf -v GH_REPO`, `for GH_REPO in …` or `set -a` with a file.
+  - `HOME` or `XDG_CONFIG_HOME` in front of a program that calls `gh` where the guard does not see it: `pulsar`, a script in a file, or a program in another language.
+  - Words that `echo` or `cat` puts into a file, which a shell runs later, as `echo GH_REPO=o/r gh label list > f; bash f`.
   - A name that `find` or `xargs` puts into a text that does not name `gh` or azimuth's scripts, as `sh -c {}` or `sh -c 'g{}'`. A program in another language that gets the name in its text is a script.
   - A text behind a program that runs it and is not in the list below, as `hyperfine`, `entr`, `npx`, `nix-shell` or `make SHELL=…`.
   - What comes to a program of the list as its input, as `echo 'gh pr list' | ssh host` or `ssh host <<< 'gh pr list'`.

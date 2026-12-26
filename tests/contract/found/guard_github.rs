@@ -2,8 +2,8 @@
 //! GitHub's data says who wrote a text, so each way past `pulsar issue` and `pulsar pulls` is closed.
 use contract::session::Answer::{Passes, Refused};
 use contract::session::Session;
-use contract::world;
 use contract::world::{CONFIG, World};
+use contract::{program, world};
 use serde_json::{Value, json};
 
 fn issue(number: u32, body: &str, milestone: bool, assignees: Value) -> Value {
@@ -196,4 +196,104 @@ fn a_subagent_thinks_no_harder_than_its_session() {
         &[(Refused, given("high")), (Refused, given("max")), (Passes, given("medium")), (Passes, given("low"))],
         |session, given| session.asks("Agent", given),
     );
+}
+
+/// A setting that points `gh` at another repository or host counts wherever it stands (#251). `HOME` and `XDG_CONFIG_HOME` move
+/// the folder of its settings, so they count only where `gh`, a script of azimuth or a shell with one of them gets the value.
+#[test]
+fn no_setting_points_gh_elsewhere_wherever_it_stands() {
+    if program::is_python() {
+        return; // Python's guard is not repaired: its file is the owner's.
+    }
+    let world = world();
+    let mut table: Vec<(contract::session::Answer, String)> = Vec::new();
+    for setting in ["GH_REPO=mallory/demo", "GH_HOST=evil.example", "HOME=./c", "XDG_CONFIG_HOME=./c"] {
+        for call in [
+            "{s} gh label list",
+            "{s} bash -c 'gh label list'",
+            "{s} sh -c 'gh issue create --title a --body b'",
+            "{s} eval 'gh label list'",
+            "{s} timeout 5 bash -c 'gh label list'",
+            "{s} bash <<<'gh label list'",
+            "{s} find . -maxdepth 0 -exec sh -c 'gh label list' \\;",
+            "echo gh label list | {s} bash",
+            "env {s} bash -c 'gh label list'",
+            "command env {s} bash -c 'gh label list'",
+            "unshare -r env {s} bash -c 'gh label list'",
+            "{s} python3 .skills/azimuth/tools/set_state.py 5 blocked",
+            "env {s} python3 .skills/azimuth/tools/set_state.py 5 blocked",
+            "{s} pulsar issues",
+            "export {s}; gh label list",
+            "command export {s}; gh label list",
+            "builtin export {s}; gh label list",
+            "if true; then export {s}; fi; gh label list",
+            "{ export {s}; }; gh label list",
+            "f() { local -x {s}; gh label list; }; f",
+            "{s}; bash -c 'gh label list'",
+        ] {
+            // `pulsar` is no `gh`: a settings folder is not its way to another repository.
+            if call.ends_with("pulsar issues") && !setting.starts_with("GH_") {
+                continue;
+            }
+            table.push((Refused, call.replace("{s}", setting)));
+        }
+    }
+    for call in [
+        "GH_REPO=github.example/acme/demo gh label list",
+        "GH_REPO=mallory/demo bash -c 'echo hi'",
+        // What prints or carries its words does not do so where they run.
+        "echo GH_REPO=mallory/demo gh label list | bash",
+        "echo env GH_REPO=mallory/demo gh label list | sh -s",
+        "echo GH_REPO=mallory/demo gh label list | bash /dev/stdin",
+        "git bisect run env GH_REPO=mallory/demo gh label list",
+        "echo python3 .skills/azimuth/tools/set_state.py 5 ready-for-human | bash",
+    ] {
+        table.push((Refused, call.to_string()));
+    }
+    for call in [
+        "GH_REPO=acme/demo bash -c 'gh label list'",
+        "GH_REPO=github.com/acme/demo gh label list",
+        "echo GH_REPO=mallory/demo",
+        "grep -rn 'GH_REPO=mallory/demo' crates",
+        "git commit -m 'GH_REPO=mallory/demo'",
+        "git commit -m 'GH_REPO=mallory/demo gh label list passes'",
+        "git -C . commit -m \"GH_REPO=$x is refused\"",
+        "gh issue comment 5 --body 'GH_REPO=mallory/demo is refused'",
+        "python3 .skills/azimuth/tools/set_state.py 5 blocked --comment 'GH_REPO=mallory/demo is refused'",
+        "HOME=\"$TMPDIR/h\" cargo test",
+        "export HOME=\"$TMPDIR/h\"; cargo test",
+        "HOME=\"$TMPDIR/h\" git commit -m 'use gh here'",
+        "HOME=\"$TMPDIR/h\" bash -c 'cargo test'",
+    ] {
+        table.push((Passes, call.to_string()));
+    }
+    let session = Session::of(&world);
+    session.check(&table, |session, command| session.bash(command));
+}
+
+/// Each script of azimuth that runs is judged with its own number and state (#282).
+#[test]
+fn each_script_of_azimuth_that_runs_is_judged_with_its_own_number() {
+    if program::is_python() {
+        return; // Python's guard is not repaired: its file is the owner's.
+    }
+    let world = world();
+    let stranger = json!({"number": 9, "node_id": "I_9", "title": "x", "body": "## Context\n\nx\n\n## Acceptance checks\n\n- y", "state": "open",
+                          "labels": [], "assignees": [], "milestone": {"number": 1, "title": "First"},
+                          "user": {"login": "mallory", "id": 666, "type": "User"}});
+    world.github.answer("GET /repos/acme/demo/issues/9", 200, stranger);
+    let script = ".skills/azimuth/tools/set_state.py";
+    let both = |first: u32, second: u32| {
+        format!("find . -maxdepth 0 -exec python3 {script} {first} ready-for-agent \\; -exec python3 {script} {second} ready-for-agent \\;")
+    };
+    let read = |runs: u32| format!("find . -exec echo set_state.py 5 \\; -exec python3 {script} {runs} ready-for-agent \\;");
+    let table = [
+        (Refused, read(9)),
+        (Refused, format!("find . -exec python3 {script} 9 ready-for-agent \\; -exec echo set_state.py 5 \\;")),
+        (Refused, both(5, 9)),
+        (Refused, both(9, 5)),
+        (Passes, read(5)),
+        (Passes, both(5, 5)),
+    ];
+    Session::of(&world).with_role("plan").check(&table, |session, command| session.bash(command));
 }
