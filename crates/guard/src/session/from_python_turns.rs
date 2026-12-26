@@ -14,7 +14,12 @@ impl GitHub for Owners {
     fn get(&self, path: &str) -> Result<Value, String> {
         let owner = json!({"login": "acme", "id": 1, "type": "User"});
         let Some((_, number)) = path.split_once("/issues/") else { return Ok(json!({"owner": owner})) };
-        Ok(json!({"number": number.parse::<u64>().ok(), "node_id": number, "user": owner, "labels": [], "assignees": []}))
+        if number.contains("/comments") {
+            return Ok(json!([])); // an empty notebook
+        }
+        // Alice works on #9.
+        let assignees = if number == "9" { json!([{"login": "alice"}]) } else { json!([]) };
+        Ok(json!({"number": number.parse::<u64>().ok(), "node_id": number, "user": owner, "labels": [], "assignees": assignees}))
     }
 
     fn about(&self, _: &str, ids: &[&str]) -> Result<Value, String> {
@@ -84,6 +89,23 @@ fn a_session_takes_no_more_than_its_tasks() {
     session.passes(&[&state(5, "in-progress"), &state(7, "in-progress"), &state(5, "in-review")]);
     let labels = "gh api repos/acme/demo/issues/8/labels -f labels[]=in-progress";
     session.refuses("took its 2 task(s) (max_tasks): #5, #7", &[&state(8, "in-progress"), labels]);
+}
+
+#[test]
+fn each_way_to_move_an_issue_asks_what_the_move_asks() {
+    let ways: [fn(u32, &str) -> String; 3] = [
+        |number, state| format!("gh api repos/acme/demo/issues/{number}/labels -f labels[]={state}"),
+        |number, state| format!("gh issue edit {number} --add-label {state}"),
+        state,
+    ];
+    for way in ways {
+        Turns::new(json!({})).refuses("so a person works on it", &[&way(9, "ready-for-agent")]);
+        Turns::new(json!({"can": "plan"})).refuses("Acceptance checks", &[&way(5, "ready-for-agent")]);
+        let session = Turns::new(json!({"max_tasks": 1}));
+        session.passes(&[&way(5, "in-progress")]);
+        session.refuses("took its 1 task(s)", &[&way(7, "in-progress")]);
+        Turns::new(json!({"can": "research"})).refuses("notebook", &[&way(5, "in-review")]);
+    }
 }
 
 #[test]
