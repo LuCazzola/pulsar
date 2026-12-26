@@ -12,7 +12,7 @@ use regex::Regex;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::way::{self, Way};
+use crate::way::{self, Ask, Collection, Way};
 use crate::{Gh, data};
 
 /// Pulsar's own milestone. It holds each open issue that no other one claims.
@@ -324,6 +324,62 @@ pub fn ask_when_done(computer: &Computer, gh: &Gh, number: u64) -> Result<()> {
     let text = with_rank(&text, rank_of(&before));
     let made = note(computer, gh.patch(&path, &json!({"description": text}))?)?;
     way::vouch(computer, &made)
+}
+
+/// The three choices that a person changes. None: as it is. An empty branch: the usual one.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Choices {
+    pub branch: Option<String>,
+    pub next: Option<String>,
+    pub ask: Option<Ask>,
+}
+
+/// Write the choices of a goal's way, for the person. `default` is the default branch. Each branch is checked before
+/// anything is read or written, so a refused one changes nothing.
+pub fn set_way(computer: &Computer, gh: &Gh, number: u64, choices: &Choices, default: &str) -> Result<()> {
+    for branch in [&choices.branch, &choices.next].into_iter().flatten().filter(|branch| !branch.is_empty()) {
+        Collection::of(branch, default)?;
+    }
+    let path = format!("/milestones/{number}");
+    let before: data::Milestone = gh.get(&path)?;
+    if before.state.as_deref() == Some("closed") {
+        return fail(format!("milestone {number} is closed, so nothing was written"));
+    }
+    if is_bucket(&before.title) {
+        return fail(format!("`{BUCKET}` is pulsar's own milestone: it chooses no branch"));
+    }
+    if before.creator.as_ref().is_some_and(|by| by.kind == "Bot" || by.login.ends_with("[bot]")) {
+        return fail(format!("an app made milestone {number}, so its choices count for nothing. Make one of your own"));
+    }
+    let lines = lines_of(&way::counted(computer, None, &before)?, choices, default)?;
+    keep(computer, number, &before)?;
+    let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+    let text = with_rank(&way::with_choices(before.description.as_deref().unwrap_or(""), &lines), rank_of(&before));
+    let made = note(computer, gh.patch(&path, &json!({"description": text}))?)?;
+    way::vouch(computer, &made)
+}
+
+/// The lines at the end of the text, from those that count now and what the person chose. The usual choice writes none.
+fn lines_of(counted: &str, choices: &Choices, default: &str) -> Result<Vec<String>> {
+    // A line that cannot be read is repaired by naming all three.
+    let all = choices.branch.is_some() && choices.next.is_some() && choices.ask.is_some();
+    let now = if all { Way::default() } else { Way::of_text(counted, default)? };
+    let of = |chosen: &Option<String>, now: Option<Collection>| match chosen {
+        Some(branch) => branch.clone(),
+        None => now.map_or_else(String::new, |branch| branch.branch().to_string()),
+    };
+    let (branch, next) = (of(&choices.branch, now.collect), of(&choices.next, now.next));
+    let ask = choices.ask.unwrap_or(now.ask);
+    let mut lines: Vec<String> = [("Branch", &branch), ("Next", &next)]
+        .iter()
+        .filter(|(_, value)| !value.is_empty())
+        .map(|(key, value)| format!("{key}: {value}"))
+        .collect();
+    if ask != Ask::default() {
+        lines.push(format!("Ask: {}", ask.word()));
+    }
+    Way::of_text(&lines.join("\n"), default)?;
+    Ok(lines)
 }
 
 /// Change the due date alone. None: it has none any more.

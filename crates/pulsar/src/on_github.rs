@@ -10,6 +10,7 @@ use github::loops;
 use github::milestones::{Due, Milestone};
 use github::notebook::{self, Page};
 use github::records::Record;
+use github::way::Ask;
 use github::{Gh, Policy, Session, ask, milestones, pushing, reading, reply, reviews, unblock};
 use serde_json::json;
 
@@ -186,6 +187,18 @@ pub enum MilestoneAction {
         /// Only say what is missing
         #[arg(long)]
         check: bool,
+    },
+    /// The branch of a goal, where it goes next, and when you are asked. What you leave out stays
+    Way {
+        number: u64,
+        /// `agents/pulsar/<name>`, or `usual`
+        #[arg(long)]
+        branch: Option<String>,
+        /// `agents/pulsar/<name>`, or `usual`
+        #[arg(long)]
+        next: Option<String>,
+        #[arg(long, value_parser = ["each change", "goal done", "never"])]
+        ask: Option<String>,
     },
     /// Another text for one that is there
     Edit {
@@ -379,6 +392,19 @@ fn tell_all(computer: &Computer, lines: &[String]) {
     lines.iter().for_each(|line| computer.tell(line));
 }
 
+fn way_of(computer: &Computer, gh: &Gh, number: u64, branches: [Option<String>; 2], ask: Option<String>) -> Result<()> {
+    if branches.iter().all(Option::is_none) && ask.is_none() {
+        return fail("nothing was written: name `--branch`, `--next` or `--ask`");
+    }
+    let [branch, next] = branches.map(|one| one.map(|name| if name == "usual" { String::new() } else { name }));
+    let choices = milestones::Choices { branch, next, ask: ask.as_deref().and_then(Ask::of_word) };
+    let repository: serde_json::Value = gh.get("")?;
+    let default = repository["default_branch"].as_str().unwrap_or("");
+    milestones::set_way(computer, gh, number, &choices, default)?;
+    computer.tell(format!("milestone {number}: saved. Tasks at work keep their branch."));
+    Ok(())
+}
+
 fn milestone(computer: &Computer, gh: &Gh, action: MilestoneAction) -> Result<()> {
     if base::computer::in_session_of_an_agent() {
         return fail("milestones are the owner's; an agent session writes none");
@@ -386,6 +412,7 @@ fn milestone(computer: &Computer, gh: &Gh, action: MilestoneAction) -> Result<()
     let (file, check, number) = match action {
         MilestoneAction::Create { file, check } => (file, check, None),
         MilestoneAction::Edit { number, file, check } => (file, check, Some(number)),
+        MilestoneAction::Way { number, branch, next, ask } => return way_of(computer, gh, number, [branch, next], ask),
     };
     let milestone = Milestone::read(&text_of(&file)?, milestones::today())?;
     if check {

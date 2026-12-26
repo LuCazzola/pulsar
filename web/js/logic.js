@@ -195,6 +195,11 @@ export function ahead(state, waiting) {
       .concat(s.milestones.filter(m => !b.order.flat().includes(m.number)));
     if (b.do === 'milestone-close') s.milestones = s.milestones.filter(m => m.number !== b.number);
     if (b.do === 'milestone-due') s.milestones.filter(m => m.number === b.number).forEach(m => { m.due = b.due; });
+    // Which branch is the usual one, the computer knows. A new branch has no count yet.
+    if (b.do === 'milestone-way') s.milestones.filter(m => m.number === b.number && m.way).forEach(m => {
+      const w = m.way, branch = b.branch || w.branch, next = b.next || w.next, moved = branch !== w.branch || next !== w.next;
+      m.way = {...w, set_branch: b.branch, set_next: b.next, ask: b.ask, branch, next, fault: '', ...(moved && {ahead: null, changes: []})};
+    });
     if (b.do === 'set' && c) {
       const to = b.agent ? c.agents.find(a => a.id === b.agent) : c;
       if (to && b.key === 'on') to.to = b.value === c.on ? null : b.value;  // a switch tells what is true, and what it waits for

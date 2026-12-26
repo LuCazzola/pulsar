@@ -3,9 +3,12 @@ use std::collections::BTreeMap;
 
 use base::repository::Clone;
 use base::routines::{self, Routine};
-use base::text::{json, plain_line};
+use base::text::{cut, json, plain_line};
 use base::{Computer, Result, Table, limit, local, pause, runs, set, tables, trouble};
+use github::branches::{self, Look};
+use github::data::Milestone;
 use github::lines::marks;
+use github::milestones::is_bucket;
 use github::{Gh, Policy};
 use page::secret;
 use page::setup::Setup;
@@ -86,6 +89,7 @@ pub fn status(computer: &Computer, repo: &str) -> Result<()> {
         Err(fault) => computer.warn(fault.to_string()),
     }
     ready_tasks(computer, repo, url, &clone);
+    goals(computer, repo, &clone);
     if let Some(goal) = page::first_goal(computer, repo, url) {
         let since = goal.since.as_deref().and_then(|since| since.parse().ok());
         let since = since.map_or_else(String::new, |since| format!(" Since {}.", limit::words(since)));
@@ -117,6 +121,26 @@ pub fn status(computer: &Computer, repo: &str) -> Result<()> {
         Ok(waiting) => waiting.iter().for_each(|text| computer.tell(text)),
     }
     Ok(())
+}
+
+/// The branch of each open goal, the same facts that the control page shows.
+fn goals(computer: &Computer, repo: &str, clone: &Clone) {
+    let gh = Gh::at(&clone.folder);
+    let read = Policy::accepted(computer, &gh, clone).and_then(|policy| Ok((policy, gh.all::<Milestone>("/milestones?state=open")?)));
+    let (policy, mut open) = match read {
+        Ok(read) => read,
+        Err(fault) => return computer.tell(format!("\nthe branches of the goals: not read, {}", fault.first_line())),
+    };
+    open.retain(|one| !is_bucket(&one.title));
+    let usual = branches::usual(routines::of(computer, repo).iter().map(|routine| routine.text("target")));
+    let look = Look { computer, clone, gh: &gh, policy: &policy, usual: &usual };
+    for (at, (number, way)) in look.at(&open).into_iter().enumerate() {
+        if at == 0 {
+            computer.tell("\nthe goals, change one with `pulsar milestone way <number>`:".to_string());
+        }
+        let title = open.iter().find(|one| one.number == number).map_or_else(String::new, |one| plain_line(&one.title));
+        computer.tell(format!("  #{number} {}: {}", cut(&title, 50), way.sentence()));
+    }
 }
 
 /// How many tasks wait for each line, and those with a label that no constellation takes now. A team without lines has no such line.

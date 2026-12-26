@@ -97,6 +97,18 @@ The page sets no cookies and tracks nobody. It keeps three things in the browser
 
 "Forget this device" deletes all of them. GitHub delivers the page, so its [privacy statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement) holds for what GitHub sees, such as your internet address.
 
+## The branch of a goal
+
+A goal under "Work" says on which branch its work is collected, and how many changes that branch is ahead of where it goes next. Its page draws the way to your default branch, and says when you are asked to merge. A tap on "The changes that are ahead" lists them. "Tasks in progress" and a constellation at work name the branch too.
+
+"Change the branch" opens three choices: the branch `agents/pulsar/<name>` that collects the work, the one that it goes into next, and when you are asked. An empty field is the usual one. Before you save, the page says what will be different. Tasks at work keep their branch. Your computer refuses a branch that is the default branch or is not under `agents/pulsar/`, and writes nothing.
+
+- A change is a merged pull request. Goals that share a branch show the same count.
+- When GitHub does not say how far a branch is ahead, such as before the branch is made, the page says "not known".
+- A line of a milestone that cannot be read shows on its goal, with the lines as they stand. Its tasks wait until you save the three choices again.
+
+In a terminal, `pulsar status` prints the same for each goal, and `pulsar milestone way <number> --branch agents/pulsar/<name> --next usual --ask "each change"` changes them. What you leave out stays.
+
 ## A merge
 
 The question comes when a goal says so: at its end, at each change, or never. A milestone says it in a line `Ask:`, and without one it is at the end.

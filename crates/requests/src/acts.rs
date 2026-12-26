@@ -102,6 +102,12 @@ impl<'a> Actions<'a> {
                 milestones::set_due(computer, &self.gh(), number.get(), *due)?;
                 Ok(due.map_or_else(|| "The milestone has no due date now.".into(), |day| format!("The milestone is due on {day}.")))
             }
+            Act::MilestoneWay { number, branch, next, ask } => {
+                self.github = true;
+                let choices = milestones::Choices { branch: Some(branch.clone()), next: Some(next.clone()), ask: Some(*ask) };
+                milestones::set_way(computer, &self.gh(), number.get(), &choices, &self.clone()?.default)?;
+                Ok("Saved. Tasks at work keep their branch.".into())
+            }
             Act::Answer { ask, value, head } => {
                 self.github = true;
                 self.person(login).answer(&self.base(), ask, value, head)

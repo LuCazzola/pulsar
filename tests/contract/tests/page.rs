@@ -1372,6 +1372,24 @@ fn a_milestone_is_written_from_a_whole_file_only() {
     assert_eq!(calls, ["POST /milestones", "PATCH /milestones/3"]);
 }
 
+#[test]
+fn the_person_changes_the_branches_of_a_goal_and_a_session_does_not() {
+    let mut world = world!();
+    world.with_work();
+    goal(&world, "", ("open", &[]));
+    world.github.answer("GET /repos/acme/demo", 200, json!({"id": 10, "default_branch": "main", "owner": owner()}));
+    let way = |world: &World, branch: &str| world.pulsar(&["milestone", "way", "3", "--branch", branch]).code;
+    assert_ne!(way(&world, "main"), Some(0), "the default branch collects no work");
+    assert_ne!(way(&world, "agents/pulsar/a..b"), Some(0));
+    world.set("PULSAR_CAN", "code");
+    assert_ne!(way(&world, "agents/pulsar/rust"), Some(0), "a session writes no milestone");
+    assert!(written(&world).is_empty(), "{:#?}", written(&world));
+    world.set("PULSAR_CAN", "");
+    assert_eq!(way(&world, "agents/pulsar/rust"), Some(0));
+    let calls: Vec<(String, Value)> = written(&world);
+    assert_eq!(calls, [("PATCH /milestones/3".to_string(), json!({"description": "A goal.\n\nBranch: agents/pulsar/rust"}))]);
+}
+
 // --- when the question about a merge comes ------------------------------------
 
 /// GitHub with one goal, "Export the list": #4 is its merged task, #6 its other one. `ask` is its line `Ask:`, "" for none.

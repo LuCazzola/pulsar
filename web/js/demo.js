@@ -11,6 +11,8 @@ const HOURS = Array.from({length: 25}, (_, i) => `${i}:00`);
 const tide = wind => HOURS.map((_, i) => Math.round((2.1 + 1.3 * Math.sin((i - 3) / 12.4 * 6.283) + wind * Math.exp(-(((i - 7) / 5) ** 2))) * 100) / 100);
 const job = (id, name, more) => ({id, name, issue: 0, place: 'attic', state: 'running', note: '', gpus: 1, progress: null, asked: ago(400), started: '', ended: '', hours: 4, most: 6, files: 0, stopping: false, say: [], thinking: false, why: '', ...more});
 const spot = (name, about, more) => ({name, kind: 'ssh', about, jobs: 0, jobs_most: 1, gpus: [{name: 'Example GPU', gb: 24, taken: false}], away: '', needs_login: false, ready: true, ...more});
+// The way of a goal's branch. `set` names what the milestone itself chooses.
+const way = (branch, next, ahead, changes, more) => ({branch, next, main: 'main', ask: 'goal done', set_branch: '', set_next: '', ahead, changes, fault: '', ...more});
 const item = (id, title, text, state, number, media = null, say = []) => ({id, title, text, state, number, url: `${at}issues/${number}`, media, say});
 
 function project() {
@@ -37,7 +39,7 @@ function project() {
         context: ['The agent made the water darker, so that the curve is easy to read in the sun. You wanted to show it to three friends.', 'Their words decide if the dark water stays. Until then, the change is not in the app.']}],
     constellations: [
       c('dream-team', 'Builds what is clear, and answers what is open.', '*-*-* 22:30:00', [agent('planner', {max_minutes: 45, max_tasks: 8}), builder(), agent('reviewer', {model: 'small'}), agent('scientist', {max_minutes: 120, max_tasks: 1}), agent('reviewer-2', {harness: 'ember', model: 'e2', effort: 'deep'})],
-        {first: ['planner'], lines: [{id: 'build', mark: '', agents: ['builder', 'reviewer']}, {id: 'research', mark: 'explore', agents: ['scientist', 'reviewer-2']}], rounds: 3, running: {agent: 'builder', since: ago(24), does: 'Draws the tide curve on the map.', url: at + 'issues/27', restless_until: new Date(Date.now() + 40 * 36e5).toISOString(), stops: ''}}),
+        {first: ['planner'], lines: [{id: 'build', mark: '', agents: ['builder', 'reviewer']}, {id: 'research', mark: 'explore', agents: ['scientist', 'reviewer-2']}], rounds: 3, running: {agent: 'builder', since: ago(24), does: 'Draws the tide curve on the map.', url: at + 'issues/27', branch: 'agents/pulsar/map', restless_until: new Date(Date.now() + 40 * 36e5).toISOString(), stops: ''}}),
       c('task-radar', 'Reads your answers and queues the next tasks.', 'Mon..Fri *-*-* 13:00:00', [agent('planner')], {on: false}),
       c('code-gardeners', 'Keeps the repository healthy.', 'Sun *-*-* 05:00:00', [agent('gardener', {max_minutes: 90}), agent('reviewer')]),
       c('bug-squad', 'Builds and reviews now, without planning.', '', [builder(), agent('reviewer')], {on: false, by_hand: true, loop: ['builder', 'reviewer']})],
@@ -46,10 +48,10 @@ function project() {
       {id: 'gardener', can: 'code', does: 'Keep the repository healthy.'}], removed: [],
     goal: {cause: 'you', text: 'Tides without a connection waits for your answer on #18.', since: ago(180), url: at + 'issues/18', old: false},
     milestones: [
-      {number: 2, short: 'Tides without a connection', title: '', plain: 'The tables of the week are on the phone, also at sea.', done_when: ['The app opens in flight mode.', 'The tables renew when the phone is online.', 'Old tables say how old they are.'], done: 22, total: 26, due: day(14), url: at + 'milestone/2'},
-      {number: 3, short: 'A map of the coast', title: '', plain: 'You tap a harbour, and you see its tide.', done_when: ['Forty harbours are on the map.', 'A tap shows the curve of today.'], done: 5, total: 12, due: day(40), url: at + 'milestone/3'},
-      {number: 4, short: 'Warn me', title: '', plain: 'The phone tells you before the water is high.', done_when: ['You choose the height.', 'The warning comes one hour before.'], done: 0, total: 0, due: day(75), url: at + 'milestone/4'}],
-    tasks: [{number: 27, title: 'Draw the tide curve on the map', state: 'in-progress', url: at + 'issues/27'}, {number: 29, title: 'Names of the harbours', state: 'blocked', url: at + 'issues/29'},
+      {number: 2, short: 'Tides without a connection', title: '', plain: 'The tables of the week are on the phone, also at sea.', done_when: ['The app opens in flight mode.', 'The tables renew when the phone is online.', 'Old tables say how old they are.'], done: 22, total: 26, due: day(14), url: at + 'milestone/2', way: way('agents/pulsar/main', 'main', 2, [{number: 30, title: 'The table opens with today', url: at + 'pull/30'}, {number: 28, title: 'Heights in feet, too', url: at + 'pull/28'}])},
+      {number: 3, short: 'A map of the coast', title: '', plain: 'You tap a harbour, and you see its tide.', done_when: ['Forty harbours are on the map.', 'A tap shows the curve of today.'], done: 5, total: 12, due: day(40), url: at + 'milestone/3', way: way('agents/pulsar/map', 'agents/pulsar/main', 1, [{number: 36, title: 'The coast as a map', url: at + 'pull/36'}], {set_branch: 'agents/pulsar/map', ask: 'each change'})},
+      {number: 4, short: 'Warn me', title: '', plain: 'The phone tells you before the water is high.', done_when: ['You choose the height.', 'The warning comes one hour before.'], done: 0, total: 0, due: day(75), url: at + 'milestone/4', way: way('agents/pulsar/main', 'main', null, [])}],
+    tasks: [{number: 27, title: 'Draw the tide curve on the map', state: 'in-progress', url: at + 'issues/27', branch: 'agents/pulsar/map'}, {number: 29, title: 'Names of the harbours', state: 'blocked', url: at + 'issues/29'},
       {number: 32, title: 'Show the wind beside the tide', state: 'ready-for-agent', url: at + 'issues/32'}, {number: 34, title: 'A darker map at night', state: 'ready-for-agent', url: at + 'issues/34'},
       {number: 33, title: 'Does the wind make the forecast better?', state: 'ready-for-agent', url: at + 'issues/33', mark: 'explore'}],
     merged: [{number: 30, title: 'The table opens with today', when: ago(70), url: at + 'pull/30'}, {number: 28, title: 'Heights in feet, too', when: ago(130), url: at + 'pull/28'}],
@@ -99,6 +101,7 @@ function apply(s, b) {
     case 'rank': b.order.forEach((g, i) => g.forEach(n => { s.milestones.find(m => m.number === n).rank = i + 1; })); s.milestones.sort((x, y) => x.rank - y.rank); return 'The ranking is saved.';
     case 'milestone-close': s.milestones = s.milestones.filter(m => m.number !== b.number); return 'The milestone is closed.';
     case 'milestone-due': s.milestones.find(m => m.number === b.number).due = b.due; return 'The date is changed.';
+    case 'milestone-way': { const w = s.milestones.find(m => m.number === b.number).way; Object.assign(w, {set_branch: b.branch, set_next: b.next, ask: b.ask, branch: b.branch || 'agents/pulsar/main', next: b.next || (b.branch ? 'agents/pulsar/main' : 'main'), ahead: 0, changes: [], fault: ''}); return 'Saved. Tasks at work keep their branch.'; }
     case 'ask-about': s.report.flatMap(r => r.items).find(i => i.id === b.item).say.push({who: 'person', text: (b.at == null ? '' : `At ${b.at.toFixed(1)} s: `) + b.text, when: ago(0)}); return 'Your question is there.';
     case 'news-close': s.troubles = s.troubles.filter(x => x.news !== b.news); return 'It is closed.';
     case 'job-stop': j.stopping = true; LATER.push([Date.now() + 5000, () => Object.assign(j, {state: 'stopped', note: 'the person stopped it on the page', ended: ago(0)})]); return 'It is being stopped.';

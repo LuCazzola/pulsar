@@ -515,6 +515,20 @@ function moreLocks() {
       ['<a>x</a>', '<a href="#work/7">x</a>', '<b>&lt;i&gt;x&lt;/i&gt;</b>']);
   });
 
+  it('a goal shows its branches as plain text, says when a count is not known, and sends a change of them', async t => {
+    const way = {branch: 'agents/pulsar/<b>x</b>', next: 'agents/pulsar/main', main: 'main', ask: 'goal done', set_branch: '', set_next: '', ahead: null, changes: [], fault: ''};
+    const one = state().milestones[0], page = await signed(t, {github: new GitHub(state({milestones: [{...one, way}]}))});
+    await tab(page, 'work/7');
+    await page.says('agents/pulsar/<b>x</b>');
+    await page.says('is not known');
+    assert.equal(await page.js(`document.querySelectorAll('.way-of b').length`), 0, 'markup in a name is text');
+    await page.press('Change the branch');
+    await page.type('#way-branch', 'agents/pulsar/night');
+    await page.says('Tasks at work keep their branch.');
+    await page.press('Save');
+    assert.deepEqual(await sent(page), {do: 'milestone-way', number: 7, branch: 'agents/pulsar/night', next: '', ask: 'goal done'});
+  });
+
   it('nothing goes out before the last yes: an undo, a removal, a new order, a stop of a job', async t => {
     const one = state().milestones[0], crew = [{id: 'builder', can: 'code', does: 'Build.'}, {id: 'reviewer', can: 'review', does: 'Decide.'}];
     const job = {id: 'j0000000a', name: 'Train', issue: 5, place: 'attic', state: 'running', progress: [4, 10], hours: 4, most: 6, say: []};

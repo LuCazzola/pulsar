@@ -68,11 +68,12 @@ export function full() {
   const goal = {cause: 'you', text: 'a', since: 'a', url, old: true};
   const chart = {kind: 'chart', alt: 'a', chart: {type: 'line', unit: 'a', x: ['a', 'a'], series: [{name: 'a', values: [1, 2], main: true}]}};
   const result = {id: 'r1', title: 'a', text: 'a', state: 'a', number: 5, url, media: chart, say}, task = {number: 1, title: 'a', state: 'a', when: 'a', url};
-  const small = state(), running = {agent: 'a', since: 'a', does: 'a', url, restless_until: 'a', stops: 'a'};
+  const small = state(), running = {agent: 'a', since: 'a', does: 'a', url, restless_until: 'a', stops: 'a', branch: 'a'};
+  const way = {branch: 'a', next: 'a', main: 'a', ask: 'never', set_branch: 'a', set_next: 'a', ahead: 1, changes: [{number: 1, title: 'a', url}], fault: ''};
   return {...small, goal,
     constellations: [{...small.constellations[0], running}],
     asks: ['yes-no', 'choice', 'text', 'merge'].map(kind => ({...question, kind, options: [option], media: chart})),
-    tasks: [task], merged: [task],
+    milestones: [{...small.milestones[0], way}], tasks: [{...task, branch: 'a'}], merged: [task],
     runs: [{constellation: 'a', started: 'a', ended: 'a', outcome: 'a', line: 'a', cost_usd: 1, sessions: [{agent: 'a', line: 'a', cost_usd: 1}]}],
     talks: ['asking', 'draft', 'failed', 'thinking'].map(status => ({id: 'a', about: 'a', wish: 'a', status, count: 1, why: 'a', ask: {kind: 'choice', title: 'a', options: [option], best: 0}, draft: {short: 'a', plain: 'a', done_when: ['a'], due: 'a', tasks: 1}})),
     report: [{constellation: 'nightly', line: 'a', items: [result, {...result, id: 'r2', media: {kind: 'image', alt: 'a', file: 'a'}}]}],
