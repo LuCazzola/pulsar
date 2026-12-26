@@ -7,7 +7,7 @@ import {acts, back, bar, dim, empty, field, head, link, live, number, on, out, p
 import {there} from './vault.js';
 import {endless, icon, mark, moon, star, thinking, trace} from './sky.js';
 import {SOURCE, STATE_REPO, TOKENS} from './github.js';
-import {ago, ahead, arranged, behind, cap, cut, date, DAYS, daysLeft, dayname, goodDate, headline, isOld, local, moment, morning, moved, named, place, plan, pull, proper, ranks, relined, runs, same, schedule, second, short, since, SOON, timer, word} from './logic.js';
+import {ago, ahead, arranged, behind, cap, cut, date, DAYS, daysLeft, dayname, goodDate, headline, isOld, local, moment, morning, moved, named, place, plan, pull, proper, ranks, relined, runs, same, schedule, second, short, since, SOON, timer, waitsUntil, word} from './logic.js';
 
 const WEEK = 7 * 864e5;
 // Whether a computer is paused, or will be: a request that is on its way counts, and the words say that it is not there yet.
@@ -26,6 +26,7 @@ export function sky(app, view, act) {
     h('p', {class: 'pcs'}, view.computers.map((m, i) => [i > 0 && ', ', h('span', null, runs(m))])),
     h('h1', null, title.split(/(\d+)/).map((t, i) => i % 2 ? h('b', null, t) : t), title === headline(0) && moon()),
     view.paused ? dim(stops(view) ? 'Nothing starts until you resume.' : 'The agents go on when your computer has your request.') : stops(view) && dim('Your computer pauses when it has your request.'),
+    view.computers.filter(m => waitsUntil(m.waits_until)).map(m => h('p', {class: 'old', key: `limit ${m.at}`}, `${view.computers.length > 1 ? `${m.name} waits` : 'The agents wait'} until ${waitsUntil(m.waits_until)}: the usage limit is reached.`)),
     app.trouble && h('p', {class: 'old'}, `${app.trouble === 'missing' ? 'The token cannot see this project now' : word(TITLES, app.trouble) ?? TITLES.github}. You see what was known ${ago(view.written)}.`),
     old && !app.trouble && h('p', {class: 'old'}, `Last seen ${ago(view.written)}. ${view.computer ? `The computer ${view.computer}` : 'Your computer'} may be off.`),
     app.route.tab === 'now' && view.constellations.length > 0 && trace(view.constellations, app.width, act.star)));
@@ -36,7 +37,7 @@ export const welcome = app => h('header', {class: 'hello', key: 'hello'}, h('div
 const stage = app => app.phase === 'trouble' ? app.trouble : app.phase;
 const PITCH = ['Your ', h('b', null, 'agents work 24/7'), ',', h('br'), h('b', null, h('u', null, 'You')), ' stay in ', h('b', null, 'control')];
 const TITLES = {sign: PITCH, lock: PITCH, code: 'Almost there', password: 'One last step', load: 'One moment', empty: 'No project yet', strangers: 'A new computer', offline: 'No connection', missing: `No ${STATE_REPO} yet`, limit: 'GitHub asks us to wait',
-  version: 'This page is out of step', github: 'GitHub does not answer', framed: 'Open this page alone'};
+  version: 'This page is out of step', plain: 'A computer needs an update', sealed: 'Something was changed', nosecret: 'Sign in once more', github: 'GitHub does not answer', framed: 'Open this page alone'};
 
 export const tabs = tab => h('nav', {'aria-label': 'Views'}, h('div', {class: 'in'},
   [['now', 'Now'], ['stars', 'Constellations'], ['report', 'Report'], ['work', 'Work']].map(([id, name]) => h('a', {href: `#${id}`, 'aria-current': id === tab && 'page'}, name))));
@@ -53,6 +54,16 @@ export const notes = (app, act) => lost(app).map(p =>
 export const newcomers = (app, act) => app.newcomers.map(m => h('div', {class: 'note', key: `new ${m.at}`, role: 'alert'},
   h('p', null, h('b', null, m.name ? `A new computer, “${m.name}”, writes here.` : 'A new computer writes here.'), h('br'), 'Did you set this page up on it? If you did not, somebody else has your sign-in: say no, and delete ', h('a', {href: TOKENS, ...out}, 'your tokens'), '.'),
   acts(press('Yes, it is mine', () => act.mine(m.at, true)), press('No', () => act.mine(m.at, false)))));
+// A state that the page does not show, and what to do about it.
+const UNREAD = {
+  plain: m => [h('b', null, `${m.computer || 'A computer'} needs an update.`), h('br'), 'What it writes is not sealed, so the page does not show it. On it, run ', h('code', null, 'pulsar update'), ', then ', h('code', null, 'pulsar page'), '.'],
+  sealed: () => [h('b', null, 'Something was changed there.'), h('br'), 'A state was changed or moved, so the page does not show it. If it was not you, delete ', h('a', {href: TOKENS, ...out}, 'your tokens'), '.'],
+  nosecret: () => [h('b', null, 'This sign-in cannot open a computer’s state.'), h('br'), 'On your computer, run ', h('code', null, 'pulsar page'), ', and scan the new code.'],
+};
+export const unread = app => app.unread.map(m => h('div', {class: 'note', key: `unread ${m.at}`, role: 'alert'}, h('p', null, UNREAD[m.kind](m))));
+// The way over: this sign-in has no secret, so what it shows is not sealed.
+export const readable = app => app.client?.sealed === false && h('div', {class: 'note', key: 'readable'}, h('p', null, h('b', null, 'Your token alone reads this page.'), h('br'),
+  'To seal it, run on each computer ', h('code', null, 'pulsar update'), ', then ', h('code', null, 'pulsar page'), ', and scan the new code.'));
 // What stopped, and why. It stays until it works again: there is nothing to close.
 export const stopped = view => view.troubles.length > 0 && h('div', {class: 'note', key: 'stopped', role: 'alert'},
   h('p', null, h('b', null, view.troubles.length === 1 ? 'Something needs a look' : `There are ${view.troubles.length} things to look at`)),
@@ -100,7 +111,8 @@ function merge(app, a, act, more) {
   return h('article', {class: 'one', key: a.id},
     asked(a),
     pull(a) > 0 && h('div', {class: 'pick'}, onGithub(app, a, act, choice({text: 'OK', effect: a.options[0]?.effect, best: a.best === 0})),
-      press(choice({text: 'Not now', effect: a.options[1]?.effect, best: a.best === 1}), () => act.later(a))),
+      press(choice({text: 'Not now', effect: a.options[1]?.effect, best: a.best === 1}), () => act.later(a)),
+      a.options[2] && press(choice({text: 'Not until the goal is done', effect: a.options[2].effect}), () => act.later(a, 'later', 'Not until the goal is done'))),
     dim('It opens on GitHub. You merge it there, not here.'),
     more);
 }
@@ -446,6 +458,9 @@ const HELP = {
   missing: `Set up pulsar on your computer first. If you did, your sign-in is for another repository: run “pulsar page” again, for ${STATE_REPO}.`,
   version: 'Update this page, or update pulsar on your computer.',
   framed: 'Another page shows this one inside it. That is not safe.',
+  plain: 'On that computer, run “pulsar update”, then “pulsar page”.',
+  sealed: 'What is there was changed or moved, so the page does not show it. If it was not you, delete your tokens on GitHub.',
+  nosecret: 'On your computer, run “pulsar page”, and scan the new code.',
 };
 export const wait = (app, act) => {
   const kind = stage(app);

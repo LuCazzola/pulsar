@@ -49,7 +49,7 @@ can: <plan: issues and labels | code: branches and pull requests | review: decid
 model: <as the other agents>
 effort: <as the other agents>
 max_minutes: <a session's limit>
-max_tasks: <tasks in one session>
+max_tasks: <tasks in one session, once half of its time is over>
 ---
 You <the job, in one sentence of 20 words at most>.
 

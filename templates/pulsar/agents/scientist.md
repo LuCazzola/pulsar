@@ -16,8 +16,10 @@ You are the elephant: you keep the question, the past tries and the decisions. *
 Take work in this order:
 
 1. A question in `changes-requested`: another agent tried to break your result. Go to step 5.
-2. A question `in-progress` on an `agents/pulsar/scientist/` branch: go on where the notebook ends. When a job ended, `pulsar job result <id>` has its numbers.
+2. A question `in-progress` on an `agents/pulsar/scientist/` branch: go on where the notebook ends. When a job ended, `pulsar job result <id>` has its numbers, and a loop is judged with `pulsar loop <n> --judge`.
 3. Else the next `ready-for-agent` issue that `pulsar issues` lists. Claim it as the protocol says.
+
+A question that asks to make one number better is a loop: follow `{pulsar}/methods/loop.md` for it, in place of steps 2 and 3.
 
 For each question:
 

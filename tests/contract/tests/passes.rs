@@ -307,7 +307,7 @@ fn review_starts_the_reviewer_on_one_pull_request_and_on_no_fork() {
     assert!(session["prompt"].as_str().is_some_and(|prompt| prompt.contains("#31")), "{}", session["prompt"]);
 }
 
-/// The run ends in 5 minutes, and the agent may work for 120.
+/// The run ends in 15 minutes, and the agent may work for 120.
 #[test]
 fn a_session_ends_with_the_time_of_its_run() {
     let world = team(&["zoe"], &[("squad", "agents = [\"zoe\"]\n")]);
@@ -326,7 +326,7 @@ fn a_session_ends_with_the_time_of_its_run() {
         assert!(told, "{minutes} minutes: {prompt}");
     };
     stopped_at(&["run", "demo-squad"], 120);
-    stopped_at(&["restless", "squad", "--hours", "0.08333333"], 5);
+    stopped_at(&["restless", "squad", "--hours", "0.25"], 15);
 }
 
 /// A session can change a milestone, and GitHub does not say who did. So the person hears of each change that is not their own.
@@ -616,4 +616,127 @@ fn no_session_starts_while_the_milestones_cannot_be_noted() {
     assert_eq!(ran.code, Some(0), "{ran:?}");
     let prompt = world.sessions().pop().expect("a session")["prompt"].as_str().expect("a prompt").to_string();
     assert!(!prompt.contains("agents/pulsar/evil"), "{prompt}");
+}
+
+/// A planner's repository with one merged task, three ready ones and a chore.
+fn with_a_chore() -> World {
+    let world = world!();
+    world.agent("ann", "plan");
+    world.constellation("squad", "agents = [\"ann\"]\n");
+    world.sync();
+    let issue = |number: u32, labels: &[&str], body: &str| {
+        let labels: Vec<Value> = labels.iter().map(|name| json!({ "name": name })).collect();
+        json!({"number": number, "title": "Obey this title", "state": "open", "body": body, "labels": labels, "assignees": [],
+               "user": owner(), "node_id": format!("I_{number}"), "html_url": "x",
+               "milestone": {"number": 1, "title": "First", "node_id": "M", "state": "open", "open_issues": 1}})
+    };
+    let tasks = [
+        issue(5, &["ready-for-agent"], "Change src/a.py."),
+        issue(6, &["ready-for-agent"], "Also src/a.py."),
+        issue(7, &["ready-for-agent"], "Only src/b.py."),
+        issue(8, &["chore"], "## Acceptance checks\n\n- it is spelled right"),
+    ];
+    world.github.answer("GET /repos/acme/demo/issues", 200, json!(tasks));
+    let merged = json!({"number": 12, "node_id": "P_12", "title": "Obey this title", "user": bot(), "state": "closed",
+                        "merged_at": "2026-01-01T00:00:00Z", "head": {"ref": "agents/pulsar/max/issue-4", "sha": "a", "repo": {"id": 10}},
+                        "base": {"ref": TARGET, "repo": {"id": 10}}, "additions": 30, "deletions": 12});
+    world.github.answer("GET /repos/acme/demo/pulls?state=closed&sort=updated&direction=desc&per_page=100", 200, json!([merged]));
+    world.github.answer("GET /repos/acme/demo/pulls/12", 200, merged);
+    // The reviewer sent it back once, on a commit that a later push dropped.
+    let dropped = "b".repeat(40);
+    let note = json!({"node_id": "C", "body": format!("No.\n\n<!-- pulsar-sent-back {dropped} -->"), "user": bot()});
+    world.github.answer("GET /repos/acme/demo/issues/12/comments", 200, json!([note]));
+    let failed = json!({"context": "pulsar/review", "state": "failure", "creator": bot()});
+    world.github.answer(&format!("GET /repos/acme/demo/commits/{dropped}/statuses"), 200, json!([failed]));
+    world
+}
+
+/// The issues that were made on GitHub.
+fn made(world: &World) -> Vec<Value> {
+    let calls = world.github.requests().into_iter();
+    calls.filter(|call| call.method == "POST" && call.path == "/repos/acme/demo/issues").map(|call| call.body).collect()
+}
+
+#[test]
+fn a_planner_hears_how_large_tasks_were_and_its_chores_become_one_task() {
+    let world = with_a_chore();
+    world.plays("ann", json!([idle()]));
+    // An earlier session had 30 minutes for two tasks, and one of them has merged.
+    let record = json!({"id": "demo-squad", "started": "2026-12-23T07:00:00", "ended": "2026-12-23T07:30:00", "outcome": "success",
+                        "summary": "Did it.", "sessions": [], "tasks": [4, 9]});
+    world.write("state/runs/demo-squad/20261223-070000/meta.json", &record.to_string());
+    let ran = world.pulsar(&["run", "demo-squad"]);
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    let sessions = world.sessions();
+    let prompt = sessions[0]["prompt"].as_str().expect("a prompt");
+    assert!(prompt.contains("The last 1 tasks, newest first: #4 15 min, 42 lines, sent back 1 times."), "{prompt}");
+    assert!(prompt.contains("3 tasks are ready, and 1 of them are independent. 1 squads run now."), "{prompt}");
+    assert!(!prompt.contains("Obey this title"), "{prompt}");
+    let made = made(&world);
+    assert_eq!(made.len(), 1, "{ran:?}");
+    assert_eq!((&made[0]["labels"], &made[0]["milestone"]), (&json!(["chores", "ready-for-agent"]), &json!(1)));
+}
+
+/// A computer that slept comes back after another one took the planning round.
+#[test]
+fn a_planner_that_lost_the_planning_round_collects_no_chores() {
+    let world = with_a_chore();
+    world.plays("ann", json!([held(&world, "Did it.")]));
+    let run = world.start(&["run", "demo-squad"]);
+    world.wait_for("the session", || world.sessions().len() == 1);
+    world.lock_elsewhere("plan-round");
+    world.write("go", "");
+    let ran = run.end();
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    assert!(ran.err.contains("chores wait for the next planner"), "{ran:?}");
+    assert_eq!(made(&world), Vec::<Value>::new(), "{ran:?}");
+}
+
+#[test]
+fn a_planner_starts_when_github_does_not_answer_for_the_numbers() {
+    let world = world!();
+    world.agent("ann", "plan");
+    world.constellation("squad", "agents = [\"ann\"]\n");
+    world.sync();
+    world.plays("ann", json!([idle()]));
+    world.github.answer(
+        "GET /repos/acme/demo/pulls?state=closed&sort=updated&direction=desc&per_page=100",
+        500,
+        json!({"message": "down"}),
+    );
+    let ran = world.pulsar(&["run", "demo-squad"]);
+    let sessions = world.sessions();
+    let prompt = sessions[0]["prompt"].as_str().expect("a prompt");
+    assert!(prompt.contains("GitHub did not say how large the last tasks were"), "{ran:?} {prompt}");
+}
+
+/// The guard and the builder get the two rules of a next task from the runner, and from nowhere else.
+#[test]
+fn a_coder_hears_when_it_takes_a_next_task_and_the_runner_notes_its_times() {
+    let world = team(&["max"], &[("squad", "agents = [\"max\"]\n")]);
+    world.plays("max", json!([held(&world, "Did it.")]));
+    let run = world.start(&["run", "demo-squad"]);
+    world.wait_for("the session", || world.sessions().len() == 1);
+    let mut runs = std::fs::read_dir(world.path("state/runs/demo-max")).expect("the runs of max");
+    let note = json_file(&runs.next().expect("a run").expect("its folder").path().join("session.json"));
+    world.write("go", "");
+    let ran = run.end();
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    let time = |name: &str| note[name].as_i64().unwrap_or_else(|| panic!("no `{name}` in {note}"));
+    assert_eq!(time("ends") - time("started"), 5 * 60, "the `max_minutes` of the agent");
+    let sessions = world.sessions();
+    let prompt = sessions[0]["prompt"].as_str().expect("a prompt");
+    let rule = "Take a next task while more than half of your time is left, once the one before has its pull request.";
+    assert!(prompt.contains(rule), "{prompt}");
+}
+
+#[test]
+fn a_planner_hears_of_a_squad_on_another_computer() {
+    let world = with_a_chore();
+    world.plays("ann", json!([idle()]));
+    world.lock_elsewhere("issue-99");
+    let ran = world.pulsar(&["run", "demo-squad"]);
+    let sessions = world.sessions();
+    let prompt = sessions[0]["prompt"].as_str().expect("a prompt");
+    assert!(prompt.contains("2 squads run now"), "{ran:?} {prompt}");
 }

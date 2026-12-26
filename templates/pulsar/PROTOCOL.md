@@ -10,7 +10,7 @@ Software holds many rules here. **A refused command is a rule.** The refusal say
    Done when you can name the work you will take and why it is next.
 2. **Work.** Follow the loop in your role file, one task at a time.
 3. **Record.** On every issue or pull request you touched: `pulsar record <n> --done "..." --left "..."`. `{pulsar}/RECORD.md` has the format.
-4. **Continue or stop.** Take another task while you are under both your number of tasks and your time, which the prompt gives. Else write a summary of three lines to `.pulsar-run/report.md`, and give the same text as your last message.
+4. **Continue or stop.** Take another task when your prompt allows one: it says how your time and your number of tasks count. Else write a summary of three lines to `.pulsar-run/report.md`, and give the same text as your last message.
    - You found no work: the first line is exactly `nothing to do`.
    - You could not work at all, such as with no login, a broken setup or a hidden tool. The first line is `blocked: <the exact error>`. Never report that as work done, or as `nothing to do`.
 
@@ -30,7 +30,7 @@ An issue carries one state at a time, as a label:
 
 | State | Meaning | Who moves it on |
 |---|---|---|
-| `ready-for-agent` | Small, has acceptance checks, free to take | a `code` agent claims it |
+| `ready-for-agent` | Has acceptance checks, free to take | a `code` agent claims it |
 | `in-progress` | Claimed; the branch exists | its author opens a pull request |
 | `in-review` | Pull request open, or the result of an open question | the reviewer merges it or sends it back; `reviewer-2` tries to break a result |
 | `changes-requested` | Review found problems | a `code` agent reworks the same branch |
@@ -97,4 +97,4 @@ Nobody answers during your session, and the human's attention is the scarcest th
 3. **Only the human can give it.** An account, a secret, a payment, a licence or licensed files, a new dependency, a change to a protected file, a host the network blocks. Ask with `pulsar ask <n> --text "<question>" --context <file>`. Add `--yes-no "<effect of yes>" "<effect of no>"`, or `--choice "<option>" "<its effect>"` two to four times, or neither for a free answer. `--best <n>` names the one you recommend. It also moves the issue. Name the choice and what follows from it. The human answers from the page alone, with no other text open. So say what you try to do, what you found, and what happens until the answer.
 4. **You tried and failed three times.** Push what you have. Comment what you tried, the exact failing output, and your best guess at the cause. Then `pulsar ask <n>` what to do next, with your best ways on as the choices.
 
-When only your time is over, leave the issue `in-progress` with a comment. The next session goes on from the branch. In every case, end with step 3 of "Every session".
+When only your time is over, leave the issue `in-progress` with a comment. In every case, end with step 3 of "Every session".

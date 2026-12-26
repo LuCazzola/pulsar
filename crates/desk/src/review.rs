@@ -1,14 +1,16 @@
 //! What a session decides about the work of others: a verdict, a merge, and the points against a result.
+use std::collections::BTreeSet;
+
 use base::text::pattern;
 use base::{Fault, Result, fail};
-use github::data::{Comment, Issue, Pull, Run};
+use github::data::{Comment, Issue, Pull, Run, Status};
 use github::labels::Labels;
 use github::records::signed;
 use github::reviews::{Checks, REVIEW, approval, checks_of, is_approved};
 use github::trust::Whose;
 use github::way;
 use github::writing::calls_nobody;
-use github::{Asks, Session, reading};
+use github::{Asks, Policy, Session, reading};
 use guard::note::{Note, Role, beside};
 use guard::notebook::{self, Entry};
 use guard::session::runner as memory;
@@ -18,7 +20,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::after::close;
-use crate::commits::{Commits, protected};
+use crate::commits::{Commits, is_whole, protected};
 use crate::desk::no;
 use crate::project::{Now, issue_of, whole_task};
 use crate::request::Target;
@@ -26,6 +28,11 @@ use crate::{Desk, Name};
 
 /// A second try after a cut line comes soon.
 const AGAIN_SECONDS: i64 = 3600;
+/// In the comment of each verdict that sends back, in front of the commit. It counts only with that commit's failed status.
+const SENT_BACK: &str = "<!-- pulsar-sent-back ";
+const RULE_HEADING: &str = "## General rule";
+const HOW_TO_NAME_THE_RULE: &str = "this pull request was sent back before, so name the general rule that it breaks: the next change \
+    then covers each case of it, and not only your last example. Write it under a line `## General rule`. Nothing was posted";
 
 /// How the merge of one pull request went.
 #[derive(Debug, PartialEq, Eq)]
@@ -89,9 +96,27 @@ impl Desk<'_> {
                 }
             }
         }
-        self.say(now, number, body)?;
-        let (state, words) =
-            if approve { ("success", approval(number, &pull.base.branch)) } else { ("failure", "The reviewer sent it back".to_string()) };
+        // A conflict after the approval is no fault of the work, so it is no review round: no rule, and no marker.
+        let conflict = !approve && pull.mergeable == Some(false) && is_behind_its_approval(now, number, &pull)?;
+        let body = if approve {
+            body.to_string()
+        } else if conflict {
+            format!("{}\n\n{}", take_in(&pull.base.branch), body.trim())
+        } else {
+            if rounds_before(now.hands.github(), &now.policy, number, sha)? > 0 && !names_a_rule(body) {
+                return fail(HOW_TO_NAME_THE_RULE);
+            }
+            format!("{}\n\n{SENT_BACK}{sha} -->", body.trim())
+        };
+        self.say(now, number, &body)?;
+        // Each send-back posts a failed status: it ends an approval, and marks the commit as decided.
+        let (state, words) = if approve {
+            ("success", approval(number, &pull.base.branch))
+        } else if conflict {
+            ("failure", "Take the target in".to_string())
+        } else {
+            ("failure", "The reviewer sent it back".to_string())
+        };
         github.post(&format!("/statuses/{sha}"), &json!({"state": state, "context": REVIEW, "description": words}))?;
         if approve {
             if self.project.is_paused() {
@@ -107,7 +132,11 @@ impl Desk<'_> {
         if let Some(issue) = issue_of(&pull.head.branch)?.filter(|_| of_an_agent) {
             self.move_issue(now, issue, "changes-requested")?;
         }
-        Ok(format!("#{number} is sent back"))
+        Ok(if conflict {
+            format!("#{number} goes back to take `{}` in. This is no review round", pull.base.branch)
+        } else {
+            format!("#{number} is sent back")
+        })
     }
 
     /// Merge what the reviewer approved, at the approved commit.
@@ -236,6 +265,42 @@ impl Desk<'_> {
     }
 }
 
+fn take_in(target: &str) -> String {
+    format!("Take the target in: merge `origin/{target}` into this branch, settle the conflict, and push. This is no review round.")
+}
+
+/// Whether the work itself passed: the reviewer approved this commit, or no check could run on it.
+fn is_behind_its_approval(now: &Now, number: u64, pull: &Pull) -> Result<bool> {
+    let sha = &pull.head.sha;
+    let needed = base::tables::says(base::tables::table(now.project.settings, "ci").get("runs_checks"));
+    let unchecked = needed && matches!(checks_of(now.hands.github(), sha)?, Checks::None);
+    Ok(unchecked || is_approved(now.hands.github(), &now.policy, sha, number, &pull.base.branch)?)
+}
+
+/// How often a verdict sent this pull request back, before the commit that is read now. The comments of the agents name the
+/// commits, also those that a later push dropped, and GitHub says which of them a verdict failed.
+pub(crate) fn rounds_before(github: &impl Asks, policy: &Policy, number: u64, head: &str) -> Result<usize> {
+    let comments: Vec<Comment> = github.all(&format!("/issues/{number}/comments"))?;
+    let ours = comments.iter().filter(|one| policy.standing(one.user.as_ref()) == Some(Standing::Agents));
+    let named: BTreeSet<&str> = ours
+        .flat_map(|one| one.text().split(SENT_BACK).skip(1))
+        .filter_map(|rest| rest.split_once(" -->").map(|(sha, _)| sha))
+        .filter(|sha| *sha != head && is_whole(sha))
+        .collect();
+    let mut rounds = 0;
+    for sha in named {
+        let posted: Vec<Status> = github.all(&format!("/commits/{sha}/statuses"))?;
+        rounds += usize::from(posted.iter().any(|status| status.context == REVIEW && status.state == "failure"));
+    }
+    Ok(rounds)
+}
+
+/// Whether the text has the fixed heading, with words under it.
+fn names_a_rule(body: &str) -> bool {
+    let mut below = body.lines().skip_while(|line| line.trim() != RULE_HEADING).skip(1);
+    below.find(|line| !line.trim().is_empty()).is_some_and(|line| !line.starts_with('#'))
+}
+
 /// Why the checks of a commit let nothing merge, None when they do.
 fn why_unchecked(now: &Now, sha: &str) -> Result<Option<&'static str>> {
     // Any word there counts as yes, as the page and Python read it: `"true"` in quotes may not end the wait for a check.
@@ -312,7 +377,7 @@ pub(crate) fn merge_one(now: &Now, number: u64) -> Result<Merging> {
     let _ = now.delete(&pull.head.branch, sha); // else the runner does it after the pass
     pull.merge_commit_sha = said["sha"].as_str().map(str::to_string);
     // The merge stands whatever happens now: the runner closes after the pass what is still open.
-    let closed = close(now, &[pull], true).unwrap_or_default();
+    let closed = close(now, &[pull], true).unwrap_or_else(|fault| vec![format!("its task was not closed now: {}", fault.first_line())]);
     let line = [format!("#{number} merged: the reviewer had approved it")].into_iter().chain(closed).collect::<Vec<_>>();
     Ok(Merging::Merged(line.join("; ")))
 }

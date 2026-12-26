@@ -7,6 +7,7 @@ use base::{Result, files, tables};
 use github::gh::Gh;
 use github::trust::Policy;
 use page::connect::{self, TIMER};
+use page::secret;
 use page::setup::Setup;
 use page::statebox::StateBox;
 use page::{publish, site};
@@ -27,6 +28,11 @@ pub fn look(install: &Install, clone: Option<&Clone>, report: &mut Report) {
     };
     if let Some(clone) = clone {
         control(install, clone, report);
+    }
+    let item = "this computer has the secret of the page";
+    match secret::lack(install.computer) {
+        why if why.is_empty() => report.good(item, ""),
+        why => report.wrong(item, why),
     }
     let state = StateBox::of(install.computer, setup.state_repo());
     repository(install, &state, report);

@@ -4,11 +4,14 @@ use std::collections::BTreeMap;
 use base::repository::Clone;
 use base::routines::{self, Routine};
 use base::text::{json, plain_line};
-use base::{Computer, Result, Table, local, pause, runs, set, tables, trouble};
+use base::{Computer, Result, Table, limit, local, pause, runs, set, tables, trouble};
 use github::lines::marks;
 use github::{Gh, Policy};
+use page::secret;
+use page::setup::Setup;
 use run::waiting::Tasks;
 use serde_json::Value;
+use session::agent;
 
 fn or<'a>(text: &'a str, otherwise: &'a str) -> &'a str {
     if text.is_empty() { otherwise } else { text }
@@ -71,11 +74,24 @@ pub fn status(computer: &Computer, repo: &str) -> Result<()> {
             constellation(computer, routine, name)?;
         }
     }
+    match agent::named("").and_then(|agent| limit::until(computer, &agent.account(computer, repo)?)) {
+        Ok(Some(until)) => {
+            computer.tell(format!("its account waits until {}: a session reached the usage limit", limit::words(until)));
+        }
+        Ok(None) => {}
+        Err(fault) => computer.warn(fault.to_string()),
+    }
     ready_tasks(computer, repo, url, &clone);
     let changed: Vec<String> =
         set::all(computer, repo)?.iter().filter(|one| !one.is_usual()).map(|one| format!("  {}", one.line(": ", " "))).collect();
     if !changed.is_empty() {
         computer.tell(format!("\nset on this machine only, in {}:\n{}", local::path(computer, repo).display(), changed.join("\n")));
+    }
+    if Setup::read(computer).is_ok_and(|page| page.is_some_and(|page| page.shows(repo))) {
+        let lack = secret::lack(computer);
+        if !lack.is_empty() {
+            computer.tell(format!("\nThe control page is not brought up to date: {lack}"));
+        }
     }
     let (said, asked) = trouble::from_the_page(computer, repo);
     if !said.is_empty() {

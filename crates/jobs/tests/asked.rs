@@ -23,8 +23,8 @@ use tempfile::TempDir;
 const URL: &str = "https://github.com/acme/demo.git";
 const ISSUE: &str = "/repos/acme/demo/issues/5";
 const OWN: &str = "agents/pulsar/builder/";
-const PLACE: &str = "kind = \"here\"\nprojects = [\"acme/demo\"]\nabout = \"near secretword\"\n[private]\nhide = [\"secretword\"]\n\
-                     [box]\nkind = \"bwrap\"\n[limits]\nhours = 5\n";
+const PLACE: &str = "kind = \"here\"\nshares = {\"acme/demo\" = {jobs = 100, gpu_hours_week = 10000}}\nabout = \"near secretword\"\n[private]\nhide = [\"secretword\"]\n\
+                     [box]\nkind = \"bwrap\"\n[limits]\nhours = 5\njobs = 100\ngpus = 8\ngpu_hours_week = 10000\ndisk_gb = 1\n";
 
 /// Set in a test that runs again in a process of its own.
 const CHILD: &str = "PULSAR_TEST_CHILD";
@@ -264,6 +264,11 @@ fn a_place_of_another_project_is_out_of_sight_and_takes_no_job() {
         let said = session.start(&session.with(json!({"hours": 6, "wanted": wanted}))).expect_err("a refusal").to_string();
         assert!(said.contains("no place takes") && !said.contains("theirs"), "{wanted}: {said}");
     }
+    // A request that says it is of the other project, or that names a share, is still of this one and has none.
+    let lies = json!({"wanted": "theirs", "project": "acme/other", "repo": "other", "url": "https://github.com/acme/other.git",
+                      "share": {"jobs": 9, "gpu_hours_week": 9}, "shares": {"acme/demo": {"jobs": 9, "gpu_hours_week": 9}}});
+    let said = session.start(&session.with(lies)).expect_err("a refusal").to_string();
+    assert!(!said.contains("theirs: "), "{said}");
     session.nothing_was_done();
     connect(&session.computer, "theirs", &PLACE.replace("hours = 5", "hours = 50"));
     session.start(&session.with(json!({"hours": 6, "wanted": "theirs"}))).expect("a job, when its file names this project");
@@ -273,8 +278,7 @@ fn a_place_of_another_project_is_out_of_sight_and_takes_no_job() {
 #[test]
 fn a_session_waits_for_no_job_of_a_cluster() {
     let session = Session::new();
-    let cluster =
-        "kind = \"slurm\"\nprojects = [\"acme/demo\"]\n[private]\nssh = \"zofia@big\"\nfolder = \"~/jobs\"\n[box]\nkind = \"bwrap\"\n";
+    let cluster = "kind = \"slurm\"\nshares = {\"acme/demo\" = {jobs = 100, gpu_hours_week = 10000}}\n[private]\nssh = \"zofia@big\"\nfolder = \"~/jobs\"\n[box]\nkind = \"bwrap\"\n[limits]\nhours = 24\njobs = 100\ngpus = 8\ngpu_hours_week = 10000\ndisk_gb = 1\n";
     connect(&session.computer, "cluster", cluster);
     let short = json!({"short": true, "hours": 0.1, "wanted": "cluster"});
     let said = session.start(&session.with(short)).expect_err("a refusal").to_string();
@@ -413,4 +417,26 @@ fn the_results_lie_beside_the_session_and_go_with_it() {
     asked::put_away(&session.path("answers")).expect("no fault");
     assert!(!session.path("answers/job-j00000001").exists() && session.path("answers/other.json").exists() && kept.exists());
     assert!(session.look(false, "stop", &job.id).is_err(), "a session that only looks stops none");
+}
+
+/// A loop writes into its notebook why its job waits, and reads what came of it. Both answers name no private word.
+#[test]
+fn a_job_says_why_it_waits_and_what_came_of_it() {
+    let session = Session::new();
+    let one = PLACE.replace("jobs = 100\ngpus", "jobs = 1\ngpus").replace("disk_gb = 1", "disk_gb = 0.0001");
+    connect(&session.computer, "near", &one);
+    let first = session.start(&session.good()).expect("a job");
+    assert_eq!(first.waits, None);
+    let mut busy = store::read(&session.computer, &first.id).expect("a record").expect("a job");
+    (busy.state, busy.place) = (State::Running, "near".into());
+    store::save(&session.computer, &busy).expect("a record");
+    let second = session.start(&session.good()).expect("a job in the queue");
+    assert_eq!(second.waits.as_deref(), Some("near runs 1 jobs, its limit"));
+    let done = ended(&session, "j00000009", "demo");
+    let results = done.folder(&session.computer).join("results/number");
+    for (text, number) in [("0.5\n".to_string(), "0.5\n"), ("1".repeat(201), "")] {
+        fs::write(&results, text).expect("a result");
+        let said: Value = serde_json::from_str(&session.look(false, "facts", "j00000009").expect("the facts")).expect("JSON");
+        assert_eq!((&said["state"], &said["number"]), (&json!("done"), &json!(number)));
+    }
 }

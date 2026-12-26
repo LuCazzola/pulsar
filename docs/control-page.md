@@ -9,6 +9,7 @@ Look at it first: <https://lucazzola-pulsar.github.io/?demo>. The example speaks
 **<https://lucazzola-pulsar.github.io>. Everybody uses this one page, so you host nothing.** You need a GitHub account.
 
 - What you see comes from your own private repository, `pulsar-state`, with your own token. Your browser speaks to GitHub, and to no other server.
+- What your computers write there is [sealed](#the-sealed-page): GitHub, and somebody who has the token alone, cannot read it.
 - Several repositories are on the same page. Run `pulsar page` in each one, then choose at the top. Each has its own constellations, questions and "Pause".
 - Several computers can work on one repository. The page shows the project once, and the agents of each computer under its name, with their own switches.
 - You choose that name at `pulsar page`; `--name` changes it. People who can read the project can read it. `--off` takes this computer off the page.
@@ -39,19 +40,31 @@ Any other static host works too: put the folder `web/` there, then run `pulsar p
 2. Give the device a nickname, such as `phone`. The token is then named `pulsar-page-phone`, so you know later which one to delete.
 3. It opens GitHub's form for a token. At "Repository access", choose "Only select repositories", then `pulsar-state`. The rest is filled in.
 4. Generate the token, and paste it in the terminal. It does not show.
-5. Scan the QR code with your phone. Type the 12 characters that stand under it, and choose a password.
+5. Scan the QR code with your phone. Type the 12 characters that stand under it, and choose a password. The code brings the token and the [secret of the page](#the-sealed-page).
 
 - The computer tries the token first. It refuses one that opens another private repository, may change another repository of yours, or has more permissions. It says why.
 - It tries each public repository of your account, up to 500. With more, it refuses the token.
 - Your login must own the repository, or stand in `[trust] control` of its `config.toml`. A name in `[trust] people` answers on GitHub, and gets no page.
 - The computer does not keep the token. It keeps the day on which the token ends.
 - No phone at hand? Type `here` under the code, and the page opens on this computer. It asks for the 12 characters too.
-- The QR code and the link hold the token encrypted, because a browser keeps each address in its history. They open nothing without the 12 characters, so do not keep the two together.
+- The QR code and the link hold the token and the secret encrypted, because a browser keeps each address in its history. They open nothing without the 12 characters, so do not keep the two together.
 - A token lives 90 days. The page warns you 10 days before. Then run `pulsar page` again, and scan the new code.
 - When you lose the phone, or to end a sign-in everywhere, delete the token on [GitHub](https://github.com/settings/personal-access-tokens).
 - The page takes no bare token. Paste a token in the terminal only: there, the computer checks it first.
 
 **As an app.** On Android: the browser's menu, then "Add to Home screen". On an iPhone, the app has a storage of its own. Scan the code, add the page to the home screen, tap "Copy the sign-in", and paste it in the app. The copy is encrypted too.
+
+## The sealed page
+
+A computer encrypts `state.json` and each picture before it pushes them: AES-256-GCM, with a key from a secret of 128 random bits. The secret is made at your first `pulsar page`, lies in `~/.config/pulsar/page.key`, and never goes to GitHub. No agent session reads that folder.
+
+- Each file is bound to its folder and its kind. A device with the secret shows nothing of a file that was changed, moved, or is not sealed, and says so. Of a state that is not sealed, it takes only the computer's name.
+- A picture has a name there that says nothing about it: an HMAC of its name here.
+- All repositories and computers of yours have one secret. A second computer asks for it once, at `pulsar page` in a terminal. `pulsar page --code` shows it on a computer that has it.
+- Without the secret, or with a damaged file of it, a computer writes nothing and does no request of the page. `pulsar status` and `pulsar doctor` say why.
+- What stays visible there: the names of the folders, which hold the names of your repositories, the sizes and the times. Your requests from the page are still plain text.
+
+**When you come from an older pulsar.** On each computer, run `pulsar update`, then `pulsar page`. Then scan the new code on each device: a sign-in from before has no secret. Until then the page says what to run. The first sealed state takes the plain files away. GitHub replaces the history of `pulsar-state` at most writes, but it is not known how long it keeps the old commits. Who must be sure deletes the repository, and runs `pulsar page` again.
 
 ## The password
 
@@ -84,6 +97,10 @@ The page sets no cookies and tracks nobody. It keeps three things in the browser
 
 ## A merge
 
+The question comes when a goal says so: at its end, at each change, or never. A milestone says it in a line `Ask:`, and without one it is at the end.
+
+"Not now" holds until there is new work. Where a goal asks at each change, "Not until the goal is done" writes that choice into its milestone.
+
 The page never merges. "OK" opens the pull request on GitHub, in a new tab, and you merge it there. The page goes to the next question at once. A line below it stays until your computer has seen the merge. After 10 minutes without one, the page asks again.
 
 ## What it does when
@@ -96,6 +113,7 @@ The page never merges. "OK" opens the pull request on GitHub, in a new tab, and 
 | A constellation has lines | Its map shows the agent that chooses, and one way for each line with the tasks that wait there. The line at work is bright. A line without a task runs no session, and says "Nothing to do". |
 | You tap a line | It shows its tasks. "To Research" gives a task another label on GitHub, so the other line takes it. A task that an agent works on stays. |
 | A task has a label that nobody takes | The page says how many wait. They stay in the queue until a constellation with that line is on. |
+| A session reached the usage limit | When the message names the end, the top says until when the agents wait. After that moment it says nothing. The page reads it from `waits_until` in `state.json`, which is there only while the account waits. |
 | You switch Restless off | The agents of this round finish, then no new round starts. The run ends. |
 | You tap "Stop after this session" | The run ends when the present session is done. |
 | An end is planned | The card says which one. "Undo", or the Restless switch, lets the run go on to its old end time. When the run has ended already, the page says so. |
@@ -111,6 +129,7 @@ The page never merges. "OK" opens the pull request on GitHub, in a new tab, and 
 | The page is hidden | It reads nothing. |
 | The state is older than 20 minutes | It says "Last seen …", and names the computer that may be off. |
 | You want to see what was asked | "Last requests" under "Work" shows each one, its time and its result. One that this device did not send is marked. |
+| A state was changed, moved, or is not sealed | The page shows nothing of it, and names the computer that needs an update. |
 | Somebody else changed the state | A push of your computer that fails does not count. Your computer writes its own again within a minute, and the page says so for 3 days. |
 | Something stopped | It says what, why, and since when. The note goes when it works again. |
 
@@ -119,8 +138,8 @@ The page never merges. "OK" opens the pull request on GitHub, in a new tab, and 
 - A Content-Security-Policy lets the page load its own files and speak to `api.github.com`, and nothing else.
 - All data becomes text nodes. Trusted Types makes the browser refuse markup from a string (in browsers that have it).
 - A link from the data must lead to `https://github.com/`. The page makes the address of a merge itself.
-- A file is shown only if its name is a hash with the ending of a picture or a video. The page opens no SVG and no HTML from the data.
-- The sign-in in the QR code is encrypted with the 12 characters (60 bits). PBKDF2-SHA-256, with a million rounds and a new salt, makes two keys. One is for an HMAC-SHA-256 stream over the token, the other signs the result. It is not AES: the format comes from the version before, in Python, whose standard library has none.
+- A file is shown only if its name is a hash with the ending of a picture or a video, and its content has that hash. The page opens no SVG and no HTML from the data.
+- The sign-in in the QR code is encrypted with the 12 characters (60 bits): AES-256-GCM, with a key from them by a million rounds of PBKDF2-SHA-256 and a new salt. The page still opens the code of a computer with an older pulsar, which brings no secret.
 - The page takes the sign-in out of the address and the tab's history before anything else loads. What follows the `#` never goes to a server.
 - What waits to be sent is kept encrypted too.
 - Inside another page, it shows nothing and takes no sign-in. A static host cannot send the header `frame-ancestors`, so the check is in the page.

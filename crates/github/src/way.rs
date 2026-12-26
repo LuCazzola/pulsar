@@ -11,7 +11,7 @@ use base::{Computer, Fault, Result, fail, files};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
-use crate::data;
+use crate::{Held, data};
 
 /// A branch that can collect the work of a goal: `agents/pulsar/<name>`, and never the default branch. No other way makes
 /// this value, so nothing collects work anywhere else.
@@ -159,12 +159,25 @@ fn locks_of(repo: &str) -> [String; 2] {
 fn sessions_work(computer: &Computer, repo: &str) -> Result<bool> {
     let [sessions, gate] = locks_of(repo);
     let _one = files::lock(computer, &gate, true)?;
-    Ok(files::lock(computer, &sessions, false)?.is_none())
+    Ok(files::lock(computer, &sessions, false)?.map(Held).is_none())
 }
 
 /// The person writes the milestone with pulsar. A new text that names no choice keeps those that counted.
 pub(crate) fn rewritten(computer: &Computer, before: &data::Milestone, new: &str) -> Result<String> {
     Ok(kept(new, &counted(computer, None, before)?))
+}
+
+/// The text of a milestone with `Ask: goal done`, and with the other choices that count: none that a session wrote.
+pub(crate) fn when_done(computer: &Computer, before: &data::Milestone) -> Result<String> {
+    let counted = counted(computer, None, before)?;
+    let mut chosen: Vec<&str> = counted.lines().filter(|line| !line.starts_with("Ask:")).collect();
+    chosen.push("Ask: goal done");
+    let text = before.description.as_deref().unwrap_or("").replace("\r\n", "\n");
+    let mut body: Vec<&str> = text.lines().collect();
+    while body.last().is_some_and(|line| line.trim().is_empty() || is_choice(line.trim_end())) {
+        body.pop();
+    }
+    Ok(format!("{}\n\n{}", body.join("\n"), chosen.join("\n")))
 }
 
 /// GitHub took the person's text, so its choices count: the one way to vouch for them. A rank or a day that the person sets
@@ -182,7 +195,7 @@ pub(crate) fn vouch(computer: &Computer, made: &data::Milestone) -> Result<()> {
 /// One session that can change milestones, from just before it starts until it is over. Sessions overlap, so the choices
 /// noted before the first of them stay until the last one ends.
 pub struct Watching {
-    lock: File,
+    lock: Held,
     gate: String,
 }
 
@@ -192,7 +205,7 @@ impl Watching {
     pub fn start(computer: &Computer, repo: &str, milestones: &[data::Milestone]) -> Result<Watching> {
         let [name, gate] = locks_of(repo);
         let _one = files::lock(computer, &gate, true)?; // the starts and the ends come one after another
-        let alone = files::lock(computer, &name, false)?;
+        let alone = files::lock(computer, &name, false)?.map(Held);
         let first = alone.is_some();
         if first {
             for title in settle(computer, milestones)? {
@@ -214,14 +227,14 @@ impl Watching {
                 files::write_private(&seen, &holds)?;
             }
         }
-        Ok(Watching { lock, gate })
+        Ok(Watching { lock: Held(lock), gate })
     }
 
     /// The session is over. The last one that ends drops the notes, so a later change of the person counts again.
     pub fn end(self, computer: &Computer, milestones: &[data::Milestone]) -> Result<()> {
         let _one = files::lock(computer, &self.gate, true)?;
-        self.lock.unlock().map_err(|error| Fault::new(format!("the lock of the goals: {error}")))?;
-        match self.lock.try_lock() {
+        self.lock.0.unlock().map_err(|error| Fault::new(format!("the lock of the goals: {error}")))?;
+        match self.lock.0.try_lock() {
             Ok(()) => {
                 // Those made while the sessions worked have no note yet, and `disown` has told of none of them.
                 for one in milestones {
@@ -403,6 +416,17 @@ mod tests {
     }
 
     #[test]
+    fn a_question_that_is_put_off_keeps_the_other_choices() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let computer = computer(folder.path());
+        let before = goal("A goal.\r\n\r\nBranch: agents/pulsar/rust\r\nAsk: each change\r\nRank: 2\r\n");
+        assert_eq!(when_done(&computer, &before), Ok("A goal.\n\nBranch: agents/pulsar/rust\nAsk: goal done".to_string()));
+        let session = start(&computer, OLD);
+        assert_eq!(when_done(&computer, &goal(EVIL)), Ok("A goal.\n\nAsk: goal done".to_string()), "no choice of a session");
+        session.end(&computer, &[goal(OLD)]).expect("over");
+    }
+
+    #[test]
     fn a_line_that_cannot_be_read_is_a_fault() {
         for lines in
             ["Ask: sometimes", "Ask:", "Branch: agents/pulsar/a\nBranch: agents/pulsar/b", "Branch: agents/pulsar/a\nNext: agents/pulsar/a"]
@@ -513,6 +537,23 @@ mod tests {
         session.end(&computer, &[goal(OLD), theirs.clone()]).expect("over");
         assert_eq!(branch_of(&computer, &theirs), Some("agents/pulsar/rust".into()));
         assert_eq!(branch_of(&computer, &other(6, 1, EVIL)), Some("agents/pulsar/evil".into()));
+    }
+
+    /// A program that another thread starts just now holds each open file for a moment, and a lock with it.
+    #[test]
+    fn a_session_that_is_over_holds_no_lock_also_while_a_program_starts() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let computer = computer(folder.path());
+        for ended in [true, false] {
+            let session = start(&computer, OLD);
+            let _copy = session.lock.0.try_clone().expect("a second handle of the same lock");
+            if ended {
+                session.end(&computer, &[goal(OLD)]).expect("over");
+            } else {
+                drop(session); // cut off
+            }
+            assert_eq!(sessions_work(&computer, REPO), Ok(false), "ended: {ended}");
+        }
     }
 
     #[test]

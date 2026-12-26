@@ -33,7 +33,8 @@ const NO_COMMIT: &str = "0000000000000000000000000000000000000000";
 
 /// More permissions than Contents, each with a path that needs exactly that one (from GitHub's list of endpoints for
 /// fine-grained tokens). A GET answers 200 with the permission, and 403 or 404 without it. See [`Answer::shows`].
-const OF_THE_REPOSITORY: [(&str, &str); 9] = [
+/// Workflows and Environments have no call that tries them without a change: `docs/safety.md` says so.
+const OF_THE_REPOSITORY: [(&str, &str); 10] = [
     ("Administration", "actions/permissions"),
     ("Actions", "actions/runs"),
     ("Secrets", "actions/secrets"),
@@ -43,6 +44,7 @@ const OF_THE_REPOSITORY: [(&str, &str); 9] = [
     ("Deployments", "deployments"),
     ("Codespaces", "codespaces"),
     ("Dependabot secrets", "dependabot/secrets"),
+    ("Pages", "pages/builds"),
 ];
 const OF_THE_ACCOUNT: [(&str, &str); 6] = [
     ("Email addresses", "user/emails"),

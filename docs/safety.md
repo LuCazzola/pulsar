@@ -40,6 +40,9 @@ A [job](jobs.md) is a command that an agent wrote. It can run on another compute
 | One fixed program | Each command to another computer is the same few words. Values go on standard input, quoted. No text of an agent is in a command line outside the box. |
 | Fixed options of `ssh` | An unknown computer, a forwarded agent or port, and a question that nobody answers. |
 | The box | A job sees its own folder, the data that you named (read-only), the system's programs or its image, and its GPUs. It does not see the home folder, other jobs, logins or the variables of the user. It has no network. A folder that you name for data or programs is refused when it leads to one of these, also through a link. |
+| Five limits | A place that lacks a limit on jobs, hours, GPUs, GPU hours a week or disk takes no job. A record of a job that is damaged never makes room: while one lies there, no place takes a job. Each computer counts for itself, so two computers with the same place can each use its limits in full. |
+| Your command for each repository | A repository takes nothing from a place before `pulsar place allow`, at a terminal, gave it a share. No file of a repository and no request of a session names one. |
+| The network by your hand | `network = true` counts only after you typed the nickname, for the file as it is now. |
 | The test | No place takes a job before a test job failed to get out of its box. A change of the way in, the box or the data needs a new test. Pulsar looks at the file again just before each start. A job that runs already goes on. |
 | What comes back | Links, devices, names that lead out and too much data are left out. No file can be started, and the runner starts none. |
 | Names | The host, addresses, the user, the account and the folders are taken out before an agent, an issue or the page reads a text. The words of an error of this computer go to its own log alone. Agent sessions cannot open the folders of the jobs here. |
@@ -176,6 +179,7 @@ What is not covered:
   - A cut session compares each protected file. It cannot tell who wrote a new one in a folder that the accepted commit does not have, such as `node_modules`. So it lets that one pass while git does not list it.
 - **A fork's commit by its number.** A session can read a commit of a fork when it knows the whole hash.
 - **The rules of an open question are guidance.** The plan before the numbers, the count of failed tries and the one look of `reviewer-2` stop mistakes. They are no lock against an agent that wants around them. It can write comments with a script, or call a failed try a good one. What holds is the token: such an agent still puts no code on GitHub outside its own branch.
+- **The number of a loop is the session's own word** until `reviewer-2` repeats it from the commit. The command runs in the session, which can reach what it measures with. `pulsar loop` refuses a try that changes a measuring file, also one that git ignores or that a link leads to. It does not see a file that git ignores outside `May change` and `Measured by`, such as a checkpoint or a cache of a run. Such a file can carry a number from one run to the next. The command in a plan runs with no guard of its text, as any script of the session does, in the same sandbox and with the same token.
 - **The guard reads the text of a command.** It stops drift, not an agent that sets out to get around it. The guard allows what it can read and refuses the rest, by three rules for a shell:
   - **What a shell reads is written in the call.** A shell that can take commands from a pipe, a group or another file number runs only when all of them stand in the call, with no variable, no pattern and no file in them. A word behind the shell that can be empty counts as no file. So do a `~`, a `{}`, and a name that ends in `stdin`, `stdout`, `stderr` or a number, because a `cd` can have gone into `/dev`. One quoted variable, as in `bash "$s"`, is one word, so it counts as a file. It can hold an option all the same, so what the call writes for that shell is read as commands too. The same rule holds for these:
     - A start file: `--rcfile`, `--init-file`, `BASH_ENV`, and `ENV` for a shell that is interactive or has a `-c` text.
@@ -232,29 +236,38 @@ What is not covered:
 - **Text that you quote or paste** in your own issue counts as yours.
 - **A person with write access** to the repo can edit your issues and milestones on GitHub.
 - **A list that an agent gets past the guard**, with a disguised command, can show a stranger's text. `pulsar issues` never lists such an issue as work.
-- **A picture from an agent** can hold any text. It goes to your own private repository only.
+- **A picture from an agent** can hold any text. It goes to your own private repository only, sealed.
 - **The reviewer is a model too.** A weakened check can get past it. The page's question about your merge names each deleted test file and a changed CI: look at those yourself. It does not see a test that only got weaker.
 
 ## If somebody steals the page's token
 
-GitHub names you as the sender, so the runner cannot tell the thief from you. The thief can:
+GitHub names you as the sender, so the runner cannot tell the thief from you. What the computers write is [sealed](control-page.md#the-sealed-page) with a secret that GitHub never gets. So the thief reads no title, question, cost, answer or picture of it. The thief does see:
 
-- Read the state: titles of issues and pull requests, questions, costs.
-- Change the state, so that your page shows something false for a short time. Your computer sees that it did not write it. It writes its own again within a minute, and tells you on the page for 3 days.
-- Show a computer that does not exist. The page does not know that it is false.
-- Read parts of your project. An interview for a milestone reads the whole repository, and its questions and its draft go to the page. The limits below make this slow. They do not stop it.
+- The names of the folders, which hold the names of your repositories and a number for each computer, the sizes and the times.
+- The requests that wait there, with their words. They are not sealed yet.
+
+The thief can:
+
+- Put an old state of yours back, or another file in its place. A device with the secret shows nothing of a changed, moved or plain file. An old state opens, because it was real: your page shows its time, and your computer writes its own again within a minute and tells you for 3 days.
+- Show a computer that does not exist. On a device with the secret, only by putting a state of yours back.
+- Stop `pulsar page` in a terminal with a new folder that only looks sealed, when none of your other computers has a state there. A computer without a secret then asks for a code. One with a secret says that your other computers seal with another one. Nothing is written. Delete the folder in the state repository.
+- Start an interview for a milestone and answer it blindly. It reads the whole repository, but its questions and its draft are sealed, so the token alone reads nothing of them.
 - Answer the agents and ask them in your name, and make, change and close milestones. The agents then work on what the thief wrote. Your computer keeps the old text of a milestone, and the numbers of its open tasks in a file that ends in `.issues`.
 - Start runs that use up your plan, up to your `[budget]`. Pause and resume the agents. A pause that the runner made itself stays.
 - Switch a constellation on or off, and plan or undo its stop. Change its schedule. Change the model, the effort, the method, and the time and task limits of each agent. Change its coding agent too, but only to one that is ready on this computer.
-- Rank milestones, change their due dates, move a task to another line, and turn down a question about a merge.
+- Rank milestones, change their due dates, move a task to another line, and turn down or put off a question about a merge.
 - Put large files into the state repository. Your computer downloads them before it removes them.
-- Stop jobs, and ask about them. The answers can tell what the log holds, some sentences at a time. No request starts a job, or names a place or a command.
+- Stop jobs, and ask about them. The answers are sealed, so the token alone does not read them. No request starts a job, or names a place or a command.
 - Send more than 1000 valid requests, and so push the oldest ones out of your computer's own list. Files that are no request push nothing out.
 - Remove a constellation from a computer, bring it back, change its agents, or make one from the agents that this computer has. No request makes an agent, changes what one may do, or writes a text that one reads: that is a file on your computer. A request can only choose among the methods there.
 
-The token opens no other repository, so the thief cannot fetch or change code with it. The sign-in checks that, but it cannot try every permission, such as Workflows. So give the token Contents alone. No request merges into your default branch. No request changes trust, the sandbox, protected files, accounts or tokens. So bad code must still pass the reviewer, the checks and your own merge.
+The token opens no other repository, so the thief cannot fetch or change code with it. The sign-in checks that, but two permissions have no call that tries them without a change: **Workflows** and **Environments**. The call that tries **Pages** was not tried against the real GitHub. `pulsar-state` has no Pages site: if GitHub answers 404 for that, a token with Pages passes the check. So give the token Contents alone. No request merges into your default branch. No request changes trust, the sandbox, protected files, accounts or tokens. So bad code must still pass the reviewer, the checks and your own merge.
 
-The thief can also change the words of a question about a merge, until your computer writes them again. So read the pull request on GitHub before you merge: GitHub shows what is really in it.
+The thief can also put back an old state with an old question about a merge, until your computer writes the state again. So read the pull request on GitHub before you merge: GitHub shows what is really in it.
+
+**With the secret too.** Somebody who holds an unlocked device of yours, or the token and the secret, reads all that the page shows. That includes parts of your project: the questions and the draft of an interview, and what an answer about a job tells of its log, some sentences at a time. The limits below make this slow. They do not stop it.
+
+**A device with no secret** is one that signed in with a computer of an older pulsar. It still shows a plain state. So until you scan a new code on it, the thief can show it an invented computer, or change the words of a question there.
 
 What limits an interview:
 

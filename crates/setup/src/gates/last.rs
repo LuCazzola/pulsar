@@ -85,7 +85,7 @@ pub fn run_verify(setup: &mut Setup, person: &dyn Person) -> Result<(), Stop> {
         let fails = if fails.is_empty() { &said[said.len().saturating_sub(6)..] } else { &fails[..fails.len().min(12)] };
         let fails: Vec<String> = fails.iter().map(|line| plain_line(line)).collect();
         let first = fails.first().map_or("no reason was said", String::as_str);
-        // With timers from before, the agents go on with the commit that passed.
+        // With timers from before, the agents go on with the commit that the person accepted last, which can be this one.
         let timers = !routines::of(setup.computer, &setup.project.repo).is_empty();
         let so = if timers { "" } else { ", so no agent starts" };
         let said = format!("The setup: the checks failed on the merged commit{so}. {first}. Run `pulsar setup` again");

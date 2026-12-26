@@ -43,7 +43,12 @@ fn a_restless_run_records_a_row_of_failed_syncs_once() {
     world.sync();
     let takes = format!("mv '{}' '{}'", world.path("demo.git").display(), world.path("away.git").display());
     world.plays("zoe", json!([{"calls": [{"tool": "Bash", "input": {"command": takes}}], "report": "Did it."}]));
-    let ran = world.pulsar(&["restless", "squad", "--repo", "demo", "--hours", "0.002"]);
+    let run = world.start(&["restless", "squad", "--repo", "demo", "--hours", "1"]);
+    world.wait_for("the first session", || world.sessions().len() == 1);
+    // Long enough for several passes, one second apart.
+    std::thread::sleep(std::time::Duration::from_secs(6));
+    assert_eq!(world.pulsar(&["stop", "squad", "--repo", "demo"]).code, Some(0));
+    let ran = run.end();
     assert!(said(&ran).matches("sync failed").count() >= 2, "it did not go on: {ran:?}");
     let records = world.runs("demo-squad");
     let failed = records.iter().filter(|record| record["outcome"] == "preflight-failed").count();
@@ -152,7 +157,8 @@ fn a_request_for_one_repository_reaches_that_one_alone() {
     page.look();
     let pause = page.request("pause", json!({}));
     let id = pause["id"].as_str().expect("its id");
-    page.push(&owner(), &[(format!("{other}/requests/{id}.json"), pause.to_string())]);
+    let file = page.sealed(&other, id, &pause.to_string());
+    page.push_bytes(&owner(), &[(format!("{other}/requests/{id}.json"), file)]);
     page.look();
     let (theirs, ours) = (page.state_at(&other), page.state());
     assert_eq!((&theirs["paused"], &ours["paused"]), (&json!(true), &json!(false)), "{:#}", theirs["troubles"]);
