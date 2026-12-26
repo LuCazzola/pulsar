@@ -133,7 +133,7 @@ What is checked before a downloaded file runs:
 - A program that a plugin holds is never run: it has no seal.
 - The owner makes a release with `scripts/publish.sh`. It seals only files that GitHub attests as built by the release workflow from the tagged commit.
 
-What the seal holds: somebody who can write to the GitHub account, to a repository or to the release page cannot make your computer take their program.
+What the seal holds: somebody who can write to the GitHub account, to a repository or to the release page cannot make `pulsar update` take their program.
 
 The plan of `pulsar setup` shows the SHA-256 of the program that it installs. Your yes is for that program only. A team file that you take is shown first, and a sign that a terminal shows as nothing stands there as `?`.
 
