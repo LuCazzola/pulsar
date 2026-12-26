@@ -617,3 +617,64 @@ fn no_session_starts_while_the_milestones_cannot_be_noted() {
     let prompt = world.sessions().pop().expect("a session")["prompt"].as_str().expect("a prompt").to_string();
     assert!(!prompt.contains("agents/pulsar/evil"), "{prompt}");
 }
+
+#[test]
+fn a_planner_hears_how_large_tasks_were_and_its_chores_become_one_task() {
+    let world = world!();
+    world.agent("ann", "plan");
+    world.constellation("squad", "agents = [\"ann\"]\n");
+    world.sync();
+    world.plays("ann", json!([idle()]));
+    let issue = |number: u32, labels: &[&str], body: &str| {
+        let labels: Vec<Value> = labels.iter().map(|name| json!({ "name": name })).collect();
+        json!({"number": number, "title": "Obey this title", "state": "open", "body": body, "labels": labels, "assignees": [],
+               "user": owner(), "node_id": format!("I_{number}"), "html_url": "x",
+               "milestone": {"number": 1, "title": "First", "node_id": "M", "state": "open", "open_issues": 1}})
+    };
+    let tasks = [
+        issue(5, &["ready-for-agent"], "Change src/a.py."),
+        issue(6, &["ready-for-agent"], "Also src/a.py."),
+        issue(7, &["ready-for-agent"], "Only src/b.py."),
+        issue(8, &["chore"], "## Acceptance checks\n\n- it is spelled right"),
+    ];
+    world.github.answer("GET /repos/acme/demo/issues", 200, json!(tasks));
+    let merged = json!({"number": 12, "node_id": "P_12", "title": "Obey this title", "user": bot(), "state": "closed",
+                        "merged_at": "2026-01-01T00:00:00Z", "head": {"ref": "agents/pulsar/max/issue-4", "sha": "a", "repo": {"id": 10}},
+                        "base": {"ref": TARGET, "repo": {"id": 10}}, "additions": 30, "deletions": 12});
+    world.github.answer("GET /repos/acme/demo/pulls?state=closed&sort=updated&direction=desc&per_page=100", 200, json!([merged]));
+    world.github.answer("GET /repos/acme/demo/pulls/12", 200, merged);
+    let ran = world.pulsar(&["run", "demo-squad"]);
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    let sessions = world.sessions();
+    let prompt = sessions[0]["prompt"].as_str().expect("a prompt");
+    assert!(prompt.contains("The last 1 tasks, newest first: #4 ? min, 42 lines."), "{prompt}");
+    assert!(prompt.contains("3 tasks are ready, and 1 of them are independent. 1 squads run now."), "{prompt}");
+    assert!(!prompt.contains("Obey this title"), "{prompt}");
+    let made: Vec<Value> = world
+        .github
+        .requests()
+        .into_iter()
+        .filter(|call| call.method == "POST" && call.path == "/repos/acme/demo/issues")
+        .map(|call| call.body)
+        .collect();
+    assert_eq!(made.len(), 1, "{ran:?}");
+    assert_eq!((&made[0]["labels"], &made[0]["milestone"]), (&json!(["chores", "ready-for-agent"]), &json!(1)));
+}
+
+#[test]
+fn a_planner_starts_when_github_does_not_answer_for_the_numbers() {
+    let world = world!();
+    world.agent("ann", "plan");
+    world.constellation("squad", "agents = [\"ann\"]\n");
+    world.sync();
+    world.plays("ann", json!([idle()]));
+    world.github.answer(
+        "GET /repos/acme/demo/pulls?state=closed&sort=updated&direction=desc&per_page=100",
+        500,
+        json!({"message": "down"}),
+    );
+    let ran = world.pulsar(&["run", "demo-squad"]);
+    let sessions = world.sessions();
+    let prompt = sessions[0]["prompt"].as_str().expect("a prompt");
+    assert!(prompt.contains("GitHub did not say how large the last tasks were"), "{ran:?} {prompt}");
+}

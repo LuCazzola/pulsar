@@ -30,7 +30,7 @@ An issue carries one state at a time, as a label:
 
 | State | Meaning | Who moves it on |
 |---|---|---|
-| `ready-for-agent` | Small, has acceptance checks, free to take | a `code` agent claims it |
+| `ready-for-agent` | Has acceptance checks, free to take | a `code` agent claims it |
 | `in-progress` | Claimed; the branch exists | its author opens a pull request |
 | `in-review` | Pull request open, or the result of an open question | the reviewer merges it or sends it back; `reviewer-2` tries to break a result |
 | `changes-requested` | Review found problems | a `code` agent reworks the same branch |

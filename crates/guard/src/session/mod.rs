@@ -502,7 +502,7 @@ impl Session<'_> {
     }
 
     /// A next task. In the first half of its time a session takes one whatever `max_tasks` says, and in the second half
-    /// `max_tasks` counts. Without the times of the runner it always counts. A coder's task before has to have its pull request.
+    /// `max_tasks` counts. Without the times of the runner it always counts.
     fn may_go_on(&self, number: &str) -> Result {
         if self.memory.tasks.is_empty() {
             return Ok(());
@@ -521,10 +521,17 @@ impl Session<'_> {
                 listed(&self.memory.tasks)
             ));
         }
-        if self.note.can != Role::Code {
+        Ok(())
+    }
+
+    /// A coder takes a next task when each one before it has its pull request, is closed, or was set aside. The rule is part of
+    /// taking tasks by the time that is left, so it binds a session whose note says when it ends. The runner does not ask it:
+    /// what the model types is judged here, a new branch and the move to `in-progress`.
+    fn has_opened(&self, number: &str) -> Result {
+        if self.note.can != Role::Code || self.note.ends.is_none() {
             return Ok(());
         }
-        for task in &self.memory.tasks {
+        for task in self.memory.tasks.iter().take_while(|task| *task != number) {
             if self.memory.pulls.values().any(|issue| issue == task) {
                 continue;
             }

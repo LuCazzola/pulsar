@@ -51,7 +51,8 @@ pub fn collect(github: &impl Frees, policy: &Policy, labels: &Labels, red: bool,
     for chore in found.into_iter().filter(|one| !waited_for.contains(&one.number) && unchanged.contains(&one.number)) {
         let milestone = chore.milestone.as_ref().map_or(0, |one| one.number);
         let theirs: Vec<Issue> = crate::Asks::all(github, &format!("/issues?state=open&labels={CHORES}&milestone={milestone}"))?;
-        let collector = theirs.iter().filter(of_the_agents).min_by_key(|one| one.number);
+        let holds = |issue: &&Issue| issue.label_names().contains(&CHORES) && of_the_agents(issue);
+        let collector = theirs.iter().filter(holds).min_by_key(|one| one.number);
         let part = format!("\n\n## #{}: {}\n\n{}", chore.number, chore.title, chore.body.as_deref().unwrap_or(""));
         let into = match collector {
             Some(task) => {

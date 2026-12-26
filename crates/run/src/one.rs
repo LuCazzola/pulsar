@@ -268,7 +268,7 @@ impl Attempt<'_> {
         // What a run adds to the prompt: what the person prefers, and the branches of the goals.
         let branches = goals.branches(computer, &clone, routine, matches!(role, Role::Code | Role::Plan));
         let measured = match role {
-            Role::Plan => measures::of(computer, &clone, routine, desk.locks.others(&(project.hands)()?)),
+            Role::Plan => measures::of(computer, &clone, routine, (project.hands)().and_then(|hands| desk.locks.others(&hands))),
             _ => String::new(),
         };
         let extra = [self.start.preference.words.as_str(), branches.as_str(), measured.as_str()];

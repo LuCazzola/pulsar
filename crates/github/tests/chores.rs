@@ -1,0 +1,184 @@
+//! Which chores go into the chores task of their milestone, and which stay alone. GitHub is a table in memory.
+use std::cell::RefCell;
+
+use base::{Result, Table};
+use github::chores::collect;
+use github::data::Comment;
+use github::labels::Labels;
+use github::unblock::{Frees, Waiting, release};
+use github::{Asks, Policy};
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+
+const APP: &str = "pulsar-acme-demo[bot]";
+
+#[derive(Default)]
+struct Hub {
+    issues: RefCell<Vec<Value>>,
+    comments: Vec<(u64, Value)>,
+    /// The `node_id` of each issue that a stranger changed.
+    changed: Vec<String>,
+}
+
+fn user(login: &str) -> Value {
+    let kind = if login == APP { "Bot" } else { "User" };
+    json!({"login": login, "id": login.len(), "type": kind})
+}
+
+fn issue(number: u64, by: &str, labels: &[&str]) -> Value {
+    json!({"number": number, "node_id": format!("I_{number}"), "title": format!("chore {number}"), "user": user(by), "state": "open",
+           "labels": labels.iter().map(|name| json!({ "name": name })).collect::<Vec<_>>(), "assignees": [],
+           "milestone": {"number": 1, "title": "First", "node_id": "M", "state": "open", "open_issues": 1},
+           "body": format!("## Acceptance checks\n\n- check {number}")})
+}
+
+fn read<T: DeserializeOwned>(value: Value) -> Result<T> {
+    serde_json::from_value(value).map_err(|error| base::Fault::new(error.to_string()))
+}
+
+impl Hub {
+    fn of(issues: Vec<Value>) -> Hub {
+        Hub { issues: RefCell::new(issues), ..Hub::default() }
+    }
+
+    fn find(&self, number: u64) -> Value {
+        self.issues.borrow().iter().find(|one| one["number"] == number).cloned().expect("an issue")
+    }
+
+    fn open(&self, label: &str) -> Vec<Value> {
+        let has = |one: &&Value| one["labels"].as_array().is_some_and(|all| all.iter().any(|one| one["name"] == label));
+        self.issues.borrow().iter().filter(|one| one["state"] == "open").filter(has).cloned().collect()
+    }
+
+    fn run(&self, red: bool) -> Vec<(u64, u64)> {
+        let policy = Policy::by_settings(self, &Table::new(), APP, 0).expect("a policy");
+        let mut moved = Vec::new();
+        collect(self, &policy, &Labels::noted(&Default::default()), red, |chore, into| moved.push((chore, into))).expect("it looked");
+        moved
+    }
+}
+
+impl Asks for Hub {
+    fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
+        match path.strip_prefix("/issues/") {
+            Some(number) => read(self.find(number.parse().expect("a number"))),
+            None => read(json!({"owner": user("acme")})),
+        }
+    }
+
+    fn all<T: DeserializeOwned>(&self, path: &str) -> Result<Vec<T>> {
+        let found = if path.contains("labels=chores") { self.open("chores") } else { self.issues.borrow().clone() };
+        found.into_iter().filter(|one| one["state"] == "open").map(read).collect()
+    }
+
+    fn all_under<T: DeserializeOwned>(&self, path: &str, _: &str) -> Result<Vec<T>> {
+        self.all(path)
+    }
+}
+
+impl guard::GitHub for Hub {
+    fn get(&self, path: &str) -> std::result::Result<Value, String> {
+        Err(format!("no answer to {path}"))
+    }
+
+    fn about(&self, _: &str, ids: &[&str]) -> std::result::Result<Value, String> {
+        let mallory = json!({"login": "mallory", "__typename": "User", "databaseId": 666});
+        let none = json!({"totalCount": 0, "filteredCount": 0, "nodes": []});
+        let node = |id: &&str| {
+            let by = self.changed.iter().any(|one| one == id).then_some(&mallory);
+            json!({"id": id, "lastEditedAt": by.map(|_| "now"), "editor": by, "userContentEdits": none, "timelineItems": none})
+        };
+        Ok(json!({"data": {"nodes": ids.iter().map(node).collect::<Vec<_>>()}}))
+    }
+}
+
+impl Frees for Hub {
+    fn comments_to_believe(&self, _: &Policy, number: u64) -> Result<Vec<Comment>> {
+        self.comments.iter().filter(|(on, _)| *on == number).map(|(_, one)| read(one.clone())).collect()
+    }
+
+    fn post(&self, path: &str, body: &Value) -> Result<Value> {
+        if path != "/issues" {
+            return Ok(json!({}));
+        }
+        let mut made = issue(100 + self.issues.borrow().len() as u64, APP, &[]);
+        made["title"] = body["title"].clone();
+        made["body"] = body["body"].clone();
+        made["labels"] = body["labels"].as_array().expect("labels").iter().map(|name| json!({ "name": name })).collect();
+        self.issues.borrow_mut().push(made.clone());
+        Ok(made)
+    }
+
+    fn patch(&self, path: &str, body: &Value) -> Result<Value> {
+        let number: u64 = path.rsplit('/').next().and_then(|one| one.parse().ok()).expect("an issue");
+        let mut issues = self.issues.borrow_mut();
+        let found = issues.iter_mut().find(|one| one["number"] == number).expect("an issue");
+        for (key, value) in body.as_object().expect("a body") {
+            let labels = || value.as_array().expect("labels").iter().map(|name| json!({ "name": name })).collect();
+            found[key] = if key == "labels" { labels() } else { value.clone() };
+        }
+        Ok(found.clone())
+    }
+}
+
+#[test]
+fn the_first_chore_makes_the_chores_task_and_the_second_joins_it() {
+    let hub = Hub::of(vec![issue(5, APP, &["chore"])]);
+    assert_eq!(hub.run(false), [(5, 101)]);
+    let task = hub.find(101);
+    assert_eq!(task["title"], "Chores: First");
+    assert_eq!(hub.open("ready-for-agent").len(), 1);
+    assert_eq!(hub.find(5)["state"], "closed");
+    hub.issues.borrow_mut().push(issue(7, "acme", &["chore", "ready-for-agent"]));
+    assert_eq!(hub.run(false), [(7, 101)]);
+    let body = hub.find(101)["body"].as_str().expect("a text").to_string();
+    assert!(body.contains("## #5: chore 5") && body.contains("- check 7"), "{body}");
+    assert_eq!(hub.open("chores").len(), 1);
+}
+
+#[test]
+fn what_stays_alone() {
+    for labels in
+        [&["chore", "Prio:CRITICAL"][..], &["chore", "Prio:HIGH"], &["chore", "in-progress"], &["chore", "blocked"], &["ready-for-agent"]]
+    {
+        let hub = Hub::of(vec![issue(5, APP, labels)]);
+        assert_eq!(hub.run(false), [], "{labels:?}");
+        assert_eq!(hub.find(5)["state"], "open");
+    }
+    // With a red target branch any chore can be its repair.
+    assert_eq!(Hub::of(vec![issue(5, APP, &["chore"])]).run(true), []);
+    // Another task waits for it.
+    let mut hub = Hub::of(vec![issue(5, APP, &["chore"]), issue(7, APP, &["blocked"])]);
+    hub.comments.push((7, json!({"node_id": "C", "body": "Blocked by #5.", "user": user(APP)})));
+    assert_eq!(hub.run(false), []);
+}
+
+#[test]
+fn a_stranger_brings_nothing_into_the_queue() {
+    let hub = Hub::of(vec![issue(5, "mallory", &["chore"])]);
+    assert_eq!(hub.run(false), []);
+    let mut hub = Hub::of(vec![issue(5, "acme", &["chore"])]);
+    hub.changed.push("I_5".into());
+    assert_eq!(hub.run(false), []);
+    // A stranger wrote in the chores task: nothing is added to it, and no second one is made.
+    let mut hub = Hub::of(vec![issue(5, APP, &["chore"]), issue(9, APP, &["chores", "ready-for-agent"])]);
+    hub.changed.push("I_9".into());
+    assert_eq!(hub.run(false), []);
+    assert_eq!(hub.open("chores").len(), 1);
+    // A chores task that a stranger opened is none: the agents make their own.
+    let hub = Hub::of(vec![issue(5, APP, &["chore"]), issue(9, "mallory", &["chores", "ready-for-agent"])]);
+    assert_eq!(hub.run(false), [(5, 102)]);
+}
+
+#[test]
+fn a_task_that_was_blocked_before_this_change_is_freed_as_ever() {
+    let mut closed = issue(3, APP, &[]);
+    closed["state"] = json!("closed");
+    let mut hub = Hub::of(vec![closed, issue(7, APP, &["blocked"])]);
+    hub.comments.push((7, json!({"node_id": "C", "body": "Blocked by #3. Was: ready-for-agent.", "user": user(APP)})));
+    let policy = Policy::by_settings(&hub, &Table::new(), APP, 0).expect("a policy");
+    let mut freed = Vec::new();
+    release(&hub, &policy, &Labels::noted(&Default::default()), &Waiting::All, |number, back, _| freed.push((number, back.to_string())))
+        .expect("it looked");
+    assert_eq!(freed, [(7, "ready-for-agent".to_string())]);
+}
