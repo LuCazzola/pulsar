@@ -24,6 +24,8 @@ fn a_word_that_decides_is_written_out() {
     session.write("c.md", "done");
     // GitHub runs this suite on the Python program too, which lets these pass.
     let rust_only = if program::is_python() { Passes } else { Refused };
+    // Python takes the second script of this row for the number of an issue, and refuses it.
+    let rust_reads = if program::is_python() { Refused } else { Passes };
     session.check_commands(&[
         // The forms that the reviews of #234 left open.
         (rust_only, "s=ready-for-human; python3 .skills/azimuth/tools/set_state.py 5 $s"),
@@ -221,13 +223,13 @@ fn a_word_that_decides_is_written_out() {
         (Passes, "find . -exec grep -l set_state.py {} \\;"),
         (Passes, "xargs -a l grep -n set_state.py"),
         (Passes, "grep -rl azimuth docs | xargs grep -n 'set_state.py'"),
-        (Refused, r##"find ready-for-human -exec grep -q set_state.py {} \; -exec python3 .skills/azimuth/tools/set_state.py 5 {} \;"##),
-        (Refused, r##"find ready-for-human -exec ls .skills/azimuth/tools/set_state.py \; -exec python3 .skills/azimuth/tools/set_state.py 5 {} \;"##),
-        (Refused, r##"find ready-for-human -exec test -f .skills/azimuth/tools/set_state.py \; -exec python3 .skills/azimuth/tools/set_state.py 5 {} \;"##),
-        (Refused, r##"find . -exec echo set_state.py \; -exec .skills/azimuth/tools/edit_ticket.py 5 --state {} \;"##),
-        (Refused, r##"find . -name set_state.py -exec python3 .skills/azimuth/tools/set_state.py 5 {} \;"##),
-        (Refused, r##"find ready-for-human ! -name set_state.py -exec python3 .skills/azimuth/tools/set_state.py 5 {} \;"##),
-        (Passes, r##"find . -exec grep -l set_state.py {} \; -exec grep -l edit_ticket.py {} \;"##),
+        (rust_only, r##"find ready-for-human -exec grep -q set_state.py {} \; -exec python3 .skills/azimuth/tools/set_state.py 5 {} \;"##),
+        (rust_only, r##"find ready-for-human -exec ls .skills/azimuth/tools/set_state.py \; -exec python3 .skills/azimuth/tools/set_state.py 5 {} \;"##),
+        (rust_only, r##"find ready-for-human -exec test -f .skills/azimuth/tools/set_state.py \; -exec python3 .skills/azimuth/tools/set_state.py 5 {} \;"##),
+        (rust_only, r##"find . -exec echo set_state.py \; -exec .skills/azimuth/tools/edit_ticket.py 5 --state {} \;"##),
+        (rust_only, r##"find . -name set_state.py -exec python3 .skills/azimuth/tools/set_state.py 5 {} \;"##),
+        (rust_only, r##"find ready-for-human ! -name set_state.py -exec python3 .skills/azimuth/tools/set_state.py 5 {} \;"##),
+        (rust_reads, r##"find . -exec grep -l set_state.py {} \; -exec grep -l edit_ticket.py {} \;"##),
         // The author of an issue is checked first, so its number stays in the command.
         (Refused, "gh api \"repos/{owner}/{repo}/issues/$n\""),
     ]);
