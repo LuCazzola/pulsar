@@ -173,6 +173,7 @@ What is not covered:
 - **Your own sessions.** A session that you start in the repository loads its `.claude/settings.json`, with the hooks in it, as it does without pulsar.
 - **What a session reads.** Its prompt names the `CLAUDE.md` and the skills of the commit that you accepted. The session reads the files themselves in its working copy, as text.
 - **Your own `CLAUDE.md`, settings and plugins** for the coding agent are loaded into each session too, with their hooks. A private note there can reach an agent that writes in public.
+- **Whether a task proves its line.** With a closed finish line, the guard sees that the "Done when" line is in the milestone. It cannot see that the task proves it, and a script gets past the guard, as past each of its rules. So does a file of `--input` that the same command writes again before `gh` reads it. The values come from the person's own files and milestones, never from a task, a comment or the working copy.
 - **`curl` and other programs** can read any page of the hosts in `allowed_domains`, also a stranger's issue. The guard refuses the plain forms, and a script gets past it.
 - **What the code brings.** Dependencies, commit messages, and a file that an instruction file names are read as they are. So is the output of the CI.
 - **azimuth's `open_ticket.py`** can print the title of a similar open issue, also a stranger's.
