@@ -65,6 +65,7 @@ Stricter:
 - A constellation's name from before 0.3.19, such as `dev-cycle`, is an unknown name. Your own file of that name no longer takes the place of `dev-squad`.
 - A cut session starts anew, where 0.3.22 went on with it, in these cases: a changed protected file such as `CLAUDE.md`; a link, `alternates` or a file with a second name in git's folder; a cut rebase; a `__pycache__` among git's hooks; a changed list of protected files.
 - The guards refuse a command whose name is no plain word, such as `g${x}h`, and a call that they cannot read.
+- A call of `gh`, or of azimuth's `set_state.py` and `edit_ticket.py`, with a variable or a pattern in it is refused. Only a text, a `--jq` and the number of a milestone that is read can be a variable, in quotes.
 - A wrong value in `[budget]` or `[limits]`, such as `daily_usd = "5"`, holds sessions back and is named. So does a damaged line of the cost ledger.
 - `verify` names each refused folder of `[sandbox]` and starts no session. It shows the last 20 lines of a failed check. Its session cannot push for real.
 - An account whose `settings.json` cannot be read starts no session.

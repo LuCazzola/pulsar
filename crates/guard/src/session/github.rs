@@ -64,7 +64,7 @@ pub fn option<'a>(words: &'a [String], names: &[&str]) -> Vec<&'a str> {
 }
 
 /// The places of the noun and the verb of the `gh` at `at`: `gh -R o/r issue view` is `gh issue view`.
-fn noun_and_verb(words: &[String], at: usize) -> Vec<usize> {
+pub(super) fn noun_and_verb(words: &[String], at: usize) -> Vec<usize> {
     let (mut found, mut at) = (Vec::new(), at + 1);
     while at < words.len() && found.len() < 2 {
         if words[at].starts_with('-') {
@@ -203,13 +203,22 @@ fn checked_out(words: &[String]) -> Option<&str> {
 /// Whether the word at `at` can be the program that runs. `names` follows each wrapper that it knows. The second rule knows no
 /// option, so it also covers one that `names` does not know: only assignments, options, numbers and words that start a program
 /// stand in front.
-fn runs(words: &[String], at: usize) -> bool {
+pub(super) fn runs(words: &[String], at: usize) -> bool {
     const LEADING: [&str; 19] = [
         "env", "command", "exec", "nohup", "time", "timeout", "sudo", "xargs", "nice", "stdbuf", "if", "then", "elif", "else", "while",
         "until", "do", "!", "{",
     ];
     let leads = |word: &String| is_assignment(word) || word.starts_with('-') || is_time(word) || LEADING.contains(&base(word));
     words[..at].iter().all(leads) || names(words).0.contains(&at)
+}
+
+/// The place of azimuth's script, wherever it stands: also behind an option of Python that takes the next word.
+pub(super) fn script_at(words: &[String]) -> Option<usize> {
+    words.iter().position(|word| is_script(word))
+}
+
+pub(super) fn is_script(word: &str) -> bool {
+    ["set_state.py", "edit_ticket.py"].contains(&base(word))
 }
 
 /// What a session may call by name. `gh api` has rules of its own.
@@ -267,6 +276,8 @@ impl Session<'_> {
         self.elsewhere(words)?;
         self.gh_verbs(words)?;
         self.states(words)?;
+        // Behind the rules above, which say more about a call that they refuse themselves.
+        self.unseen.in_a_call(words)?;
         if ["switch", "checkout", "worktree"].contains(&git_verb(words)) {
             self.unseen_target(words)?;
             self.starts_on(words);
@@ -759,7 +770,7 @@ impl Session<'_> {
     /// Azimuth's scripts that move an issue: `set_state.py <n> <state>`, `edit_ticket.py <n> --state <state>`.
     fn states(&mut self, words: &[String]) -> Result {
         const VALUES: [&str; 8] = ["--comment", "--verified", "--tier", "--issue", "--where", "--repro", "--cause", "--blocked-by"];
-        let Some(at) = words.iter().position(|word| ["set_state.py", "edit_ticket.py"].contains(&base(word))) else { return Ok(()) };
+        let Some(at) = script_at(words) else { return Ok(()) };
         let rest = &words[at + 1..];
         if rest.iter().any(|word| word == "--unblock") {
             return refuse(HOW_TO_UNBLOCK);

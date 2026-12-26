@@ -9,6 +9,10 @@ pub struct Api {
     pub fields: Vec<(String, String)>,
     /// The file that it sends, "" for none.
     pub input: String,
+    /// The value of each option that has one: the place of its word, the long name of the option, and the value.
+    pub values: Vec<(usize, &'static str, String)>,
+    /// The place of the word that is the path.
+    pub path_at: Option<usize>,
 }
 
 /// The options with a value, by their short name and their long one.
@@ -28,12 +32,13 @@ const SWITCHES: [&str; 6] = ["include", "paginate", "slurp", "silent", "verbose"
 impl Api {
     /// From the words after `gh api`. An option that this does not know could turn a read into a write, so it is refused.
     pub fn read(words: &[String]) -> Result<Api> {
-        let (mut api, mut words) = (Api::default(), words.iter());
-        while let Some(word) = words.next() {
+        let (mut api, mut words) = (Api::default(), words.iter().enumerate());
+        while let Some((at, word)) = words.next() {
             if let Some(long) = word.strip_prefix("--") {
                 let (name, value) = long.split_once('=').map_or((long, None), |(name, value)| (name, Some(value.to_string())));
-                if VALUES.iter().any(|(_, long)| *long == name) {
-                    api.set(name, value.or_else(|| words.next().cloned()).unwrap_or_default());
+                if let Some((_, long)) = VALUES.iter().find(|(_, long)| *long == name) {
+                    let (at, value) = value.map_or_else(|| next_of(&mut words, at), |value| (at, value));
+                    api.set(at, long, value);
                 } else if !SWITCHES.contains(&name) {
                     return unknown(word);
                 }
@@ -43,7 +48,8 @@ impl Api {
                     short = &short[name.len_utf8()..];
                     if let Some((_, long)) = VALUES.iter().find(|(one, _)| *one == name) {
                         let value = Some(short.trim_start_matches('=').to_string()).filter(|value| !value.is_empty());
-                        api.set(long, value.or_else(|| words.next().cloned()).unwrap_or_default());
+                        let (at, value) = value.map_or_else(|| next_of(&mut words, at), |value| (at, value));
+                        api.set(at, long, value);
                         break;
                     }
                     if name != 'i' && name != 'h' {
@@ -53,6 +59,7 @@ impl Api {
             } else if api.path.is_empty() {
                 let bare = pattern!(r"^https?://api\.github\.com").replace(word, "");
                 api.path = bare.trim_start_matches('/').into();
+                api.path_at = Some(at);
             } else if word.contains(['$', '`']) {
                 return refuse("`gh api` takes one path: write each option of it in the command, not in a variable");
             }
@@ -63,7 +70,8 @@ impl Api {
         Ok(api)
     }
 
-    fn set(&mut self, name: &str, value: String) {
+    fn set(&mut self, at: usize, name: &'static str, value: String) {
+        self.values.push((at, name, value.clone()));
         match name {
             "method" => self.method = value.to_uppercase(),
             "raw-field" | "field" => {
@@ -101,6 +109,11 @@ impl Api {
         let rest = if path[..end].ends_with('?') { &path[end - 1..] } else { &path[end..] };
         (name, Some(rest))
     }
+}
+
+/// The value that stands in the next word, and its place. At the end of the words there is none.
+fn next_of<'a>(words: &mut impl Iterator<Item = (usize, &'a String)>, at: usize) -> (usize, String) {
+    words.next().map_or((at, String::new()), |(at, word)| (at, word.clone()))
 }
 
 fn unknown(word: &str) -> Result<Api> {

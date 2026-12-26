@@ -89,5 +89,7 @@ mod team_save;
 mod trust;
 #[path = "../found/unasked.rs"]
 mod unasked;
+#[path = "../found/unwritten.rs"]
+mod unwritten;
 #[path = "../found/verify.rs"]
 mod verify;

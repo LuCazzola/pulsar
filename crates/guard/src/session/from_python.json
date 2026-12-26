@@ -161,7 +161,7 @@
    [0, "gh issue view --json title 5 2>/dev/null", false, ""],
    [0, "gh -R acme/demo issue view 5 > x.md", false, ""],
    [0, "gh issue view --help", false, ""],
-   [0, "gh api repos/$repo/issues/5", false, ""]
+   [0, "gh api repos/$repo/issues/5", true, "judged by its words"]
   ],
   "test_no_agent_session_reaches_the_switch_of_the_questions": [
    [0, "pulsar set questions off", true, "the owner's command"],
@@ -242,7 +242,7 @@
    [0, "gh alias set x 'issue view'", true, "as it is"],
    [0, "gh extension install mallory/gh-x", true, "as it is"],
    [0, "gh api repos/acme/demo", false, ""],
-   [0, "gh api repos/{owner}/{repo}/milestones/$m", false, ""],
+   [0, "gh api repos/{owner}/{repo}/milestones/$m", true, "judged by its words"],
    [0, "gh api repos/acme/demo/branches/agents/pulsar/main", false, ""],
    [0, "gh api repos/Acme/Demo/labels", false, ""],
    [0, "gh api repos/acme/demo/contents/README.md?ref=main", false, ""],
