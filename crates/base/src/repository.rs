@@ -30,7 +30,7 @@ pub struct Clone {
 
 impl Clone {
     /// It has no tags, and each branch in it is asked for by its whole name: git takes a tag `origin/main` before the branch.
-    /// Two fetches of one clone fail on a locked ref, so each takes the clone's lock. A call that was cut is made again.
+    /// Two fetches of one clone fail on a locked ref, so each takes the clone's lock. A call that failed is made again ([`far`]).
     pub fn open(computer: &Computer, repo: &str, url: &str) -> Result<Clone> {
         let around = computer.state.join("repos").join(repo);
         let folder = around.join("base");
@@ -232,44 +232,32 @@ impl Clone {
     }
 }
 
-/// What git and ssh say of a call that may well work the next time: the connection was cut, or another git held a ref.
-const AGAIN: [&str; 17] = [
-    "connection reset",
-    "connection closed",
-    "connection timed out",
-    "connection refused",
-    "operation timed out",
-    "broken pipe",
-    "received disconnect",
-    "kex_exchange_identification",
-    "remote end hung up",
-    "early eof",
-    "could not resolve",
-    "recv failure",
-    "ssl_error",
-    "tls connect error",
-    "empty reply from server",
-    "returned error: 50",
-    "cannot lock ref",
-];
-/// What says that no second try can help. It counts before [`AGAIN`]: a server closes the connection after a refusal too.
-const NEVER: [&str; 6] = [
+/// What says that no second try can help: a refusal of the login, of the repository, of the host or of a push. A clone that
+/// had no end in its time is one too. Git leaves half a clone then, and a second one could hold a run for hours.
+const NEVER: [&str; 14] = [
     "permission denied",
-    "authentication",
+    "authentication fail",
+    "could not read username",
+    "could not read password",
     "repository not found",
+    "' not found",
+    "does not appear to be a git repository",
     "host key verification failed",
     "identification has changed",
-    "returned error: 40",
+    "returned error: 401",
+    "returned error: 403",
+    "returned error: 404",
+    "rejected]",
+    "no end after 180 minutes",
 ];
 
-/// Make a call that asks GitHub, and make it again when its connection was cut: three times at most, after these waits in
-/// seconds. A refused login, a missing repository and a wrong host key are not tried again.
+/// Make a call that asks GitHub, and make it again when it failed: three times at most, after these waits in seconds. A
+/// connection is cut with more texts than a list can hold, so only what is in [`NEVER`] is not tried again.
 pub fn far(waits: &[u64], mut call: impl FnMut() -> Said) -> Said {
     let mut said = call();
     for wait in waits.iter().take(3) {
         let err = said.err.to_lowercase();
-        let names = |list: &[&str]| list.iter().any(|words| err.contains(words));
-        if said.ok || names(&NEVER) || !names(&AGAIN) {
+        if said.ok || NEVER.iter().any(|words| err.contains(words)) {
             break;
         }
         std::thread::sleep(Duration::from_secs(*wait));
@@ -336,7 +324,7 @@ mod tests {
     }
 
     #[test]
-    fn a_call_whose_connection_was_cut_is_made_again_three_times_at_most() {
+    fn a_call_that_failed_is_made_again_three_times_at_most() {
         for err in [
             "ssh: Connection reset by 140.82.121.3 port 22\nfatal: Could not read from remote repository.",
             "kex_exchange_identification: read: Connection reset by peer",
@@ -346,6 +334,13 @@ mod tests {
             "fatal: unable to access 'https://github.com/a/b/': Could not resolve host: github.com",
             "fatal: unable to access 'https://github.com/a/b/': The requested URL returned error: 502",
             "error: cannot lock ref 'refs/remotes/origin/main': Unable to create '/x/main.lock': File exists.",
+            "fatal: unable to access 'https://github.com/a/b/': Operation too slow. Less than 1 bytes/sec transferred the last 300 seconds",
+            "fatal: unable to access 'https://github.com/a/b/': transfer closed with 4970 bytes remaining to read",
+            "fatal: unable to access 'https://github.com/a/b/': Failed to connect to github.com port 443: Couldn't connect to server",
+            "ssh: connect to host 10.1.2.3 port 22: Network is unreachable",
+            "fatal: unable to access 'https://github.com/a/authentication/': The requested URL returned error: 503",
+            "no end after 30 minutes, so it was stopped",
+            "a text that nobody has seen yet",
         ] {
             assert_eq!(calls(&[0, 0, 0, 0], err, 1), (2, true), "{err}");
             assert_eq!(calls(&[0, 0, 0, 0], err, 9), (4, false), "{err}");
@@ -366,8 +361,13 @@ mod tests {
             "@@@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @@@\nConnection closed by 1.2.3.4 port 22",
             "fatal: '/x' does not appear to be a git repository",
             "! [rejected] main -> main (non-fast-forward)",
+            "! [remote rejected] main -> main (protected branch hook declined)",
+            "fatal: repository 'https://github.com/a/b/' not found",
         ] {
             assert_eq!(calls(&[0, 0, 0], err, 9), (1, false), "{err}");
         }
+        // Git leaves half a clone when it is stopped, and a second one of that length holds a run for hours.
+        let stopped = format!("no end after {} minutes, so it was stopped", CLONE / 60);
+        assert_eq!(calls(&[0, 0, 0], &stopped, 9), (1, false), "{stopped}");
     }
 }

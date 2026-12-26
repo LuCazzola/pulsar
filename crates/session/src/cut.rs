@@ -34,6 +34,8 @@ use crate::reach::{once, one_place};
 const MOST_TIMES: u64 = 3;
 /// Beside the working copy: what no session may change in it, git's settings, and git's hooks.
 const GUARDED: &str = "guarded.json";
+/// The patterns of the protected files at the start. Not in [`GUARDED`], whose form is that of 0.3.22.
+const PATTERNS: &str = "protected.json";
 const CONFIG: &str = "git-config";
 const HOOKS: &str = "git-hooks";
 /// The most bytes of git's settings, and of the names that it ignores.
@@ -63,6 +65,7 @@ pub fn note_start(work: &WorkingCopy, protected: &[String]) -> Result<()> {
     let names = in_one_place(protected);
     let state = state_of(&top, work.folder(), &names, &Budget::new())?;
     let start = must(work.git(&["rev-parse", "HEAD"]), "git rev-parse HEAD")?;
+    files::write_whole(&around.join(PATTERNS), &ascii_json(&json!({"patterns": protected})))?;
     files::write_whole(&around.join(GUARDED), &ascii_json(&json!({"names": names, "state": state, "start": start})))
 }
 
@@ -207,10 +210,10 @@ impl Left {
     /// Read a copy that [`make_safe`] passed. git is asked with no settings of the copy, and no link is followed.
     fn of(work: &WorkingCopy, start: &str) -> Left {
         let ask = |args: &[&str]| {
-            let said = work.git(args);
+            let said = work.git_at_most(args, HANDED);
             match said.ok {
-                true if said.out.len() <= HANDED => said.out,
-                true => format!("too large to hand over: {} bytes\n", said.out.len()).into_bytes(),
+                _ if said.out.len() > HANDED => format!("too large to hand over: more than {HANDED} bytes\n").into_bytes(),
+                true => said.out,
                 false => format!("git cannot say: {}\n", plain_line(&said.err)).into_bytes(),
             }
         };
@@ -260,6 +263,8 @@ impl Left {
 /// What the runner wrote down at the start.
 struct Start {
     names: Vec<String>,
+    /// The patterns of the protected files. An older pulsar noted none.
+    protected: Option<Vec<String>>,
     state: BTreeMap<String, String>,
     commit: String,
 }
@@ -268,11 +273,13 @@ impl Start {
     fn of(around: &Path) -> Result<Start> {
         let file = around.join(GUARDED);
         let note = files::object(&file)?.ok_or_else(|| Fault::new("the note of its start is missing"))?;
+        let patterns = files::object(&around.join(PATTERNS))?;
         let start = || {
             let read = |key: &str| note.get(key).cloned();
             let commit = note.get("start")?.as_str().filter(|commit| is_commit(commit))?;
             Some(Start {
                 names: serde_json::from_value(read("names")?).ok()?,
+                protected: patterns.and_then(|note| serde_json::from_value(note.get("patterns")?.clone()).ok()),
                 state: serde_json::from_value(read("state")?).ok()?,
                 commit: commit.into(),
             })
@@ -305,12 +312,17 @@ fn make_safe(work: &WorkingCopy, base: &Clone, protected: &[String]) -> Result<O
     }
     let git = top.inner(own).map_err(unseen("git's folder"))?;
 
-    // The owner changed what binds the agents: the session would go on under the old rules.
-    let names = in_one_place(protected);
+    // The owner changed which files bind the agents: the session would go on under the old rules. What it did is judged by
+    // the list of its start, so that what it left can be handed over.
     let set = |names: &[String]| names.iter().cloned().collect::<BTreeSet<_>>();
-    if set(&names) != set(&start.names) {
-        return fail("the list of the files that bind the agents changed since it started");
-    }
+    let another_list = set(&in_one_place(protected)) != set(&start.names);
+    let listed_then = "the list of the files that bind the agents changed since it started";
+    let protected = match &start.protected {
+        _ if !another_list => protected,
+        Some(patterns) => patterns,
+        None => return fail(listed_then),
+    };
+    let names = in_one_place(protected);
     let then = tree(base, &start.commit)?;
 
     // One for all that is read below: the session made the files, and chose their sizes and their number.
@@ -352,6 +364,9 @@ fn make_safe(work: &WorkingCopy, base: &Clone, protected: &[String]) -> Result<O
 
     let config = fs::read(around.join(CONFIG)).map_err(|error| Fault::at(&around.join(CONFIG), error))?;
     clean(&git, &config)?;
+    if another_list {
+        return Ok(Some(Stale { why: Fault::new(listed_then), start: start.commit }));
+    }
 
     // The owner changed what tells the session what to do: it would go on under the old rules.
     let now = tree(base, &base.main())?;

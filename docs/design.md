@@ -51,9 +51,9 @@ The last three versions stay. A session keeps the version that it started with. 
 
 - **A checked-out branch is no change.** The protected files may be those of one commit that the runner fetched: the default branch, or a branch of the agents.
 - **A change of yours stops it only when it can tell the session what to do.** A protected program or CI workflow does not: the ending of its name says so (`PROGRAMS`). All in `.claude/` and `.skills/` does, and every other ending.
-- **What it left goes to the new session** as data, in `.pulsar-run/cut/`: the branch, the commits, the open changes and the notes. That is so only when your change alone stops it, so nothing is read from a copy that failed a check. A start that is refused loses it.
+- **What it left goes to the new session** as data, in `.pulsar-run/cut/`: the branch, the commits, the open changes and the notes. That is so only when your change alone stops it, so nothing is read from a copy that failed a check. A changed list under `[protect]` is such a change: the list of the session's start judges what it did. Each answer of git is read up to 4 MB. A start that is refused loses it.
 
-**A cut connection is tried again** (`base::repository::far`): a clone, a fetch and a push of the runner, three times at most. A refused login, a missing repository and a wrong host key are not. `PULSAR_FETCH_RETRIES` has the waits in seconds.
+**A cut connection is tried again** (`base::repository::far`): a clone, a fetch and a push of the runner that failed, three times at most. A refused login, a missing repository, a wrong host key and a refused branch are not. Nor is a clone that had no end in its time. `PULSAR_FETCH_RETRIES` has the waits in seconds.
 
 **What holds everything back** is in three small modules. `base::pause` has the one pause flag, with the runner's reason when it set the flag. `run::spend` has a ledger of each paid session, written before it starts, so a killed one is not free. `desk::watch` compares GitHub's push record with its own note. It sets the pause first and writes the note after, so a crash between the two tells it again.
 

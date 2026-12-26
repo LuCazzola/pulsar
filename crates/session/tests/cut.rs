@@ -705,3 +705,36 @@ fn a_new_start_for_a_change_of_the_owner_gets_what_the_cut_one_left() {
     owner_merged(&started, "docs/AGENTS.md");
     assert!(started.cut().left_behind("", &started.base, &started.protected).is_none());
 }
+
+#[test]
+fn a_hand_over_reads_no_more_of_git_than_its_limit() {
+    let started = started();
+    started.sh("yes 'a line of a large file' | head -c 6000000 > src/large && git add src/large && git commit -qm large");
+    owner_merged(&started, "docs/AGENTS.md");
+    let left = started.cut().left_behind("", &started.base, &started.protected).expect("a safe copy");
+    let next = started.place.path("next");
+    fs::create_dir_all(&next).expect("a folder");
+    let next = session::WorkingCopy::at(&next).expect("a copy");
+    left.put_into(&next).expect("it is written");
+    let read = |name: &str| fs::read_to_string(next.folder().join(".pulsar-run/cut").join(name)).unwrap_or_default();
+    assert_eq!(read("commits.mbox"), "too large to hand over: more than 4000000 bytes\n");
+    assert!(read("about.md").contains("large"), "{}", read("about.md"));
+}
+
+#[test]
+fn a_changed_list_of_the_protected_files_hands_over_what_the_cut_one_left() {
+    let mut started = started();
+    started.sh("git switch -qc mine && echo done > src/done && git add src/done && git commit -qm 'my work'");
+    started.protected.push("more/rules.md".to_string());
+    let why = started.refusal("the list changed");
+    assert!(why.contains("the list of the files that bind the agents changed"), "{why}");
+    let left = started.cut().left_behind("", &started.base, &started.protected);
+    assert!(left.is_some(), "the owner's change alone stops it");
+    // An edit of what was protected at its start: nothing of this copy is read.
+    let mut started = self::started();
+    started.sh("echo mine >> rules/in/a.md");
+    started.protected.retain(|name| !name.starts_with("rules"));
+    let why = started.refusal("the list got shorter");
+    assert!(why.contains("rules/in/a.md"), "{why}");
+    assert!(started.cut().left_behind("", &started.base, &started.protected).is_none());
+}
