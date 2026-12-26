@@ -129,6 +129,8 @@ pub struct Script {
     pub inner: Vec<String>,
     /// A pipe goes into a group, such as `| (...)` or `| while ...`, whose commands are not told apart.
     pub into_group: bool,
+    /// The files of each redirect that has no command of its own, as `> x` and what stands behind `( ... )`.
+    pub bare: Vec<Vec<String>>,
 }
 
 /// The index after the quoted text that starts at `at`.
@@ -922,6 +924,8 @@ struct Reader {
     arm: bool,
     /// A function is defined in the text, so a command in it gets the input of each call.
     defines: bool,
+    /// See [`Script::bare`].
+    bare: Vec<Vec<String>>,
     /// A name in this pipeline that is not plain. In the pattern of a `case` there is no name, and that shows at its `)`.
     odd_name: Option<String>,
     /// The word has a `$` or a backquote that its quotes keep from the shell.
@@ -1185,10 +1189,10 @@ impl Reader {
         self.after_pipe = piped;
         let mut part = std::mem::take(&mut self.now);
         part.grouped = piped && part.words.first().is_none_or(|word| CLOSERS.contains(&word.as_str()));
-        // A redirect with no command of its own, as `> x` and what stands behind `( ... )`, empties or fills a file all the
-        // same. Bash runs it as `: > x`, and so it is read.
+        // Such a redirect is no command: the rules about pipes and groups know a group by it. It empties or fills a file all the
+        // same, so it is noted here.
         if part.words.is_empty() && part.writes.iter().any(|file| file != "/dev/null") {
-            part.words.push(":".into());
+            self.bare.push(part.writes.clone());
         }
         if !part.words.is_empty() || !part.input.is_empty() || part.grouped || part.reads_output {
             self.line.push(self.parts.len());
@@ -1500,13 +1504,18 @@ fn read_at(text: &str, level: usize) -> Result<Script, Unsure> {
     if to.asleep && to.woken || to.index_asleep && counts() {
         return Err(Form);
     }
-    let Reader { parts, lines, values, into_group, defines, .. } = to;
+    let Reader { parts, lines, values, into_group, defines, bare, .. } = to;
     inner.extend(values);
     if may_run_output(&lines, &parts) {
         return Err(Output);
     }
     inner.extend(input::from_outside(&parts, &lines, &inner, input::Around { into_group, defines }, level)?);
-    Ok(Script { lines: lines.into_iter().map(|line| line.into_iter().map(|at| parts[at].clone()).collect()).collect(), inner, into_group })
+    Ok(Script {
+        lines: lines.into_iter().map(|line| line.into_iter().map(|at| parts[at].clone()).collect()).collect(),
+        inner,
+        into_group,
+        bare,
+    })
 }
 
 /// Whether a line gives the output of `<(...)` to something that is known to run a text. The commands in the brackets are read by
@@ -1697,7 +1706,9 @@ fn collect(text: &str, level: usize, onward: bool, out: &mut Vec<Part>) -> Resul
     if level > LEVELS {
         return Err(Form);
     }
-    let Script { lines, inner, into_group } = read(text)?;
+    let Script { lines, inner, into_group, bare } = read(text)?;
+    // Bash runs a redirect alone as `: > x`, and so a rule about commands gets it.
+    out.extend(bare.into_iter().map(|writes| Part { words: vec![":".into()], writes, ..Part::default() }));
     for text in &inner {
         collect(text, level + 1, false, out)?;
     }

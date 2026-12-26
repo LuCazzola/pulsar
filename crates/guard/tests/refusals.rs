@@ -875,6 +875,42 @@ fn a_file_that_the_command_can_change_is_not_judged_by_what_it_holds_now() {
     ]);
 }
 
+/// A redirect behind `( ... )` leaves the input where it is: what the group puts out still goes on to the shell behind it.
+#[test]
+fn a_redirect_behind_a_group_hides_nothing_from_a_shell() {
+    let run = Run::new(json!({}));
+    let delete = "printf '%s' 'gh api -X DELETE repos/acme/demo/issues/5'";
+    let commands = [
+        "(echo 'gh pr merge 9') 2> x | sh".to_string(),
+        format!("({delete}) 2> x | sh"),
+        format!("({delete}) 3> x | sh"),
+        format!("({delete}) 2> x | bash -s"),
+        format!("({delete}) 2> x | xargs -I{{}} sh -c '{{}}'"),
+        "(cat s.txt) 2> x | sh".into(),
+        "(python3 gen.py) 2> x | sh".into(),
+        "(base64 -d f) 2> x | sh".into(),
+        "(cat f) 2> x | cat | sh".into(),
+        "(cat | sh) < f 2> x".into(),
+        "(cat) < f 2> x | sh".into(),
+    ];
+    let role = |command: &str| {
+        let event = json!({"tool_name": "Bash", "cwd": run.work, "tool_input": {"command": command}});
+        guard::role::check(&claude_code::read(&event.to_string()).expect("a call"), &run.work, &run.places)
+    };
+    // Each guard answers as it does without the redirect of the errors, and the session guard refuses each one.
+    for command in &commands {
+        let plain = command.replace(" 2> x", "").replace(" 3> x", "");
+        let why = run.ask(&plain).expect_err(&plain).to_string();
+        run.session(json!({}));
+        run.refuses(&why, &[command.as_str()]);
+        assert_eq!(role(command), role(&plain), "{command}");
+    }
+    for command in ["(echo 'gh pr merge 9') 2> x | sh", "(cat s.txt) 2> x | sh", "(base64 -d f) 2> x | sh"] {
+        assert!(role(command).is_err(), "{command}");
+    }
+    run.passes(&["(cargo test) 2> x | tail -n 3", "(echo ls) 2> x | sh"]);
+}
+
 /// A comment and a new issue call nobody by name, also with a file that the command writes first.
 #[test]
 fn a_comment_from_a_file_that_the_command_can_change_is_not_sent() {
