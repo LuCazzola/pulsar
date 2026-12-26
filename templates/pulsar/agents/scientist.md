@@ -1,7 +1,7 @@
 ---
 name: scientist
 can: research
-model: claude-opus-5-5
+model: claude-opus-5-6
 effort: high
 max_minutes: 120
 max_tasks: 1
