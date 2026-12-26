@@ -33,7 +33,6 @@ fn show(text: &[u8]) {
     let _ = std::io::stdout().write_all(text);
 }
 
-#[allow(dead_code)] // the probe
 fn the_suite_of_the_page() {
     let began = Instant::now();
     let mut node = Command::new("node");
@@ -51,7 +50,7 @@ fn the_suite_of_the_page() {
         show(&done.stderr);
     }
     assert!(done.status.success(), "a case of tests/page/ failed");
-    assert!(count("pass ").is_some_and(|passed| passed >= 17), "too few cases ran: {said}");
+    assert!(count("pass ").is_some_and(|passed| passed >= 37), "too few cases ran: {said}");
     assert_eq!([count("fail "), count("skipped "), count("todo ")], [Some(0); 3], "a case was skipped: {said}");
 }
 
@@ -60,34 +59,7 @@ fn the_page_in_chrome_and_the_rust_program_do_an_answer_and_a_setting() {
     if !chrome() {
         return;
     }
-    let mut seen = String::new();
-    for round in 1..=3 {
-        for folder in ["tests/page_before/", "tests/page/"] {
-            let began = Instant::now();
-            let mut node = Command::new("node");
-            node.args(["--test", folder]).current_dir(program::repository()).stdin(Stdio::null());
-            let done = node.output().expect("node starts");
-            let said = String::from_utf8_lossy(&done.stdout);
-            let lines: Vec<&str> = said.lines().collect();
-            let counts: Vec<&str> =
-                lines.iter().filter(|l| ["# tests", "# pass", "# fail", "# skipped"].iter().any(|w| l.starts_with(w))).copied().collect();
-            seen += &format!("round {round} {folder} {:.1} s {counts:?}\n", began.elapsed().as_secs_f64());
-            for (n, line) in lines.iter().enumerate() {
-                let line_ = line.trim_start();
-                if line_.starts_with("ok ") || line_.starts_with("not ok ") {
-                    let time = lines.get(n + 2).map_or("", |l| l.trim());
-                    if round == 1 {
-                        seen += &format!("  {line_} [{time}]\n");
-                    }
-                    if line_.starts_with("not ok") {
-                        for more in lines.iter().skip(n + 1).take(30).take_while(|l| !l.contains("stack:")) {
-                            seen += &format!("    | {}\n", more.trim().chars().take(220).collect::<String>());
-                        }
-                    }
-                }
-            }
-        }
-    }
+    the_suite_of_the_page();
 
     let mut world = world!();
     world.with_work();
@@ -118,12 +90,7 @@ fn the_page_in_chrome_and_the_rust_program_do_an_answer_and_a_setting() {
     let done = node.wait_with_output().expect("node ends");
     show(&done.stdout);
     show(&done.stderr);
-    assert!(
-        done.status.success(),
-        "the page did not get what it expects: {}\n{}\nPROBE\n{seen}",
-        String::from_utf8_lossy(&done.stdout),
-        String::from_utf8_lossy(&done.stderr)
-    );
+    assert!(done.status.success(), "the page did not get what it expects: {}", String::from_utf8_lossy(&done.stderr));
 
     assert_eq!(sent.len(), 2, "one request for the answer and one for the setting");
     let requests = page.world.github.requests();
@@ -131,5 +98,4 @@ fn the_page_in_chrome_and_the_rust_program_do_an_answer_and_a_setting() {
     assert_eq!(comments.len(), 1, "the answer is one comment on #5");
     assert!(comments[0].body["body"].as_str().is_some_and(|body| body.contains("Answer: yes")), "{}", comments[0].body);
     assert!(!requests.iter().any(|r| r.method == "PUT" && r.path.ends_with("/merge")), "nothing was merged");
-    panic!("PROBE\n{}{seen}", String::from_utf8_lossy(&done.stdout));
 }
