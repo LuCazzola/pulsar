@@ -43,32 +43,24 @@ impl std::fmt::Display for Number {
     }
 }
 
-/// A plan as it was just made. A yes is for these values, so nothing reads them back from its file, which others can write.
+/// A plan as it was just made, and as its file keeps it, which Python reads too. A yes is for these values, so nothing reads
+/// them back from that file, which others can write.
+#[derive(Serialize)]
 pub struct Plan {
+    #[serde(skip)]
     pub number: Number,
+    given: Json,
+    pub(crate) answers: Answers,
     /// All that the setup changes, as the person reads it.
     pub text: String,
     /// What the yes is for, in a few lines.
     pub(crate) short: String,
+    unaccepted: Vec<String>,
     /// How many things the plan asks the person to read.
     pub(crate) notes: usize,
-    pub(crate) answers: Answers,
+    pub(crate) events: bool,
     /// Branch to the mark of its protection after the setup.
     pub(crate) protect: Ordered<String>,
-    pub(crate) events: bool,
-}
-
-/// The file of a plan. Python reads it too.
-#[derive(Serialize)]
-struct Kept<'a> {
-    given: &'a Json,
-    answers: &'a Answers,
-    text: &'a str,
-    short: String,
-    unaccepted: &'a [String],
-    notes: usize,
-    events: bool,
-    protect: Ordered<String>,
 }
 
 /// Checks the answers and writes the plan. Nothing else changes, here or on GitHub.
@@ -108,19 +100,11 @@ pub fn make(project: &Project, given: &Json) -> Result<Plan> {
     let text = draft.text(&number)?;
     let marks = draft.protect.iter().flatten().map(|one| (one.branch.clone(), mark_of(&one.then))).collect();
     let (short, notes, protect) = (draft.short(), draft.notes.len(), Ordered(marks));
-    let kept = Kept {
-        given,
-        answers: &answers,
-        text: &text,
-        short: short.clone(),
-        unaccepted: project.unaccepted(),
-        notes,
-        events,
-        protect: protect.clone(),
-    };
-    let kept = serde_json::to_string_pretty(&kept).expect("a plan is JSON");
-    files::write_whole(&number.file(project.computer, "json"), &kept)?;
-    Ok(Plan { number, text, short, notes, answers, protect, events })
+    let unaccepted = project.unaccepted().to_vec();
+    let plan = Plan { number, given: given.clone(), answers, text, short, unaccepted, notes, events, protect };
+    let kept = serde_json::to_string_pretty(&plan).expect("a plan is JSON");
+    files::write_whole(&plan.number.file(project.computer, "json"), &kept)?;
+    Ok(plan)
 }
 
 /// All that a plan is made of.
