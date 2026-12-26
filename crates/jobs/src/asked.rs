@@ -278,9 +278,16 @@ fn queue(asker: &Asker, wanted: Wanted, clone: &Clone, github: &Runner, claim: i
         return Err(fault);
     }
     store::look_now(computer);
-    let full = no_room(computer, &job)?;
+    let full = no_room(computer, &job).map_err(|fault| told(asker, fault));
+    Ok(queued_as(job, full))
+}
+
+/// The answer for a job that is in the queue. A fault of `no_room` says nothing against that: a caller that took it for "not
+/// started" would take back what the job runs.
+fn queued_as(job: Job, full: Result<Option<String>>) -> Queued {
     let waits = format!(", and #{} waits for it. Your work on that issue ends here: record it", job.issue);
-    Ok(Queued { text: format!("{} is in the queue{}", job.id, if job.waited_for { "" } else { &waits }), id: job.id, waits: full })
+    let full = full.unwrap_or_else(|fault| Some(format!("the reason for its wait is not known: {fault}")));
+    Queued { text: format!("{} is in the queue{}", job.id, if job.waited_for { "" } else { &waits }), id: job.id, waits: full }
 }
 
 /// Why the job waits: no place that could take it has room now. From what is known without a question to a place.
@@ -461,4 +468,17 @@ pub fn put_away(answers: &Path) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_fault_after_the_job_is_queued_leaves_it_queued() {
+        let job = Job { id: "j00000001".into(), issue: 5, ..Job::default() };
+        let queued = queued_as(job, Err(Fault::new("the words make no pattern")));
+        assert!(queued.text.starts_with("j00000001 is in the queue, and #5 waits for it"), "{}", queued.text);
+        assert_eq!(queued.waits.as_deref(), Some("the reason for its wait is not known: the words make no pattern"));
+    }
 }
