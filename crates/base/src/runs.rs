@@ -84,9 +84,12 @@ pub enum Way {
         run: u32,
         until: String,
         goal: String,
-        /// The [`time`] when the first of its passes started. It names this run among those under one name.
+        /// The [`time`] when the first of its passes started. It names this run among those under one name. Only the note
+        /// of a run that goes on has it and `prefer`: a record keeps its form.
+        #[serde(skip)]
         since: String,
         /// What the person asked it to do first. Empty: the ranking.
+        #[serde(skip)]
         prefer: Vec<String>,
     },
 }
@@ -301,7 +304,12 @@ fn note_path(computer: &Computer, id: &str) -> PathBuf {
 }
 
 pub fn write_note(computer: &Computer, id: &str, note: &Note) -> Result<()> {
-    files::write_whole(&note_path(computer, id), &text::json(note))
+    let mut written = serde_json::to_value(note).unwrap_or_default();
+    if let (Way::Restless { since, prefer, .. }, Value::Object(written)) = (&note.way, &mut written) {
+        written.insert("since".into(), since.as_str().into());
+        written.insert("prefer".into(), prefer.clone().into());
+    }
+    files::write_whole(&note_path(computer, id), &text::json(&written))
 }
 
 /// The run ended, so it does nothing any more.
