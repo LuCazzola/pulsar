@@ -58,7 +58,7 @@ Any other static host works too: put the folder `web/` there, then run `pulsar p
 
 A computer encrypts `state.json` and each picture before it pushes them: AES-256-GCM, with a key from a secret of 128 random bits. The secret is made at your first `pulsar page`, lies in `~/.config/pulsar/page.key`, and never goes to GitHub. No agent session reads that folder.
 
-- Each file is bound to its folder and its kind. The page shows nothing of a file that was changed, moved, or is not sealed, and says so.
+- Each file is bound to its folder and its kind. A device with the secret shows nothing of a file that was changed, moved, or is not sealed, and says so. Of a state that is not sealed, it takes only the computer's name.
 - A picture has a name there that says nothing about it: an HMAC of its name here.
 - All repositories and computers of yours have one secret. A second computer asks for it once, at `pulsar page` in a terminal. `pulsar page --code` shows it on a computer that has it.
 - Without the secret, or with a damaged file of it, a computer writes nothing and does no request of the page. `pulsar status` and `pulsar doctor` say why.
