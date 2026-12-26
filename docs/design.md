@@ -199,7 +199,7 @@ Milestones go by the owner's ranking: a line `Rank: 2` at the end of the milesto
 
 **Branches.** All are under `agents/pulsar/`. `agents/pulsar/<agent>/<name>` is a work branch, and goes at its merge. `agents/pulsar/<name>` is a collection branch, the target of a constellation: `main` by default, another for a release line. The runner makes it, and brings the default branch in at each sync. When both changed the same lines, the sync stops, and a person merges.
 
-**A goal can collect on a branch of its own.** Three lines at the end of a milestone's text say so: `Branch: agents/pulsar/<name>`, `Next: agents/pulsar/<name>` and `Ask: each change`, `goal done` or `never`. `github::way` reads them. `Ask:` is read and kept, and nothing acts on it yet.
+**A goal can collect on a branch of its own.** Three lines at the end of a milestone's text say so: `Branch: agents/pulsar/<name>`, `Next: agents/pulsar/<name>` and `Ask: each change`, `goal done` or `never`. `github::way` reads them.
 
 - **What wins** for a task is the milestone's `Branch:`, then the `target` of the constellation, then `agents/pulsar/main`. The runner notes the branch at the task's first push, and the task keeps it.
 - **The branch** is made before the first session of a goal with an open issue, and takes in the next one there. The prompt names it. A line that cannot be read holds the tasks of that milestone.
@@ -218,6 +218,14 @@ Milestones go by the owner's ranking: a line `Rank: 2` at the end of the milesto
 - Each commit is one of three: a merge that the reviewer approved, git's own merge of the default branch, or the owner's push.
 
 Else the page says why, and the owner runs `pulsar approve`.
+
+**When the owner is asked** is the milestone's `Ask:`, and `goal done` without the line (`github::due`). The runner opens the pull request only when the question is due, and the page asks only then. One that is open from before stays open.
+
+- **The goal of a change** is the milestone of the task in its `Fixes #<n>:`. The commits come from git and each page of pull requests is read, so no cut list hides a change. A goal is done when no task of it is open but those in `ready-for-human`.
+- **`goal done`** asks when the goal is done, **`each change`** at once, **`never`** not at all.
+- **Work of no goal**, such as of `Issueless`, goes with the next question of a goal. It asks at once when a goal asks at each change, or when no unfinished goal here will ask.
+- **"Not until the goal is done"** writes `Ask: goal done` into each unfinished goal that asks at each change, with the person's own `gh`. So it holds on each computer. It is not offered while a finished goal asks.
+- **In doubt** nothing is opened or asked: a milestone that cannot be read, or no answer of GitHub. The run and the page say why.
 
 **The owner's own work is not slowed.** With `[review] scope = "agents"`, a workflow posts the status on the owner's pull requests. GitHub cannot require a status for some only. It runs from the base branch, so a pull request cannot change its judge. The owner must have opened it, made the last change and made each commit, by the account's id. An organization is no person: there it takes the names in `[trust] control`. Any doubt means no status.
 

@@ -13,6 +13,7 @@ use desk::locks::{Locks, Name};
 use github::blocks::{a_question_waits, said};
 use github::collection::Collected;
 use github::data::{Issue, Milestone, Pull};
+use github::labels::Labels;
 use github::milestones::{is_bucket, rank_of};
 use github::trust::Whose;
 use github::waiting::{self, Waiting};
@@ -139,14 +140,23 @@ fn read(computer: &Computer, repo: &str, url: &str) -> Result<Known> {
     let mut pulls: Vec<Pull> = gh.all("/pulls?state=open")?;
     let is_ours = |pull: &&Pull| policy.whose(pull) == Whose::Collection && pull.base.branch == clone.default;
     let collected: Vec<u64> = pulls.iter().filter(is_ours).map(|pull| pull.number).collect();
+    // The questions that cannot be made now. None of them left takes the trouble away.
+    let mut unsaid = Vec::new();
     if !collected.is_empty() {
         let declined = files::note(&computer.state.join("page").join(repo).join("declined.json"));
         let work = Collected::of(computer, &clone)?;
-        let asker = Asker { clone: &clone, gh: &gh, policy: &policy, work: &work, declined: &declined };
+        let labels = lines::labels(clone.text(".skills/azimuth/azimuth.toml")?.as_deref());
+        let waits = Labels::noted(&labels).name("ready-for-human").to_string();
+        let asker = Asker { computer, waits: &waits, clone: &clone, gh: &gh, policy: &policy, work: &work, declined: &declined };
         for number in collected {
-            open.asks.extend(asker.ask(number)?.and_then(|ask| ask.as_object().cloned()));
+            // A question that cannot be made holds back only itself: the rest of the state is told.
+            match asker.ask(number) {
+                Ok(ask) => open.asks.extend(ask.and_then(|ask| ask.as_object().cloned())),
+                Err(fault) => unsaid.push(format!("Pulsar cannot say whether to ask about #{number}: {}", fault.first_line())),
+            }
         }
     }
+    trouble::note(computer, repo, "merge-question", &unsaid.join(" "), Some(1))?;
     open.asks.sort_by(|one, other| tables::text(one, "asked").cmp(tables::text(other, "asked")));
     let closed: Vec<Pull> = gh.get("/pulls?state=closed&sort=updated&direction=desc&per_page=100")?;
     let merged = merged(&closed);
