@@ -533,6 +533,16 @@ describe('the control page', {concurrency: 6, timeout: 120e3}, () => {
     await nowhere(page);
   });
 
+  it('the top says until when the account waits for its usage limit, and nothing after that moment', async t => {
+    const github = new GitHub(), at = hours => new Date(Date.now() + hours * 36e5).toISOString().replace(/\.\d+/, '');
+    github.change({waits_until: at(3)});
+    const page = await signed(t, {github});
+    await page.says('The agents wait until ');
+    await page.says('the usage limit is reached');
+    github.change({waits_until: at(-1)});
+    await page.wait(`!document.body.innerText.includes('the usage limit is reached')`, 30);
+    assert.deepEqual(page.errors, []);
+  });
   it('an answer leaves as one request, with the id of its question', async t => {
     const second = {...question, id: 'issue-13', title: 'And this?', head: 'b'.repeat(40)}, page = await signed(t, {github: new GitHub(state({asks: [question, second]}))});
     await page.press('Question 2 of 2');

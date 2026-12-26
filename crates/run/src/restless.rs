@@ -1,21 +1,22 @@
 //! `pulsar restless`: a constellation pass after pass, with no idle time, until a moment.
 //!
 //! A failed pass does not end it, such as one with a spent usage limit or a cut line: it waits, longer each time, and goes on.
+//! When the limit's message says when it ends, the run waits until then instead.
 //! It ends at its deadline, by a person, by the budget, and after a pass that found nothing to do. The record says which.
 use std::os::unix::process::CommandExt;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
 use base::computer::variable;
-use base::runs::{self, After, Outcome, Way};
+use base::runs::{self, After, Note, Outcome, Way};
 use base::text::slug;
-use base::{Computer, Fault, Result, Routine, fail, routines};
+use base::{Computer, Fault, Result, Routine, fail, limit, pause, routines};
 use github::milestones::Preference;
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
-use jiff::{SignedDuration, Zoned};
+use jiff::{SignedDuration, Timestamp, Zoned};
 
-use crate::passes::{Pass, Passed, Running, fresh};
+use crate::passes::{LEAST, Over, Pass, Passed, Running, fresh, held};
 use crate::{preflight, stop};
 
 /// How long it waits after a failed pass, in seconds, and after each further one. A usage limit comes back with time.
@@ -129,6 +130,9 @@ impl Run<'_> {
         // In a row. Only the first of them is recorded as a fault of its own: a night without a line is one, and not forty.
         let mut failures = 0;
         while Zoned::now() < self.deadline {
+            if let Some(why) = self.wait_for_the_limit(&routine, passes)? {
+                return end(&why);
+            }
             passes = passes.saturating_add(1);
             let passed = match fresh(self.computer, &routine) {
                 Ok(None) => return end("the constellation is gone from the default branch"),
@@ -138,7 +142,10 @@ impl Run<'_> {
                 }
                 Err(fault) => self.failed(&routine, &fault, Outcome::PreflightFailed, failures)?,
             };
-            if let Some(over) = passed.over {
+            let limited = matches!(passed.over, Some(Over::Limited(_)));
+            if let Some(over) = passed.over
+                && !limited
+            {
                 return Ok(End { why: over.to_string(), recorded: true });
             }
             if stop::ends(self.computer, routine.id(), After::Round)? {
@@ -146,10 +153,13 @@ impl Run<'_> {
             }
             if passed.worked {
                 failures = 0;
+            } else if limited || passed.failed && held(self.computer, &routine).is_ok_and(|until| until.is_some()) {
+                // The next turn waits until the limit ends.
             } else if passed.failed {
                 let wait = Duration::from_secs(self.waits[failures.min(self.waits.len() - 1)]);
                 failures += 1;
-                if Duration::try_from(self.deadline.duration_since(&Zoned::now())).unwrap_or_default() <= wait {
+                let left = Duration::try_from(self.deadline.duration_since(&Zoned::now())).unwrap_or_default();
+                if left <= wait {
                     return end("its last pass failed, and its time is over before the next try");
                 }
                 self.computer.tell(format!("pass {passes} had only failures: waiting {} min before the next", wait.as_secs() / 60));
@@ -199,7 +209,36 @@ impl Run<'_> {
         Ok(Passed { failed: true, ..Passed::default() })
     }
 
-    /// Wait. A stop ends the wait, and returns true.
+    /// A usage limit holds each session of the account, so the next pass waits until it ends. A stop, a pause and `pulsar
+    /// resume` end the wait within seconds. Returns why the run is over, when it is.
+    fn wait_for_the_limit(&self, routine: &Routine, passes: u32) -> Result<Option<String>> {
+        let mut told = None;
+        // A note that cannot be read does not hold here: the pass tells what is wrong with it.
+        while !pause::on(self.computer, routine.repo())
+            && let Ok(Some(until)) = held(self.computer, routine)
+        {
+            if self.deadline.timestamp().duration_since(until) < LEAST {
+                let ends = limit::words(self.deadline.timestamp());
+                return Ok(Some(format!("{}, and its time is over at {ends}", Over::Limited(until))));
+            }
+            if told != Some(until) {
+                told = Some(until);
+                self.computer.tell(format!("{}: waiting until then", Over::Limited(until)));
+                let way = Way::Restless { run: passes, until: runs::time(&self.deadline), goal: self.asked.goal.clone() };
+                let note = Note { way, started: runs::time(&Zoned::now()), at_work: None };
+                runs::write_note(self.computer, routine.id(), &note)?;
+                preflight::show_on_the_page(self.computer, routine.repo());
+            }
+            if stop::ends(self.computer, routine.id(), After::Round)? {
+                return Ok(Some("stopped by the person".into()));
+            }
+            let left = Duration::try_from(until.duration_since(Timestamp::now())).unwrap_or_default();
+            std::thread::sleep(left.min(LOOK));
+        }
+        Ok(None)
+    }
+
+    /// Wait. A stop or a pause ends the wait. A stop returns true.
     fn stopped_during(&self, wait: Duration, routine: &Routine) -> Result<bool> {
         let end = Instant::now() + wait;
         loop {
@@ -207,7 +246,7 @@ impl Run<'_> {
                 return Ok(true);
             }
             let left = end.saturating_duration_since(Instant::now());
-            if left.is_zero() {
+            if left.is_zero() || pause::on(self.computer, routine.repo()) {
                 return Ok(false);
             }
             std::thread::sleep(left.min(LOOK));

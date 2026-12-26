@@ -8,6 +8,7 @@ publish = false
 
 [dependencies]
 base = { workspace = true }
+jiff = { version = "0.2", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 regex = "1"
 ring = "0.17"
 rustix = { version = "1", features = ["fs", "process"] }
