@@ -131,11 +131,7 @@ impl Talks {
         let ledger = Ledger::of(&self.computer, &self.repo);
         let spending = ledger.begin(planner.agent().unwrap_or("planner"), "", session.limit)?;
         let end = Fit::of(agent.as_ref()).and_then(|fit| fit.run(&self.computer, &session));
-        let usd = match &end {
-            Ok(End::NotStarted { .. }) => Some(0.0),
-            Ok(End::Ended(answer)) => answer.cost_usd,
-            Ok(End::TimedOut) | Err(_) => None,
-        };
+        let usd = end.as_ref().ok().and_then(End::cost_usd);
         ledger.end(spending, usd)?;
         match end? {
             End::Ended(answer) if !answer.failed => Ok(answer),

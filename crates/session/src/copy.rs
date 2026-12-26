@@ -139,15 +139,6 @@ impl WorkingCopy {
         above.read(last, most)
     }
 
-    /// The names in a folder. None when it is not there, or a link is on the way.
-    pub fn names_in(&self, folder: &str) -> Vec<String> {
-        let names = || {
-            let (above, last) = self.top()?.above(Path::new(folder))?;
-            above.inner(last)?.names()
-        };
-        names().unwrap_or_default().into_iter().filter_map(|name| name.into_string().ok()).collect()
-    }
-
     /// The end of a plain file, `most` bytes of it. None as for [`WorkingCopy::read`], but not for its size.
     pub fn tail(&self, name: &str, most: u64) -> Option<Vec<u8>> {
         let (above, last) = self.top().ok()?.above(Path::new(name)).ok()?;
@@ -316,7 +307,7 @@ mod tests {
             fs::write(copy.folder().join(SCRATCH).join(name), "old").expect("a plain folder");
         }
         copy.without_report().expect("no report");
-        assert_eq!(copy.names_in(SCRATCH), ["notes.md"]);
+        assert_eq!(names_in(&copy, SCRATCH), ["notes.md"]);
     }
 
     /// The person's checkout, and the copy that is made of it.
@@ -390,8 +381,9 @@ mod tests {
         copy.write(REPORT, b"done").expect("a report");
         assert_eq!(fs::read_dir(&outside).expect("it").count(), 0, "the report went through the link");
         assert!(!copy.git(&["status", "--porcelain"]).text().contains("report"), "git sees the notes");
-        assert_eq!(copy.names_in(SCRATCH), ["report.md"]);
-        assert!(source.names_in(SCRATCH).is_empty(), "a link was followed");
+        assert_eq!(names_in(&copy, SCRATCH), ["report.md"]);
+        fs::write(outside.join("theirs"), "theirs").expect("a file");
+        assert!(source.read(".pulsar-run/theirs", 9).is_none(), "a link was followed");
     }
 
     #[test]
@@ -402,6 +394,12 @@ mod tests {
         assert_eq!(copy.tail("long", 3).as_deref(), Some(&b"789"[..]));
         assert_eq!(copy.tail("long", 99).map(|bytes| bytes.len()), Some(10));
         assert_eq!(copy.tail("link", 99), None);
+    }
+
+    /// The names in a folder of the copy.
+    fn names_in(copy: &WorkingCopy, folder: &str) -> Vec<String> {
+        let entries = fs::read_dir(copy.folder().join(folder)).expect("a folder").flatten();
+        entries.map(|entry| entry.file_name().to_string_lossy().into_owned()).collect()
     }
 
     /// A working copy with one commit, beside a file of the person.
