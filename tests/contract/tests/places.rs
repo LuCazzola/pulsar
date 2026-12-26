@@ -1,10 +1,11 @@
 //! A place for jobs, and a job from a session's request to its end: what stays in the files, and who may change them.
 use std::fs::File;
 use std::io::{Read, Write};
+use std::os::unix::fs::PermissionsExt;
 use std::process::Stdio;
 use std::time::Duration;
 
-use contract::{Ran, World, json_file, program, world};
+use contract::{Ran, World, json_file, program, world, world_with_boxes};
 use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
 use serde_json::{Value, json};
 
@@ -221,6 +222,48 @@ esac
 PULSAR_OUT=$out exec "$@""#;
 
 const REAL: [&str; 6] = ["place", "test", "zanzibar", "--real", "--cut", "3"];
+/// The programs of a cluster, on the computer that stands for it: each job of its queue is a group of processes.
+const SLURM: [(&str, &str); 4] = [
+    (
+        "sbatch",
+        r#"for word; do case $word in --job-name=*) name=${word#--job-name=} ;; esac; run=$word; done
+mkdir -p AT/queue && setsid sh "$run" </dev/null >/dev/null 2>&1 &
+sleep 0.1; mkdir -p AT/queue; echo $! >"AT/queue/$name"; echo $!"#,
+    ),
+    (
+        "squeue",
+        r#"name=; while [ $# -gt 0 ]; do [ "$1" = -n ] && name=$2; shift; done
+for job in AT/queue/${name:-*}; do
+  [ -f "$job" ] && kill -0 -"$(cat "$job")" 2>/dev/null || continue
+  if [ -n "$name" ]; then cat "$job"; else echo "queue|$(cat "$job")|RUNNING"; fi
+done"#,
+    ),
+    (
+        "sacct",
+        r#"for number; do :; done
+for one in $(echo "$number" | tr , ' '); do [ -f "AT/queue/past-$one" ] && echo "$one|CANCELLED"; done; exit 0"#,
+    ),
+    (
+        "scancel",
+        r#"[ -f "AT/queue/$2" ] || exit 0
+one=$(cat "AT/queue/$2"); : >"AT/queue/past-$one"; kill -TERM -"$one" 2>/dev/null; exit 0"#,
+    ),
+];
+/// An `apptainer` that makes no box. To the test of a place it answers as a closed box does.
+const APPTAINER: &str = r#"
+for word; do case $word in
+  *:/work) work=${word%:/work} ;;
+  *:/work/out) out=${word%:/work/out} ;;
+esac; done
+case $* in *'try home'*)
+  echo result >"$out/result"
+  printf '%s\n' 'home 0' 'jobs 0' 'socket 0' 'system 0' 'variables 0' 'network 0' 'code 1' 'results 1' 'gpus 0'
+  exit 0 ;;
+esac
+until case $1 in *.sif) true ;; *) false ;; esac; do shift; done
+shift
+cd "$work" && PULSAR_OUT=$out exec "$@""#;
+
 /// What no report may name.
 const PRIVATE: [&str; 8] = ["zofia", "bigbox", "secretacct", "secretpart", "zanzibar", "192.0.2.7", "hidden-group", "/srv/"];
 
@@ -284,6 +327,62 @@ fn the_real_test_of_a_place_does_each_step_and_reports_it() {
     let said = report(&ran.out);
     assert!(ran.code == Some(1) && line(&said, "the box holds back").contains("takes no such job"), "{said}");
     assert!(jobs_that_go_on(&world).is_empty());
+}
+
+/// The same command at a cluster, and at this computer, which has no line to cut.
+#[test]
+fn the_real_test_of_a_cluster_and_of_this_computer() {
+    let world = world!();
+    with_far(&world);
+    let at = world.path("").display().to_string();
+    for (name, script) in SLURM.iter().chain(&[("apptainer", APPTAINER)]) {
+        world.program(name, &script.replace("AT/", &format!("{}/", at.trim_end_matches('/'))));
+    }
+    world.write("far/small.sif", "image");
+    // The digest of the five letters in that file.
+    let image = "small = \"~/small.sif@sha256:6105d6cc76af400325e94d588ce511be5bfdbb73b437dc51eca43917d7a43e3d\"";
+    // Written by hand: `place add` asks a cluster about its test once a minute only.
+    let file = format!(
+        "kind = \"slurm\"\n[private]\nssh = \"zofia@bigbox\"\nfolder = \"~/jobs\"\n[box]\nkind = \"apptainer\"\n[box.images]\n{image}\n"
+    );
+    world.write("config/places/zanzibar.toml", &file);
+    for (path, mode) in [("config/places", 0o700), ("config/places/zanzibar.toml", 0o600)] {
+        std::fs::set_permissions(world.path(path), std::fs::Permissions::from_mode(mode)).expect("for the person alone");
+    }
+    let ran = real(&world, None);
+    let said = report(&ran.out);
+    assert_eq!(ran.code, Some(0), "{}", ran.out);
+    assert!(said.contains("kind: slurm") && said.lines().filter(|line| line.starts_with("pass ")).count() == 4, "{said}");
+
+    let mut world = world!();
+    // With no systemd, pulsar starts a job of this computer itself. Its `PATH` has no folder for temporary files, such as
+    // that of the stand-ins, so the container program stands in the state of pulsar.
+    world.set("PULSAR_NO_SYSTEMCTL", "1");
+    world.write("state/bin/podman", &format!("#!/bin/sh\n{ENGINE}\n"));
+    std::fs::set_permissions(world.path("state/bin/podman"), std::fs::Permissions::from_mode(0o755)).expect("it can start");
+    let image = format!("small=busybox@sha256:{}", "0".repeat(64));
+    done(world.at_terminal(&["place", "add", "zanzibar", "--box", "podman", "--image", &image], ""));
+    let ran = real(&world, None);
+    let said = report(&ran.out);
+    assert_eq!(ran.code, Some(0), "{}", ran.out);
+    assert!(said.contains("kind: here") && line(&said, "line is cut").starts_with("not done "), "{said}");
+    assert!(line(&said, "is stopped").starts_with("pass ") && jobs_that_go_on(&world).is_empty(), "{said}");
+}
+
+/// A real box of `bwrap`: the look finds the processes of the job in it, and none after the stop.
+#[test]
+fn the_real_test_passes_in_a_real_box_of_this_computer() {
+    if !program::box_for("places::the_real_test_passes_in_a_real_box_of_this_computer") {
+        return;
+    }
+    let mut world = world_with_boxes!(contract::world::CONFIG);
+    world.set("PULSAR_NO_SYSTEMCTL", "1");
+    done(world.at_terminal(&["place", "add", "zanzibar", "--box", "bwrap"], ""));
+    let ran = real(&world, None);
+    let said = report(&ran.out);
+    eprintln!("{said}");
+    assert_eq!(ran.code, Some(0), "{}", ran.out);
+    assert!(line(&said, "from its start").starts_with("pass ") && line(&said, "is stopped").starts_with("pass "), "{said}");
 }
 
 /// What goes wrong at the place is a failed step, never a passed one: a changed byte, a job that vanished, a process that

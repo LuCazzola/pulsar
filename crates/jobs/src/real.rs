@@ -23,6 +23,9 @@ const CLUSTER_LOOK: Duration = Duration::from_secs(15);
 const GONE_SECONDS: f64 = 20.0;
 /// For a job to end after its stop, and for its processes to go.
 const STOP: Duration = Duration::from_secs(120);
+/// For a stopped job that the place cannot say anything about, such as on a cluster with no record of past jobs: the watcher
+/// gives it up after some minutes, and it is stopped then.
+const STOP_UNKNOWN: Duration = Duration::from_secs(8 * 60);
 const PROCESSES: Duration = Duration::from_secs(10);
 /// The same on a cluster, which can take its time to end a job.
 const CLUSTER_PROCESSES: Duration = Duration::from_secs(120);
@@ -213,7 +216,8 @@ impl Real<'_> {
     }
 
     fn look_every(&self) -> Duration {
-        if self.place().kind() == Kind::Slurm { CLUSTER_LOOK } else { LOOK }
+        // Never less often than a cut line lasts, so that one look falls in it.
+        if self.place().kind() == Kind::Slurm { CLUSTER_LOOK.min(self.options.cut) } else { LOOK }
     }
 
     fn processes_go_within(&self) -> Duration {
@@ -318,7 +322,9 @@ impl Real<'_> {
                 said = now;
                 self.person.tell(said.clone());
             }
-            if job.state == State::Lost || !job.gone.is_empty() && hours_since(&job.gone) * 3600.0 >= GONE_SECONDS {
+            // A job that was stopped can be unknown for a while: then the rule of each job closes it.
+            let unknown = !job.gone.is_empty() && hours_since(&job.gone) * 3600.0 >= GONE_SECONDS;
+            if job.state == State::Lost || unknown && store::stopping(self.computer(), &job).is_none() {
                 return Err(Halt::Failed("the job vanished: the place does not know it any more", "see whether the place started anew"));
             }
             if !job.state.is_active() || there(&job) {
@@ -413,7 +419,7 @@ impl Real<'_> {
             return Err(Halt::Failed("the look at the place does not see the job while it runs", "report this: no stop can be shown here"));
         }
         store::stop(self.computer(), &job, "the real test stops it")?;
-        let job = self.drive(&job.id, STOP, |_| false)?;
+        let job = self.drive(&job.id, STOP_UNKNOWN, |_| false)?;
         if job.state != State::Stopped {
             return Err(Halt::Failed("it did not end as a stopped job", "read its log"));
         }

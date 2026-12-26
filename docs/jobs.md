@@ -66,6 +66,7 @@ A place of kind `here` has no line to cut, so the third step says `not done`.
 At the end it prints a **report**: the date, the version, the kind of the place, and one line for each step. It names no host, address, user, account, partition, folder or nickname, so you can paste it into an issue. What the place and `ssh` say stays above it, on your terminal.
 
 - It takes about 2 minutes on an idle computer over SSH. On a cluster each job waits in the queue first, 60 minutes at most: `--wait <minutes>` changes that. `--cut <seconds>` changes how long the line is cut.
+- While the line is cut, other jobs at this place are not seen either. They go on.
 - The limits in the file of the place hold for these jobs. They go to the place that you name, also when its file names no project yet.
 - **Ctrl-C** stops the job that runs, and the report says what stays at the place. Then run the command again.
 - After a line that was cut, a login that asks you something asks you again.
