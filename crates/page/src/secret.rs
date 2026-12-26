@@ -4,6 +4,9 @@
 //!
 //! The secret is 128 random bits, in `page.key` of the person's own settings, which no session reads. HKDF makes one key for
 //! each use from it. It has no `Debug` and no `Display`, so no message, fault or log can hold it by mistake.
+//!
+//! A request of a device is sealed with it too, so the token of the page orders nothing. `pulsar page --new-secret` makes a
+//! new one and leaves a note sealed with the old one: a computer that reads it gives its secret up, and asks for the new one.
 use std::path::PathBuf;
 
 use base::{Computer, Fault, Result, fail, files};
@@ -19,6 +22,10 @@ const SECRET_LETTERS: usize = 26;
 const CHECK_LETTERS: usize = 4;
 /// How a sealed file begins. No JSON and no picture begins so.
 const MARK: &[u8] = b"PSL1";
+/// What `page.key` holds once another computer changed the secret.
+const CHANGED: &str = "changed";
+/// Where the notes of changed secrets are in the state repository. No computer has a folder of this name: its has a dot.
+pub(crate) const NOTES: &str = "changed/";
 
 pub struct Secret([u8; 16]);
 
@@ -42,18 +49,54 @@ impl Secret {
             Fault::at(&file, why)
         };
         let Some(text) = files::text(&file).map_err(|_| damaged())? else { return Ok(None) };
+        if text.trim() == CHANGED {
+            return Ok(None);
+        }
         Secret::from_code(&text).map(Some).ok_or_else(damaged)
     }
 
     /// The same, where there must be one.
     pub fn need(computer: &Computer) -> Result<Secret> {
         Secret::read(computer)?.ok_or_else(|| {
-            Fault::new("this computer has no secret of the control page, so it writes no state: run `pulsar page` in a terminal")
+            let was_changed = files::text(&Secret::file(computer)).ok().flatten().is_some_and(|text| text.trim() == CHANGED);
+            Fault::new(if was_changed {
+                "the secret of the control page was changed on another computer, so this one does no request and writes no state: run \
+                 `pulsar page` in a terminal, and type the code that `pulsar page --code` shows there"
+            } else {
+                "this computer has no secret of the control page, so it does no request and writes no state: run `pulsar page` in a \
+                 terminal"
+            })
         })
+    }
+
+    /// Give it up: another computer made a new one.
+    pub(crate) fn give_up(computer: &Computer) -> Result<()> {
+        files::write_private(&Secret::file(computer), &format!("{CHANGED}\n"))
     }
 
     pub fn keep(&self, computer: &Computer) -> Result<()> {
         files::write_private(&Secret::file(computer), &format!("{}\n", self.code()))
+    }
+
+    /// Keep one that this computer made to take the place of another. The mark goes first: a cut between the two leaves no
+    /// secret that counts as a stranger.
+    pub(crate) fn keep_as_made(&self, computer: &Computer) -> Result<()> {
+        files::write_private(&Secret::made_file(computer), &format!("{}\n", self.mark()))?;
+        self.keep(computer)
+    }
+
+    /// Whether [`Secret::keep_as_made`] kept this one. The other computers then write with the old one until they have it.
+    fn was_made_here(&self, computer: &Computer) -> bool {
+        files::text(&Secret::made_file(computer)).ok().flatten().is_some_and(|mark| mark.trim() == self.mark())
+    }
+
+    fn made_file(computer: &Computer) -> PathBuf {
+        computer.config.join("page.made")
+    }
+
+    /// It tells this secret from another one, and does not give it away.
+    fn mark(&self) -> String {
+        self.keys().name_of("pulsar secret made here")
     }
 
     /// The secret as the person copies it to another computer: its letters, and a check that finds a typing fault.
@@ -90,13 +133,16 @@ impl Secret {
         let root = hkdf::Salt::new(hkdf::HKDF_SHA256, &[]).extract(&self.0);
         let mut state = [0; 32];
         let mut names = [0; 32];
-        for (key, use_of_it) in [(&mut state, "pulsar page state 1"), (&mut names, "pulsar page names 1")] {
+        let mut requests = [0; 32];
+        for (key, use_of_it) in
+            [(&mut state, "pulsar page state 1"), (&mut names, "pulsar page names 1"), (&mut requests, "pulsar page requests 1")]
+        {
             let info = [use_of_it.as_bytes()];
             let filled = root.expand(&info, hkdf::HKDF_SHA256.hmac_algorithm()).and_then(|okm| okm.fill(key));
             filled.expect("32 bytes are far under what HKDF gives");
         }
-        let state = UnboundKey::new(&AES_256_GCM, &state).expect("a key of AES-256 has 32 bytes");
-        Keys { files: LessSafeKey::new(state), names: hmac::Key::new(hmac::HMAC_SHA256, &names) }
+        let key = |bytes: &[u8]| LessSafeKey::new(UnboundKey::new(&AES_256_GCM, bytes).expect("a key of AES-256 has 32 bytes"));
+        Keys { files: key(&state), requests: key(&requests), names: hmac::Key::new(hmac::HMAC_SHA256, &names) }
     }
 }
 
@@ -107,6 +153,7 @@ fn random(bytes: &mut [u8]) -> Result<()> {
 /// The keys that come from the secret.
 pub struct Keys {
     files: LessSafeKey,
+    requests: LessSafeKey,
     names: hmac::Key,
 }
 
@@ -121,18 +168,18 @@ pub fn is_sealed(file: &[u8]) -> bool {
 }
 
 impl Keys {
-    fn seal(&self, to: &[u8], nonce: [u8; NONCE_LEN], data: &[u8]) -> Result<Vec<u8>> {
+    fn seal(key: &LessSafeKey, to: &[u8], nonce: [u8; NONCE_LEN], data: &[u8]) -> Result<Vec<u8>> {
         let mut body = data.to_vec();
-        let sealed = self.files.seal_in_place_append_tag(Nonce::assume_unique_for_key(nonce), Aad::from(to), &mut body);
+        let sealed = key.seal_in_place_append_tag(Nonce::assume_unique_for_key(nonce), Aad::from(to), &mut body);
         sealed.map_err(|_| Fault::new("a file is too large to be sealed"))?;
         Ok([MARK, &nonce, &body].concat())
     }
 
-    fn open(&self, to: &[u8], file: &[u8]) -> Option<Vec<u8>> {
+    fn open(key: &LessSafeKey, to: &[u8], file: &[u8]) -> Option<Vec<u8>> {
         let (nonce, body) = file.strip_prefix(MARK)?.split_at_checked(NONCE_LEN)?;
         let mut body = body.to_vec();
         let nonce = Nonce::try_assume_unique_for_key(nonce).ok()?;
-        let length = self.files.open_in_place(nonce, Aad::from(to), &mut body).ok()?.len();
+        let length = key.open_in_place(nonce, Aad::from(to), &mut body).ok()?.len();
         body.truncate(length);
         Some(body)
     }
@@ -141,12 +188,40 @@ impl Keys {
     pub fn seal_state(&self, place: &str, state: &[u8]) -> Result<Vec<u8>> {
         let mut nonce = [0; NONCE_LEN];
         random(&mut nonce)?;
-        self.seal(&bound("state", place, ""), nonce, state)
+        Keys::seal(&self.files, &bound("state", place, ""), nonce, state)
     }
 
     /// None for a file that is plain, changed, of another folder or of another secret.
     pub fn open_state(&self, place: &str, file: &[u8]) -> Option<Vec<u8>> {
-        self.open(&bound("state", place, ""), file)
+        Keys::open(&self.files, &bound("state", place, ""), file)
+    }
+
+    /// The request `id` for the computer of the folder `place`, as a device seals it.
+    pub fn seal_request(&self, place: &str, id: &str, request: &[u8]) -> Result<Vec<u8>> {
+        let mut nonce = [0; NONCE_LEN];
+        random(&mut nonce)?;
+        Keys::seal(&self.requests, &bound("request", place, id), nonce, request)
+    }
+
+    /// None for a file that is plain, changed, of another folder, id or secret, or no request at all.
+    pub fn open_request(&self, place: &str, id: &str, file: &[u8]) -> Option<Vec<u8>> {
+        Keys::open(&self.requests, &bound("request", place, id), file)
+    }
+
+    /// The path and the content of the note that this secret was changed. Only who has the secret can write it.
+    pub(crate) fn change_note(&self) -> Result<(String, Vec<u8>)> {
+        let mut nonce = [0; NONCE_LEN];
+        random(&mut nonce)?;
+        let file = Keys::seal(&self.files, &bound("changed", "", ""), nonce, CHANGED.as_bytes())?;
+        Ok((self.note_path(), file))
+    }
+
+    pub(crate) fn note_path(&self) -> String {
+        format!("{NOTES}{}", self.name_of("pulsar secret changed"))
+    }
+
+    pub(crate) fn says_changed(&self, note: &[u8]) -> bool {
+        Keys::open(&self.files, &bound("changed", "", ""), note).is_some()
     }
 
     /// The name in the state repository of the picture that this computer calls `name`. It says nothing to who has no secret.
@@ -164,11 +239,11 @@ impl Keys {
         }
         let mut nonce = [0; NONCE_LEN];
         nonce.copy_from_slice(&context.sign().as_ref()[..NONCE_LEN]);
-        self.seal(&to, nonce, data)
+        Keys::seal(&self.files, &to, nonce, data)
     }
 
     pub fn open_picture(&self, place: &str, name: &str, file: &[u8]) -> Option<Vec<u8>> {
-        self.open(&bound("media", place, name), file)
+        Keys::open(&self.files, &bound("media", place, name), file)
     }
 }
 
@@ -185,7 +260,7 @@ pub(crate) fn of_the_page(computer: &Computer, sealed: &[(String, Vec<u8>)], typ
         sealed.is_empty() || sealed.iter().any(|(place, file)| keys.open_state(place, file).is_some())
     };
     if let Some(secret) = Secret::read(computer)? {
-        if !opens(&secret) {
+        if !opens(&secret) && !secret.was_made_here(computer) {
             return fail(format!(
                 "your other computers seal with another secret than this one, and nothing was written: delete {}, then run `pulsar page` \
                  and type their code",

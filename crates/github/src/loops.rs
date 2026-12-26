@@ -388,10 +388,18 @@ impl Loop<'_> {
     fn run(&self, state: &State, tree: &str) -> Result<std::result::Result<f64, Outcome>> {
         let copy = Tree(self.work);
         let before = copy.files(&state.form.measures)?;
+        let stamps = copy.stamps(&before);
+        let folders = copy.folders()?;
+        // The system notes a change time in steps of some milliseconds: a change of the run gets a later one.
+        std::thread::sleep(Duration::from_millis(20));
         let came = measure(self.work, &state.form)?;
+        // A file that a run changed and put back has its content again, and a later change time.
+        let untouched = copy.stamps(&before) == stamps;
         copy.clear(&state.form, &before)?;
-        let same = copy.measured(&state.form.measures)? == state.measured;
+        let same = untouched && copy.measured(&state.form.measures)? == state.measured;
         copy.restore(tree, &state.form)?;
+        // No commit holds an empty folder, so the next run must not find one that this run made.
+        copy.remove_new(&folders)?;
         // A run that changes what measures it has measured nothing.
         Ok(if same { came } else { Err(Outcome::Crashed) })
     }
@@ -520,11 +528,9 @@ impl Loop<'_> {
         if state.form.job.is_some() {
             // A job takes a commit that is on GitHub. `--judge` takes it away again when the try is not kept.
             row.commit = copy.commit(&candidate, &format!("loop #{} try {count}: {}", self.number, row.note))?;
-            if let Err(fault) = self.book.push(false) {
-                self.uncommit(&state, &best)?;
-                return Err(fault);
-            }
         }
+        // The row comes before the push: a session that ends between the two leaves a row, which `--judge` or the next `--try`
+        // finishes.
         let now = state.put(self.book, row.clone())?;
         if let Some(hours) = state.form.hours {
             let begun = state.tables.first().and_then(|(stamp, _)| stamp.at);
@@ -532,16 +538,18 @@ impl Loop<'_> {
                 return fail("GitHub did not say the time, so the hours of the loop cannot be checked: try again");
             };
             if now.duration_since(begun).as_secs_f64() >= hours * 3600.0 {
-                if state.form.job.is_some() {
-                    self.uncommit(&state, &best)?;
-                    self.book.push(true)?;
-                } else {
-                    copy.restore(&best, &state.form)?;
-                }
+                self.uncommit(&state, &best)?;
                 let note = "did not run: the hours were over".into();
                 state.put(self.book, Row { outcome: Outcome::Cut, commit: String::new(), note, ..row })?;
                 return Ok(format!("{before}{}", state.end(self.book, "its hours")?));
             }
+        }
+        if state.form.job.is_some()
+            && let Err(fault) = self.book.push(false)
+        {
+            self.uncommit(&state, &best)?;
+            state.drop_row(self.book, count)?;
+            return Err(fault);
         }
         if let Some(form) = state.form.job.is_some().then(|| state.form.clone()) {
             return match state.job_of(self.book, &form, row) {

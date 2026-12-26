@@ -117,7 +117,7 @@ const SAFETY: [(&str, &[&str]); 9] = [
     ("identity", &["github_app"]),
     ("protect", &["paths"]),
     ("budget", &["daily_usd", "run_usd"]),
-    ("limits", &["free_gb", "run_gb"]),
+    ("limits", &["free_gb", "run_gb", "scratch_gb"]),
     ("merge", &["owner_merges", "owner_branches"]),
     ("review", &["scope"]),
 ];

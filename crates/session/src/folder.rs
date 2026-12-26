@@ -113,6 +113,12 @@ impl Folder {
         Ok(renameat(&self.0, &part, &self.0, name)?)
     }
 
+    /// A new file. Nothing may stand under its name.
+    pub fn create(&self, name: &OsStr, mode: u32) -> io::Result<File> {
+        let new = OFlags::WRONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::CREATE | OFlags::EXCL;
+        Ok(openat(&self.0, name, new, Mode::from_raw_mode(mode))?.into())
+    }
+
     pub fn make(&self, name: &OsStr) -> io::Result<()> {
         Ok(mkdirat(&self.0, name, Mode::from_raw_mode(0o777))?)
     }

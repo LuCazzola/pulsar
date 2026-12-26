@@ -22,6 +22,7 @@ mod group;
 mod held;
 pub mod offers;
 pub mod reach;
+pub mod scratch;
 pub mod setup;
 
 pub use agent::{CodingAgent, End, Fit, Policy, Session};

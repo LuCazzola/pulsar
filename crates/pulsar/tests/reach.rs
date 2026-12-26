@@ -130,6 +130,11 @@ fn a_session_reaches_the_same_as_with_the_version_before() {
                 theirs.pointer_mut(list).and_then(Value::as_array_mut).expect("a list").push("~".into());
             }
         }
+        // One more, on purpose: the folder for the scratch folders of the session's tasks.
+        let tasks = Value::from(place.path("state/runs/x/tasks").display().to_string());
+        for list in ["/policy/allow_write", "/policy/allow_read", "/reads/opened"] {
+            theirs.pointer_mut(list).and_then(Value::as_array_mut).expect("a list").push(tasks.clone());
+        }
         let ours = place.grant(&settings, &program).expect("a policy");
         let (reads, mut note) = (place.beside("reads.json"), place.beside("session.json"));
         let policy = &theirs["policy"];

@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 
 use crate::WorkingCopy;
 use crate::agent::{self, CodingAgent, Guard, Kind, Policy};
+use crate::scratch::Scratch;
 
 /// Beside the working copy: what the guards know of the session, and what its file tools may read.
 pub const NOTE: &str = "session.json";
@@ -99,13 +100,15 @@ impl Reach<'_> {
         let mut own = vec![work.folder().to_path_buf()];
         own.extend([LOGIN, NOTE, ANSWERS, TEXTS].map(|name| around.join(name)));
         own.push(cache.clone());
+        let tasks = Scratch::make(around)?;
+        own.push(tasks.clone());
         own.extend(self.program.parent().map(Path::to_path_buf));
         let shown = once([given("allow_read")?, named(&own)].concat());
 
         // Settings from before 0.2 open the person's own package caches. Each session has caches of its own instead.
         let mut writes = given("allow_write")?;
         writes.retain(|path| !in_a_cache(computer, path));
-        writes.push(cache.display().to_string());
+        writes.extend([&cache, &tasks].map(|path| path.display().to_string()));
         // The guards refuse an edit of these files, and this refuses it to a command.
         let mut closed: Vec<PathBuf> =
             self.protected.iter().filter(|name| one_place(name)).map(|name| work.folder().join(name.trim_end_matches('/'))).collect();

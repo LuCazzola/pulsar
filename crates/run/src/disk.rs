@@ -23,6 +23,8 @@ pub struct Limits {
     pub free: f64,
     /// The most that the folder of one run may hold. 0 is no limit.
     pub run: f64,
+    /// The most that the scratch folder of one task may hold.
+    pub scratch: f64,
 }
 
 impl Limits {
@@ -40,7 +42,7 @@ impl Limits {
                 None => fail(format!("`[limits] {key}` in config.toml must be a number of GB")),
             },
         };
-        Ok(Limits { free: number("free_gb", 5.0)?, run: number("run_gb", 0.0)? })
+        Ok(Limits { free: number("free_gb", 5.0)?, run: number("run_gb", 0.0)?, scratch: number("scratch_gb", 2.0)? })
     }
 }
 
@@ -295,7 +297,7 @@ mod tests {
         assert!(!at("state/caches").exists() && fault.contains("`[limits] free_gb` is 1000000: make room"), "{fault}");
         assert!(fault.ends_with(&at("state/runs").display().to_string()), "{fault}");
 
-        assert_eq!(Limits::of(&Table::new()), Ok(Limits { free: 5.0, run: 0.0 }));
+        assert_eq!(Limits::of(&Table::new()), Ok(Limits { free: 5.0, run: 0.0, scratch: 2.0 }));
         assert_eq!(limits(json!(-3)).map(|limits| limits.free), Ok(0.0));
         for wrong in [json!("5"), json!(true), json!([5]), json!("nan")] {
             assert!(limits(wrong.clone()).is_err_and(|fault| fault.to_string().contains("free_gb")), "{wrong}");
@@ -309,7 +311,7 @@ mod tests {
         let run = folder.path().join("run");
         big(&run.join("work"));
         let every = Duration::from_millis(20);
-        let limits = |run| Limits { free: 0.0, run };
+        let limits = |run| Limits { free: 0.0, run, scratch: 0.0 };
         assert!(!Measuring::of(&run, limits(0.0), every).expect("no limit").is_on() && !run.join("size").exists());
         let size = || fs::read_to_string(run.join("size")).expect("a size").parse::<f64>().expect("a number");
         let measuring = Measuring::of(&run, limits(1.0), every).expect("a size");

@@ -116,8 +116,8 @@ export function request(what, keys = {}, now = Date.now()) {
 }
 
 // Git's own hash of the file that holds the request. The computer says it with the result. So the page sees when somebody put another request in its place.
-export async function sum(body) {
-  const bytes = new TextEncoder().encode(JSON.stringify(body)), head = new TextEncoder().encode(`blob ${bytes.length}\0`), all = new Uint8Array(head.length + bytes.length);
+export async function sum(file) {
+  const bytes = Uint8Array.from(atob(file), c => c.charCodeAt(0)), head = new TextEncoder().encode(`blob ${bytes.length}\0`), all = new Uint8Array(head.length + bytes.length);
   all.set(head); all.set(bytes, head.length);
   return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-1', all)), b => b.toString(16).padStart(2, '0')).join('');
 }

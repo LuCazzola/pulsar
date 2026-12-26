@@ -11,10 +11,11 @@ use base::{Computer, Fault, Result, Routine, consent, files, limit, pause, place
 use desk::{Desk, Hands, Locks, NotTaken, Project};
 use github::api::Api;
 use github::app::Role;
+use github::data::Issue;
 use github::login::{self, Login};
 use github::milestones::Preference;
 use github::reviews::MergeRules;
-use github::{Gh, Policy};
+use github::{Asks, Gh, Policy};
 use guard::role::PROTECTED;
 use jiff::{SignedDuration, Zoned};
 use page::store::Store;
@@ -25,6 +26,7 @@ use session::checks::command_minutes;
 use session::copy::REPORT;
 use session::cut::{self, Cut};
 use session::reach::{self, Reach};
+use session::scratch::{self, Scratch};
 use session::setup::Setup;
 use session::{Environment, Session, WorkingCopy};
 
@@ -100,11 +102,22 @@ pub(crate) fn session(computer: &Computer, start: &Start) -> Result<(Alone, Opti
     for old in runs::of(computer, id) {
         let _ = fs::remove_dir_all(old.join(reach::LOGIN));
     }
-    let mut attempt = Attempt { computer, start, routine: with_target(computer, start.routine), tag: &tag, folder: &folder, over: None };
+    let mut attempt = Attempt {
+        computer,
+        start,
+        routine: with_target(computer, start.routine),
+        tag: &tag,
+        folder: &folder,
+        over: None,
+        not_kept: Vec::new(),
+    };
     let mut record = held(How::PreflightFailed);
     let (how, summary) = attempt.run(&mut record).unwrap_or_else(|fault| (How::PreflightFailed, fault.to_string()));
     let _ = fs::remove_dir_all(folder.join(reach::CACHE));
-    (record.how, record.ended, record.summary) = (how, runs::time(&Zoned::now()), summary.chars().take(SUMMARY).collect());
+    // The report comes first: its first line says whether the session could work. The lines of the folders are not cut with it.
+    let report: String = summary.chars().take(SUMMARY).collect();
+    let summary = [report].into_iter().chain(std::mem::take(&mut attempt.not_kept)).collect::<Vec<_>>().join("\n");
+    (record.how, record.ended, record.summary) = (how, runs::time(&Zoned::now()), summary);
     runs::write_alone(&folder, &record)?;
     keep_the_last(computer, id);
     Ok((record, attempt.over))
@@ -127,6 +140,21 @@ fn keep_what_it_showed(computer: &Computer, start: &Start, work: &WorkingCopy) {
             taken.refused.iter().take(5).for_each(|why| computer.warn(format!("not shown on the control page: {}", plain_line(why))));
         }
         Err(fault) => computer.warn(format!("what the session showed is lost: {}", fault.first_line())),
+    }
+}
+
+/// The scratch folder of a closed task goes. When GitHub does not say which tasks are open, each one stays.
+fn sweep_scratch(computer: &Computer, repo: &str, url: &str) {
+    if !computer.state.join("scratch").join(repo).is_dir() {
+        return;
+    }
+    let open = || Hands::open(computer, repo, url)?.github().all::<Issue>("/issues?state=open");
+    match open() {
+        Ok(open) => {
+            let open: Vec<u64> = open.iter().map(|issue| issue.number).collect();
+            Scratch::sweep(computer, repo, &open).into_iter().for_each(|line| computer.warn(line));
+        }
+        Err(fault) => computer.warn(format!("the scratch folders of closed tasks stay for now: {}", fault.first_line())),
     }
 }
 
@@ -181,6 +209,8 @@ struct Attempt<'a> {
     folder: &'a Path,
     /// Why the session was held back right before its start.
     over: Option<Over>,
+    /// What the record says of the scratch folders.
+    not_kept: Vec<String>,
 }
 
 impl Attempt<'_> {
@@ -197,6 +227,8 @@ impl Attempt<'_> {
         let settings = base::sync::measured(computer, repo, settings);
         let limits = Limits::of(&settings)?;
         let agent = preflight::fit(routine, &Budget::of(&settings)?)?;
+        // Before the room is measured: the scratch folders of closed tasks go first.
+        sweep_scratch(computer, repo, url);
         has_room(computer, limits)?;
         let protected = reach::protected(&settings, &PROTECTED)?;
         MergeRules::of(&settings)?; // a list that keeps nothing for the person starts no session
@@ -238,6 +270,9 @@ impl Attempt<'_> {
         if let Some(pull) = self.start.asked_for {
             desk = desk.asked_for(pull);
         }
+        let scratch = Scratch::of(computer, repo, around, limits.scratch);
+        let brought = scratch.clone();
+        desk = desk.with_scratch(Box::new(move |task, reopened| brought.bring(task, reopened)));
         let given = routine.0.get("max_minutes").and_then(Value::as_u64).filter(|minutes| *minutes > 0).unwrap_or(USUAL);
         let minutes = given.min(60 * 24 * 7);
         let (now, own) = (Zoned::now(), Duration::from_secs(minutes * 60));
@@ -266,6 +301,7 @@ impl Attempt<'_> {
             cut::note_start(work, &protected)?; // what this one may not change, when it is cut
         }
         self.name_the_session(&mut env, around, &program, &bot.email)?;
+        env.set("PULSAR_SCRATCH", around.join(scratch::TASKS));
 
         let mut goals = Goals::before(computer, &clone, role == Role::Plan);
         let command_minutes = command_minutes(&settings, COMMAND);
@@ -389,6 +425,13 @@ impl Attempt<'_> {
         record.around.watch = goals.changed(computer, &clone, routine, self.folder);
         record.around.tasks = tasks_of(around);
         keep_what_it_showed(computer, self.start, work);
+        // However it ended. A session that was cut goes on with its folders, and the others leave theirs only in the store.
+        let not_kept = scratch.keep();
+        not_kept.iter().for_each(|line| computer.warn(line.clone()));
+        if cut.is_none() && not_kept.is_empty() {
+            let _ = fs::remove_dir_all(around.join(scratch::TASKS));
+        }
+        self.not_kept = not_kept;
         match place.end(computer, routine, cut) {
             Ok(dropped) => record.around.dropped = dropped,
             Err(fault) => computer.warn(format!("what the session left is not put in order: {fault}")),
