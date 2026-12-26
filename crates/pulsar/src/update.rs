@@ -1,13 +1,67 @@
-//! `pulsar compare` and `pulsar setup clean`: what a person sees of an update of a repository.
+//! What a person sees of an update: the second half of `pulsar update`, `pulsar compare` and `pulsar setup clean`.
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use base::text::plain_line;
-use base::{Computer, Fault, Result, fail, routines};
+use base::{Computer, Fault, Result, fail, files, routines};
 use clap::Args;
 use repository::cleanup::{self, Cleanup, SINCE};
 use repository::compare::{Installed, State, VERSION};
+use repository::workflow::{self, Brought};
 
 use crate::terminal::says_yes;
+
+/// A choice on a safety setting that a release asks of the person. Until the person says yes, the stricter value holds.
+struct Choice {
+    name: &'static str,
+    question: &'static str,
+    /// What holds without a yes.
+    stricter: &'static str,
+}
+
+/// No release asks one yet.
+const CHOICES: &[Choice] = &[];
+
+/// Ask each choice that has no answer on this computer. Without a terminal it waits, and nothing is noted.
+fn settle(computer: &Computer, choices: &[Choice], ask: Option<&dyn Fn(&str) -> bool>) -> Result<()> {
+    let file = computer.state.join("choices.json");
+    let mut answers = files::object(&file)?.unwrap_or_default();
+    for choice in choices.iter().filter(|choice| !answers.contains_key(choice.name)).collect::<Vec<_>>() {
+        let Some(ask) = ask else {
+            let (question, stricter) = (choice.question, choice.stricter);
+            computer.tell(format!("waits for you: {question} Until you say yes, {stricter}. `pulsar update` in a terminal asks you"));
+            continue;
+        };
+        answers.insert(choice.name.into(), ask(choice.question).into());
+        files::write_whole(&file, &format!("{}\n", serde_json::Value::Object(answers.clone())))?;
+    }
+    Ok(())
+}
+
+/// The second half of `pulsar update`, by the new program: the person's choices, and the workflow of each linked repository.
+pub fn after(computer: &Computer) -> Result<()> {
+    let ask: &dyn Fn(&str) -> bool = &says_yes;
+    settle(computer, CHOICES, crate::at_terminal().then_some(ask))?;
+    let linked: BTreeMap<String, String> =
+        routines::all(computer).iter().map(|routine| (routine.repo().to_string(), routine.text("url").to_string())).collect();
+    let mut missed = false;
+    for (repo, url) in linked {
+        match workflow::bring(computer, &repo, &url) {
+            Ok(Brought::Same) => {}
+            Ok(Brought::Opened(address)) => computer.tell(format!("{repo}: merge this to take the new workflow: {address}")),
+            Ok(Brought::Waits(address)) => computer.tell(format!("{repo}: the new workflow waits for your merge: {address}")),
+            Ok(Brought::Left(why)) => computer.tell(format!("{repo}: {}", plain_line(&why))),
+            Err(fault) => {
+                missed = true;
+                computer.warn(format!("{repo}: its workflow was not looked at: {fault}"));
+            }
+        }
+    }
+    if missed {
+        return fail("run `pulsar update` again for the repositories above");
+    }
+    Ok(())
+}
 
 #[derive(Args)]
 pub struct Compare {
@@ -94,4 +148,32 @@ pub fn clean(computer: &Computer, folder: &Path) -> Result<()> {
     let address = cleanup.open()?;
     computer.tell(format!("read this pull request, and merge it when everybody here has pulsar {SINCE} or later: {address}"));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use base::systemd::Systemd;
+
+    use super::*;
+
+    #[test]
+    fn a_new_choice_is_asked_in_a_terminal_once_and_waits_without_one() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let timer = Systemd { units: folder.path().join("units"), live: false };
+        let here = Computer::at(folder.path(), folder.path().join("state"), folder.path().join("config"), timer, vec![]);
+        let invented = [Choice { name: "invented", question: "Open it?", stricter: "it stays closed" }];
+        let (asked, file) = (Cell::new(0), here.state.join("choices.json"));
+        settle(&here, &invented, None).expect("it waits");
+        assert!(!file.exists(), "without a terminal nothing is noted, so the stricter value holds");
+        let yes = |_: &str| {
+            asked.set(asked.get() + 1);
+            true
+        };
+        for _ in 0..2 {
+            settle(&here, &invented, Some(&yes)).expect("it is asked");
+        }
+        assert_eq!((asked.get(), files::object(&file).expect("the file").expect("answers")["invented"].as_bool()), (1, Some(true)));
+    }
 }

@@ -10,7 +10,7 @@ const stops = j => j.stopping || j.asked_stop;
 const wrong = j => j.state === 'failed' || j.state === 'lost' || j.state === 'running' && !stops(j) && !!j.note;
 const full = p => p.most > 0 && p.jobs >= p.most || p.gpus.length > 0 && p.gpus.every(taken => taken);
 const bad = p => p.login || p.away || !p.ready;
-const at = p => p.login ? 'Needs a login' : p.away ? `No answer since ${moment(p.away)}` : !p.ready ? 'Not tested yet' : full(p) ? 'Busy' : p.jobs ? `Room for more: ${many(p.jobs, 'job', 'jobs')} there` : 'Free';
+const at = p => p.login ? 'Needs a login' : p.away ? `No answer since ${moment(p.away)}` : !p.ready ? 'Takes no job' : full(p) ? 'Busy' : p.jobs ? `Room for more: ${many(p.jobs, 'job', 'jobs')} there` : 'Free';
 const waiting = list => list.sort((a, b) => LIVE.indexOf(a.state) - LIVE.indexOf(b.state) || (a.asked < b.asked ? -1 : 1));
 
 // Whether there is something to show at all: a person without a place and a job sees nothing of this.

@@ -95,7 +95,7 @@ pub fn repository(computer: &Computer, repo: &str, url: &str) -> Result<()> {
     let sandbox = tables::table(&config, "sandbox");
     // The proof that the checks passed is this computer's. A date is the proof of an older setup.
     if !is_verified(&config) && !setup_note(computer, repo).contains_key("proof") {
-        return fail(format!("sandbox is not verified in {CONFIG}; finish /pulsar:init first"));
+        return fail("the checks did not pass on this computer yet: run `pulsar setup` in the repository");
     }
     if setup_unfinished(computer, repo) {
         return fail("the setup is not finished on this computer, so no agent starts here: run `pulsar setup` in the repository");

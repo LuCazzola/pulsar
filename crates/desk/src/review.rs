@@ -1,11 +1,14 @@
 //! What a session decides about the work of others: a verdict, a merge, and the points against a result.
+use std::collections::BTreeSet;
+
 use base::text::pattern;
 use base::{Fault, Result, fail};
-use github::data::{Comment, Issue, Pull, Run};
+use github::data::{Comment, Issue, Pull, Run, Status};
 use github::labels::Labels;
 use github::records::signed;
 use github::reviews::{Checks, REVIEW, approval, checks_of, is_approved};
 use github::trust::Whose;
+use github::way;
 use github::writing::calls_nobody;
 use github::{Asks, Session, reading};
 use guard::note::{Note, Role, beside};
@@ -17,13 +20,19 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::after::close;
-use crate::commits::{Commits, protected};
+use crate::commits::{Commits, is_whole, protected};
 use crate::desk::no;
-use crate::project::{Now, issue_of};
+use crate::project::{Now, issue_of, whole_task};
+use crate::request::Target;
 use crate::{Desk, Name};
 
 /// A second try after a cut line comes soon.
 const AGAIN_SECONDS: i64 = 3600;
+/// In the comment of each verdict that sends back, in front of the commit. It counts only with that commit's failed status.
+const SENT_BACK: &str = "<!-- pulsar-sent-back ";
+const RULE_HEADING: &str = "## General rule";
+const HOW_TO_NAME_THE_RULE: &str = "this pull request was sent back before, so name the general rule that it breaks: the next change \
+    then covers each case of it, and not only your last example. Write it under a line `## General rule`. Nothing was posted";
 
 /// How the merge of one pull request went.
 #[derive(Debug, PartialEq, Eq)]
@@ -87,9 +96,27 @@ impl Desk<'_> {
                 }
             }
         }
-        self.say(now, number, body)?;
-        let (state, words) =
-            if approve { ("success", approval(number, &pull.base.branch)) } else { ("failure", "The reviewer sent it back".to_string()) };
+        // A conflict after the approval is no fault of the work, so it is no review round: no rule, and no marker.
+        let conflict = !approve && pull.mergeable == Some(false) && is_behind_its_approval(now, number, &pull)?;
+        let body = if approve {
+            body.to_string()
+        } else if conflict {
+            format!("{}\n\n{}", take_in(&pull.base.branch), body.trim())
+        } else {
+            if rounds_before(now, number, sha)? > 0 && !names_a_rule(body) {
+                return fail(HOW_TO_NAME_THE_RULE);
+            }
+            format!("{}\n\n{SENT_BACK}{sha} -->", body.trim())
+        };
+        self.say(now, number, &body)?;
+        // Each send-back posts a failed status: it ends an approval, and marks the commit as decided.
+        let (state, words) = if approve {
+            ("success", approval(number, &pull.base.branch))
+        } else if conflict {
+            ("failure", "Take the target in".to_string())
+        } else {
+            ("failure", "The reviewer sent it back".to_string())
+        };
         github.post(&format!("/statuses/{sha}"), &json!({"state": state, "context": REVIEW, "description": words}))?;
         if approve {
             if self.project.is_paused() {
@@ -105,7 +132,11 @@ impl Desk<'_> {
         if let Some(issue) = issue_of(&pull.head.branch)?.filter(|_| of_an_agent) {
             self.move_issue(now, issue, "changes-requested")?;
         }
-        Ok(format!("#{number} is sent back"))
+        Ok(if conflict {
+            format!("#{number} goes back to take `{}` in. This is no review round", pull.base.branch)
+        } else {
+            format!("#{number} is sent back")
+        })
     }
 
     /// Merge what the reviewer approved, at the approved commit.
@@ -234,6 +265,42 @@ impl Desk<'_> {
     }
 }
 
+fn take_in(target: &str) -> String {
+    format!("Take the target in: merge `origin/{target}` into this branch, settle the conflict, and push. This is no review round.")
+}
+
+/// Whether the work itself passed: the reviewer approved this commit, or no check could run on it.
+fn is_behind_its_approval(now: &Now, number: u64, pull: &Pull) -> Result<bool> {
+    let sha = &pull.head.sha;
+    let needed = base::tables::says(base::tables::table(now.project.settings, "ci").get("runs_checks"));
+    let unchecked = needed && matches!(checks_of(now.hands.github(), sha)?, Checks::None);
+    Ok(unchecked || is_approved(now.hands.github(), &now.policy, sha, number, &pull.base.branch)?)
+}
+
+/// How often a verdict sent this pull request back, before the commit that is read now. The comments of the agents name the
+/// commits, also those that a later push dropped, and GitHub says which of them a verdict failed.
+fn rounds_before(now: &Now, number: u64, head: &str) -> Result<usize> {
+    let comments: Vec<Comment> = now.hands.github().all(&format!("/issues/{number}/comments"))?;
+    let ours = comments.iter().filter(|one| now.policy.standing(one.user.as_ref()) == Some(Standing::Agents));
+    let named: BTreeSet<&str> = ours
+        .flat_map(|one| one.text().split(SENT_BACK).skip(1))
+        .filter_map(|rest| rest.split_once(" -->").map(|(sha, _)| sha))
+        .filter(|sha| *sha != head && is_whole(sha))
+        .collect();
+    let mut rounds = 0;
+    for sha in named {
+        let posted: Vec<Status> = now.hands.github().all(&format!("/commits/{sha}/statuses"))?;
+        rounds += usize::from(posted.iter().any(|status| status.context == REVIEW && status.state == "failure"));
+    }
+    Ok(rounds)
+}
+
+/// Whether the text has the fixed heading, with words under it.
+fn names_a_rule(body: &str) -> bool {
+    let mut below = body.lines().skip_while(|line| line.trim() != RULE_HEADING).skip(1);
+    below.find(|line| !line.trim().is_empty()).is_some_and(|line| !line.starts_with('#'))
+}
+
 /// Why the checks of a commit let nothing merge, None when they do.
 fn why_unchecked(now: &Now, sha: &str) -> Result<Option<&'static str>> {
     // Any word there counts as yes, as the page and Python read it: `"true"` in quotes may not end the wait for a check.
@@ -246,17 +313,34 @@ fn why_unchecked(now: &Now, sha: &str) -> Result<Option<&'static str>> {
     })
 }
 
+/// Whether a pull request into a goal's branch brings commits of the branch where the goal goes next.
+fn brings_the_next(now: &Now, pull: &Pull, target: &Target) -> Result<bool> {
+    let usual = now.target()?;
+    let Some(issue) = whole_task(&pull.head.branch).filter(|_| *target != usual) else { return Ok(false) };
+    let issue: Issue = now.hands.github().get(&format!("/issues/{issue}"))?;
+    let computer = now.project.computer;
+    let next =
+        issue.milestone.as_ref().and_then(|one| way::trusted(computer, now.project.routine.repo(), one, &now.clone.default).ok()?.next);
+    let next = now.tip(next.as_ref().map_or(usual.branch(), |next| next.branch()));
+    let common = now.clone.git(&["merge-base", &pull.head.sha, &next]);
+    Ok(common.ok && !now.clone.git(&["merge-base", "--is-ancestor", &common.text(), &now.tip(target.branch())]).ok)
+}
+
 /// Merge one pull request that the reviewer approved. Only an agent's, into the target of its constellation, and only at the
 /// commit that was approved: a push in between stops it.
 pub(crate) fn merge_one(now: &Now, number: u64) -> Result<Merging> {
-    let (github, target) = (now.hands.github(), now.target()?);
+    let github = now.hands.github();
+    let mut pull: Pull = github.get(&format!("/pulls/{number}"))?;
+    // Before anything is looked up for it: a stranger's branch can name any issue.
+    if now.policy.whose(&pull) != Whose::Agent {
+        return Ok(Merging::Left);
+    }
+    let target = now.target_of(whole_task(&pull.head.branch))?;
     if now.merges.branches.iter().any(|branch| branch == target.branch()) {
         return Ok(Merging::Left);
     }
-    let mut pull: Pull = github.get(&format!("/pulls/{number}"))?;
     let sha = &pull.head.sha;
-    let is_ours = now.policy.whose(&pull) == Whose::Agent && pull.base.branch == target.branch();
-    if pull.number != number || !is_ours || pull.draft || pull.state != "open" {
+    if pull.number != number || pull.base.branch != target.branch() || pull.draft || pull.state != "open" {
         return Ok(Merging::Left);
     }
     if !is_approved(github, &now.policy, sha, number, target.branch())? {
@@ -278,11 +362,22 @@ pub(crate) fn merge_one(now: &Now, number: u64) -> Result<Merging> {
         let into = target.branch();
         return Ok(Merging::Waits(format!("#{number} is approved and does not merge cleanly into {into}: the reviewer sends it back")));
     }
-    let said = github.put(&format!("/pulls/{number}/merge"), &json!({"merge_method": "squash", "sha": sha}))?;
+    // A squash would forget that the next branch came in, and the same conflict would be there again. A merge commit holds
+    // the reviewed tree only when the branch has all of its target.
+    let how = if brings_the_next(now, &pull, &target)? {
+        if !now.clone.git(&["merge-base", "--is-ancestor", &now.tip(target.branch()), sha]).ok {
+            let into = target.branch();
+            return Ok(Merging::Waits(format!("#{number} is approved and waits: merge `origin/{into}` into its branch first")));
+        }
+        "merge"
+    } else {
+        "squash"
+    };
+    let said = github.put(&format!("/pulls/{number}/merge"), &json!({"merge_method": how, "sha": sha}))?;
     let _ = now.delete(&pull.head.branch, sha); // else the runner does it after the pass
     pull.merge_commit_sha = said["sha"].as_str().map(str::to_string);
     // The merge stands whatever happens now: the runner closes after the pass what is still open.
-    let closed = close(now, &[pull], true).unwrap_or_default();
+    let closed = close(now, &[pull], true).unwrap_or_else(|fault| vec![format!("its task was not closed now: {}", fault.first_line())]);
     let line = [format!("#{number} merged: the reviewer had approved it")].into_iter().chain(closed).collect::<Vec<_>>();
     Ok(Merging::Merged(line.join("; ")))
 }

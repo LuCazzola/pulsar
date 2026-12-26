@@ -40,6 +40,9 @@ A [job](jobs.md) is a command that an agent wrote. It can run on another compute
 | One fixed program | Each command to another computer is the same few words. Values go on standard input, quoted. No text of an agent is in a command line outside the box. |
 | Fixed options of `ssh` | An unknown computer, a forwarded agent or port, and a question that nobody answers. |
 | The box | A job sees its own folder, the data that you named (read-only), the system's programs or its image, and its GPUs. It does not see the home folder, other jobs, logins or the variables of the user. It has no network. A folder that you name for data or programs is refused when it leads to one of these, also through a link. |
+| Five limits | A place that lacks a limit on jobs, hours, GPUs, GPU hours a week or disk takes no job. A record of a job that is damaged never makes room: while one lies there, no place takes a job. Each computer counts for itself, so two computers with the same place can each use its limits in full. |
+| Your command for each repository | A repository takes nothing from a place before `pulsar place allow`, at a terminal, gave it a share. No file of a repository and no request of a session names one. |
+| The network by your hand | `network = true` counts only after you typed the nickname, for the file as it is now. |
 | The test | No place takes a job before a test job failed to get out of its box. A change of the way in, the box or the data needs a new test. Pulsar looks at the file again just before each start. A job that runs already goes on. |
 | What comes back | Links, devices, names that lead out and too much data are left out. No file can be started, and the runner starts none. |
 | Names | The host, addresses, the user, the account and the folders are taken out before an agent, an issue or the page reads a text. The words of an error of this computer go to its own log alone. Agent sessions cannot open the folders of the jobs here. |
@@ -176,6 +179,7 @@ What is not covered:
   - A cut session compares each protected file. It cannot tell who wrote a new one in a folder that the accepted commit does not have, such as `node_modules`. So it lets that one pass while git does not list it.
 - **A fork's commit by its number.** A session can read a commit of a fork when it knows the whole hash.
 - **The rules of an open question are guidance.** The plan before the numbers, the count of failed tries and the one look of `reviewer-2` stop mistakes. They are no lock against an agent that wants around them. It can write comments with a script, or call a failed try a good one. What holds is the token: such an agent still puts no code on GitHub outside its own branch.
+- **The number of a loop is the session's own word** until `reviewer-2` repeats it from the commit. The command runs in the session, which can reach what it measures with. `pulsar loop` refuses a try that changes a measuring file, also one that git ignores or that a link leads to. It does not see a file that git ignores outside `May change` and `Measured by`, such as a checkpoint or a cache of a run. Such a file can carry a number from one run to the next. The command in a plan runs with no guard of its text, as any script of the session does, in the same sandbox and with the same token.
 - **The guard reads the text of a command.** It stops drift, not an agent that sets out to get around it. The guard allows what it can read and refuses the rest, by three rules for a shell:
   - **What a shell reads is written in the call.** A shell that can take commands from a pipe, a group or another file number runs only when all of them stand in the call, with no variable, no pattern and no file in them. A word behind the shell that can be empty counts as no file. So do a `~`, a `{}`, and a name that ends in `stdin`, `stdout`, `stderr` or a number, because a `cd` can have gone into `/dev`. One quoted variable, as in `bash "$s"`, is one word, so it counts as a file. It can hold an option all the same, so what the call writes for that shell is read as commands too. The same rule holds for these:
     - A start file: `--rcfile`, `--init-file`, `BASH_ENV`, and `ENV` for a shell that is interactive or has a `-c` text.
@@ -195,7 +199,7 @@ What is not covered:
   - **A setting that points `gh` elsewhere counts wherever it stands:** in front of a shell, behind a wrapper, in a block or in a function. Only a program that runs none of its words carries it as text, such as `echo`, `grep`, `git commit` or `gh`. The words of `echo`, `printf` and `jq` count too where the shell can run what they print: in a line with `$(...)`, `<(...)` or backticks, through a pipe to more than a program that reads or prints, into `>(...)`, from a `coproc`, and into a variable with `printf -v`. `HOME` and `XDG_CONFIG_HOME` count only where a `gh`, a script of azimuth or a shell with one of them gets the value.
 
   What stays open, each for a reason:
-  - A name that comes whole from a variable, such as `$x pr list`, or that the call makes itself with an alias or a copy. A reader of the text does not know the value. `$SHELL` and `$BASH` are known, and count as shells.
+  - A name that comes whole from a variable, such as `$x pr list`, or that the call makes itself with an alias or a copy. A reader of the text does not know the value. `$SHELL` and `$BASH` are known, and count as shells. A function or an alias with the name of a program that only reads or prints, such as `echo`, is refused.
   - A script in a file: `bash f` and `bash < f` run it. The guard does not read files.
   - What a command puts out, given to a shell as its text: `echo 'gh pr list' | bash -c "$(cat)"`.
   - A shell by a way that the guard does not know: `echo 'gh pr list' | $0`, or `| script -qc bash /dev/null`.
@@ -224,6 +228,8 @@ What is not covered:
 - **A session can change the text of your milestone** that way, and GitHub does not say who did it. The runner compares the milestones before and after each session. It keeps the old text and tells you, also on the page for 3 days.
   - The old texts are in `~/.local/share/pulsar/milestones/before/`. `pulsar milestone edit <n> <file>` puts one back.
   - It puts nothing back, because the change can be yours. Until you look, the next sessions follow the new text.
+  - No session starts when pulsar cannot list and note the milestones first. So a GitHub error delays work.
+  - The lines that choose a branch are the exception: `Branch:`, `Next:` and `Ask:`. A change during a session, or during one that was cut off, counts for nothing. No choice can name the default branch.
   - A change that you make with pulsar on the same computer is not told.
   - A milestone that the agents' app made is closed.
 - **The sandbox is no security boundary**, as its own documentation says. A container would be stronger, and is not built.

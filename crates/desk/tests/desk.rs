@@ -826,6 +826,108 @@ fn a_decision_is_typed_by_the_reviewer_and_counts_once() {
     reviewer.refused(&verdict(&good, false), "nobody typed this decision");
 }
 
+/// A comment as GitHub has it, from long ago.
+fn comment_of(user: Value, body: &str) -> Value {
+    json!({"node_id": "C", "user": user, "body": body, "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z",
+           "submitted_at": null, "path": null})
+}
+
+/// From the second time, a verdict that sends back names the general rule. The rounds are what GitHub says of the verdicts.
+#[test]
+fn a_second_send_back_names_the_rule_that_is_broken() {
+    let stage = Stage::new();
+    let first = stage.finished(9);
+    stage.pulls(&[&first]);
+    let reviewer = stage.session("reviewer", "review");
+    reviewer.types("verdict", 9, false, &[&first.sha]);
+    assert_eq!(reviewer.does(&verdict(&first, false)), "#9 is sent back");
+    let said = stage.sent("POST", "/issues/9/comments").remove(0)["body"].as_str().expect("its text").to_string();
+    let status = stage.sent("POST", &format!("/statuses/{}", first.sha)).remove(0);
+
+    // A push drops the commit that was sent back, and the round stays.
+    let second = Work { sha: stage.on_github(&first.branch, "src/again.py"), ..first.clone() };
+    stage.pulls(&[&second]);
+    let failed = format!("/commits/{}/statuses", first.sha);
+    stage.answers(&failed, json!([status]));
+    stage.answers("/issues/9/comments", json!([comment_of(bot(), &said)]));
+    let plain = verdict(&second, false);
+    reviewer.types("verdict", 9, false, &[&second.sha]);
+    reviewer.refused(&plain, "general rule");
+    for empty in ["## General rule", "## General rule\n\n## Else\nx", "the general rule is x"] {
+        let mut without = plain.clone();
+        without["body"] = json!(empty);
+        reviewer.types("verdict", 9, false, &[&second.sha]);
+        reviewer.refused(&without, "general rule");
+    }
+
+    // A stranger's comment counts for nothing, and neither does one that names a commit that no verdict failed.
+    let count = |comments: Value, statuses: Value| {
+        stage.answers("/issues/9/comments", comments);
+        stage.answers(&failed, statuses);
+        reviewer.types("verdict", 9, false, &[&second.sha]);
+    };
+    count(json!([comment_of(json!({"login": "mallory", "id": 666, "type": "User"}), &said)]), json!([status]));
+    assert_eq!(reviewer.does(&plain), "#9 is sent back");
+    count(json!([comment_of(bot(), &said)]), json!([]));
+    assert_eq!(reviewer.does(&plain), "#9 is sent back");
+    count(json!([comment_of(bot(), &said)]), json!([status]));
+    let mut named = plain.clone();
+    named["body"] = json!("1. It fails.\n\n## General rule\n\nEach empty input is refused.");
+    assert_eq!(reviewer.does(&named), "#9 is sent back");
+}
+
+#[test]
+fn a_conflict_after_the_approval_is_no_review_round() {
+    let stage = Stage::new();
+    let held = Work { mergeable: false, ..approved(&stage, 9) };
+    let approval = stage.sent("POST", &format!("/statuses/{}", held.sha)).remove(0);
+    stage.pulls(&[&held]);
+    let mut status = approval;
+    status["creator"] = bot();
+    stage.answers(&format!("/commits/{}/statuses", held.sha), json!([status]));
+    let reviewer = stage.session("reviewer", "review");
+    reviewer.types("verdict", 9, false, &[&held.sha]);
+    let said = reviewer.does(&verdict(&held, false));
+    assert!(said.contains("take") && said.contains("no review round"), "{said}");
+    // The commit is decided: the failed status ends the approval, and no marker counts it.
+    let ended = stage.sent("POST", &format!("/statuses/{}", held.sha)).pop().expect("a status");
+    assert_eq!((&ended["state"], &ended["context"]), (&json!("failure"), &json!("pulsar/review")), "{ended}");
+    let comment = stage.sent("POST", "/issues/9/comments").pop().expect("a comment")["body"].to_string();
+    assert!(comment.contains("Take the target in") && !comment.contains("pulsar-sent-back"), "{comment}");
+    assert_eq!(stage.sent("PATCH", "/issues/9").pop(), Some(json!({"labels": ["changes-requested"]})));
+
+    // The next send-back is the first round, so it needs no rule.
+    let mut newest = ended;
+    newest["creator"] = bot();
+    stage.answers(&format!("/commits/{}/statuses", held.sha), json!([newest, status]));
+    stage.answers("/issues/9/comments", json!([comment_of(bot(), &comment)]));
+    let next = Work { mergeable: true, sha: stage.on_github(&held.branch, "src/again.py"), ..held };
+    stage.pulls(&[&next]);
+    reviewer.types("verdict", 9, false, &[&next.sha]);
+    assert_eq!(reviewer.does(&verdict(&next, false)), "#9 is sent back");
+}
+
+/// What the reviewer sends back does not merge later, also when the text came with a conflict.
+#[test]
+fn a_send_back_with_a_conflict_ends_the_approval() {
+    let stage = Stage::new();
+    let held = Work { mergeable: false, ..approved(&stage, 9) };
+    let mut status = stage.sent("POST", &format!("/statuses/{}", held.sha)).remove(0);
+    status["creator"] = bot();
+    stage.pulls(&[&held]);
+    let statuses = format!("/commits/{}/statuses", held.sha);
+    stage.answers(&statuses, json!([status]));
+    let reviewer = stage.session("reviewer", "review");
+    reviewer.types("verdict", 9, false, &[&held.sha]);
+    reviewer.does(&verdict(&held, false));
+    let mut ended = stage.sent("POST", &format!("/statuses/{}", held.sha)).pop().expect("a status");
+    ended["creator"] = bot();
+    stage.answers(&statuses, json!([ended, status]));
+    stage.pulls(&[&Work { mergeable: true, ..held }]);
+    let said = after::merge_approved(&reviewer.project());
+    assert!(!said.iter().any(|line| line.contains("merged")), "{said:?}");
+}
+
 /// Its work was approved while GitHub could not merge it. Then GitHub can, and the case changes something else.
 fn approved(stage: &Stage, number: u64) -> Work {
     let held = Work { mergeable: false, ..stage.finished(number) };
@@ -1452,7 +1554,7 @@ fn a_job_for_a_strangers_issue_is_refused() {
 /// A place on this computer whose box passed its test.
 fn place_here(computer: &Computer) {
     let file = computer.config.join("places/near.toml");
-    let text = "kind = \"here\"\nprojects = [\"acme/demo\"]\nabout = \"near\"\n[box]\nkind = \"bwrap\"\n[limits]\nhours = 5\n";
+    let text = "kind = \"here\"\nshares = {\"acme/demo\" = {jobs = 100, gpu_hours_week = 10000}}\nabout = \"near\"\n[box]\nkind = \"bwrap\"\n[limits]\nhours = 5\njobs = 100\ngpus = 8\ngpu_hours_week = 10000\ndisk_gb = 0.0001\n";
     fs::create_dir_all(computer.config.join("places")).expect("a folder");
     fs::write(&file, text).expect("a file");
     for (path, mode) in [(computer.config.join("places"), 0o700), (file, 0o600)] {
@@ -2024,6 +2126,14 @@ fn a_verdict_that_merges_closes_the_task_and_frees_what_waited_for_it_alone() {
 }
 
 #[test]
+fn a_fault_right_after_a_merge_is_told_and_the_merge_counts() {
+    let tasks = Tasks::new();
+    tasks.stage.github.answer("GET /repos/acme/demo/issues", 500, json!({"message": "boom"}));
+    let said = tasks.stage.session("reviewer", "review").approves(&tasks.pull).expect("a verdict");
+    assert!(said.starts_with("#9 merged: the reviewer had approved it; its task was not closed now: ") && said.contains("boom"), "{said}");
+}
+
+#[test]
 fn the_merge_after_a_pass_closes_the_task_too() {
     let tasks = Tasks::new();
     let session = tasks.stage.session("builder", "code");
@@ -2132,6 +2242,148 @@ fn a_pause_closes_and_frees_nothing() {
     assert!(after::close_merged(&session.project()).is_empty() && tasks.untouched());
     pause::lift(&session.computer, "demo", true).expect("its end");
     assert_eq!(after::close_merged(&session.project()), FREED);
+}
+
+/// An open issue whose milestone has this text.
+fn goal_issue(number: u64, text: &str) -> Value {
+    json!({"number": number, "node_id": format!("I_{number}"), "title": "x", "user": bot(), "state": "open", "labels": [],
+           "milestone": {"number": 3, "title": "Rust", "description": text, "state": "open"}, "assignees": [], "body": "",
+           "updated_at": "2026-01-01T00:00:00Z"})
+}
+
+#[test]
+fn a_task_goes_where_its_milestone_says_and_keeps_that_branch() {
+    const GOAL: &str = "agents/pulsar/rust";
+    let stage = Stage::new();
+    let (builder, reviewer) = (stage.session("builder", "code"), stage.session("reviewer", "review"));
+    stage.git("run/work", &["push", "-q", "origin", &format!("origin/main:refs/heads/{GOAL}")]);
+    let chosen = |number: u64, text: &str| stage.answers(&format!("/issues/{number}"), goal_issue(number, text));
+    let mine = format!("{MINE}/issue-5");
+    let sha = stage.commits(&mine, "src/a.py");
+    chosen(5, &format!("A goal.\n\nBranch: {GOAL}\nRank: 2"));
+    builder.pushes(&mine, &sha, "", false).expect("pushed");
+    // The choice changes after the start: this task stays, and one that starts later takes the new one.
+    chosen(5, "A goal.\n\nRank: 2");
+    assert!(builder.does(&pull(&mine, BODY)).contains("is open"));
+    assert_eq!(stage.sent("POST", "/pulls").last().map(|sent| sent["base"].clone()), Some(json!(GOAL)));
+    let other = format!("{MINE}/issue-7");
+    stage.on_github(&other, "src/b.py");
+    chosen(7, "Another goal.");
+    assert!(builder.does(&pull(&other, &BODY.replace("#5", "#7"))).contains("is open"));
+    assert_eq!(stage.sent("POST", "/pulls").last().map(|sent| sent["base"].clone()), Some(json!(TARGET)));
+
+    // The reviewer merges it into the goal's branch, and not into the branch of the constellation.
+    let work = |base: &str| Work {
+        number: 5,
+        branch: mine.clone(),
+        sha: stage.tip(&mine),
+        base: base.into(),
+        user: bot(),
+        from: 10,
+        mergeable: true,
+        check: "success",
+    };
+    let aside = work(TARGET);
+    stage.pulls(&[&aside]);
+    reviewer.types("verdict", 5, true, &[&aside.sha]);
+    reviewer.refused(&verdict(&aside, true), &format!("merges into `{GOAL}` only"));
+    let good = work(GOAL);
+    stage.pulls(&[&good]);
+    let said = reviewer.approves(&good).expect("an approval");
+    assert!(said.contains("#5 merged"), "{said}");
+
+    // A choice that cannot be read, or that names the default branch, holds the task, and nothing goes to GitHub.
+    let held = format!("{MINE}/issue-8");
+    let sha = stage.commits(&held, "src/c.py");
+    for bad in ["Branch: main", "Branch: refs/heads/main", "Branch: agents/pulsar/max/issue-1", "Ask: perhaps"] {
+        chosen(8, &format!("A goal.\n\n{bad}"));
+        let said = builder.pushes(&held, &sha, "", false);
+        assert!(said.as_ref().is_err_and(|why| why.contains("cannot be read, so its tasks wait")), "{bad}: {said:?}");
+        assert_eq!(stage.tip(&held), "", "{bad}");
+    }
+}
+
+#[test]
+fn a_task_that_brings_the_next_branch_into_a_goal_merges_with_a_merge_commit() {
+    const GOAL: &str = "agents/pulsar/rust";
+    let stage = Stage::new();
+    let reviewer = stage.session("reviewer", "review");
+    stage.git("run/work", &["push", "-q", "origin", &format!("origin/main:refs/heads/{GOAL}")]);
+    // The next branch went on, and the builder of #5 took it in. The builder of #7 did not.
+    let next = stage.on_github(TARGET, "src/next.py");
+    let how = |number: u64, brings: bool| {
+        let mine = format!("{MINE}/issue-{number}");
+        stage.git("run/work", &["checkout", "-q", "-B", &mine, &format!("origin/{GOAL}")]);
+        stage.write(&format!("src/{number}.py"), "work\n");
+        stage.git("run/work", &["add", "-f", &format!("src/{number}.py")]);
+        stage.git("run/work", &["commit", "-q", "-m", "work"]);
+        if brings {
+            stage.git("run/work", &["merge", "-q", "--no-ff", "-m", "settled", &next]);
+        }
+        stage.git("run/work", &["push", "-q", "-f", "origin", &format!("HEAD:refs/heads/{mine}")]);
+        stage.answers(&format!("/issues/{number}"), goal_issue(number, &format!("A goal.\n\nBranch: {GOAL}")));
+        let sha = stage.tip(&mine);
+        let work = Work { number, branch: mine, sha, base: GOAL.into(), user: bot(), from: 10, mergeable: true, check: "success" };
+        stage.pulls(&[&work]);
+        reviewer.approves(&work).expect("an approval");
+        stage.sent("PUT", &format!("/pulls/{number}/merge"))[0]["merge_method"].clone()
+    };
+    assert_eq!(how(5, true), "merge");
+    assert_eq!(how(7, false), "squash");
+
+    // The goal's branch went on since this one took the next branch in: a merge commit would hold what nobody read.
+    let mine = format!("{MINE}/issue-9");
+    stage.git("run/work", &["checkout", "-q", "-B", &mine, &format!("origin/{GOAL}")]);
+    stage.git("run/work", &["merge", "-q", "--no-ff", "-m", "settled", &next]);
+    stage.git("run/work", &["push", "-q", "origin", &format!("HEAD:refs/heads/{mine}")]);
+    stage.git("run/work", &["checkout", "-q", "-B", GOAL, &format!("origin/{GOAL}")]);
+    stage.write("src/goal.py", "more\n");
+    stage.git("run/work", &["add", "-f", "src/goal.py"]);
+    stage.git("run/work", &["commit", "-q", "-m", "work"]);
+    stage.git("run/work", &["push", "-q", "origin", GOAL]);
+    stage.answers("/issues/9", goal_issue(9, &format!("A goal.\n\nBranch: {GOAL}")));
+    let sha = stage.tip(&mine);
+    let behind = Work { number: 9, branch: mine, sha, base: GOAL.into(), user: bot(), from: 10, mergeable: true, check: "success" };
+    stage.pulls(&[&behind]);
+    let said = reviewer.approves(&behind).expect("an approval");
+    assert!(said.contains(&format!("merge `origin/{GOAL}` into its branch first")), "{said}");
+    assert!(stage.sent("PUT", "/pulls/9/merge").is_empty());
+}
+
+/// A goal's branch holds the merges of the goal before the target has them. That is nobody's work on a new task.
+#[test]
+fn an_empty_claim_from_a_goals_branch_is_nobodys_work() {
+    const GOAL: &str = "agents/pulsar/rust";
+    let stage = Stage::new();
+    let builder = stage.session("builder", "code");
+    stage.git("run/work", &["push", "-q", "origin", &format!("origin/main:refs/heads/{GOAL}")]);
+    stage.on_github(GOAL, "src/goal.py");
+    stage.git("run/work", &["push", "-q", "origin", &format!("origin/{GOAL}:refs/heads/agents/pulsar/gardener/issue-8")]);
+    let chosen = goal_issue(8, &format!("A goal.\n\nBranch: {GOAL}"));
+    stage.answers("/issues/8", chosen);
+    let mine = format!("{MINE}/issue-8");
+    let sha = stage.commits(&mine, "src/a.py");
+    builder.pushes(&mine, &sha, "", false).expect("nobody has work for it");
+}
+
+#[test]
+fn a_goals_task_that_github_did_not_free_is_freed_after_the_next_pass() {
+    const GOAL: &str = "agents/pulsar/rust";
+    let mut tasks = Tasks::new();
+    tasks.pull.base = GOAL.into();
+    let mut nine = issue_of(9, bot(), &["in-review", "bug"], "open");
+    nine["milestone"] = goal_issue(9, &format!("A goal.\n\nBranch: {GOAL}"))["milestone"].clone();
+    tasks.open(&[nine, blocked(12)]);
+    let started = tasks.stage.path("state/goals/demo/9"); // the runner notes it at the first push
+    files::write_private(&started, GOAL).expect("noted");
+    tasks.ended(true);
+    let patch = "PATCH /repos/acme/demo/issues/12";
+    tasks.stage.github.answer(patch, 500, json!({"message": "down"}));
+    let said = tasks.pass();
+    assert!(said.iter().any(|line| line.starts_with("waiting tasks were not looked at: ")), "{said:?}");
+    tasks.stage.github.answer(patch, 200, json!({}));
+    tasks.open(&[blocked(12)]);
+    assert_eq!(tasks.pass(), ["#12 is ready: #9 closed"]);
 }
 
 /// The runner freed #12 once, and the owner holds it again by hand: no pass frees it.

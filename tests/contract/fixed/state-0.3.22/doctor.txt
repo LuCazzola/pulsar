@@ -32,7 +32,6 @@ pass  home folder hidden from sessions: ~
 pass  no session gets a place with tools, keys or start-up files
 note  roles that run the setup: code, review
 pass  the project's standards are short
-note  the repository's pulsar files are of this version: they are of 0.3.22, and this pulsar is <version>. `/pulsar:init` updates them
 pass  whose issues and answers the agents take: the owner, the agents
 pass  who controls pulsar from the page: the owner
 pass  pulsar's own files are no links

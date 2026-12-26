@@ -16,6 +16,7 @@ mod kept_setup;
 mod kept_steady;
 mod kept_teams;
 mod limits;
+mod loops;
 mod page;
 mod page_live;
 mod passes;
@@ -27,6 +28,7 @@ mod runs;
 mod setup;
 mod state;
 mod stops;
+mod update;
 
 #[path = "../found/attack_install.rs"]
 mod attack_install;
@@ -64,6 +66,10 @@ mod merge_rules;
 mod page_forged;
 #[path = "../found/page_words.rs"]
 mod page_words;
+#[path = "../found/place_limits.rs"]
+mod place_limits;
+#[path = "../found/printers.rs"]
+mod printers;
 #[path = "../found/reading.rs"]
 mod reading;
 #[path = "../found/record.rs"]

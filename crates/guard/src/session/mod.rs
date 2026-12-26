@@ -185,6 +185,8 @@ const OWNER_COMMANDS: [&str; 19] = [
 ];
 /// What may stand in one command with a verdict: none of them starts a program of the working copy.
 const BESIDE_A_DECISION: [&str; 7] = ["cd", "cat", "echo", "printf", "mkdir", "head", "tail"];
+const ANOTHER_NAME: &str = "this line gives a function or an alias the name of a program that only reads or prints, such as `echo` or \
+    `cat`. The guard would then not see what runs: give the function or the alias another name";
 /// With the disk almost full, a session may still look, delete, commit, push and record.
 const SMALL_COMMANDS: [&str; 14] = ["rm", "du", "df", "ls", "find", "cat", "cd", "echo", "grep", "head", "tail", "date", "gh", "git"];
 
@@ -353,6 +355,10 @@ impl Session<'_> {
             if part.writes.iter().any(|file| file.ends_with(".pulsar-run/report.md")) && !part.input.is_empty() {
                 self.report(&part.input.join("\n"))?;
             }
+        }
+        // The rules below know a printer by its name. A line that gives the name another meaning hides what really runs.
+        if parts.iter().any(|part| part.redefines || shell::aliases_a_printer(&part.words)) {
+            return refuse(ANOTHER_NAME);
         }
         self.line = written::Line::of(&parts);
         for part in &parts {
@@ -617,7 +623,7 @@ impl Session<'_> {
             return Ok(());
         }
         let book = self.book(number.trim_matches(['\'', '"', '#']))?;
-        if !book.iter().any(|entry| matches!(entry, Entry::Try { .. })) {
+        if !book.iter().any(|entry| matches!(entry, Entry::Try { .. } | Entry::Loop)) {
             return refuse("nothing in the notebook shows this result: `pulsar notebook <n> --try <file>` first");
         }
         if book.contains(&Entry::Points) {

@@ -1,0 +1,45 @@
+# pulsar: posts the status `pulsar/review` on the owner's pull requests, so they merge without the reviewer.
+# No status for a collection branch, for the agents' branches and app, or with `[review] scope = "all"`.
+# `pull_request_target` runs this file from the base branch: a pull request cannot change its judge.
+name: pulsar owner
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize]
+permissions:
+  statuses: write
+  contents: read
+jobs:
+  owner:
+    # A branch under agents/pulsar/ is pulsar's (claude/ in installs made before). A pull
+    # request from a fork is nobody's here.
+    if: ${{ !startsWith(github.head_ref, 'agents/pulsar/') && !startsWith(github.head_ref, 'claude/') && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Post the status on the owner's pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+          BASE: ${{ github.event.repository.default_branch }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+          SENDER: ${{ github.event.sender.login }}
+          NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          config="$(gh api "repos/$REPO/contents/.skills/pulsar/config.toml?ref=$BASE" -H "Accept: application/vnd.github.raw" || true)"
+          if printf '%s\n' "$config" | grep -Eq '^[[:space:]]*scope[[:space:]]*=[[:space:]]*"all"'; then
+            echo "[review] scope is \"all\": the reviewer decides this pull request."
+            exit 0
+          fi
+          app="$(printf '%s\n' "$config" | sed -n 's/^[[:space:]]*github_app[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
+          if [ -n "$app" ]; then
+            # Fails closed: without the list of commits, no status.
+            logins="$(gh api "repos/$REPO/pulls/$NUMBER/commits?per_page=100" --paginate --jq '.[] | .author.login, .committer.login')" \
+              || { echo "The commits of this pull request could not be read: no status. Run the job again."; exit 1; }
+          fi
+          if [ -n "$app" ] && { [ "$AUTHOR" = "$app[bot]" ] || [ "$SENDER" = "$app[bot]" ] \
+            || printf '%s\n' "$logins" | grep -Fqx "$app[bot]"; }; then
+            echo "The agents' app ($app[bot]) opened or changed this pull request, so it gets no status as the owner's."
+            exit 0
+          fi
+          gh api "repos/$REPO/statuses/$SHA" -f state=success -f context=pulsar/review \
+            -f description="The owner's pull request: pulsar does not review it"

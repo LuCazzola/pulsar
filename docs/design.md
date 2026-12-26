@@ -61,7 +61,7 @@ The program reads and writes the files of 0.3, so an update keeps everything. It
 |---|---|---|
 | `crates/base` | the files of this computer, settings, team, routines, timers, the cache clone, what this computer accepted | no other crate of ours |
 | `crates/desk` | what the runner does on GitHub with its own token: what a session asks for, the locks of several computers, and the watch over the default branch | `crates/base`, `crates/github`, `crates/guard` and `crates/jobs` |
-| `crates/github` | issues, pull requests, runs, records, notebooks and milestones, whose word counts, the pull request of the collected work, and the app: how it is made, its checks and its tokens | `crates/base` and `crates/guard` |
+| `crates/github` | issues, pull requests, runs, records, notebooks and milestones, whose word counts, the pull request of the collected work, the loop on one number, and the app: how it is made, its checks and its tokens | `crates/base` and `crates/guard` |
 | `crates/guard` | the guards of a session: what a tool call may do, and who is trusted | no other crate of ours |
 | `crates/page` | the control page's side of this computer: its state and the private repository of it, what an agent shows, checked twice, and the token, the seal and the QR code that sign a phone in. The page itself, `web/`, is in the program | `crates/base`, `crates/desk`, `crates/github`, `crates/guard`, `crates/jobs` and `crates/session` |
 | `crates/repository` | what pulsar puts into a repository and takes out of it: its files against their templates, and the clean-up of an older pulsar | `crates/base` |
@@ -171,6 +171,11 @@ Some work has no acceptance check: nobody can say beforehand what a good result 
 - **`reviewer-2`** tries to break a result, once for each question. The guard lets no result go to it without a try, and no question twice. `pulsar challenge` takes a point only with a number or a run in it. The author answers each point, and rejected ones stay in the notebook.
 - **A yes needs that look.** A no and a "not known" do not.
 - **Failed tries.** After `max_tries` of them, 3 by default, no helper starts until the person said something. The scientist asks, because it knows what it tried.
+- **A loop on one number** (`github::loops`, the method `loop`). A plan with a `## Loop` part names the number, the command, what may change, what measures, the time of a try, the end and the smallest gain that counts. `pulsar loop` measures the start, then each try, so that software keeps or takes back and the agent does not.
+  - A better try is run again. It is kept only when both runs gain enough, as one commit that is pushed at once. The number that counts is the worse of the two. Any other try leaves the files as they were.
+  - What measures is compared with the commit of the plan, never with the try before, so that small changes cannot add up. A file that git ignores counts too, and a link counts with what it leads to. What a run adds there is deleted. `May change` holds no file that git ignores, no link and no repository of its own, since no try could keep them or take them back.
+  - The tries stand in one comment for each 25 of them, which is rewritten after each run. A row is there before its command runs, so a cut session counts that try once and loses none.
+  - It ends at its number of tries, at its hours by GitHub's clock, at a planned stop or at a pause. A try in it is no failed try of the question. A try cannot be a job yet, so it has to fit into one command.
 - **No experiment merges.** A `research` session has its own branch pushed, and opens no pull request. A result that should become code is a normal task for the builder.
 - Long runs are jobs ([jobs.md](jobs.md)). The session ends, and the job puts the question back.
 
@@ -193,6 +198,15 @@ Milestones go by the owner's ranking: a line `Rank: 2` at the end of the milesto
 - **CI is the agents' work.** A change of it goes alone, with the label `ci`, and the reviewer needs a reason for each loosened check. This is weaker than a human gate.
 
 **Branches.** All are under `agents/pulsar/`. `agents/pulsar/<agent>/<name>` is a work branch, and goes at its merge. `agents/pulsar/<name>` is a collection branch, the target of a constellation: `main` by default, another for a release line. The runner makes it, and brings the default branch in at each sync. When both changed the same lines, the sync stops, and a person merges.
+
+**A goal can collect on a branch of its own.** Three lines at the end of a milestone's text say so: `Branch: agents/pulsar/<name>`, `Next: agents/pulsar/<name>` and `Ask: each change`, `goal done` or `never`. `github::way` reads them. `Ask:` is read and kept, and nothing acts on it yet.
+
+- **What wins** for a task is the milestone's `Branch:`, then the `target` of the constellation, then `agents/pulsar/main`. The runner notes the branch at the task's first push, and the task keeps it.
+- **The branch** is made before the first session of a goal with an open issue, and takes in the next one there. The prompt names it. A line that cannot be read holds the tasks of that milestone.
+- **No session starts until the milestones are noted.** When GitHub does not list them, or the note cannot be written, the run says why, and the next one tries again. A planner waits too.
+- **A choice that changed while a session worked counts for nothing.** GitHub does not say who changed it. Sessions overlap, so the choices from before the first of them hold until the last one ends (`Watching`). A session that was cut off leaves them held until the next start. A milestone made while sessions work chooses nothing, and one that an app made, such as the agents', never does. The person sets a choice with `pulsar milestone edit`: a rank or a due date does not.
+- **A finished goal** has no open issue, and no other open milestone with one collects on its branch: one whose choice cannot be read may. Then the runner puts its branch into `Next:`, or into the constellation's target, with a merge commit (`Collected::carry`). Each commit was approved, no protected file differs, and the checks passed on the merged result. The word on the collected work reads such a merge by the approvals of the goal's branch.
+- **A conflict** on that way becomes one task in the milestone (`ask_for_merge`). Its pull request goes into the goal's branch with a merge commit and not a squash, so that git knows the conflict is settled. The word on the collected work takes that merge commit only when its tree is the one that was reviewed.
 
 **The gate** is the commit status `pulsar/review`. The runner posts it for the reviewer, and merges at that commit. A person's `[merge]` list keeps paths and branches back. When GitHub refused a merge, the runner tries again after each pass (`merge_approved`). No reviewer looks at an approved commit twice.
 
@@ -292,7 +306,9 @@ A program does all that must not go wrong. The skill is the conversation around 
 - **Protection comes after the merge** of the setup's pull request, or it would block that one.
 - **One yes.** The yes is for one whole plan. The plan's number comes from its content, so another plan needs another yes. In a Claude session, the plugin's hook shows the program's own text and asks. A yes runs the command with a word that only this question has, so a "no" leaves nothing to use. The program makes the text again and compares it with what was shown. The plan's number also holds the digest of the runner. This holds against a model that takes "ok" for a yes. It does not hold against a session that sets out to deceive.
 
-An update of the repository's files is still a text in `/pulsar:init`, with `pulsar compare`. `pulsar setup clean` opens the pull request that takes out what the repository had before 0.3.19.
+**No repository follows a version.** `pulsar update` alone brings a computer to a release. The settings of a repository name none: what stops a start is a setting that this program does not know in a table on safety, such as one of a newer pulsar, and the message says `pulsar update`. A table that the program does not know only warns, so a new safety setting goes into a table that older programs know. A setting that is left out opens no more than the template does. After the install, the old program starts the new one, which alone has the templates of its release: it asks a new choice on a safety setting, and until the answer the stricter value holds; and it opens one pull request where the owner's workflow is an untouched older one. It pushes onto its branch only when each commit there is the workflow as some version wrote it. A pull request that the person closed without a merge is not opened again for the same template, also when its branch is deleted.
+
+A move from an older layout is still a text in `/pulsar:init`, with `pulsar compare`. `pulsar setup clean` opens the pull request that takes out what the repository had before 0.3.19.
 
 ## The control page
 

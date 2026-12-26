@@ -5,6 +5,7 @@
 //! - [`login`] is what a session gets of that token.
 //! - Each command of a session or a person asks through [`gh`], with the login of whoever typed it.
 //! - What a session may not do itself is a request to the runner: [`asking`].
+//! - [`loops`] runs the tries of a loop on one number, and keeps the better ones.
 //! - Each answer is read into a type of [`data`]. One in another form is a fault, and never a yes.
 //! - [`runner`] is the runner's own way there. No command of a session has it.
 //! - [`download`] brings a file of a release, with no token.
@@ -30,6 +31,9 @@ pub mod gh;
 pub mod labels;
 pub mod lines;
 pub mod login;
+mod loop_form;
+mod loop_tree;
+pub mod loops;
 pub mod milestones;
 pub mod newapp;
 pub mod notebook;
@@ -44,6 +48,7 @@ pub mod session;
 pub mod trust;
 pub mod unblock;
 pub mod waiting;
+pub mod way;
 pub mod writers;
 pub mod writing;
 
@@ -51,3 +56,13 @@ pub use gh::{Asks, Gh};
 pub use runner::Runner;
 pub use session::Session;
 pub use trust::Policy;
+
+/// A lock that is let go by name, and not only by the close of its file: a program that another thread starts just now holds
+/// the file for a moment too, and the lock with it.
+pub(crate) struct Held(pub(crate) std::fs::File);
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let _ = self.0.unlock(); // it ends with the program at the latest
+    }
+}

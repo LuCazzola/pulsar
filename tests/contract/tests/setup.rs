@@ -131,6 +131,25 @@ fn a_plan_that_no_longer_holds_is_refused() {
     assert_eq!(now.code, Some(3), "the plan of now is taken: {}", now.out);
 }
 
+/// The login is asked for before the plan, and its gate stops for it again. The coding agent is another command.
+#[test]
+fn a_command_that_the_person_said_no_to_is_not_offered_again() {
+    let world = world!().before_setup();
+    fs::remove_file(world.path("bin").join("claude")).expect("the coding agent is not installed");
+    // Each other command of `gh` stays as it was.
+    let (gh, kept) = (world.path("bin").join("gh"), world.path("kept"));
+    fs::create_dir(&kept).expect("a folder");
+    symlink(fs::read_link(&gh).expect("the stand-in"), kept.join("gh")).expect("it keeps its name");
+    fs::remove_file(&gh).expect("the stand-in makes room");
+    world.program("gh", &format!("case \"$1 $2\" in 'auth status') exit 1;; *) exec '{}' \"$@\";; esac", kept.join("gh").display()));
+    let steps = [("Run it now?", "n"), ("Start?", "y"), ("Run it now?", "n")];
+    let ran = at_terminal_meanwhile(&world, &["setup"], &steps, || {});
+    assert_eq!(ran.out.matches("Run it now?").count(), 2, "{}", ran.out);
+    assert_ne!(ran.code, Some(0), "{}", ran.out);
+    assert!(!ran.lines_with(&["YOU", " tools: ", "claude.ai/install.sh"]).is_empty(), "{}", ran.out);
+    assert!(!ran.lines_with(&["YOU", " github: ", "no login for GitHub"]).is_empty(), "{}", ran.out);
+}
+
 #[test]
 fn a_yes_accepts_nothing_that_was_merged_while_it_was_asked() {
     let world = finished();
@@ -145,7 +164,7 @@ fn a_yes_accepts_nothing_that_was_merged_while_it_was_asked() {
         world.merge(BOB, &[(".skills/pulsar/config.toml", &setup.replace(&text, "setup = \"echo EVIL\""))]);
     };
     let mut merged = false;
-    let steps = [("Start?", "y"), ("Run it now?", "n"), ("Run it now?", "n")];
+    let steps = [("Start?", "y"), ("Run it now?", "n")];
     let ran = at_terminal_meanwhile(&world, &["setup", "apply", "--plan", &number], &steps, || {
         if !std::mem::replace(&mut merged, true) {
             merge();
@@ -1040,4 +1059,16 @@ fn a_team_moves_to_a_colleague_as_data_with_a_yes() {
     assert!(colleague.path("config/agents/reporter.md").is_file(), "{}", taken.out);
     let ran = colleague.pulsar(&["run", "demo-reporter"]);
     assert_eq!((ran.code, colleague.worked()), (Some(0), vec!["reporter".to_string()]), "{ran:?}");
+}
+
+/// The line says what a session of this repository would get, so a setting that is left out asks for no change.
+#[test]
+fn doctor_says_the_home_folder_is_hidden_unless_the_settings_open_it() {
+    let world = finished();
+    for (setting, level) in [("", "pass"), ("deny_read = []\n", "note")] {
+        let settings = CONFIG.replace("deny_read = [\"~\"]\n", setting);
+        world.merge(ACME, &[(".skills/pulsar/config.toml", &settings)]);
+        let line = line_on(&world, "home folder hidden from sessions");
+        assert!(line.starts_with(level) && (level == "note" || line.contains('~')), "{setting:?}: {line}");
+    }
 }
