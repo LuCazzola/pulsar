@@ -275,6 +275,9 @@ Known difference: Python takes a name of a constellation from before 0.3.19, suc
 | Lock | Cases |
 |---|---|
 | Your files alone | `jobs::a_place_is_the_persons_alone` |
+| Five limits | `limits::a_place_takes_no_job_without_each_of_the_five_limits` |
+| Your command for each repository | `limits::a_repository_gets_nothing_of_a_place_before_the_persons_command`. A request that names a share or another repository: `a_place_of_another_project_is_out_of_sight_and_takes_no_job` in `crates/jobs/tests/asked.rs` |
+| The network by your hand | `limits::the_network_of_a_box_counts_only_after_the_typed_nickname` |
 | No way in for a session | `jobs::a_session_chooses_nothing_beyond_the_file_of_the_place`, `jobs::a_place_is_the_persons_alone` |
 | One fixed program | `jobs::a_place_is_reached_in_one_fixed_way_and_its_box_is_locked`, `jobs::a_line_that_is_cut_starts_no_job_twice` |
 | Fixed options of `ssh` | `jobs::a_place_is_reached_in_one_fixed_way_and_its_box_is_locked` |

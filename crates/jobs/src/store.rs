@@ -209,7 +209,11 @@ pub fn read(computer: &Computer, id: &str) -> Result<Option<Job>> {
     if !ID.is_match(id) {
         return Ok(None);
     }
-    let damaged = |_| Fault::new(format!("the record of the job {id} is damaged, so nobody watches it. Its place ends it at its time"));
+    let damaged = |_| {
+        Fault::new(format!(
+            "the record of the job {id} is damaged, so nobody watches it. Its place ends it at its time. The person looks what runs there, then removes the folder jobs/{id} of the state of pulsar"
+        ))
+    };
     let Some(found) = files::object(&folder(computer).join(id).join("job.json")).map_err(damaged)? else { return Ok(None) };
     let job: Job = serde_json::from_value(Value::Object(found)).map_err(|error| damaged(Fault::new(error.to_string())))?;
     if job.id == id { Ok(Some(job)) } else { Err(damaged(Fault::new("it has the name of another job"))) }

@@ -10,7 +10,7 @@ use base::systemd::Systemd;
 use jobs::store::{self, Job, State};
 use jobs::watcher;
 
-const PLACE: &str = "kind = \"here\"\nprojects = [\"acme/demo\"]\n[box]\nkind = \"bwrap\"\n[limits]\nhours = 5\n";
+const PLACE: &str = "kind = \"here\"\nshares = {\"acme/demo\" = {jobs = 100, gpu_hours_week = 10000}}\n[box]\nkind = \"bwrap\"\n[limits]\nhours = 5\njobs = 100\ngpus = 8\ngpu_hours_week = 10000\ndisk_gb = 1\n";
 
 /// A job that runs at the place: what the far program looks at, and a program in the place of its box.
 struct Runs {

@@ -70,6 +70,9 @@ pub struct Facts {
     /// The digest of the place whose box held, "" when it did not.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tested: Option<String>,
+    /// The digest of the place whose network the person opened with its nickname.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared: Option<String>,
     /// What the last test found: whether each thing held.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub verdict: Vec<(bool, String)>,
@@ -166,6 +169,23 @@ impl<'a> There<'a> {
     /// Whether the box of this place held, as its file is now.
     pub fn is_ready(&self) -> bool {
         self.facts().tested.as_deref() == Some(self.place().digest())
+    }
+
+    /// What keeps each job of an agent away from this place, whatever it asks for, and the command that ends it.
+    pub fn closed_because(&self) -> Option<String> {
+        let (place, name) = (self.place(), self.place().name());
+        let test = format!("run `pulsar place test {name}`");
+        if !self.is_ready() {
+            return Some(format!("its box did not pass the test as its file is now: {test}"));
+        }
+        if !place.lacks().is_empty() {
+            return Some(format!("it has no limit `{}`: run `pulsar place allow {name} <owner/name>`", place.lacks().join("`, `")));
+        }
+        if place.network() && self.facts().shared.as_deref() != Some(place.digest()) {
+            return Some(format!("its network is open, and nobody allowed that: {test}"));
+        }
+        let damaged = !store::all(self.computer()).1.is_empty();
+        damaged.then(|| "a record of a job is damaged: `pulsar place list` says which".into())
     }
 
     /// The private words of the place. `more`: other computers of it.
@@ -295,8 +315,19 @@ impl<'a> There<'a> {
         if (if is_test { Some(job.test.as_str()) } else { facts.tested.as_deref() }) != Some(digest) {
             return Ok(Err("was not tested since its file changed: the person runs `pulsar place test`".into()));
         }
-        if !is_test && !job.real && !self.place().serves(&job.project) {
-            return Ok(Err("is not for this project any more".into()));
+        // A test of the box needs no limit and no share: it is a short job of pulsar.
+        let (place, lacks) = (self.place(), self.place().lacks());
+        let (name, project) = (place.name(), &job.project);
+        if !is_test && !lacks.is_empty() {
+            let who = if project.is_empty() { "<owner/name>" } else { project };
+            let lacks = lacks.join("`, `");
+            return Ok(Err(format!("has no limit `{lacks}`: the person runs `pulsar place allow {name} {who}`")));
+        }
+        if !is_test && !job.real && !place.serves(project) {
+            return Ok(Err(format!("is not for this project: the person runs `pulsar place allow {name} {project}`")));
+        }
+        if !is_test && place.network() && facts.shared.as_deref() != Some(digest) {
+            return Ok(Err(format!("has its network open, and nobody allowed that: the person runs `pulsar place test {name}`")));
         }
         Ok(Ok(Cleared { there: self, seen }))
     }

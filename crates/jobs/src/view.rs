@@ -2,9 +2,9 @@
 use base::text::plain_line;
 use base::{Computer, Result, files};
 
-use crate::place;
 use crate::store::{self, Job};
 use crate::there::There;
+use crate::{choose, place};
 
 /// Of a log, for one answer.
 const LOG_SIGNS: usize = 100_000;
@@ -56,7 +56,12 @@ pub fn log(computer: &Computer, job: &Job) -> Result<String> {
 /// What an agent needs to choose a place for a job of this project, and the method with it.
 pub fn places(computer: &Computer, project: &str) -> Result<String> {
     let (mut good, bad) = place::every(computer);
-    good.retain(|place| place.serves(project));
+    good.retain(|place| place.names_project(project));
+    if let [only] = &good[..]
+        && !only.serves(project)
+    {
+        return Ok(format!("{0} takes no job: the person runs `pulsar place allow {0} {project}`", only.name()));
+    }
     if good.is_empty() {
         let fault = if bad.is_empty() { "" } else { " Some files of places have a fault: `pulsar place list` tells the person." };
         return Ok(format!("This project has no place for jobs. The person connects one with `pulsar place add`.{fault}"));
@@ -64,18 +69,33 @@ pub fn places(computer: &Computer, project: &str) -> Result<String> {
     let mut out = Vec::new();
     for place in &good {
         let there = There::new(computer, place);
-        let (facts, names, ready) = (there.facts(), there.names(&[])?, there.is_ready());
+        let (facts, names) = (there.facts(), there.names(&[])?);
         let busy = store::active_at(computer, place.name().as_str());
         let about = names.clean(place.about());
         out.push(format!("{}: {}", place.name(), if about.is_empty() { place.kind().name() } else { &about }));
         if facts.away.is_some_and(|away| away.login) {
             out.push("  not usable: it needs a login of the person".into());
-        } else if !ready {
+        } else if !there.is_ready() {
             out.push("  not usable: the person did not test it yet".into());
         }
         let limits = place.limits().named();
         let limits = if limits.is_empty() { String::new() } else { format!(". Limits: {}", limits.join(", ")) };
         out.push(format!("  jobs there now: {}{limits}", busy.len()));
+        let allow = format!("the person runs `pulsar place allow {} {project}`", place.name());
+        match place.share(project) {
+            None => out.push(format!("  not usable: {allow}")),
+            Some(share) => {
+                let used = choose::gpu_hours(&there, Some(project));
+                let left = (share.gpu_hours_week - used).max(0.0);
+                out.push(format!(
+                    "  your share: {} jobs at the same time, {} GPU hours a week, {left:.0} of them left",
+                    share.jobs, share.gpu_hours_week
+                ));
+            }
+        }
+        if let Some(why) = there.closed_because().filter(|_| there.is_ready()) {
+            out.push(format!("  not usable: {why}"));
+        }
         for gpu in facts.seen.iter().flat_map(|seen| &seen.gpus) {
             let taken = busy.iter().any(|job| job.gpu.iter().any(|its| its.uuid == gpu.uuid));
             let use_ = if taken { "taken by a job".into() } else { format!("{} GB in use", gpu.used_gb) };

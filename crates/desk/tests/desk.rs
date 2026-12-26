@@ -1452,7 +1452,7 @@ fn a_job_for_a_strangers_issue_is_refused() {
 /// A place on this computer whose box passed its test.
 fn place_here(computer: &Computer) {
     let file = computer.config.join("places/near.toml");
-    let text = "kind = \"here\"\nprojects = [\"acme/demo\"]\nabout = \"near\"\n[box]\nkind = \"bwrap\"\n[limits]\nhours = 5\n";
+    let text = "kind = \"here\"\nshares = {\"acme/demo\" = {jobs = 100, gpu_hours_week = 10000}}\nabout = \"near\"\n[box]\nkind = \"bwrap\"\n[limits]\nhours = 5\njobs = 100\ngpus = 8\ngpu_hours_week = 10000\ndisk_gb = 0.0001\n";
     fs::create_dir_all(computer.config.join("places")).expect("a folder");
     fs::write(&file, text).expect("a file");
     for (path, mode) in [(computer.config.join("places"), 0o700), (file, 0o600)] {

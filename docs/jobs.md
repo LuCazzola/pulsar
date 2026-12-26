@@ -40,6 +40,20 @@ pulsar place add big --slurm --ssh my-cluster --folder /scratch/me/pulsar-jobs \
 
 Quote a `~` as above, so that it means the home folder there and not the one here.
 
+## Limits, and who may use a place
+
+A place has five limits: `jobs`, `hours`, `gpus`, `gpu_hours_week` and `disk_gb`. A place that lacks one takes no job. `place add` writes all five, and names each value: 1 job, 24 hours, 1 GPU (0 when it finds none), 60 GPU hours a week, and 100 GB or half of the free disk when that is less. `--jobs` and `--hours` set two of them.
+
+A repository takes nothing from a place before it has a **share**. `--project` of `place add` gives the named repository the whole of the place. For another repository, or for a place from an older version:
+
+```bash
+pulsar place allow gpu-1 owner/name
+```
+
+It asks for each limit that the file lacks, then for the share: jobs at the same time, and GPU hours in 7 days. Enter takes the value in brackets. It writes the file anew, so of your comments only those at its head stay. A repository that used its share waits, and another one goes on. The limits of the place hold for all of them together, on each computer for itself.
+
+While the record of a job is damaged, no place takes a job. `pulsar place list` names the record. Look what runs at the place, then remove the folder of that record.
+
 **Logins that end.** Some computers give a login for some hours only, or ask for a second factor.
 
 1. Get the login the way the owner of the computer says.
@@ -67,7 +81,7 @@ At the end it prints a **report**: the date, the version, the kind of the place,
 
 - It takes about 2 minutes on an idle computer over SSH. On a cluster each job waits in the queue first, 60 minutes at most: `--wait <minutes>` changes that. `--cut <seconds>` changes how long the line is cut.
 - While the line is cut, other jobs at this place are not seen either. They go on.
-- The limits in the file of the place hold for these jobs. They go to the place that you name, also when its file names no project yet.
+- The limits in the file of the place hold for these jobs. They go to the place that you name, also when no repository has a share there yet.
 - **Ctrl-C** stops the job that runs, and the report says what stays at the place. Then run the command again.
 - After a line that was cut, a login that asks you something asks you again.
 - `--gpus <n>` gives each job so many GPUs.
@@ -85,7 +99,7 @@ At the end it prints a **report**: the date, the version, the kind of the place,
 - The home folder of a job is a new one in its own folder. It can write there.
 - An NVIDIA GPU works in Docker with an image that has glibc, such as one made from Debian or Ubuntu. An Alpine image has none, so `nvidia-smi` fails there.
 - `--data corpus=/data/corpus` lets jobs read that folder, as `/data/corpus`. They cannot change it.
-- A job has no network. `--network` opens it, and a job can then send away all that it reads.
+- A job has no network. `--network` opens it, and a job can then send away all that it reads. You type the nickname to allow that. After a change of the file, `pulsar place test` asks again, and no job goes there before.
 
 ## The file of a place
 
@@ -93,7 +107,6 @@ It is `~/.config/pulsar/places/<nickname>.toml`, and only you can read it. Chang
 
 ```toml
 kind = "ssh"                    # here, ssh, slurm
-projects = ["owner/name"]       # the repositories whose agents may use it
 about = "One GPU. Free at night."   # agents read this line
 public_log = false              # true: the end of a log goes on the issue of a public repository too
 
@@ -111,13 +124,17 @@ torch = "registry.example/torch@sha256:<digest>"
 [data]
 corpus = "/data/corpus"
 
-[limits]                        # 0 or no line: no limit
-jobs = 1                        # at the same time
+[limits]                        # jobs, hours, disk_gb, gpus and gpu_hours_week must be there
+jobs = 1                        # at the same time. Above 0, as hours and disk_gb are
 hours = 24                      # for one job
-gpus = 1                        # for one job. So are cpus and memory_gb
-gpu_hours_week = 60
+gpus = 1                        # for one job, 0 means none. cpus and memory_gb: 0 or no line is no limit
+gpu_hours_week = 60             # 0 means none
 disk_gb = 200                   # for one job
 result_gb = 2                   # what comes back from one job. No line: 2
+
+[shares."owner/name"]           # one for each repository that may use the place
+jobs = 1                        # at the same time
+gpu_hours_week = 20             # in 7 days, 0 means none
 ```
 
 `places/order.toml` in the same folder says which place comes first: `order = ["gpu-1", "big"]`. A table `[projects]` gives one repository an order of its own: `"owner/name" = ["big"]`. When the first place is full or away, the next one gets the job.
@@ -126,6 +143,7 @@ result_gb = 2                   # what comes back from one job. No line: 2
 |---|---|
 | `pulsar place list` | Each place: ready, needs a login, or what is wrong |
 | `pulsar place test <nickname>` | Tests the box again. `--gpus <n>` and `--image <name>` choose with what. `--real` runs [real jobs](#the-real-test-of-a-place) too |
+| `pulsar place allow <nickname> <owner/name>` | Lets a repository use a place, with its share |
 | `pulsar place login <nickname>` | Signs in |
 | `pulsar place remove <nickname>` | Forgets it, and closes the connection. What lies there stays |
 | `pulsar job list`, `show`, `log`, `result` | The jobs of this computer; one of them |

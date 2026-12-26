@@ -1,1 +1,2 @@
 far              ssh    podman     ready          0 jobs  for acme/demo
+  acme/demo: 1 jobs at the same time, 0.0 of 60 GPU hours in the last 7 days
