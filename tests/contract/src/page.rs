@@ -12,9 +12,11 @@ use std::fs::File;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use ring::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
+use ring::rand::{SecureRandom, SystemRandom};
 use ring::{hkdf, hmac};
 use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
 use serde_json::{Value, json};
@@ -43,6 +45,18 @@ pub fn opened(place: &str, file: &[u8]) -> Vec<u8> {
     let length = key.open_in_place(nonce, Aad::from(to.as_bytes()), &mut body).expect("the secret of the page opens the state").len();
     body.truncate(length);
     body
+}
+
+/// A request as the page sends it: sealed like a state, with a key of its own, and bound to the folder of the computer and
+/// to the id of the request.
+fn seal_request(place: &str, id: &str, text: &[u8]) -> Vec<u8> {
+    let key = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, &key_for("pulsar page requests 1")).expect("a key of AES-256"));
+    let mut nonce = [0; 12];
+    SystemRandom::new().fill(&mut nonce).expect("random numbers");
+    let mut body = text.to_vec();
+    let to = format!("pulsar request\n{place}\n{id}");
+    key.seal_in_place_append_tag(Nonce::assume_unique_for_key(nonce), Aad::from(to.as_bytes()), &mut body).expect("it is small");
+    [&b"PSL1"[..], &nonce, &body].concat()
 }
 
 fn key_for(use_of_it: &str) -> [u8; 32] {
@@ -355,16 +369,26 @@ impl<'world> Page<'world> {
 
     /// `who` pushes one commit with these files. GitHub notes who it was.
     pub fn push(&self, who: &Value, files: &[(String, String)]) {
+        let files: Vec<_> = files.iter().map(|(path, text)| (path.clone(), text.clone().into_bytes())).collect();
+        self.push_bytes(who, &files);
+    }
+
+    /// The same, with files that are no text, such as a sealed request.
+    pub fn push_bytes(&self, who: &Value, files: &[(String, Vec<u8>)]) {
         let head =
             "commit refs/heads/main\nmark :1\nauthor acme <acme@example.com> now\ncommitter acme <acme@example.com> now\ndata 1\nx\n";
-        let changes: String = files.iter().map(|(path, text)| format!("M 100644 inline {path}\ndata {}\n{text}\n", text.len())).collect();
+        let changes: Vec<u8> = files
+            .iter()
+            .flat_map(|(path, data)| [format!("M 100644 inline {path}\ndata {}\n", data.len()).as_bytes(), data, b"\n"].concat())
+            .collect();
         // The computer can replace the branch at the same moment. Git then takes nothing, and the page tries again.
         let sha = (0..50).find_map(|_| {
             let from = if self.world.path("state.git/refs/heads/main").is_file() { "from refs/heads/main^0\n" } else { "" };
             let mut git = self.world.command(Path::new("git"));
             git.arg("-C").arg(self.world.path("state.git")).args(["fast-import", "--quiet", "--date-format=now"]);
             let mut child = git.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().expect("git starts");
-            let _ = child.stdin.take().expect("a pipe").write_all(format!("{head}{from}{changes}get-mark :1\n").as_bytes());
+            let stream = [format!("{head}{from}").as_bytes(), &changes, b"get-mark :1\n"].concat();
+            let _ = child.stdin.take().expect("a pipe").write_all(&stream);
             let done = child.wait_with_output().expect("git ends");
             done.status.success().then(|| String::from_utf8_lossy(&done.stdout).trim().to_string())
         });
@@ -392,10 +416,19 @@ impl<'world> Page<'world> {
         format!("{}/requests/{id}.json", self.place)
     }
 
+    /// The file of the request `id` for the computer of the folder `place`, as the page of the program under test sends it:
+    /// sealed for one that has `pulsar page --new-secret`, plain for an older one, which reads no seal.
+    pub fn sealed(&self, place: &str, id: &str, text: &str) -> Vec<u8> {
+        static SEALS: OnceLock<bool> = OnceLock::new();
+        let seals = *SEALS.get_or_init(|| self.pulsar(&["page", "--help"]).out.contains("--new-secret"));
+        if seals { seal_request(place, id, text.as_bytes()) } else { text.as_bytes().to_vec() }
+    }
+
     /// `who` sends this request. The answer is its id.
     pub fn send(&self, who: &Value, request: &Value) -> String {
         let id = request["id"].as_str().expect("its id").to_string();
-        self.push(who, &[(self.place_of(&id), request.to_string())]);
+        let file = self.sealed(&self.place, &id, &request.to_string());
+        self.push_bytes(who, &[(self.place_of(&id), file)]);
         id
     }
 

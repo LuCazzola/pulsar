@@ -113,7 +113,8 @@ function merge(app, a, act, more) {
   return h('article', {class: 'one', key: a.id},
     asked(a),
     pull(a) > 0 && h('div', {class: 'pick'}, onGithub(app, a, act, choice({text: 'OK', effect: a.options[0]?.effect, best: a.best === 0})),
-      press(choice({text: 'Not now', effect: a.options[1]?.effect, best: a.best === 1}), () => act.later(a))),
+      press(choice({text: 'Not now', effect: a.options[1]?.effect, best: a.best === 1}), () => act.later(a)),
+      a.options[2] && press(choice({text: 'Not until the goal is done', effect: a.options[2].effect}), () => act.later(a, 'later', 'Not until the goal is done'))),
     dim('It opens on GitHub. You merge it there, not here.'),
     more);
 }

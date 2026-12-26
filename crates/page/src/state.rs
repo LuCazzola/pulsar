@@ -16,6 +16,8 @@ use serde_json::{Value, json};
 use session::{agent, offers};
 
 use crate::jobs_view;
+use jobs::names::Leaving;
+
 use crate::known::{Known, Task};
 use crate::plain::{LINE, capital};
 use crate::report::{self, run_line};
@@ -43,8 +45,16 @@ pub fn build(computer: &Computer, repo: &str, full: &str, known: &Known, depth: 
         Depth::Whole => (routines::of(computer, repo), shown_talks(computer, repo)?, Store::of(computer, repo).items()?),
         Depth::Bare => Default::default(),
     };
+    // Free texts that pulsar or an agent wrote here: a fault or a line of a run can name a folder or a machine.
+    let leaving = Leaving::here(computer, full);
     let ask = |ask: &Table| {
-        let shown = media.iter().find(|(id, _)| id == tables::text(ask, "media")).map(|(_, kept)| Kept::for_the_page(kept));
+        // The words of a question are on GitHub already. Those of its picture come from this computer.
+        let found = media.iter().find(|(id, _)| id == tables::text(ask, "media"));
+        let shown = found.map(|(_, kept)| {
+            let mut shown = Kept::for_the_page(kept);
+            cleaned(&leaving, &mut shown);
+            shown
+        });
         let mut ask = ask.clone();
         ask.insert("media".into(), json!(shown));
         ask
@@ -61,21 +71,32 @@ pub fn build(computer: &Computer, repo: &str, full: &str, known: &Known, depth: 
     };
     let results = files::text(&page.join("results.json"))?.and_then(|text| serde_json::from_str::<Vec<Value>>(&text).ok());
     let said = |job: &str| about_jobs.get(job).cloned().unwrap_or_default();
+    let fit = |mut value: Value| {
+        cleaned(&leaving, &mut value);
+        value
+    };
+    // The job's own words were cleaned with its place. What was said about it was not.
+    let mut jobs = jobs_view::jobs(computer, repo, said)?;
+    for job in &mut jobs {
+        for key in ["say", "why"] {
+            cleaned(&leaving, &mut job[key]);
+        }
+    }
     let mut state = json!({
         "v": 1, "written": "", "repo": full, "runner": Version::mine().to_string(), "paused": pause::on(computer, repo),
         "computers": [{"id": here.id, "name": here.name, "serves": true}],
-        "troubles": troubles(computer, repo, &routines)?,
+        "troubles": troubles(computer, repo, full, &routines)?,
         "available": available(computer, repo)?,
         "asks": known.asks.iter().map(ask).collect::<Vec<_>>(),
         "constellations": constellations,
         "crew": routines.iter().filter_map(crew).collect::<Vec<_>>(),
         "removed": removed,
         "milestones": known.milestones, "tasks": known.tasks, "merged": known.merged,
-        "runs": runs_of(computer, &routines)?,
-        "report": report::build(computer, &routines, &known.work, &media)?,
-        "talks": talks,
-        "results": results.unwrap_or_default(),
-        "jobs": jobs_view::jobs(computer, repo, said)?, "places": jobs_view::places(computer, full)?,
+        "runs": fit(json!(runs_of(computer, &routines)?)),
+        "report": fit(json!(report::build(computer, &routines, &known.work, &media)?)),
+        "talks": fit(json!(talks)),
+        "results": fit(json!(results.unwrap_or_default())),
+        "jobs": jobs, "places": jobs_view::places(computer, full)?,
     });
     // Only while it waits: the page hides it once the moment passed. A note that cannot be read is told by the run.
     if let Ok(Some(until)) = agent::named("").and_then(|agent| limit::until(computer, &agent.account(computer, repo)?)) {
@@ -96,7 +117,7 @@ pub fn small(computer: &Computer, repo: &str, full: &str, said: &str) -> Result<
     Ok(json!({
         "v": 1, "written": "", "repo": full, "runner": Version::mine().to_string(), "paused": pause::on(computer, repo),
         "computers": [{"id": here.id, "name": here.name, "serves": true}],
-        "troubles": timed(computer, repo, found),
+        "troubles": timed(computer, repo, full, found),
         "available": {"agents": [], "accounts": []},
         "asks": [], "constellations": [], "crew": [], "removed": [], "milestones": [], "tasks": [], "merged": [], "runs": [],
         "report": [], "talks": [], "results": [], "jobs": [], "places": [],
@@ -104,7 +125,7 @@ pub fn small(computer: &Computer, repo: &str, full: &str, said: &str) -> Result<
 }
 
 /// What does not run, and why. That of a run goes away when the next run works.
-fn troubles(computer: &Computer, repo: &str, routines: &[Routine]) -> Result<Vec<Value>> {
+fn troubles(computer: &Computer, repo: &str, full: &str, routines: &[Routine]) -> Result<Vec<Value>> {
     let mut found = trouble::noted(computer, repo);
     for routine in routines.iter().filter(|routine| routine.enabled()) {
         let Some(name) = routine.constellation() else { continue };
@@ -121,19 +142,62 @@ fn troubles(computer: &Computer, repo: &str, routines: &[Routine]) -> Result<Vec
             found.push((format!("{name} {what}: {}", run_line(last.table(), TROUBLE)), last.text("started").into()));
         }
     }
-    Ok(timed(computer, repo, found))
+    Ok(timed(computer, repo, full, found))
+}
+
+/// What names a thing or is an address, by its key. The page compares some with each other, and none is a free text.
+const NAMES: [&str; 17] = [
+    "id",
+    "url",
+    "constellation",
+    "agent",
+    "by",
+    "do",
+    "sum",
+    "who",
+    "when",
+    "started",
+    "ended",
+    "state",
+    "status",
+    "kind",
+    "file",
+    "before",
+    "after",
+];
+
+/// Each free text of this value as it may leave this computer. A key that is new counts as free.
+fn cleaned(leaving: &Leaving, value: &mut Value) {
+    match value {
+        Value::String(text) => *text = leaving.fit(text),
+        Value::Array(all) => all.iter_mut().for_each(|one| cleaned(leaving, one)),
+        Value::Object(all) => {
+            let free = all.iter_mut().filter(|(key, one)| !(one.is_string() && NAMES.contains(&key.as_str())));
+            free.for_each(|(_, one)| cleaned(leaving, one));
+        }
+        _ => {}
+    }
 }
 
 /// The troubles as the page gets them, the oldest first, and each with a time. One whose start is not known has the time
 /// when it was first seen here, which a note keeps: else each look would give the state a new time.
-fn timed(computer: &Computer, repo: &str, found: Vec<(String, String)>) -> Vec<Value> {
+fn timed(computer: &Computer, repo: &str, full: &str, found: Vec<(String, String)>) -> Vec<Value> {
     let file = computer.state.join("page").join(repo).join("first_seen.json");
     let before = files::note(&file);
     let now = trouble::time(Timestamp::now());
     let mut seen = Table::new();
+    let leaving = Leaving::here(computer, full);
     let mut found: Vec<(String, String)> = found
         .into_iter()
-        .map(|(text, since)| {
+        .map(|(whole, since)| {
+            let text = leaving.fit(&whole);
+            if text != whole {
+                // The whole text stays on this computer: its log has it once, when the page first hears of it.
+                if !before.contains_key(&text) {
+                    computer.warn(format!("pulsar: the control page is told less than this: {whole}"));
+                }
+                seen.insert(text.clone(), iso(&since).unwrap_or_else(|| now.clone()).into());
+            }
             let since = iso(&since).unwrap_or_else(|| {
                 let first = before.get(&text).and_then(Value::as_str).and_then(iso).unwrap_or_else(|| now.clone());
                 seen.insert(text.clone(), first.clone().into());
@@ -378,6 +442,8 @@ impl Draft {
 
 #[cfg(test)]
 mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
     use super::*;
 
     #[test]
@@ -437,8 +503,45 @@ mod tests {
         assert!(first.len() == 3 && first.iter().all(|(_, since)| is_time(since)), "{first:?}");
         std::thread::sleep(std::time::Duration::from_millis(1100));
         assert_eq!(small(), first);
-        let whole = troubles(&computer, "demo", &[]).expect("the troubles");
+        let whole = troubles(&computer, "demo", "acme/demo", &[]).expect("the troubles");
         assert!(whole.len() == 2 && whole.iter().all(|one| one["since"] == first[0].1.as_str()), "{whole:?}");
+    }
+
+    /// The picture of a question and what was said about a job come from this computer. An id and an address stay, also
+    /// where they hold a hidden word, and a line that only begins like an address does not.
+    #[test]
+    fn each_free_text_leaves_clean_and_no_id_changes() {
+        let made = tempfile::tempdir().expect("a folder");
+        let computer = computer(made.path());
+        let write = |name: &str, text: String| {
+            let path = made.path().join(name);
+            std::fs::create_dir_all(path.parent().expect("a folder above")).expect("a folder");
+            std::fs::write(path, text).expect("a file");
+        };
+        let place = "kind = \"here\"\n[private]\nhide = [\"zofia\"]\n[box]\nkind = \"bwrap\"\n[limits]\nhours = 5\n";
+        write("config/places/near.toml", place.into());
+        for (name, mode) in [("config/places", 0o700), ("config/places/near.toml", 0o600)] {
+            std::fs::set_permissions(made.path().join(name), std::fs::Permissions::from_mode(mode)).expect("a private file");
+        }
+        let words = "Ran as zofia.";
+        let picture = json!({"task": 4, "title": "A picture", "text": words, "kind": "image", "file": format!("{}.png", "a".repeat(64)),
+                             "at": seconds_now(), "by": "zofia-squad", "asked": true});
+        write("state/page/demo/media/index.json", json!({"m1": picture}).to_string());
+        let job = jobs::store::Job { id: "j00000001".into(), repo: "demo".into(), ..Default::default() };
+        write("state/jobs/j00000001/job.json", serde_json::to_string(&job).expect("a record"));
+        let talk = json!({"id": "j00000001", "made": 1.0, "status": "done", "kind": "job", "why": format!("{}: Is a directory", made.path().display())});
+        write("state/page/demo/talks/j00000001.json", talk.to_string());
+        let line = "https://github.com/acme/demo/pull/3 ran as zofia";
+        let row = json!({"id": "zofia-1", "url": "https://x/zofia", "line": line});
+        write("state/page/demo/results.json", json!([row]).to_string());
+        let ask = json!({"id": "issue-5", "media": "m1"}).as_object().cloned().expect("a question");
+        let known = Known { asks: vec![ask], ..Known::default() };
+        let state = build(&computer, "demo", "acme/demo", &known, Depth::Whole).expect("a state");
+        assert_eq!(state["asks"][0]["media"]["alt"], "A picture. Ran as [hidden].");
+        assert_eq!(state["jobs"][0]["why"], "[a folder of this computer]: Is a directory");
+        let result = &state["results"][0];
+        assert_eq!((&result["id"], &result["url"]), (&json!("zofia-1"), &json!("https://x/zofia")));
+        assert_eq!(result["line"], "https://github.com/acme/demo/pull/3 ran as [hidden]");
     }
 
     #[test]

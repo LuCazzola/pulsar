@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use contract::github::owner;
-use contract::page::{Page, SECRET, at_terminal, files_with, hours, written};
+use contract::page::{Page, SECRET, at_terminal, files_with, hours, person, written};
 use contract::{program, world};
 use ring::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
 use ring::hkdf;
@@ -145,6 +145,9 @@ fn with_the_token_of_the_page_alone_no_request_is_done() {
         let (id, text) = fresh();
         is_refused(&page, what, &id, page.sealed(sealed_for, &id, &text));
     }
+    // Under the name of another id, before the computer saw it.
+    let (id, text) = fresh();
+    is_refused(&page, "moved to another id", &id_of(202), page.sealed(&place, &id, &text));
     let (id, text) = fresh();
     let mut changed = page.sealed(&place, &id, &text);
     *changed.last_mut().expect("bytes") ^= 1;
@@ -189,4 +192,60 @@ fn with_the_token_of_the_page_alone_no_request_is_done() {
     assert_eq!(secret(), "changed");
     let status = format!("{:?}", page.pulsar(&["status", "demo"]));
     assert!(status.contains("was changed on another computer") && status.contains("pulsar page --code"), "{status}");
+}
+
+/// The locked cases of `requests` try the form with plain files, which fall at the missing seal first. The same faults under a
+/// good seal reach the form.
+#[test]
+fn a_good_seal_excuses_no_fault_of_the_form_or_of_the_sender() {
+    let mut world = world!();
+    world.with_work();
+    let page = world.with_page();
+    page.look();
+    let off = || page.request("set", json!({"constellation": "nightly", "agent": null, "key": "on", "value": false}));
+    let before = all(&page);
+    let mut sent = Vec::new();
+    let mut send = |what: String, who: &Value, id: &str, text: String| {
+        page.push_bytes(who, &[(page.place_of(id), page.sealed(&page.place, id, &text))]);
+        sent.push((id.to_string(), what));
+    };
+    let mut with = |what: &str, who: &Value, change: &dyn Fn(&mut Value)| {
+        let mut request = off();
+        let id = request["id"].as_str().expect("its id").to_string();
+        change(&mut request);
+        send(what.to_string(), who, &id, request.to_string());
+    };
+    let owner = owner();
+    with("a stranger", &person("mallory", 66), &|_| {});
+    with("older than 24 hours", &owner, &|request| request["made"] = json!(hours(-24.5)));
+    with("from the future", &owner, &|request| request["made"] = json!(hours(2.0)));
+    with("a time without a zone", &owner, &|request| request["made"] = json!(hours(-0.1).trim_end_matches('Z')));
+    with("an unknown kind", &owner, &|request| request["do"] = json!("run-command"));
+    with("a kind that is no text", &owner, &|request| request["do"] = json!(["set"]));
+    with("another version", &owner, &|request| request["v"] = json!(2));
+    with("the id of another request", &owner, &|request| request["id"] = json!(id_of(9)));
+    with("an extra key", &owner, &|request| request["repo"] = json!("demo"));
+    for key in ["v", "id", "made", "do", "constellation", "agent", "key", "value"] {
+        with(&format!("no {key}"), &owner, &|request| drop(request.as_object_mut().expect("an object").remove(key)));
+    }
+    let mut raw = |what: &str, change: &dyn Fn(String) -> String| {
+        let request = off();
+        send(what.to_string(), &owner, request["id"].as_str().expect("its id"), change(request.to_string()));
+    };
+    raw("a key that is there twice", &|text| text.replacen('{', r#"{"value": true, "#, 1));
+    raw("over the size limit", &|text| text + &" ".repeat(20_000));
+    raw("half a request", &|text| text[..text.len() / 2].to_string());
+    raw("a list", &|text| format!("[{text}]"));
+    raw("nothing", &|_| String::new());
+    raw("deep", &|_| "[".repeat(9000));
+    page.look();
+    let done: Vec<_> = sent.iter().filter(|(id, _)| matches!(page.result(id), Some((true, _)))).collect();
+    assert!(done.is_empty(), "these were done: {done:#?}");
+    assert!(!page.files().iter().any(|file| file.contains("/requests/")), "a refused request stays: {:?}", page.files());
+    assert_eq!(all(&page), before, "a refused request changed something");
+
+    // Without its faults the same request is done: only they spoke against the others.
+    page.send(&owner, &off());
+    page.look();
+    assert!(std::fs::read_to_string(page.world.path("config/demo.toml")).is_ok_and(|text| text.contains("enabled = false")));
 }

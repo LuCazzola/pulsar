@@ -79,8 +79,8 @@ fn the_page_in_chrome_and_the_rust_program_do_an_answer_and_a_setting() {
             let name = entry.file_name().to_string_lossy().into_owned();
             let Some(id) = name.strip_suffix(".json") else { continue };
             if sent.insert(id.to_string()) {
-                let body = std::fs::read_to_string(entry.path()).expect("the request");
-                page.push(&owner(), &[(page.place_of(id), body)]);
+                let body = std::fs::read(entry.path()).expect("the request");
+                page.push_bytes(&owner(), &[(page.place_of(id), body)]);
                 page.look();
             }
         }

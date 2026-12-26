@@ -110,8 +110,8 @@ export function join(parts, now = Date.now()) {
 
 // --- Requests. `phase`: held (Undo is possible), sending, sent, silent (no answer), unsent (did not reach GitHub), failed (refused).
 export function request(what, keys = {}, now = Date.now()) {
-  // The page never merges. The only answer about a merge is "not now".
-  if (what === 'answer' && /^merge/.test(keys.ask) && keys.value !== 'no') throw new Error('a merge happens on GitHub');
+  // The page never merges. The answers about a merge are "not now" and "not until the goal is done".
+  if (what === 'answer' && /^merge/.test(keys.ask) && !['no', 'later'].includes(keys.value)) throw new Error('a merge happens on GitHub');
   return {v: VERSION, id: crypto.randomUUID(), made: new Date(now).toISOString(), do: what, ...keys};
 }
 
