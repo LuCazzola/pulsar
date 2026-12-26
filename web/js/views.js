@@ -36,7 +36,7 @@ export const welcome = app => h('header', {class: 'hello', key: 'hello'}, h('div
 const stage = app => app.phase === 'trouble' ? app.trouble : app.phase;
 const PITCH = ['Your ', h('b', null, 'agents work 24/7'), ',', h('br'), h('b', null, h('u', null, 'You')), ' stay in ', h('b', null, 'control')];
 const TITLES = {sign: PITCH, lock: PITCH, code: 'Almost there', password: 'One last step', load: 'One moment', empty: 'No project yet', strangers: 'A new computer', offline: 'No connection', missing: `No ${STATE_REPO} yet`, limit: 'GitHub asks us to wait',
-  version: 'This page is out of step', github: 'GitHub does not answer', framed: 'Open this page alone'};
+  version: 'This page is out of step', plain: 'A computer needs an update', sealed: 'Something was changed', nosecret: 'Sign in once more', github: 'GitHub does not answer', framed: 'Open this page alone'};
 
 export const tabs = tab => h('nav', {'aria-label': 'Views'}, h('div', {class: 'in'},
   [['now', 'Now'], ['stars', 'Constellations'], ['report', 'Report'], ['work', 'Work']].map(([id, name]) => h('a', {href: `#${id}`, 'aria-current': id === tab && 'page'}, name))));
@@ -53,6 +53,16 @@ export const notes = (app, act) => lost(app).map(p =>
 export const newcomers = (app, act) => app.newcomers.map(m => h('div', {class: 'note', key: `new ${m.at}`, role: 'alert'},
   h('p', null, h('b', null, m.name ? `A new computer, “${m.name}”, writes here.` : 'A new computer writes here.'), h('br'), 'Did you set this page up on it? If you did not, somebody else has your sign-in: say no, and delete ', h('a', {href: TOKENS, ...out}, 'your tokens'), '.'),
   acts(press('Yes, it is mine', () => act.mine(m.at, true)), press('No', () => act.mine(m.at, false)))));
+// A state that the page does not show, and what to do about it.
+const UNREAD = {
+  plain: m => [h('b', null, `${m.computer || 'A computer'} needs an update.`), h('br'), 'What it writes is not sealed, so the page does not show it. On it, run ', h('code', null, 'pulsar update'), ', then ', h('code', null, 'pulsar page'), '.'],
+  sealed: () => [h('b', null, 'Something was changed there.'), h('br'), 'A state was changed or moved, so the page does not show it. If it was not you, delete ', h('a', {href: TOKENS, ...out}, 'your tokens'), '.'],
+  nosecret: () => [h('b', null, 'This sign-in cannot open a computer’s state.'), h('br'), 'On your computer, run ', h('code', null, 'pulsar page'), ', and scan the new code.'],
+};
+export const unread = app => app.unread.map(m => h('div', {class: 'note', key: `unread ${m.at}`, role: 'alert'}, h('p', null, UNREAD[m.kind](m))));
+// The way over: this sign-in has no secret, so what it shows is not sealed.
+export const readable = app => app.client?.sealed === false && h('div', {class: 'note', key: 'readable'}, h('p', null, h('b', null, 'Your token alone reads this page.'), h('br'),
+  'To seal it, run on each computer ', h('code', null, 'pulsar update'), ', then ', h('code', null, 'pulsar page'), ', and scan the new code.'));
 // What stopped, and why. It stays until it works again: there is nothing to close.
 export const stopped = view => view.troubles.length > 0 && h('div', {class: 'note', key: 'stopped', role: 'alert'},
   h('p', null, h('b', null, view.troubles.length === 1 ? 'Something needs a look' : `There are ${view.troubles.length} things to look at`)),
@@ -446,6 +456,9 @@ const HELP = {
   missing: `Set up pulsar on your computer first. If you did, your sign-in is for another repository: run “pulsar page” again, for ${STATE_REPO}.`,
   version: 'Update this page, or update pulsar on your computer.',
   framed: 'Another page shows this one inside it. That is not safe.',
+  plain: 'On that computer, run “pulsar update”, then “pulsar page”.',
+  sealed: 'What is there was changed or moved, so the page does not show it. If it was not you, delete your tokens on GitHub.',
+  nosecret: 'On your computer, run “pulsar page”, and scan the new code.',
 };
 export const wait = (app, act) => {
   const kind = stage(app);

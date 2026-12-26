@@ -7,8 +7,7 @@ use std::process::Command;
 
 /// The lines that may name Python: the file, and words of the line. Each is about the version before, or about the project of
 /// somebody else.
-const ABOUT_PYTHON: &[(&str, &str)] =
-    &[("docs/control-page.md", "in Python, whose standard library"), ("docs/safety.md", "azimuth's `open_ticket.py`")];
+const ABOUT_PYTHON: &[(&str, &str)] = &[("docs/safety.md", "azimuth's `open_ticket.py`")];
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")

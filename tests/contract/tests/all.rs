@@ -62,6 +62,8 @@ mod logins;
 mod merge_rules;
 #[path = "../found/page_forged.rs"]
 mod page_forged;
+#[path = "../found/page_sealed.rs"]
+mod page_sealed;
 #[path = "../found/page_words.rs"]
 mod page_words;
 #[path = "../found/place_limits.rs"]
