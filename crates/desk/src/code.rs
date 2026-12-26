@@ -32,7 +32,12 @@ impl Desk<'_> {
             if self.can.writes() {
                 now.not_begun(&self.mine, issue)?;
             }
-            return self.lock(now, Name::Issue(issue)).map(|()| String::new());
+            self.lock(now, Name::Issue(issue))?;
+            // A rework reads what the last session left, before its first push.
+            if self.can.writes() {
+                self.scratch_of(now, issue);
+            }
+            return Ok(String::new());
         }
         let names = |pull: &&github::data::Pull| {
             number(what) == Some(pull.number) || pull.head.branch == what || what.len() > 6 && pull.head.sha.starts_with(what)

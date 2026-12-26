@@ -64,7 +64,6 @@ impl Scratch {
         let broken = |error: io::Error| Fault::at(&there, error);
         let tasks = Folder::at(&Scratch::make(&self.around)?).map_err(broken)?;
         let mut brought = self.brought();
-        let mut found = "";
         if !brought.contains(&task) {
             tasks.remove(&name).map_err(broken)?;
             tasks.make(&name).map_err(broken)?;
@@ -75,9 +74,7 @@ impl Scratch {
             files::write_whole(&self.note_of(task), &ascii_json(&json!({"reopened": reopened})))?;
             match Folder::at(&self.store).and_then(|store| store.inner(&name)) {
                 Ok(kept) => copy(&kept, &tasks.inner(&name).map_err(broken)?, &mut Seen::new(u64::MAX)).map_err(broken)?,
-                Err(error) if error.kind() == ErrorKind::NotFound => {
-                    found = " It is empty: nothing was kept for this task on this computer.";
-                }
+                Err(error) if error.kind() == ErrorKind::NotFound => {}
                 Err(error) => return Err(Fault::at(&self.store, error)),
             }
             brought.push(task);
@@ -86,7 +83,8 @@ impl Scratch {
         let seen = measure(&tasks.inner(&name).map_err(broken)?).map_err(broken)?;
         let full = format!("{} of {}", size(seen.bytes), size(self.limit));
         let over = if seen.bytes > self.limit { format!(" {}", self.too_much(&seen)) } else { String::new() };
-        Ok(format!("The scratch folder of #{task} is {}: {full}.{found}{over}", there.display()))
+        let empty = if seen.entries == 0 { " It is empty: nothing is kept for this task on this computer." } else { "" };
+        Ok(format!("The scratch folder of #{task} is {}: {full}.{empty}{over}", there.display()))
     }
 
     /// Keep what the session left, for each task that it was brought. One line for each that was not kept.
