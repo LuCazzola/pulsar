@@ -1,48 +1,114 @@
 //! Each blocked issue whose blockers are closed goes back into the queue.
+use std::collections::BTreeSet;
 use std::path::Path;
 
-use base::{Computer, Result};
-use serde_json::json;
+use base::{Computer, Fault, Result};
+use guard::trust::{Account, Written};
+use serde_json::{Value, json};
 
-use crate::data::Issue;
+use crate::data::{Comment, Issue};
 use crate::labels::Labels;
 use crate::records::blockers;
-use crate::writers::{Writers, comments_of};
-use crate::{Gh, Policy};
+use crate::writers::comments_of;
+use crate::{Asks, Gh, Policy, Runner};
 
 /// The states that make an issue the agents' work.
 const QUEUE: [&str; 2] = ["ready-for-agent", "in-progress"];
 
-/// What blocks an issue says the newest such comment of the agents or of a trusted person. A stranger's says nothing.
+/// Who can release a blocked issue: a session's or a person's `gh`, and the runner.
+pub trait Frees: Asks + guard::GitHub {
+    /// The comments of an issue that may say what blocks it, oldest first.
+    fn comments_to_believe(&self, policy: &Policy, number: u64) -> Result<Vec<Comment>>;
+    fn post(&self, path: &str, body: &Value) -> Result<Value>;
+    fn patch(&self, path: &str, body: &Value) -> Result<Value>;
+}
+
+impl Frees for Gh {
+    fn comments_to_believe(&self, _: &Policy, number: u64) -> Result<Vec<Comment>> {
+        comments_of(self, number)
+    }
+
+    fn post(&self, path: &str, body: &Value) -> Result<Value> {
+        Gh::post(self, path, body)
+    }
+
+    fn patch(&self, path: &str, body: &Value) -> Result<Value> {
+        Gh::patch(self, path, body)
+    }
+}
+
+impl Frees for Runner {
+    fn comments_to_believe(&self, policy: &Policy, number: u64) -> Result<Vec<Comment>> {
+        self.unchanged_comments(policy, number)
+    }
+
+    fn post(&self, path: &str, body: &Value) -> Result<Value> {
+        Runner::post(self, path, body)
+    }
+
+    fn patch(&self, path: &str, body: &Value) -> Result<Value> {
+        Runner::patch(self, path, body)
+    }
+}
+
+/// Which issues a release looks at.
+pub enum Waiting<'a> {
+    All,
+    /// Those that waited for one of these, which are closed: a merge just ended them, so GitHub is not asked again.
+    For(&'a BTreeSet<u64>),
+}
+
 pub fn unblock(computer: &Computer, gh: &Gh, policy: &Policy) -> Result<()> {
     let labels = Labels::of(Path::new("."))?;
+    release(gh, policy, &labels, &Waiting::All, |number, back, _| computer.tell(format!("#{number} {back}")))
+}
+
+/// What blocks an issue says the newest such comment of the agents or of a trusted person. A stranger's says nothing.
+/// `freed` hears of each one: its number, its new state and what had blocked it.
+pub fn release(
+    github: &impl Frees,
+    policy: &Policy,
+    labels: &Labels,
+    waiting: &Waiting,
+    mut freed: impl FnMut(u64, &str, &[u64]),
+) -> Result<()> {
     let blocked = [labels.name("blocked"), "blocked".into()];
-    let mut issues: Vec<Issue> = gh.all("/issues?state=open")?;
+    let mut issues: Vec<Issue> = Asks::all(github, "/issues?state=open")?;
     issues.retain(|issue| {
         issue.pull_request.is_none() && policy.trusts(issue.user.as_ref()) && issue.labels.iter().any(|label| blocked.contains(&label.name))
     });
-    let writers = Writers::of_issues(gh, policy, &issues)?;
-    for issue in issues.iter().filter(|issue| writers.stranger(issue.number).is_none()) {
-        let comments = comments_of(gh, issue.number)?;
+    let nobody = Account::default();
+    let asked: Vec<Written> = issues
+        .iter()
+        .map(|issue| Written { number: issue.number, id: &issue.node_id, author: issue.user.as_ref().unwrap_or(&nobody) })
+        .collect();
+    let changed = policy.trust.each_changed_by(github, &asked).map_err(Fault::new)?;
+    for (issue, _) in issues.iter().zip(changed).filter(|(_, changed)| changed.stranger.is_none()) {
+        let comments = github.comments_to_believe(policy, issue.number)?;
         let last = comments.iter().rev().filter(|comment| policy.trusts(comment.user.as_ref())).find_map(|one| blockers(one.text()));
         // Blocked by hand with no blocker named, a person releases it. The watcher of a job releases one of a job.
         let Some((Some(by), was)) = last else { continue };
-        if !all_closed(gh, &by)? {
+        let ended = match waiting {
+            Waiting::All => None,
+            Waiting::For(ended) if by.iter().any(|one| ended.contains(one)) => Some(*ended),
+            Waiting::For(_) => continue,
+        };
+        if !all_closed(github, &by, ended)? {
             continue;
         }
         let back = if QUEUE.contains(&was.as_str()) { "ready-for-agent" } else { "needs-triage" };
         let path = format!("/issues/{}", issue.number);
-        gh.patch(&path, &json!({"labels": labels.moved(&issue.label_names(), back)}))?;
-        let by: Vec<String> = by.iter().map(|number| format!("#{number}")).collect();
-        gh.post(&format!("{path}/comments"), &json!({"body": format!("Unblocked: {} closed.", by.join(", "))}))?;
-        computer.tell(format!("#{} {back}", issue.number));
+        github.patch(&path, &json!({"labels": labels.moved(&issue.label_names(), back)}))?;
+        let named: Vec<String> = by.iter().map(|number| format!("#{number}")).collect();
+        github.post(&format!("{path}/comments"), &json!({"body": format!("Unblocked: {} closed.", named.join(", "))}))?;
+        freed(issue.number, back, &by);
     }
     Ok(())
 }
 
-fn all_closed(gh: &Gh, issues: &[u64]) -> Result<bool> {
-    for number in issues {
-        if gh.get::<Issue>(&format!("/issues/{number}"))?.state != "closed" {
+fn all_closed(github: &impl Frees, issues: &[u64], ended: Option<&BTreeSet<u64>>) -> Result<bool> {
+    for number in issues.iter().filter(|number| ended.is_none_or(|ended| !ended.contains(number))) {
+        if Asks::get::<Issue>(github, &format!("/issues/{number}"))?.state != "closed" {
             return Ok(false);
         }
     }

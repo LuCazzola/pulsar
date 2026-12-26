@@ -37,6 +37,18 @@ impl Running<'_> {
         let lock = files::lock(computer, &format!("{id}.lock"), wait)?;
         Ok(lock.map(|lock| Running { computer, id: id.into(), _lock: lock }))
     }
+
+    /// The end of a run that no pass recorded, with its reason. The page shows it once the constellation is free, so that it
+    /// does not show it at work.
+    pub(crate) fn end(self, repo: &str, stop: Option<(String, Outcome)>) -> Result<()> {
+        let computer = self.computer;
+        if let Some((why, outcome)) = stop {
+            runs::write_stop(computer, &self.id, &[why], outcome)?; // not silent, also when the disk is full
+        }
+        drop(self);
+        preflight::show_on_the_page(computer, repo);
+        Ok(())
+    }
 }
 
 impl Drop for Running<'_> {
@@ -74,20 +86,18 @@ pub fn run(computer: &Computer, id: &str) -> Result<bool> {
         return Ok(true);
     };
     stop::forget(computer, id)?;
-    let problems = preflight::problems(computer, &routine);
-    if !problems.is_empty() {
-        preflight::refuse(computer, &routine, &problems)?;
+    if !preflight::may_start(computer, &routine)? {
         return Ok(false);
     }
     let repo = routine.repo().to_string();
-    let well = in_a_row(computer, routine).or_else(|fault| {
-        // Not silent, also when the disk is full: the fault itself ends the program then.
-        runs::write_stop(computer, id, &[fault.first_line().to_string()], Outcome::Error)?;
-        drop(running); // or the page shows it at work
-        preflight::show_on_the_page(computer, &repo);
-        computer.warn(format!("stopped: {fault}"));
-        Ok::<bool, Fault>(false)
-    })?;
+    let well = match in_a_row(computer, routine) {
+        Ok(well) => well,
+        Err(fault) => {
+            running.end(&repo, Some((fault.first_line().to_string(), Outcome::Error)))?;
+            computer.warn(format!("stopped: {fault}"));
+            false
+        }
+    };
     computer.tell(format!("{id}: {}", if well { "success" } else { "error" }));
     Ok(well)
 }
@@ -163,8 +173,7 @@ fn in_a_row(computer: &Computer, mut routine: Routine) -> Result<bool> {
         }
         if stop::ends(computer, routine.id(), After::Round)? {
             let why = format!("{} after run {run} of {of}", Over::Stopped);
-            runs::write_stop(computer, routine.id(), &[why], Outcome::Success)?;
-            preflight::show_on_the_page(computer, routine.repo());
+            preflight::stopped(computer, &routine, &[why], Outcome::Success)?;
             break;
         }
     }

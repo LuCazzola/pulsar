@@ -98,11 +98,10 @@ pub fn session(computer: &Computer, start: &Start) -> Result<Alone> {
         let _ = fs::remove_dir_all(old.join(reach::LOGIN));
     }
     let attempt = Attempt { computer, start, routine: with_target(computer, start.routine), tag: &tag, folder: &folder };
-    let mut around = Around::default();
-    let end = attempt.run(&mut around).unwrap_or_else(|fault| Closing::of(How::PreflightFailed, fault.to_string()));
+    let mut record = held(How::PreflightFailed);
+    let (how, summary) = attempt.run(&mut record).unwrap_or_else(|fault| (How::PreflightFailed, fault.to_string()));
     let _ = fs::remove_dir_all(folder.join(reach::CACHE));
-    let (ended, summary) = (runs::time(&Zoned::now()), start_of(&end.summary));
-    let record = Alone { ended, summary, told: end.told, around, limit: end.limit, ..held(end.how) };
+    (record.how, record.ended, record.summary) = (how, runs::time(&Zoned::now()), summary.chars().take(SUMMARY).collect());
     runs::write_alone(&folder, &record)?;
     keep_the_last(computer, id);
     Ok(record)
@@ -146,10 +145,6 @@ fn keep_the_last(computer: &Computer, id: &str) {
     }
 }
 
-fn start_of(text: &str) -> String {
-    text.chars().take(SUMMARY).collect()
-}
-
 /// An agent that no constellation started works for the branch of one that it belongs to.
 fn with_target(computer: &Computer, routine: &Routine) -> Routine {
     let mut routine = routine.clone();
@@ -172,20 +167,6 @@ pub(crate) fn usual_target(computer: &Computer, routine: &Routine, wanted: &str)
     there(wanted).or_else(|| there(COLLECT)).or(targets.first()).map(ToString::to_string).unwrap_or_default()
 }
 
-/// How a session ended, for its record.
-struct Closing {
-    how: How,
-    summary: String,
-    told: Option<Told>,
-    limit: bool,
-}
-
-impl Closing {
-    fn of(how: How, summary: String) -> Closing {
-        Closing { how, summary, told: None, limit: false }
-    }
-}
-
 struct Attempt<'a> {
     computer: &'a Computer,
     start: &'a Start<'a>,
@@ -198,8 +179,9 @@ struct Attempt<'a> {
 }
 
 impl Attempt<'_> {
-    /// A fault says why no session started. A cut session that could go on then waits for the next run.
-    fn run(&self, notes: &mut Around) -> Result<Closing> {
+    /// How the session ended, and in words what came of it. `record` gets all else that is known of it. A fault says why no
+    /// session started. A cut session that could go on then waits for the next run.
+    fn run(&self, record: &mut Alone) -> Result<(How, String)> {
         let (computer, routine) = (self.computer, &self.routine);
         let (repo, url) = (routine.repo(), routine.text("url"));
         // The sync of the run can be hours ago, and the branch can move at any moment. All that follows is of one accepted commit.
@@ -218,7 +200,7 @@ impl Attempt<'_> {
         // A cut session brings its locks along, and the desk goes on with them.
         let mut locks = Locks::of(computer, repo, routine.id())?;
         let (goes_on, why_not) = cut_one(computer, routine, &clone, &protected, &mut locks)?;
-        (notes.resumed, notes.not_resumed) = (goes_on.is_some(), why_not);
+        (record.around.resumed, record.around.not_resumed) = (goes_on.is_some(), why_not);
         let place = match goes_on {
             Some(goes_on) => Work::Again(goes_on),
             None => Work::new(WorkingCopy::fresh(&clone, url, &commit, &self.folder.join("work"))?)?,
@@ -232,7 +214,7 @@ impl Attempt<'_> {
         } else {
             let setup = Setup { repo, settings: &settings, protected: &protected, log: &self.folder.join("setup.log") };
             if let Err(fault) = setup.run(computer, work, &env) {
-                return Ok(Closing::of(How::SetupFailed, fault.to_string()));
+                return Ok((How::SetupFailed, fault.to_string()));
             }
         }
 
@@ -311,7 +293,7 @@ impl Attempt<'_> {
             record: self.folder.into(),
         };
         if self.start.is_paused(computer) {
-            return Ok(Closing::of(How::Paused, "a pause came before the session started".into()));
+            return Ok((How::Paused, "a pause came before the session started".into()));
         }
         let ledger = Ledger::of(computer, repo);
         let by = self.start.of.as_ref().map_or("", |(by, _)| by);
@@ -323,38 +305,40 @@ impl Attempt<'_> {
             let how = if matches!(why, NotTaken::Taken(_)) { How::Busy } else { How::PreflightFailed };
             self.is_over(desk, place.goes_on()); // the note of a cut session stays, and so do its locks
             ledger.end(spending, Some(0.0))?;
-            return Ok(Closing::of(how, why.to_string()));
+            return Ok((how, why.to_string()));
         }
         let end = while_it_works(&mut login, RENEWAL, || app.token(Api::here(), url, role), &mut desk, || fit.run(computer, &session));
         drop(login);
         let usd = end.as_ref().ok().and_then(End::cost_usd);
         // A conversation that did not start again is lost, unless the usage limit held it: that one comes back with time.
         let lost = place.goes_on() && matches!(end, Ok(End::NotStarted { spent: false, .. }));
-        let closing = match end {
+        let (how, summary) = match end {
             // Nobody knows how far it came, so it is no start that was refused.
-            Err(fault) => Closing::of(How::Error, fault.to_string()),
-            Ok(End::NotStarted { why, spent, .. }) => Closing { limit: spent, ..Closing::of(How::Error, why) },
-            Ok(End::TimedOut) if time < own => Closing::of(
-                How::Timeout,
-                format!("stopped {GRACE} min after the time of its run was over, which came before its own limit"),
-            ),
-            Ok(End::TimedOut) => Closing::of(How::Timeout, late(routine, minutes, prompt.settings)),
-            Ok(End::Ended(answer)) => self.closed(work, answer),
+            Err(fault) => (How::Error, fault.to_string()),
+            Ok(End::NotStarted { why, spent, .. }) => {
+                record.limit = spent;
+                (How::Error, why)
+            }
+            Ok(End::TimedOut) if time < own => {
+                (How::Timeout, format!("stopped {GRACE} min after the time of its run was over, which came before its own limit"))
+            }
+            Ok(End::TimedOut) => (How::Timeout, late(routine, minutes, prompt.settings)),
+            Ok(End::Ended(answer)) => self.closed(work, answer, record),
         };
         // One answer for the note and for the locks: the next session needs both, or neither.
-        let cut = is_cut(closing.how, lost).then(|| noted(desk.locks.mine()));
+        let cut = is_cut(how, lost).then(|| noted(desk.locks.mine()));
         self.is_over(desk, cut.is_some());
         if let Err(fault) = ledger.end(spending, usd) {
             computer.warn(format!("the cost of the session is not noted, so it counts as one that told none: {fault}"));
         }
-        notes.watch = goals.changed(computer, &clone, routine, self.folder);
-        notes.tasks = tasks_of(around);
+        record.around.watch = goals.changed(computer, &clone, routine, self.folder);
+        record.around.tasks = tasks_of(around);
         keep_what_it_showed(computer, self.start, work);
         match place.end(computer, routine, cut) {
-            Ok(dropped) => notes.dropped = dropped,
+            Ok(dropped) => record.around.dropped = dropped,
             Err(fault) => computer.warn(format!("what the session left is not put in order: {fault}")),
         }
-        Ok(closing)
+        Ok((how, summary))
     }
 
     fn is_over(&self, desk: Desk, was_cut: bool) {
@@ -379,7 +363,7 @@ impl Attempt<'_> {
     }
 
     /// The report is the file that the session wrote: a hook that speaks last would replace the last message.
-    fn closed(&self, work: &WorkingCopy, answer: Answer) -> Closing {
+    fn closed(&self, work: &WorkingCopy, answer: Answer, record: &mut Alone) -> (How, String) {
         let written = work.read(REPORT, LONGEST).map(|bytes| String::from_utf8_lossy(&bytes).trim().to_string());
         let report = written.filter(|text| !text.is_empty()).unwrap_or(answer.text);
         if let Err(fault) = files::write_whole(&self.folder.join("report.md"), &format!("{report}\n")) {
@@ -392,8 +376,9 @@ impl Attempt<'_> {
             None if blocked => (How::Blocked, report),
             None => (How::Success, report),
         };
-        let told = Told { exit_code: answer.code, session_id: answer.conversation, cost_usd: answer.cost_usd };
-        Closing { how, summary, told: Some(told), limit: answer.spent }
+        record.told = Some(Told { exit_code: answer.code, session_id: answer.conversation, cost_usd: answer.cost_usd });
+        record.limit = answer.spent;
+        (how, summary)
     }
 }
 
