@@ -11,7 +11,7 @@
 //! The program starts with an empty environment and gets only what is set here, so nothing of the person or of the
 //! session around the suite reaches it.
 use std::collections::BTreeMap;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
 use std::io::Write;
 use std::os::unix::fs::{PermissionsExt, symlink};
@@ -119,11 +119,14 @@ impl World {
         World::within(&std::env::temp_dir(), stand_in, config)
     }
 
-    /// Use `world_with_boxes!(config)`. This case has the real `bwrap`. `place` is a folder outside `/tmp`: a box puts
-    /// an empty folder over `/tmp`, and that alone would hide the home folder of a case in it.
+    /// Use `world_with_boxes!(config)`. This case has the real `bwrap`, and its folder is in `place`. A box puts an
+    /// empty folder over `/tmp`, and that alone would hide the home folder of a case in it. So when `place` is under
+    /// `/tmp`, as in a checkout there, the folder is in `/var/tmp`.
     pub fn with_boxes(place: &str, stand_in: &str, config: &str) -> World {
         fs::create_dir_all(place).expect("cargo's folder for tests"); // cargo makes it once, and not again when it is gone
-        let world = World::within(Path::new(place), stand_in, config);
+        let place = Path::new(place).canonicalize().expect("the folder is there");
+        let place = if place.starts_with("/tmp") { PathBuf::from("/var/tmp") } else { place };
+        let world = World::within(&place, stand_in, config);
         fs::remove_file(world.path("bin/bwrap")).expect("the stand-in was there");
         world
     }
@@ -352,10 +355,20 @@ impl World {
 
     /// A command with the environment of the case and no other, in the checkout when that is there.
     pub fn command(&self, program: &Path) -> Command {
-        let mut command = Command::new(program);
+        // The program is named from the top. For a bare name and a `PATH` of its own, Rust forks this whole program in
+        // place of `posix_spawn`, and such a fork holds up each case that runs at that moment.
+        let mut command = Command::new(self.found(program));
         let here = if self.checkout().is_dir() { self.checkout() } else { self.path("") };
         command.env_clear().envs(&self.env).current_dir(here);
         command
+    }
+
+    /// Where `program` is for this case: a bare name is looked up on the case's `PATH`, as a start would.
+    fn found(&self, program: &Path) -> PathBuf {
+        let bare = program.components().count() == 1;
+        let path = self.env.get(OsStr::new("PATH")).filter(|_| bare);
+        let found = path.and_then(|path| std::env::split_paths(path).map(|folder| folder.join(program)).find(|file| file.is_file()));
+        found.unwrap_or_else(|| program.to_path_buf())
     }
 
     /// Start the program under test in the checkout, with nobody at a terminal, and wait for its end.
