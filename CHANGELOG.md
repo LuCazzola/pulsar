@@ -6,6 +6,7 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 
 **New**
 
+- The first screen of the app and `pulsar status` say what holds the first goal back, and since when.
 - A loop on one number for the scientist: a plan with a `## Loop` part, then `pulsar loop`. It keeps a try only when it is better twice, as a commit, and takes each other one back.
 
 **Changed**

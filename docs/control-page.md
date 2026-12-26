@@ -110,6 +110,7 @@ The page never merges. "OK" opens the pull request on GitHub, in a new tab, and 
 | You tap a line | It shows its tasks. "To Research" gives a task another label on GitHub, so the other line takes it. A task that an agent works on stays. |
 | A task has a label that nobody takes | The page says how many wait. They stay in the queue until a constellation with that line is on. |
 | A session reached the usage limit | When the message names the end, the top says until when the agents wait. After that moment it says nothing. The page reads it from `waits_until` in `state.json`, which is there only while the account waits. |
+| The first goal with open work is held back, or moves | The first screen says it in one sentence, with the time since when it holds, and `pulsar status` prints the same. A cause that waits for you has a link. When GitHub does not answer, the last sentence stays and is marked as old. The page reads it from `goal` in `state.json`, which is null where no goal has open work. |
 | You switch Restless off | The agents of this round finish, then no new round starts. The run ends. |
 | You tap "Stop after this session" | The run ends when the present session is done. |
 | An end is planned | The card says which one. "Undo", or the Restless switch, lets the run go on to its old end time. When the run has ended already, the page says so. |

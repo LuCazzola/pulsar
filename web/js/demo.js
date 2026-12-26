@@ -44,6 +44,7 @@ function project() {
     crew: [{id: 'planner', can: 'plan', does: 'Turn milestones into tasks.'}, {id: 'builder', can: 'code', does: 'Implement one issue per pull request.'}, {id: 'reviewer', can: 'review', does: 'Decide whether a pull request merges.'},
       {id: 'scientist', can: 'research', does: 'Answer one open question with experiments.'}, {id: 'reviewer-2', can: 'challenge', does: 'Try to break the result of the scientist.'},
       {id: 'gardener', can: 'code', does: 'Keep the repository healthy.'}], removed: [],
+    goal: {cause: 'you', text: 'Tides without a connection waits for your answer on #18.', since: ago(180), url: at + 'issues/18', old: false},
     milestones: [
       {number: 2, short: 'Tides without a connection', title: '', plain: 'The tables of the week are on the phone, also at sea.', done_when: ['The app opens in flight mode.', 'The tables renew when the phone is online.', 'Old tables say how old they are.'], done: 22, total: 26, due: day(14), url: at + 'milestone/2'},
       {number: 3, short: 'A map of the coast', title: '', plain: 'You tap a harbour, and you see its tide.', done_when: ['Forty harbours are on the map.', 'A tap shows the curve of today.'], done: 5, total: 12, due: day(40), url: at + 'milestone/3'},
@@ -121,7 +122,7 @@ function think(t) {
 export async function connect(kind) {
   const s = project();
   if (kind === 'quiet') { s.asks = []; s.constellations.forEach(c => { c.running = null; }); s.jobs.shift(); Object.assign(s.places[0], {jobs: 0, gpus: []}); }
-  if (kind === 'new') Object.assign(s, {asks: [], constellations: [], milestones: [], tasks: [], merged: [], runs: [], report: [], jobs: [], places: []});
+  if (kind === 'new') Object.assign(s, {asks: [], constellations: [], milestones: [], tasks: [], merged: [], runs: [], report: [], jobs: [], places: [], goal: null});
   if (kind === 'trouble') {
     Object.assign(s.jobs[0], {note: 'no new line in its log for 3 hours', started: ago(500), say: [{who: 'person', text: 'Does it still work?', when: ago(9)}], why: 'The agent took too long. Ask again.'});
     s.jobs.push(job('j0000000c', 'Tides of the north coast', {issue: 35, state: 'failed', note: 'it was killed: most often it used too much memory', started: ago(300), ended: ago(240)}),
@@ -135,7 +136,7 @@ export async function connect(kind) {
     s.report.forEach(r => { r.line = LONG; r.items.forEach(i => { i.title = i.text = LONG; i.say.forEach(x => { x.text = LONG; }); }); });
     s.constellations.push(...['a', 'b'].map(x => ({...structuredClone(s.constellations[0]), id: `${x}-constellation-with-a-very-long-name`, does: LONG, running: null})));
     const c = s.constellations[0]; c.running.does = LONG; c.agents.push(...['documentation-writer', 'tester'].map(id => ({...c.agents[0], id, model: 'a-model-with-a-very-long-name'})));
-    Object.assign(s.milestones[0], {short: LONG, plain: LONG, done_when: [LONG, LONG]}); s.tasks[0].title = s.merged[0].title = s.runs[0].line = LONG;
+    Object.assign(s.milestones[0], {short: LONG, plain: LONG, done_when: [LONG, LONG]}); s.goal.text = s.tasks[0].title = s.merged[0].title = s.runs[0].line = LONG;
     s.jobs.forEach(x => { x.name = LONG.replaceAll(' ', '-').slice(0, 80); x.note = LONG; x.say = [{who: 'person', text: LONG, when: ago(1)}, {who: 'agent', text: LONG, when: ago(0)}]; }); s.places[0].about = LONG;
   }
   const main = 'example/tidepool', second = `example.${'2'.repeat(32)}/tidepool`, b2 = project();

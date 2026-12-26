@@ -54,6 +54,8 @@ export function read(raw, repo) {
   const ready = obj(raw.available);
   return {
     written: str(raw.written), repo: str(raw.repo), runner: str(raw.runner), paused: raw.paused === true, waits_until: str(raw.waits_until, 40),
+    goal: some(raw.goal) && str(raw.goal.text) ? {cause: str(raw.goal.cause, 10), text: str(raw.goal.text, 300), since: str(raw.goal.since, 40),
+      url: at(raw.goal.url), old: raw.goal.old === true} : null,
     agents: rows(ready.agents, a => ({id: str(a.id), name: str(a.name) || str(a.id), ready: a.ready === true, why_not: str(a.why_not),
       models: rows(a.models, m => ({id: str(m.id), name: str(m.name) || str(m.id)})), efforts: strs(a.efforts)})),
     computer: str(list(raw.computers, obj).find(c => c.serves === true)?.name, 60),
@@ -102,7 +104,10 @@ export function join(parts, now = Date.now()) {
   // A question counts from each computer that is on: none of them can take one away that another one asks.
   const asks = newest.filter((p, i) => !i || !isOld(p.state.written, now)).flatMap(p => p.state.asks.map(a => ({...a, at: p.at, computer: p.state.computer})))
     .filter(a => { const id = JSON.stringify([a.id, a.head, a.title, a.why, a.context, a.options.map(o => o.text)]); return !put.has(id) && put.add(id); });
-  return {...top, asks, at: newest[0].at, computers: all.map(p => ({at: p.at, name: p.state.computer || 'A computer', written: p.state.written, runner: p.state.runner, paused: p.state.paused, waits_until: p.state.waits_until, agents: p.state.agents, crew: p.state.crew, removed: p.state.removed})),
+  // A pause or a limit is one computer's own: another one that goes on tells more.
+  const mine = g => g && ['paused', 'limit'].includes(g.cause);
+  const goal = mine(top.goal) ? newest.find(p => all.includes(p) && p.state.goal && !mine(p.state.goal))?.state.goal ?? top.goal : top.goal;
+  return {...top, goal, asks, at: newest[0].at, computers: all.map(p => ({at: p.at, name: p.state.computer || 'A computer', written: p.state.written, runner: p.state.runner, paused: p.state.paused, waits_until: p.state.waits_until, agents: p.state.agents, crew: p.state.crew, removed: p.state.removed})),
     paused: all.every(p => p.state.paused), constellations: many('constellations'), troubles: many('troubles'), talks: many('talks'), results: many('results'), jobs: many('jobs'), places: many('places'),
     runs: many('runs').sort((a, b) => a.started < b.started ? 1 : -1),
     report: many('report').map(r => ({...r, items: r.items.filter(i => !seen.has(i.id) && seen.add(i.id)).map(i => ({...i, at: r.at}))}))};

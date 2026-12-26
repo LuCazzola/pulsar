@@ -58,10 +58,11 @@ export const state = more => ({
 // A state with something in each list, so that each screen has all its parts.
 export function full() {
   const say = [{who: 'agent', text: 'a', when: 'a'}], url = 'a', option = {text: 'a', effect: 'a'};
+  const goal = {cause: 'you', text: 'a', since: 'a', url, old: true};
   const chart = {kind: 'chart', alt: 'a', chart: {type: 'line', unit: 'a', x: ['a', 'a'], series: [{name: 'a', values: [1, 2], main: true}]}};
   const result = {id: 'r1', title: 'a', text: 'a', state: 'a', number: 5, url, media: chart, say}, task = {number: 1, title: 'a', state: 'a', when: 'a', url};
   const small = state(), running = {agent: 'a', since: 'a', does: 'a', url, restless_until: 'a', stops: 'a'};
-  return {...small,
+  return {...small, goal,
     constellations: [{...small.constellations[0], running}],
     asks: ['yes-no', 'choice', 'text', 'merge'].map(kind => ({...question, kind, options: [option], media: chart})),
     tasks: [task], merged: [task],

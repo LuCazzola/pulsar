@@ -135,7 +135,12 @@ function card(app, a, id, send, more) {
     more);
 }
 
-export const now = (app, view, act) => [question(app, view, act), onTheWay(app, view, act), jobs.glance(view)];
+// What holds the first goal back, in the sentence of the computer. A cause that waits for the person has its link.
+const holds = ({goal}) => goal && h('div', {class: 'goal', key: 'goal'},
+  h('p', null, goal.text, goal.since && h('span', {class: 'dim'}, ` Since ${moment(goal.since)}.`)),
+  goal.old && h('p', {class: 'old'}, 'GitHub does not answer, so this is old.'),
+  goal.url && h('p', null, link(goal.url, 'Open it')));
+export const now = (app, view, act) => [holds(view), question(app, view, act), onTheWay(app, view, act), jobs.glance(view)];
 function question(app, view, act) {
   const list = needs(view), {ui} = app;
   if (!list.length) return wrong(app, view) ? empty('No question waits for you.') : empty('You are done.', view.paused ? 'The agents wait for you to resume.' : 'The agents go on alone.');
