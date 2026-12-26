@@ -125,7 +125,11 @@ pub fn connect(computer: &Computer, wish: &Wish, person: &Person) -> Result<Conn
 
     let before = state.fetch(&publish::written_blobs(&state))?;
     // Before anything is written: a wrong code leaves all as it was.
-    let (secret, is_new) = secret::of_the_page(computer, &state.sealed_states(&before)?, person.code)?;
+    // Its own states do not count: a computer that lost its secret, and is the only one, makes a new one.
+    let own = format!(".{}/", Identity::here(computer)?.id);
+    let mut others = state.sealed_states(&before)?;
+    others.retain(|(place, _)| !place.contains(&own));
+    let (secret, is_new) = secret::of_the_page(computer, &others, person.code)?;
     let name = name_it(computer, wish.name, &state, &before, &secret.keys(), person)?;
     person.passed("the name of this computer on the page", &name);
     let mut repos = if ["", &full].contains(&setup.state_repo()) { setup.repos() } else { Vec::new() };

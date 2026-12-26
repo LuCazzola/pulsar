@@ -299,7 +299,7 @@ const act = app.act = {
   // Each computer remembers a "not now" itself.
   later(a) { app.state.computers.forEach(({at, runner}) => ask('answer', reply(a, 'no', runner), 'Not now', {at, hide: about(a)})); draw('h2'); },
   reopen(a) { app.merging = app.merging.filter(m => m.repo !== app.repo || m.number !== pull(a)); save(); draw('h2'); },
-  repo(repo) { app.repo = repo; app.state = null; app.parts = []; app.newcomers = []; app.phase = 'load'; Object.assign(app.ui, closed()); save(); draw(); poll(); },
+  repo(repo) { app.repo = repo; app.state = null; app.parts = []; app.newcomers = []; app.unread = []; app.phase = 'load'; Object.assign(app.ui, closed()); save(); draw(); poll(); },
   star(key) { act.go('stars'); paint(); const i = app.state.constellations.findIndex(c => c.key === key); document.getElementById(`star-${i}`)?.scrollIntoView({block: 'start'}); document.querySelector(`#star-${i} h3`)?.focus({preventScroll: true}); },
   undo(one) {  // one tap can be a request to each computer
     take(p => p.phase === 'held' && p.repo === one.repo && slot(p.body) === slot(one.body));

@@ -177,8 +177,8 @@ pub fn lack(computer: &Computer) -> String {
     Secret::need(computer).err().map_or_else(String::new, |fault| fault.first_line().to_string())
 }
 
-/// The secret for a computer that sets its page up. `sealed` are the sealed states that are in the state repository, each
-/// with its folder. `typed` asks the person for the code of another computer, None when nobody is there. True: it is new.
+/// The secret for a computer that sets its page up. `sealed` are the sealed states of other computers in the state
+/// repository, each with its folder. `typed` asks the person for the code of another computer, None when nobody is there. True: it is new.
 pub(crate) fn of_the_page(computer: &Computer, sealed: &[(String, Vec<u8>)], typed: &dyn Fn() -> Option<String>) -> Result<(Secret, bool)> {
     let opens = |secret: &Secret| {
         let keys = secret.keys();
@@ -200,7 +200,7 @@ pub(crate) fn of_the_page(computer: &Computer, sealed: &[(String, Vec<u8>)], typ
     let Some(code) = typed().filter(|code| !code.trim().is_empty()) else {
         return fail(
             "another computer of yours seals the page, and this one needs its code, so nothing was written: run `pulsar page --code` \
-             there, and `pulsar page` in a terminal here",
+             there, and `pulsar page` in a terminal here. When no computer has it any more, delete pulsar-state on GitHub",
         );
     };
     let Some(secret) = Secret::from_code(&code).filter(|secret| opens(secret)) else {

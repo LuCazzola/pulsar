@@ -108,23 +108,37 @@ fn a_second_computer_asks_for_the_code_and_a_wrong_one_writes_nothing() {
     let mut world = world!();
     world.with_work();
     let page = world.with_page();
-    assert_eq!(page.publish().code, Some(0));
+    // Another computer of the person seals the page already. This one has settings of its own: here, no secret.
+    let other = page.other_computer();
+    assert_eq!(other.publish().code, Some(0));
     let head = page.git(&["rev-parse", "main"], "");
     let key = page.world.path("config/page.key");
-    // The second computer has its own settings, and here the same folder stands for them.
-    std::fs::remove_file(&key).expect("the second computer has no secret");
-    let wrong = "22222222222222222222222222222";
-    let ran = at_terminal(page.world, &["page", "--repo", "demo", "--name", "Rigel"], &[("type that code here", wrong)]);
+    std::fs::remove_file(&key).expect("this computer has no secret");
+    let connect = ["page", "--repo", "demo", "--name", "Lyra"];
+    let wrong = "222222222222222222222222222222";
+    let ran = at_terminal(page.world, &connect, &[("type that code here", wrong)]);
     assert!(ran.code != Some(0) && ran.out.contains("not the code of your page"), "{ran:?}");
     assert!(!key.exists() && page.git(&["rev-parse", "main"], "") == head, "something was written");
-    let none = page.pulsar(&["page", "--repo", "demo", "--name", "Rigel"]);
+    let none = page.pulsar(&connect);
     assert!(none.code != Some(0) && format!("{none:?}").contains("pulsar page --code"), "{none:?}");
     assert!(!key.exists() && page.git(&["rev-parse", "main"], "") == head, "something was written");
-    let steps = [("type that code here", SECRET), ("Is your phone", "y")];
-    let ran = at_terminal(page.world, &["page", "--repo", "demo", "--name", "Rigel"], &steps);
+    let ran = at_terminal(page.world, &connect, &[("type that code here", SECRET), ("Is your phone", "y")]);
     assert_eq!(ran.code, Some(0), "{ran:?}");
     assert!(!ran.out.contains(SECRET), "the code shows: {ran:?}");
     assert_eq!(std::fs::read_to_string(&key).expect("the secret").trim(), SECRET);
+}
+
+#[test]
+fn the_only_computer_that_lost_its_secret_makes_a_new_one() {
+    let mut world = world!();
+    world.with_work();
+    let page = world.with_page();
+    assert_eq!(page.publish().code, Some(0));
+    std::fs::remove_file(page.world.path("config/page.key")).expect("the secret");
+    let ran = page.pulsar(&["page", "--repo", "demo"]);
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    let code = std::fs::read_to_string(page.world.path("config/page.key")).expect("a new secret");
+    assert!(code.trim() != SECRET && code.trim().len() == SECRET.len());
 }
 
 #[test]
