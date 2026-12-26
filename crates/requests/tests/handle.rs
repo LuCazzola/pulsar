@@ -144,7 +144,7 @@ impl Place {
 
     /// A program on this computer, with nothing of the session around the test.
     fn command(&self, program: impl AsRef<std::ffi::OsStr>) -> Command {
-        let path = format!("{}:{}", self.at("bin").display(), std::env::var("PATH").expect("a PATH"));
+        let path = shared::path_with(&self.at("bin"));
         let mut command = Command::new(program);
         command.env_clear().envs([("PATH", path.as_str()), ("GIT_CONFIG_NOSYSTEM", "1"), ("PULSAR_NO_SYSTEMCTL", "1")]);
         command.envs([("PULSAR_FETCH_RETRIES", ""), ("PULSAR_NO_PAGE_CHECK", "1"), ("PYTHONDONTWRITEBYTECODE", "1"), ("TZ", "UTC")]);
