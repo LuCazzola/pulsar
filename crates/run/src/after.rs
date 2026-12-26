@@ -45,5 +45,8 @@ fn bring_in(computer: &Computer, clone: &Clone, routine: &Routine) -> Result<Vec
         me: base::github::me(&clone.folder),
         hands: Box::new(|| Hands::open(computer, repo, url)),
     };
-    Ok([after::merge_approved, after::delete_ended, after::delete_old_locks].iter().flat_map(|act| act(&project)).collect())
+    Ok([after::merge_approved, after::close_merged, after::delete_ended, after::delete_old_locks]
+        .iter()
+        .flat_map(|act| act(&project))
+        .collect())
 }

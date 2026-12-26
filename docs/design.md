@@ -195,6 +195,8 @@ Milestones go by the owner's ranking: a line `Rank: 2` at the end of the milesto
 
 **The gate** is the commit status `pulsar/review`. The runner posts it for the reviewer, and merges at that commit. A person's `[merge]` list keeps paths and branches back. When GitHub refused a merge, the runner tries again after each pass (`merge_approved`). No reviewer looks at an approved commit twice.
 
+**The merge closes the task.** GitHub closes nothing for a merge into a collection branch. So the runner closes the issue that the branch names, when the text's first line names the same one, and frees what waited only for that. It does so at its own merge, and after each pass for a merge of the owner or one that GitHub did not answer (`close_merged`). An issue that was opened again after the merge stays open. `pulsar unblock` and the runner free with one function. One difference: the runner does not ask who changed a comment, so it frees nothing when a comment that counts was changed.
+
 **Into the default branch** goes one pull request, which the runner keeps open and only the owner merges. The runner posts the status there when each part is approved already (`unvouched`):
 
 - No protected file differs, and no check failed.

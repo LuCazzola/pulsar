@@ -16,6 +16,7 @@ use guard::writing::is_header;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::after::close;
 use crate::commits::{Commits, protected};
 use crate::desk::no;
 use crate::project::{Now, issue_of};
@@ -252,7 +253,7 @@ pub(crate) fn merge_one(now: &Now, number: u64) -> Result<Merging> {
     if now.merges.branches.iter().any(|branch| branch == target.branch()) {
         return Ok(Merging::Left);
     }
-    let pull: Pull = github.get(&format!("/pulls/{number}"))?;
+    let mut pull: Pull = github.get(&format!("/pulls/{number}"))?;
     let sha = &pull.head.sha;
     let is_ours = now.policy.whose(&pull) == Whose::Agent && pull.base.branch == target.branch();
     if pull.number != number || !is_ours || pull.draft || pull.state != "open" {
@@ -277,9 +278,13 @@ pub(crate) fn merge_one(now: &Now, number: u64) -> Result<Merging> {
         let into = target.branch();
         return Ok(Merging::Waits(format!("#{number} is approved and does not merge cleanly into {into}: the reviewer sends it back")));
     }
-    github.put(&format!("/pulls/{number}/merge"), &json!({"merge_method": "squash", "sha": sha}))?;
+    let said = github.put(&format!("/pulls/{number}/merge"), &json!({"merge_method": "squash", "sha": sha}))?;
     let _ = now.delete(&pull.head.branch, sha); // else the runner does it after the pass
-    Ok(Merging::Merged(format!("#{number} merged: the reviewer had approved it")))
+    pull.merge_commit_sha = said["sha"].as_str().map(str::to_string);
+    // The merge stands whatever happens now: the runner closes after the pass what is still open.
+    let closed = close(now, &[pull], true).unwrap_or_default();
+    let line = [format!("#{number} merged: the reviewer had approved it")].into_iter().chain(closed).collect::<Vec<_>>();
+    Ok(Merging::Merged(line.join("; ")))
 }
 
 /// The points that have neither a number nor a run in them.

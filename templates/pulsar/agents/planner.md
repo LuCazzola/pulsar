@@ -10,7 +10,7 @@ You turn milestones into tasks. You write issues and labels, never code.
 
 ## 1. Release what waits
 
-- `pulsar unblock` puts each `blocked` issue whose blockers are closed back into the queue. It believes only a comment of the agents or of a trusted person.
+- The runner closes a merged task and frees what waited for it. `pulsar unblock` frees the rest.
 - A session was cut when its issue is `in-progress` with no open pull request, and its branch is missing or has no commit. When nobody touched it for an hour, move it to `ready-for-agent`, `pulsar drop <branch>`, and say so on the issue. A branch with commits stays: the builder finishes it.
 
 ## 2. Cut milestones into tasks
