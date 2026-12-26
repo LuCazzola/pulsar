@@ -4,9 +4,10 @@ use std::path::Path;
 
 use base::repository::Clone;
 use base::text::{cut, plain_line};
-use base::{Computer, Result, Routine, files, trouble};
+use base::{Computer, Fault, Result, Routine, files, trouble};
 use github::data::Milestone;
 use github::milestones::{file_of, fill_the_bucket, left_by_the_person, ranking, words_in};
+use github::way::{self, Collection, Watching};
 use github::{Gh, Policy};
 use guard::trust::Standing;
 use serde_json::json;
@@ -17,18 +18,26 @@ const NOTE_DAYS: i64 = 3;
 const TITLE: usize = 60;
 const ALL: &str = "/milestones?state=all";
 
-/// The milestones as they were before the session. None when GitHub did not say.
-pub(crate) struct Goals(Option<Vec<Milestone>>);
+/// The milestones as they were before the session, or why GitHub did not say.
+pub(crate) struct Goals(Result<Vec<Milestone>>, Option<Watching>);
 
 impl Goals {
-    /// `plans`: before a planner, each open issue with no open milestone goes to `Issueless`. No fault here holds the session.
+    /// `plans`: before a planner, each open issue with no open milestone goes to `Issueless`. No fault of that holds the
+    /// session. A list that GitHub did not give is kept, and [`Goals::watch`] refuses the session for it.
     pub fn before(computer: &Computer, clone: &Clone, plans: bool) -> Goals {
         let gh = Gh::at(&clone.folder);
         if plans && let Err(fault) = fill_the_bucket(&gh) {
             computer.warn(format!("not each issue without a milestone is in `Issueless`, the next planner's run tries again: {fault}"));
         }
-        let all = gh.all(ALL);
-        Goals(all.map_err(|fault| computer.warn(format!("nobody will hear of a milestone that this session changes: {fault}"))).ok())
+        Goals(gh.all(ALL), None)
+    }
+
+    /// Note the choices of branches, just before a session that can change them. No session may start without that note:
+    /// a choice that it writes would count.
+    pub fn watch(&mut self, computer: &Computer, routine: &Routine) -> Result<()> {
+        let all = self.0.as_ref().map_err(Fault::clone)?;
+        self.1 = Some(Watching::start(computer, routine.repo(), all)?);
+        Ok(())
     }
 
     /// The owner's order, "" when it is not known or there is none.
@@ -36,9 +45,41 @@ impl Goals {
         self.0.as_deref().map(ranking).unwrap_or_default()
     }
 
+    /// The goals that collect on a branch of their own, in the words of a prompt, "" without one. With `keeps` each such
+    /// branch is made when its first task needs it, and takes in the branch where it goes next.
+    pub fn branches(&self, computer: &Computer, clone: &Clone, routine: &Routine, keeps: bool) -> String {
+        let usual = routine.text("target");
+        if usual.is_empty() {
+            return String::new(); // a session without a constellation merges nowhere
+        }
+        let mut said = Vec::new();
+        for one in self.0.iter().flatten().filter(|one| !is_closed(one) && one.open_issues > 0) {
+            let title = title_of(one);
+            let way = match way::trusted(computer, routine.repo(), one, &clone.default) {
+                Ok(way) => way,
+                Err(fault) => {
+                    let why = fault.first_line();
+                    computer.warn(format!("the tasks of the milestone \"{title}\" wait: {why}"));
+                    said.push(format!("Take no task of the milestone \"{title}\": its choice of a branch cannot be read."));
+                    continue;
+                }
+            };
+            let Some(branch) = way.collect.as_ref().map(Collection::branch).filter(|branch| *branch != usual) else { continue };
+            let next = way.next.as_ref().map_or(usual, Collection::branch);
+            if keeps && let Err(fault) = clone.follow(computer, branch, next) {
+                computer.warn(format!("the branch of the milestone \"{title}\" is not up to date: {}", fault.first_line()));
+            }
+            said.push(format!(
+                "A task of the milestone \"{title}\" starts from `origin/{branch}`, and its pull request goes there. This takes \
+                 the place of your target branch for it."
+            ));
+        }
+        said.join(" ")
+    }
+
     /// A line for each milestone that changed since. The old text goes into `folder`. One that the agents' app made is closed.
-    pub fn changed(&self, computer: &Computer, clone: &Clone, routine: &Routine, folder: &Path) -> Vec<String> {
-        let Some(before) = &self.0 else { return Vec::new() };
+    pub fn changed(self, computer: &Computer, clone: &Clone, routine: &Routine, folder: &Path) -> Vec<String> {
+        let Ok(before) = &self.0 else { return Vec::new() };
         let gh = Gh::at(&clone.folder);
         let agent = routine.agent().unwrap_or(routine.id());
         let after: Vec<Milestone> = match gh.all(ALL) {
@@ -60,6 +101,25 @@ impl Goals {
                     format!("The milestone \"{title}\" {words} while the {agent} worked. GitHub does not say who did it. If it was not you, {end}"),
                 ));
             }
+            if let Some(new) = new {
+                match way::disown(computer, old, new) {
+                    Ok(true) => lines.push((
+                        old.number,
+                        format!(
+                            "The choice of a branch in the milestone \"{}\" changed while the {agent} worked, so it counts for \
+                             nothing. If it was you, set it with `pulsar milestone edit`.",
+                            title_of(old)
+                        ),
+                    )),
+                    Ok(false) => {}
+                    Err(fault) => computer.warn(format!("a changed choice of a branch could not be noted: {fault}")),
+                }
+            }
+        }
+        if let Some(watching) = self.1
+            && let Err(fault) = watching.end(computer, &after)
+        {
+            computer.warn(format!("a changed choice of a branch could not be noted: {fault}"));
         }
         let made: Vec<&Milestone> =
             after.iter().filter(|new| !is_closed(new) && before.iter().all(|old| old.number != new.number)).collect();
