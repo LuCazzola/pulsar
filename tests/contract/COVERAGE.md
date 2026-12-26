@@ -34,7 +34,7 @@ One line for each command of `pulsar --help`, the hidden ones too, and for each 
 | `issue` | `trust::a_strangers_words_are_not_shown`, `trust::an_organization_is_no_person`. Known difference: `file_name::a_file_name_looks_like_no_comment` |
 | `issues` | `trust::a_strangers_words_are_not_shown` |
 | `pulls` | `trust::a_forks_pull_request_is_not_touched` |
-| `push` | `desk_path::an_issue_goes_from_its_claim_to_its_merge`, `desk::a_push_goes_to_a_branch_of_this_agent_only`, `desk::a_push_changes_no_protected_file`, `desk::a_push_names_nobody_else`, `desk::a_role_that_writes_no_code_pushes_nothing`, `desk::a_push_claims_no_issue_of_a_stranger`, `desk::a_push_drops_no_commit_that_is_on_github`, `desk::nothing_goes_to_github_in_a_pause`, `locks::one_computer_wins_each_race_for_an_issue`, `locks::a_dead_computers_lock_is_taken_over_and_a_living_ones_is_not`, `locks::a_line_that_is_cut_leaves_no_issue_taken_twice`, `desk_path::each_form_of_a_push_says_and_does_what_it_should` |
+| `push` | `desk_path::an_issue_goes_from_its_claim_to_its_merge`, `desk::a_push_goes_to_a_branch_of_this_agent_only`, `desk::a_push_changes_no_protected_file`, `desk::a_push_names_nobody_else`, `desk::a_role_that_writes_no_code_pushes_nothing`, `desk::a_push_claims_no_issue_of_a_stranger`, `desk::a_push_drops_no_commit_that_is_on_github`, `desk::nothing_goes_to_github_in_a_pause`, `locks::one_computer_wins_each_race_for_an_issue`, `locks::a_line_that_is_cut_leaves_no_issue_taken_twice`, `desk_path::each_form_of_a_push_says_and_does_what_it_should` |
 | `pull` | `desk_path::an_issue_goes_from_its_claim_to_its_merge`, `desk::a_pull_request_goes_into_the_target_with_its_issue_and_its_effect`, `desk::nothing_goes_to_github_in_a_pause` |
 | `verdict` | `desk_path::an_issue_goes_from_its_claim_to_its_merge`, `desk::an_approval_is_for_an_agents_work_that_passed_and_was_read`, `desk::a_decision_is_typed_by_the_reviewer`, `desk::nothing_goes_to_github_in_a_pause` |
 | `notebook` | `desk::a_question_is_answered_after_its_plan_and_one_challenge` |
@@ -81,9 +81,7 @@ A case compares what the program says or writes with a text in `fixed/`. `contra
 
 `state::a_person_reads_a_state_folder_of_0_3_22` holds `list`, `status` and `logs` on files that no program under test wrote: `src/earlier.rs` has them. `state::what_sync_and_set_write_has_a_fixed_form` holds the routines, the units, the accepted settings and `set --json`. `state::status_records_the_end_of_a_run_that_died` and `state::a_session_types_pulsar_and_gets_the_program_that_runs_it` each hold one promise of a run. `state::sync_refuses_settings_that_somebody_else_merged` and `state::a_file_with_a_wrong_form_is_named` ask for refusals. `state::the_rust_program_knows_no_old_name_of_a_constellation` shows a known difference, below. `places::a_tested_place_is_ready_until_its_box_changes` holds the form of a place and who may change it. `places::a_job_ends_once_and_a_later_session_reads_its_results` holds the form of a job. `desk_path::each_form_of_a_push_says_and_does_what_it_should` holds each form of a push.
 
-`from_python::a_computer_of_0_3_22_keeps_its_state_and_can_go_back` starts from a computer of 0.3.22 with the program in Python. `python/from_python.rs` goes with that program.
-
-`PULSAR_BIN` names the program under test. The CI names `bin/pulsar`, and `crates/pulsar/tests/contract.rs` runs every case once more on the Rust program.
+`PULSAR_BIN` names the program under test. The CI names the release build of `pulsar`.
 
 Three options of Python are dropped: `login-guard --harness`, `session-guard --harness` and `talk-guard --harness`. They name the coding agent whose tool calls a guard reads. The Rust program knows one coding agent, and writes the option into no hook.
 
@@ -96,8 +94,6 @@ Known difference: `hook questions` of the Rust program is silent in an agent's s
 Known difference: `PULSAR_PREFLIGHT=off` does not switch the preflight of the Rust `run` off, on purpose.
 
 Known difference: a cut planner that finds the planning round taken keeps its note and its locks in Rust, so the next run goes on with it (`stops::a_cut_planner_that_finds_the_round_taken_keeps_its_note_and_its_locks`). Python gives both up. A `questions.json` with a key which is no number ends Python's run of the planner before its session. Rust leaves out what it cannot read (`page::a_question_of_the_person_reaches_the_planner_alone_until_it_has_its_reply`).
-
-One case needs Python's `run`: `locks::a_dead_computers_lock_is_taken_over_and_a_living_ones_is_not` makes 31 minutes pass by the clock on the wall. Its file is protected, so `NEEDS_PYTHONS_RUN` in `src/program.rs` names it, and there the Rust program under test gets Python's `run`.
 
 Known difference: Python times the lock of another computer by the clock on the wall, and the Rust program by the time since its own start, which never jumps (#147). `clock::an_older_time_in_the_note_of_a_lock_ends_it_for_python_only` shows both. That Rust takes over a lock after 30 minutes, not after 29, and counts anew after a new sign, is in `rust_takes_over_a_lock_of_python_that_is_over_and_no_other` of `crates/desk/tests/locks.rs`.
 

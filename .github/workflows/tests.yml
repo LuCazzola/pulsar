@@ -1,5 +1,5 @@
-# All suites, on each pull request and on `main`. An agent's sandbox has no browser and no timers, so the agents run
-# only a part of them; this is the full set, and pulsar's reviewer waits for its result (`[ci] runs_checks`).
+# The whole suite, on each pull request and on `main`. An agent's sandbox has no browser and no boxes, so the agents
+# run only a part of it; this is the full set, and pulsar's reviewer waits for its result (`[ci] runs_checks`).
 name: tests
 on:
   pull_request:
@@ -11,26 +11,7 @@ concurrency:
   group: tests-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  all:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        share: [1, 2, 3, 4, 5, 6, 7, 8]
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0  # the tests of an update read earlier versions
-          persist-credentials: false
-      - name: What the tests need
-        run: |
-          sudo apt-get update -q && sudo apt-get install -yq bubblewrap socat
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0  # or bubblewrap makes no box
-          docker pull -q "$(python3 -c 'import re; print(re.search(r"busybox@sha256:\w+", open("tests/test_jobs.py").read())[0])')"
-      - run: git show --check --format= HEAD
-      - run: python3 tests/run.py --jobs 4 --no-skips --share ${{ matrix.share }}/8
-  # The Rust version, on both processors that pulsar supports. Until the first Cargo.toml it only shows that the tools are there.
+  # On both processors that pulsar supports.
   rust:
     runs-on: ${{ matrix.machine }}
     timeout-minutes: 30
@@ -39,7 +20,7 @@ jobs:
       matrix:
         machine: [ubuntu-24.04, ubuntu-24.04-arm]
     env:
-      PULSAR_BIN: ${{ github.workspace }}/bin/pulsar  # the program that the outside suite tests
+      PULSAR_BIN: ${{ github.workspace }}/target/release/pulsar  # the program that the outside suite tests
     steps:
       - uses: actions/checkout@v4
         with:
@@ -50,12 +31,17 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0  # or bubblewrap makes no box
           rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
           cargo --version && cargo clippy --version && cargo fmt --version
+          docker pull -q "$(grep -ohE 'busybox@sha256:[0-9a-f]+' tests/contract/attacks/jobs.rs | head -1)"
+      - run: git show --check --format= HEAD
       - name: Format, lint, build and test
-        if: ${{ hashFiles('Cargo.toml') != '' }}
         run: |
           cargo fmt --all --check
           cargo clippy --workspace --all-targets --locked -- -D warnings
+          cargo build --release --locked -p pulsar
           cargo test --workspace --locked
+      - name: The control page, and the page with the program
+        if: runner.arch == 'X64'  # GitHub's ARM machines have no Chrome
+        run: node tests/page/suite.mjs
       - name: Only the agreed crates, and none with a known security fault
         if: ${{ hashFiles('deny.toml') != '' && runner.arch == 'X64' }}  # the action has no arm64 image
         uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa  # v2.1.5
