@@ -118,7 +118,12 @@ fn the_page_in_chrome_and_the_rust_program_do_an_answer_and_a_setting() {
     let done = node.wait_with_output().expect("node ends");
     show(&done.stdout);
     show(&done.stderr);
-    assert!(done.status.success(), "the page did not get what it expects: {}", String::from_utf8_lossy(&done.stderr));
+    assert!(
+        done.status.success(),
+        "the page did not get what it expects: {}\n{}\nPROBE\n{seen}",
+        String::from_utf8_lossy(&done.stdout),
+        String::from_utf8_lossy(&done.stderr)
+    );
 
     assert_eq!(sent.len(), 2, "one request for the answer and one for the setting");
     let requests = page.world.github.requests();
