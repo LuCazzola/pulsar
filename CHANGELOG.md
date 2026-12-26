@@ -4,6 +4,10 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 
 ## Not released yet
 
+**New**
+
+- A loop on one number for the scientist: a plan with a `## Loop` part, then `pulsar loop`. It keeps a try only when it is better twice, as a commit, and takes each other one back.
+
 **Changed**
 
 - After you change a protected file, each open branch of an agent can still take it in. A session has two new commands for that: `pulsar take-in` and `pulsar switch`.
@@ -12,6 +16,9 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 - Settings without `[sandbox] deny_read` now hide the home folder, as the template does.
 - `pulsar update` and `install.sh` take only a release with the owner's seal. They need `ssh-keygen` (the package `openssh-client`).
 - `pulsar update` refuses a release that is older than the installed program. It runs no program that a plugin holds. `pulsar update --back` still returns to the version before, with no network.
+- The setup does not offer a command again after your "no" to it.
+- Where the checks did not pass on this computer, the refusal says so and names `pulsar setup`.
+- `pulsar install` names the process of a run also when one read of the system's lock list misses its lock.
 
 ## 0.4.0 (2026-12-26)
 

@@ -82,13 +82,24 @@ fn run_of(file: &Path) -> Option<String> {
     (!OTHERS.contains(&id) && !ENDS.iter().any(|end| id.ends_with(end))).then(|| id.to_string())
 }
 
+/// How often the list of locks is read before no process holds one. The system can leave a line out of one read while
+/// other locks change (#324).
+const READS: usize = 10;
+
 /// The process that holds the lock of a run, as the system lists it. A line with `->` is one that waits for it.
 fn holder(computer: &Computer, id: &str) -> Option<u32> {
     let file = std::fs::metadata(computer.state.join("locks").join(format!("{id}.lock"))).ok()?.ino().to_string();
-    std::fs::read_to_string("/proc/locks").ok()?.lines().find_map(|line| match line.split_whitespace().collect::<Vec<_>>()[..] {
-        // The device is left out: some file systems give `stat` another one than this list.
-        [_, "FLOCK", _, _, pid, place, ..] if place.rsplit(':').next() == Some(file.as_str()) => pid.parse().ok().filter(|pid| *pid > 0),
-        _ => None,
+    holder_in(&file, || std::fs::read_to_string("/proc/locks").ok())
+}
+
+/// The process that holds the lock on the file with this number, in the lists that `list` reads.
+fn holder_in(file: &str, mut list: impl FnMut() -> Option<String>) -> Option<u32> {
+    (0..READS).find_map(|_| {
+        list()?.lines().find_map(|line| match line.split_whitespace().collect::<Vec<_>>()[..] {
+            // The device is left out: some file systems give `stat` another one than this list.
+            [_, "FLOCK", _, _, pid, place, ..] if place.rsplit(':').next() == Some(file) => pid.parse().ok().filter(|pid| *pid > 0),
+            _ => None,
+        })
     })
 }
 
@@ -107,4 +118,27 @@ fn talks(computer: &Computer) -> bool {
     repos
         .flat_map(|repo| files::with_ending(&repo.path().join("talks"), "json"))
         .any(|talk| files::note(&talk).get("status").and_then(|status| status.as_str()) == Some("thinking"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HELD: &str = "1: FLOCK  ADVISORY  WRITE 4242 08:01:77 0 EOF\n";
+
+    #[test]
+    fn a_holder_that_one_read_of_the_list_misses_is_found() {
+        let mut lists = ["", HELD].into_iter().map(str::to_string);
+        assert_eq!(holder_in("77", || lists.next()), Some(4242));
+    }
+
+    #[test]
+    fn a_lock_that_no_read_shows_ends_after_a_fixed_number_of_reads() {
+        let mut reads = 0;
+        let found = holder_in("78", || {
+            reads += 1;
+            Some(HELD.to_string())
+        });
+        assert_eq!((found, reads), (None, READS));
+    }
 }

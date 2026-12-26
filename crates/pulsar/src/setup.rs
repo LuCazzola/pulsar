@@ -1,4 +1,5 @@
 //! `pulsar setup`: the plan, the person's yes, the walk through the gates, and the hook of the plugin that asks the person about the plan before it starts.
+use std::cell::RefCell;
 use std::io::Read;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -175,15 +176,21 @@ fn look_where_installers_put() -> Result<()> {
 struct AtTerminal<'a> {
     computer: &'a Computer,
     folder: &'a Path,
+    /// The commands that they said no to: none of them is offered again, by no gate of this setup.
+    declined: RefCell<Vec<Vec<String>>>,
 }
 
 impl Person for AtTerminal<'_> {
     fn offer(&self, why: &str, command: &[String]) -> bool {
         let Some((program, words)) = command.split_first().filter(|_| crate::at_terminal()) else { return false };
+        if self.declined.borrow().iter().any(|no| no.as_slice() == command) {
+            return false;
+        }
         let mut why = why.chars();
         let why = why.next().map_or_else(String::new, |first| first.to_uppercase().chain(why).collect());
         self.computer.tell(format!("\n{why}:\n\n{}\n", gates::shown(command)));
         if !says_yes("Run it now?") {
+            self.declined.borrow_mut().push(command.to_vec());
             return false;
         }
         // The gate is measured again, so how it ends does not matter here.
@@ -287,7 +294,7 @@ pub fn apply(computer: &Computer, folder: &Path, asked: Option<&Apply>) -> Resul
     }
     let persons = persons_umask();
     computer.keep_private();
-    let person = AtTerminal { computer, folder };
+    let person = AtTerminal { computer, folder, declined: RefCell::default() };
     if asked.is_none() {
         gates::prepare(&person);
     }

@@ -96,7 +96,7 @@ fn passed(world: &World, agent: &str) -> Vec<bool> {
 
 /// A job of this project that runs at the place `near`. `tests/contract` starts real ones with #15: here lies its record.
 fn job(world: &World, id: &str, project: &str) {
-    let place = "kind = \"here\"\nprojects = [\"acme/demo\"]\nabout = \"The computer below the desk\"\n[box]\nkind = \"bwrap\"\n[limits]\nhours = 5\n";
+    let place = "kind = \"here\"\nshares = {\"acme/demo\" = {jobs = 100, gpu_hours_week = 10000}}\nabout = \"The computer below the desk\"\n[box]\nkind = \"bwrap\"\n[limits]\nhours = 5\njobs = 100\ngpus = 8\ngpu_hours_week = 10000\ndisk_gb = 1\n";
     world.write("config/places/near.toml", place);
     std::fs::set_permissions(world.path("config/places"), std::os::unix::fs::PermissionsExt::from_mode(0o700)).expect("a private folder");
     let record = json!({"id": id, "asked": hours(-2.0), "started": hours(-1.0), "name": "train the model", "run": ["python", "train.py"], "results": "out", "hours": 4,
@@ -978,7 +978,7 @@ fn a_fault_with_one_repository_does_not_stop_the_others() {
     drop(look);
     assert!(page.home("paused/demo").exists() && !page.home("paused/aaa").exists());
     assert!(page.files().contains(&path), "the request of the other one is lost");
-    let state: Value = serde_json::from_str(&page.git(&["show", &format!("main:{other}/state.json")], "")).expect("its state");
+    let state = page.state_at(&other);
     let said = state["troubles"].to_string();
     assert!(said.contains("Your requests for acme/aaa wait"), "{said}");
 }
@@ -1140,7 +1140,7 @@ fn a_picture_and_a_chart_go_to_the_page_and_a_forged_file_does_not() {
     let shown = item("pull-30")["media"].clone();
     assert_eq!((&shown["kind"], &shown["chart"]["series"][1]["values"]), (&json!("chart"), &json!([1.0, 1.5])));
     let media: Vec<_> = page.files().into_iter().filter(|file| file.contains("/media/")).collect();
-    assert_eq!(media, [format!("{}/media/{sum}.png", page.place)]);
+    assert_eq!(media, [page.picture(&format!("{sum}.png"))]);
 }
 
 /// It works in the folder of the run that was cut, and not in that of its own run.
