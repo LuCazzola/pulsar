@@ -4,8 +4,11 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 use ring::digest::{SHA256, digest};
+use ring::rand::{SecureRandom, SystemRandom};
 use serde::Serialize;
 use serde_json::ser::Formatter;
+
+use crate::{Fault, Result};
 
 /// A pattern of this program. Each one is used in a test or by each command, so a wrong one does not reach a person.
 pub fn pattern(text: &str) -> Regex {
@@ -134,8 +137,21 @@ pub fn ascii_json(value: &impl Serialize) -> String {
 }
 
 /// The SHA-256 of these bytes, in hexadecimal digits.
+/// Two hexadecimal digits for each byte.
+pub fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// The SHA-256 of these bytes, as hexadecimal digits.
 pub fn sha256(bytes: &[u8]) -> String {
-    digest(&SHA256, bytes).as_ref().iter().map(|byte| format!("{byte:02x}")).collect()
+    hex(digest(&SHA256, bytes).as_ref())
+}
+
+/// That many random bytes, as hexadecimal digits.
+pub fn random<const BYTES: usize>() -> Result<String> {
+    let mut bytes = [0; BYTES];
+    SystemRandom::new().fill(&mut bytes).map_err(|_| Fault::new("this computer gives no random numbers"))?;
+    Ok(hex(&bytes))
 }
 
 /// The mark of a value that JSON can hold. The order of the names in an object does not count. Python gives the same one.

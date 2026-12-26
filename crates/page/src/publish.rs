@@ -6,14 +6,18 @@ use std::fs::File;
 use std::path::PathBuf;
 use std::sync::LazyLock;
 
+use base::computer::seconds_now;
 use base::routines::{self, full_name, github_name};
+use base::text::sha256;
 use base::text::{ascii_json, json, pattern, plain_text};
+use base::trouble::time;
 use base::{Computer, Fault, Result, Table, fail, files, tables, trouble};
 use desk::identity::Identity;
 use jiff::Timestamp;
 use regex::Regex;
 use serde_json::{Value, json};
 
+use crate::known;
 use crate::known::Known;
 use crate::medium::FileName;
 use crate::remote::NotWritten;
@@ -21,9 +25,7 @@ use crate::setup::Setup;
 use crate::state::{self, Depth};
 use crate::statebox::{Changes, StateBox, Tree};
 use crate::store::Store;
-use crate::times::utc;
 use crate::token::TOKENS;
-use crate::{known, sha256};
 
 /// New pictures in one commit: a slow line does not hold the state up.
 const SEND_BYTES: u64 = 24_000_000;
@@ -191,7 +193,7 @@ impl Look<'_> {
         let mark = sha256(ascii_json(&state).as_bytes());
         let store = Store::of(self.computer, repo);
         let pictures = pictures_of(&state).iter().map(|name| (format!("{place}/media/{name}"), store.place_of(name))).collect();
-        let now = utc(Timestamp::now());
+        let now = time(Timestamp::now());
         state["written"] = json!(now);
         for computer in state["computers"].as_array_mut().into_iter().flatten() {
             computer["seen"] = json!(now);
@@ -316,7 +318,7 @@ impl Look<'_> {
     fn wrote(&mut self, repo: &str, tree: &Tree, commit: &str, mark: String, left: bool) -> Result<()> {
         let waits = tree.files.keys().any(|path| self.places.values().any(|place| path.starts_with(&format!("{place}/requests/"))));
         if waits && self.memory.get("again") != Some(&Value::Bool(true)) {
-            self.memory.insert("waits_since".into(), json!(known::seconds()));
+            self.memory.insert("waits_since".into(), json!(seconds_now()));
         }
         let mut marks = tables::table(&self.memory, "marks").clone();
         marks.insert(repo.into(), mark.into());

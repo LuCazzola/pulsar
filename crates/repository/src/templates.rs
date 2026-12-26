@@ -2,6 +2,7 @@
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
+use base::text::hex;
 use ring::digest::{SHA256, digest};
 use serde::Deserialize;
 
@@ -56,7 +57,7 @@ static LOCK: LazyLock<Lock> =
     LazyLock::new(|| serde_json::from_str(include_str!("../../../templates.lock.json")).expect("the program's own templates.lock.json"));
 
 pub fn mark(text: &str) -> String {
-    digest(&SHA256, text.as_bytes()).as_ref().iter().take(8).map(|byte| format!("{byte:02x}")).collect()
+    hex(&digest(&SHA256, text.as_bytes()).as_ref()[..8])
 }
 
 fn knows(known: &BTreeMap<String, Vec<String>>, name: &str, text: &str) -> bool {

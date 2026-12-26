@@ -6,6 +6,7 @@
 //!
 //! An update takes what the plugin brings: a program, or the [`release`] that names one to download. The note
 //! `<state>/bin/before` names the version that was installed before, for the way back. It can be the program in Python.
+use crate::text::hex;
 use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
@@ -350,7 +351,7 @@ pub fn is_the_plugins(computer: &Computer, plugin: &Path) -> Result<()> {
 
 /// The start of the hash of a program, which is in the name of its folder.
 fn mark(program: &[u8]) -> String {
-    digest(&SHA256, program).as_ref().iter().take(6).map(|byte| format!("{byte:02x}")).collect()
+    hex(&digest(&SHA256, program).as_ref()[..6])
 }
 
 /// Whether the file is this program, byte for byte.

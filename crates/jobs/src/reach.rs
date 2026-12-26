@@ -14,13 +14,13 @@ use std::time::{Duration, Instant};
 
 use base::programs::end_of;
 use base::text::pattern;
+use base::text::random;
 use base::{Computer, Fault, Result};
 use regex::Regex;
 use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid};
 
 use crate::launcher::join;
 use crate::place::{Kind, Place};
-use crate::store;
 
 /// The one program that runs at a place, the same on each kind. Nothing of an agent is a part of a command line.
 const PROGRAM: &str = include_str!("far.sh");
@@ -181,7 +181,7 @@ impl<'a> Way<'a> {
     /// Ask the program of the place, and write its answer to `out`.
     pub fn ask(&self, question: Question, out: &mut dyn Write) -> Answer<()> {
         self.socket_folder()?;
-        let mark = store::random::<16>()?;
+        let mark = random::<16>()?;
         let values = [&[mark.as_str(), self.place.kind().name(), question.act], question.values].concat();
         let program = format!("set -- {}\n{PROGRAM}", join(&values));
         let mut said = tempfile::tempfile()?; // no pipe: a shared connection that stays open would hold its end

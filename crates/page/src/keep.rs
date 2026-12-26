@@ -2,13 +2,13 @@
 //! the phones open is the one of this version.
 use std::time::Duration;
 
+use base::computer::seconds_now;
 use base::text::json;
 use base::version::Version;
 use base::{Computer, Result, files, tables, trouble};
 use serde_json::{Value, json};
 
 use crate::connect::{self, SHARED};
-use crate::known::seconds;
 use crate::setup::Setup;
 use crate::site::{self, Changed};
 use crate::token::TOKENS;
@@ -29,10 +29,10 @@ pub fn renew_site(computer: &Computer) -> Result<()> {
     let stamp = site::stamp_of(&site::files_of(&org));
     let is_old = stamp != tables::text(&setup.0, "site_files") && computer.program()? == computer.installed();
     let looked = setup.0.get("site_looked").and_then(Value::as_f64).unwrap_or(0.0);
-    if seconds() - looked < if is_old { HOUR } else { DAY } {
+    if seconds_now() - looked < if is_old { HOUR } else { DAY } {
         return Ok(());
     }
-    setup.0.insert("site_looked".into(), seconds().into());
+    setup.0.insert("site_looked".into(), seconds_now().into());
     setup.write(computer)?;
     let done = if is_old {
         site::publish(computer, &org, Duration::ZERO).and_then(|_| {
@@ -72,14 +72,14 @@ fn compare(computer: &Computer, setup: &Setup, address: &str, changed: impl Fn(&
         known.clear();
     }
     let at = known.get("at").and_then(Value::as_f64).unwrap_or(0.0);
-    if seconds() - at < if tables::says(known.get("sure")) { DAY } else { HOUR } {
+    if seconds_now() - at < if tables::says(known.get("sure")) { DAY } else { HOUR } {
         return Ok(());
     }
     let (seen, said) = (tables::says(known.get("seen")), tables::text(&known, "said").to_string());
     let other = tables::text(&known, "other").to_string();
     let found = |sure: bool, said: &str, other: &str, seen: bool| {
         let found =
-            json!({"address": address, "version": version, "at": seconds(), "sure": sure, "said": said, "other": other, "seen": seen});
+            json!({"address": address, "version": version, "at": seconds_now(), "sure": sure, "said": said, "other": other, "seen": seen});
         files::write_whole(&file, &json(&found))
     };
     found(false, &said, &other, seen)?; // first: a fault does not make each look try again

@@ -2,6 +2,7 @@
 //! each one stays.
 use std::sync::LazyLock;
 
+use base::computer::seconds_now;
 use base::routines::{agent_in, in_constellation, members};
 use base::text::{cut, json, line_of, pattern, plain_text, slug};
 use base::version::Version;
@@ -14,7 +15,7 @@ use serde_json::{Value, json};
 use session::offers;
 
 use crate::jobs_view;
-use crate::known::{Known, Task, seconds};
+use crate::known::{Known, Task};
 use crate::plain::{LINE, capital};
 use crate::report::{self, run_line};
 use crate::store::{Kept, Store};
@@ -149,14 +150,14 @@ fn timed(computer: &Computer, repo: &str, found: Vec<(String, String)>) -> Vec<V
 pub fn available(computer: &Computer, repo: &str) -> Result<Value> {
     let file = computer.state.join("page").join(repo).join("available.json");
     let mut known = files::note(&file);
-    let age = seconds() - known.get("at").and_then(Value::as_f64).unwrap_or(0.0);
+    let age = seconds_now() - known.get("at").and_then(Value::as_f64).unwrap_or(0.0);
     if age <= OFFERS_SECONDS
         && let Some(found) = known.remove("found")
     {
         return Ok(found);
     }
     let found = offers::for_the_page(computer, &offers::found(computer, repo)?);
-    files::write_whole(&file, &json(&json!({"at": seconds(), "found": found})))?;
+    files::write_whole(&file, &json(&json!({"at": seconds_now(), "found": found})))?;
     Ok(found)
 }
 

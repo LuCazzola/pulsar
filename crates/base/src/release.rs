@@ -10,10 +10,9 @@
 //!
 //! The file leads to one address for each name, on pulsar's own release page. A download counts only with the digest of
 //! this file, so no other place and no changed byte can bring a program.
+use crate::text::sha256;
 use std::fs;
 use std::path::Path;
-
-use ring::digest::{SHA256, digest};
 
 use crate::computer::variable;
 use crate::version::Version;
@@ -73,7 +72,7 @@ impl Release {
 
     /// Whether these bytes are the program of this release.
     pub fn is(&self, program: &[u8]) -> bool {
-        let said: String = digest(&SHA256, program).as_ref().iter().map(|byte| format!("{byte:02x}")).collect();
+        let said = sha256(program);
         self.sum().is_ok_and(|sum| sum == said)
     }
 

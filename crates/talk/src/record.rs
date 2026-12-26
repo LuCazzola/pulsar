@@ -3,8 +3,8 @@ use std::fmt;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::LazyLock;
-use std::time::{SystemTime, UNIX_EPOCH};
 
+use base::computer::seconds_now;
 use base::text::{self, pattern};
 use base::{Computer, Fault, Result, fail, files};
 use regex::Regex;
@@ -148,15 +148,11 @@ impl From<About> for String {
     }
 }
 
-pub fn now() -> f64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |past| past.as_secs_f64())
-}
-
 impl Talk {
     /// A new one, whose first turn waits.
     pub fn new(id: &Id, subject: Subject) -> Talk {
         let (session, why) = (String::new(), String::new());
-        Talk { id: id.clone(), status: Status::Thinking, session, tries: 0, why, made: now(), touched: 0.0, subject }
+        Talk { id: id.clone(), status: Status::Thinking, session, tries: 0, why, made: seconds_now(), touched: 0.0, subject }
     }
 
     /// The coding agent gets the word.
@@ -212,7 +208,7 @@ impl Store {
     }
 
     fn save(&self, talk: &Talk) -> Result<()> {
-        files::write_whole(&self.path(&talk.id), &text::json(&Talk { touched: now(), ..talk.clone() }))
+        files::write_whole(&self.path(&talk.id), &text::json(&Talk { touched: seconds_now(), ..talk.clone() }))
     }
 
     /// Write the record that `make` makes of the one that is there.

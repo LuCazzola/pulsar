@@ -113,7 +113,7 @@ mod tests {
         ];
         for (text, fixed) in [include_str!("far.sh"), TRIES].into_iter().zip(fixed) {
             let digest = ring::digest::digest(&ring::digest::SHA256, text.as_bytes());
-            let digest: String = digest.as_ref().iter().map(|byte| format!("{byte:02x}")).collect();
+            let digest = base::text::hex(digest.as_ref());
             assert_eq!(digest, fixed, "{text}");
         }
     }

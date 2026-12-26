@@ -1,4 +1,5 @@
 //! What this computer has for the agents: the coding agents with their models and accounts, and the timer.
+use base::text::hex;
 use base::{Computer, Result, State, routines};
 use ring::digest::{SHA256, digest};
 use serde_json::{Value, json};
@@ -40,7 +41,7 @@ fn coding_agent(computer: &Computer, repo: &str, agent: &dyn CodingAgent) -> Res
     let efforts: Vec<&str> = if ready { agent.efforts().iter().rev().copied().collect() } else { Vec::new() };
     let account = |folder: &std::path::PathBuf| {
         let mark = digest(&SHA256, folder.as_os_str().as_encoded_bytes());
-        let id: String = mark.as_ref().iter().take(4).map(|byte| format!("{byte:02x}")).collect();
+        let id: String = hex(&mark.as_ref()[..4]);
         json!({"id": format!("a{id}"), "name": agent.account_name(computer, folder)})
     };
     let mut out = about(agent.id(), agent.name(), &state);

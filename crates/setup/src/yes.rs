@@ -3,8 +3,9 @@
 //!
 //! It stops a slip, not a disguise: a session that writes the note itself passes for a person.
 use std::fs;
-use std::time::{SystemTime, UNIX_EPOCH};
 
+use base::computer::seconds_now;
+use base::text::hex;
 use base::text::sha256;
 use base::{Computer, Fault, Result, files};
 use ring::rand::{SecureRandom, SystemRandom};
@@ -31,17 +32,13 @@ pub struct Question {
     pub word: String,
 }
 
-fn now() -> f64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |since| since.as_secs_f64())
-}
-
 /// Makes the question of a plan, None when there is no such plan. An earlier question of it counts no more.
 pub fn ask(computer: &Computer, number: &Number) -> Result<Option<Question>> {
     let Some(text) = text_of(computer, number)? else { return Ok(None) };
     let mut bytes = [0; 16];
     SystemRandom::new().fill(&mut bytes).map_err(|_| Fault::new("this computer gives no random number"))?;
-    let word: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
-    let asked = Asked { at: now(), yes: sha256(word.as_bytes()), text: sha256(text.as_bytes()) };
+    let word: String = hex(&bytes);
+    let asked = Asked { at: seconds_now(), yes: sha256(word.as_bytes()), text: sha256(text.as_bytes()) };
     let asked = serde_json::to_string(&asked).expect("a question is JSON");
     files::write_whole(&number.file(computer, "asked"), &asked)?;
     Ok(Some(Question { text, word }))
@@ -57,7 +54,7 @@ pub fn answered(computer: &Computer, number: &Number, word: &str, text: &str) ->
     let asked = fs::read(&taken).ok().and_then(|asked| serde_json::from_slice::<Asked>(&asked).ok());
     let gone = fs::remove_file(&taken).is_ok();
     asked.is_some_and(|asked| {
-        let age = now() - asked.at;
+        let age = seconds_now() - asked.at;
         gone && (0.0..SECONDS).contains(&age) && asked.yes == sha256(word.as_bytes()) && asked.text == sha256(text.as_bytes())
     })
 }

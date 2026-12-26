@@ -4,12 +4,13 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::thread::{Builder, JoinHandle};
 
+use base::computer::seconds_now;
 use base::text::line_of;
 use base::{Fault, Result, pause};
 
 use crate::Talks;
 use crate::job::Jobs;
-use crate::record::{Id, Status, Subject, Talk, now};
+use crate::record::{Id, Status, Subject, Talk};
 use crate::turn::Stopped;
 
 /// How often a turn may start for one message.
@@ -55,7 +56,7 @@ impl Talks {
         between();
         let mut near = false;
         for talk in self.every() {
-            let (id, quiet) = (&talk.id, (now() - talk.touched) / 3600.0);
+            let (id, quiet) = (&talk.id, (seconds_now() - talk.touched) / 3600.0);
             match talk.status {
                 Status::Thinking if running.contains(id) => near = true,
                 Status::Thinking if talk.tries >= TRIES => self.fail(id, "The computer stopped twice during this talk. Start again.")?,
@@ -193,7 +194,7 @@ mod tests {
             talks.store.put(&id, |_| Ok(talk(status, tries))).expect("a record");
             let path = made.path().join(format!("state/page/demo/talks/{id}.json"));
             let mut record = base::files::object(&path).expect("JSON").expect("a record");
-            record.insert("touched".into(), (now() - hours * 3600.0).into());
+            record.insert("touched".into(), (seconds_now() - hours * 3600.0).into());
             base::files::write_whole(&path, &serde_json::Value::Object(record).to_string()).expect("a record");
             let near = talks.look(&mut Turns::default(), &jobs).expect("a look");
             (near, talks.store.find(&id).expect("a record").map(|talk| talk.why))
