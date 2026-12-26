@@ -143,7 +143,7 @@ fn a_letter_whose_names_a_person_has_is_passed_over() {
 }
 
 #[test]
-fn a_fifth_copy_is_refused_and_a_letter_is_free_after_its_copy() {
+fn a_fifth_copy_is_refused() {
     let world = team();
     let all = ["zoe", "zoe-b", "zoe-c", "zoe-d"];
     plays(&world, &all);
@@ -224,6 +224,21 @@ fn a_copy_takes_each_change_of_its_original_and_has_its_own_priorities() {
 }
 
 #[test]
+fn status_shows_a_copy_with_the_settings_of_its_original_in_that_constellation() {
+    let world = team();
+    world.write("config/demo.toml", "[constellations.squad.agents.zoe]\nmodel = \"sonnet\"\n");
+    world.sync();
+    plays(&world, &["zoe", "zoe-b"]);
+    let first = started(&world, &[], "zoe");
+    let second = started(&world, &["--another"], "zoe-b");
+    let status = world.pulsar(&["status", "demo"]);
+    let shown = status.lines_with(&["zoe-b", "sonnet"]);
+    assert!(status.code == Some(0) && !shown.is_empty(), "{status:?}");
+    ends_well(&world, second, "zoe-b");
+    ends_well(&world, first, "zoe");
+}
+
+#[test]
 fn a_killed_copy_leaves_a_record_and_the_next_with_its_letter_goes_on() {
     let mut world = team();
     world.set("PULSAR_BACKOFF", "600");
@@ -273,7 +288,7 @@ fn a_copy_stays_itself_after_an_update_of_the_program() {
 }
 
 #[test]
-fn the_budget_and_a_pause_hold_for_all_copies_together() {
+fn the_budget_holds_for_all_copies_together() {
     let world = world!(&format!("{}[budget]\nrun_usd = 1\n", contract::world::CONFIG));
     world.agent("zoe", "code");
     world.agent("max", "code");
@@ -292,10 +307,15 @@ fn the_budget_and_a_pause_hold_for_all_copies_together() {
     ends_well(&world, first, "zoe");
     assert_eq!(world.worked().len(), 2, "{}", summaries(&world, "demo-squad"));
     assert!(summaries(&world, "demo-squad").contains("this run reached its budget"));
+}
 
+// In a world of its own: the budget is asked first, and counts each session of the same second.
+#[test]
+fn a_pause_holds_for_a_copy_too() {
+    let world = team();
     assert_eq!(world.pulsar(&["pause", "demo"]).code, Some(0));
     let refused = world.pulsar(&["restless", "squad", "--another", "--hours", "1"]);
-    assert_eq!(world.worked().len(), 2, "{refused:?}");
+    assert!(world.sessions().is_empty(), "{refused:?}");
     assert!(format!("{}{}", refused.out, refused.err).contains("pause"), "{refused:?}");
 }
 

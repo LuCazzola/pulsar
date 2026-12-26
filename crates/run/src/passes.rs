@@ -382,7 +382,7 @@ impl Pass<'_> {
                     log.passed.failed = true;
                     return Ok(false);
                 }
-                let step = routines::in_constellation(computer, step, routine.original());
+                let step = routines::in_constellation(computer, step, routine.constellation().unwrap_or_default());
                 let agent = step.agent().unwrap_or_default();
                 self.note(Some((&step, false)))?;
                 let of = Some((routine.id(), self.tag(round)));

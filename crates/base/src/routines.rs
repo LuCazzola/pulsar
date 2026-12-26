@@ -307,7 +307,8 @@ pub fn members(computer: &Computer, routine: &Routine) -> Result<Vec<Routine>> {
 }
 
 /// An agent as this constellation runs it now. The settings are read at each session, so a change holds from the next one on.
-/// The more exact place wins: the agent in this constellation, then the agent, then the repository.
+/// The more exact place wins: the agent in this constellation, then the agent, then the repository. An agent of a copy takes
+/// those of its original, whatever name `constellation` has.
 pub fn in_constellation(computer: &Computer, step: &Routine, constellation: &str) -> Routine {
     let given = match local::read(computer, step.repo()) {
         Ok(given) => given,
@@ -323,10 +324,11 @@ pub fn in_constellation(computer: &Computer, step: &Routine, constellation: &str
         now.insert("method".into(), step.text("method").into()); // the method that the constellation's file names is the team's too
     }
     now.extend(given.agents.get(&name).cloned().unwrap_or_default());
-    let here = given.constellations.get(&slug(constellation)).and_then(|table| table.agents.get(&name));
+    let constellation = if step.copy().is_some() { step.text("squad").to_string() } else { slug(constellation) };
+    let here = given.constellations.get(&constellation).and_then(|table| table.agents.get(&name));
     now.extend(here.cloned().unwrap_or_default());
     // How strict the work is belongs to the constellation, so each of its agents gets it.
-    let its = |one: &Routine| one.constellation().is_some_and(|its| slug(its) == slug(constellation));
+    let its = |one: &Routine| one.constellation().is_some_and(|its| slug(its) == slug(&constellation));
     if let Some(whole) = of(computer, step.repo()).into_iter().find(its) {
         now.extend(local::STRICT.iter().filter_map(|(key, _)| Some((key.to_string(), whole.0.get(*key)?.clone()))));
     }
