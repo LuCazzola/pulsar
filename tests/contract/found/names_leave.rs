@@ -2,6 +2,7 @@
 //! the name of a file and a file, and this computer has a fault with a path of the person. Nothing that leaves names them.
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use contract::{json_file, program, world};
 use serde_json::{Value, json};
@@ -33,6 +34,18 @@ fn no_name_of_a_machine_leaves_with_a_log_a_file_or_a_fault() {
     let there = ["--ssh", "zofia@big", "--folder", "~/jobs-of-zofia"];
     let added = world.at_terminal(&[&place[..], &there, &hidden].concat(), "");
     assert_eq!(added.code, Some(0), "{}", added.out);
+    // A place with no folder of its own gets one whose name says nothing.
+    let other = ["place", "add", "near", "--project", "acme/other", "--box", "podman", "--image", &image, "--ssh", "zofia@big"];
+    let added = world.at_terminal(&other, "");
+    assert!(added.code == Some(0) && added.out.contains("its jobs go to ~/pulsar-jobs"), "{}", added.out);
+    let settings = fs::read_to_string(world.path("config/places/near.toml")).expect("the file of the place");
+    assert!(settings.contains("~/pulsar-jobs"), "{settings}");
+    // A folder that names the user there: a job can read its path, and the person hears it. The stand-in's user is this one.
+    let user = Command::new("id").arg("-un").output().expect("it runs").stdout;
+    let folder = format!("~/jobs-{}", String::from_utf8_lossy(&user).trim());
+    let third = ["place", "add", "mine", "--project", "acme/other", "--box", "podman", "--image", &image, "--ssh", "zofia@big"];
+    let added = world.at_terminal(&[&third[..], &["--folder", &folder]].concat(), "");
+    assert!(added.code == Some(0) && added.out.contains("holds the name of the user there"), "{}", added.out);
     let acme = json!({"login": "acme", "id": 1, "type": "User"});
     let about = json!({"id": 10, "name": "demo", "full_name": "acme/demo", "private": true, "owner": acme, "default_branch": "main"});
     world.github.answer("GET /repos/acme/demo", 200, about);
@@ -96,7 +109,50 @@ fn no_name_of_a_machine_leaves_with_a_log_a_file_or_a_fault() {
     // A fault of this computer: its text has a path below the home folder of the person.
     world.with_work();
     let page = world.with_page();
+    page.world.sync();
     page.look();
+    // What this computer wrote for the page, each with the words: two runs, a talk about the job and an interview, a picture
+    // of a task, and the result of a request.
+    let words = format!("Ran on {} as {}.", PRIVATE[0], PRIVATE[2]);
+    for (routine, stamp) in [("demo-spare", "20261224-010000"), ("demo-nightly", "20261224-020000")] {
+        let run = json!({"started": "2026-12-24T02:00:00Z", "ended": "2026-12-24T03:00:00Z", "outcome": "success",
+                         "sessions": [{"agent": "builder", "outcome": "success", "line": words}]});
+        page.world.write(&format!("state/runs/{routine}/{stamp}/meta.json"), &run.to_string());
+    }
+    let talk = |name: &str, more: Value| {
+        let mut talk = json!({"id": name, "made": 1.0, "status": "done", "why": words});
+        talk.as_object_mut().expect("a table").extend(more.as_object().cloned().expect("a table"));
+        page.world.write(&format!("state/page/demo/talks/{name}.json"), &talk.to_string());
+    };
+    let said = json!([{"who": "agent", "text": words, "when": "2026-12-24T02:00:00Z"}]);
+    talk(id, json!({"kind": "job", "said": said}));
+    talk("00000000-0000-4000-8000-00000000abcd", json!({"about": "new", "wish": words}));
+    let picture = json!({"task": 4, "title": "A picture", "text": words, "kind": "image", "file": format!("{}.png", "a".repeat(64)),
+                         "at": contract::page::now(), "by": "nightly", "asked": false});
+    page.world.write("state/page/demo/media/index.json", &json!({"m1": picture}).to_string());
+    let result = json!([{"id": "r1", "ok": false, "text": words, "when": "2026-12-24T02:00:00Z", "by": "acme", "do": "pause", "sum": ""}]);
+    page.world.write("state/page/demo/results.json", &result.to_string());
+    let published = page.publish();
+    assert_eq!(published.code, Some(0), "{published:?}");
+    let state = page.state();
+    let arrived = |what: &str, text: &Value| {
+        let text = text.to_string();
+        assert!(text.contains("Ran on [hidden]"), "{what} did not arrive: {text} in {state}");
+    };
+    arrived("the line of a run", &state["runs"]);
+    arrived("the report", &state["report"]);
+    arrived("the talk about a job", &state["jobs"]);
+    arrived("the interview", &state["talks"]);
+    arrived("the result of a request", &state["results"]);
+    let pictures: Vec<&Value> = state["report"]
+        .as_array()
+        .expect("parts")
+        .iter()
+        .flat_map(|part| part["items"].as_array().into_iter().flatten())
+        .filter(|item| !item["media"].is_null())
+        .collect();
+    arrived("the text of a picture", &json!(pictures.iter().map(|item| &item["media"]["alt"]).collect::<Vec<_>>()));
+    no_private_word("state.json", &state.to_string());
     let results = page.home("page/demo/results.json");
     let _ = fs::remove_file(&results);
     fs::create_dir_all(&results).expect("a folder in the place of the file");

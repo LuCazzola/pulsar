@@ -7,13 +7,13 @@ use base::computer::seconds_now;
 use base::routines::{agent_in, in_constellation, members};
 use base::text::{cut, json, line_of, pattern, plain_text, slug};
 use base::version::Version;
-use base::{Computer, Result, Routine, Table, claude_code, files, local, pause, routines, runs, tables, trouble};
+use base::{Computer, Result, Routine, Table, claude_code, files, limit, local, pause, routines, runs, tables, trouble};
 use desk::identity::Identity;
 use jiff::Timestamp;
 use regex::Regex;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use session::offers;
+use session::{agent, offers};
 
 use crate::jobs_view;
 use jobs::names::Leaving;
@@ -45,8 +45,16 @@ pub fn build(computer: &Computer, repo: &str, full: &str, known: &Known, depth: 
         Depth::Whole => (routines::of(computer, repo), shown_talks(computer, repo)?, Store::of(computer, repo).items()?),
         Depth::Bare => Default::default(),
     };
+    // Free texts that pulsar or an agent wrote here: a fault or a line of a run can name a folder or a machine.
+    let leaving = Leaving::here(computer, full);
     let ask = |ask: &Table| {
-        let shown = media.iter().find(|(id, _)| id == tables::text(ask, "media")).map(|(_, kept)| Kept::for_the_page(kept));
+        // The words of a question are on GitHub already. Those of its picture come from this computer.
+        let found = media.iter().find(|(id, _)| id == tables::text(ask, "media"));
+        let shown = found.map(|(_, kept)| {
+            let mut shown = Kept::for_the_page(kept);
+            cleaned(&leaving, &mut shown);
+            shown
+        });
         let mut ask = ask.clone();
         ask.insert("media".into(), json!(shown));
         ask
@@ -63,13 +71,18 @@ pub fn build(computer: &Computer, repo: &str, full: &str, known: &Known, depth: 
     };
     let results = files::text(&page.join("results.json"))?.and_then(|text| serde_json::from_str::<Vec<Value>>(&text).ok());
     let said = |job: &str| about_jobs.get(job).cloned().unwrap_or_default();
-    // Free texts that pulsar or an agent wrote here: a fault or a line of a run can name a folder or a machine.
-    let leaving = Leaving::here(computer, full);
     let fit = |mut value: Value| {
         cleaned(&leaving, &mut value);
         value
     };
-    Ok(json!({
+    // The job's own words were cleaned with its place. What was said about it was not.
+    let mut jobs = jobs_view::jobs(computer, repo, said)?;
+    for job in &mut jobs {
+        for key in ["say", "why"] {
+            cleaned(&leaving, &mut job[key]);
+        }
+    }
+    let mut state = json!({
         "v": 1, "written": "", "repo": full, "runner": Version::mine().to_string(), "paused": pause::on(computer, repo),
         "computers": [{"id": here.id, "name": here.name, "serves": true}],
         "troubles": troubles(computer, repo, full, &routines)?,
@@ -83,8 +96,13 @@ pub fn build(computer: &Computer, repo: &str, full: &str, known: &Known, depth: 
         "report": fit(json!(report::build(computer, &routines, &known.work, &media)?)),
         "talks": fit(json!(talks)),
         "results": fit(json!(results.unwrap_or_default())),
-        "jobs": jobs_view::jobs(computer, repo, said)?, "places": jobs_view::places(computer, full)?,
-    }))
+        "jobs": jobs, "places": jobs_view::places(computer, full)?,
+    });
+    // Only while it waits: the page hides it once the moment passed. A note that cannot be read is told by the run.
+    if let Ok(Some(until)) = agent::named("").and_then(|agent| limit::until(computer, &agent.account(computer, repo)?)) {
+        state["waits_until"] = until.to_string().into();
+    }
+    Ok(state)
 }
 
 /// What goes out when the state cannot be built: who writes, and why the rest is missing. `said` is that reason, and the other
@@ -127,12 +145,36 @@ fn troubles(computer: &Computer, repo: &str, full: &str, routines: &[Routine]) -
     Ok(timed(computer, repo, full, found))
 }
 
-/// Each text of this value as it may leave this computer. An address of GitHub stays.
+/// What names a thing or is an address, by its key. The page compares some with each other, and none is a free text.
+const NAMES: [&str; 17] = [
+    "id",
+    "url",
+    "constellation",
+    "agent",
+    "by",
+    "do",
+    "sum",
+    "who",
+    "when",
+    "started",
+    "ended",
+    "state",
+    "status",
+    "kind",
+    "file",
+    "before",
+    "after",
+];
+
+/// Each free text of this value as it may leave this computer. A key that is new counts as free.
 fn cleaned(leaving: &Leaving, value: &mut Value) {
     match value {
-        Value::String(text) if !text.starts_with("https://") => *text = leaving.fit(text),
+        Value::String(text) => *text = leaving.fit(text),
         Value::Array(all) => all.iter_mut().for_each(|one| cleaned(leaving, one)),
-        Value::Object(all) => all.values_mut().for_each(|one| cleaned(leaving, one)),
+        Value::Object(all) => {
+            let free = all.iter_mut().filter(|(key, one)| !(one.is_string() && NAMES.contains(&key.as_str())));
+            free.for_each(|(_, one)| cleaned(leaving, one));
+        }
         _ => {}
     }
 }
@@ -400,6 +442,8 @@ impl Draft {
 
 #[cfg(test)]
 mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
     use super::*;
 
     #[test]
@@ -461,6 +505,43 @@ mod tests {
         assert_eq!(small(), first);
         let whole = troubles(&computer, "demo", "acme/demo", &[]).expect("the troubles");
         assert!(whole.len() == 2 && whole.iter().all(|one| one["since"] == first[0].1.as_str()), "{whole:?}");
+    }
+
+    /// The picture of a question and what was said about a job come from this computer. An id and an address stay, also
+    /// where they hold a hidden word, and a line that only begins like an address does not.
+    #[test]
+    fn each_free_text_leaves_clean_and_no_id_changes() {
+        let made = tempfile::tempdir().expect("a folder");
+        let computer = computer(made.path());
+        let write = |name: &str, text: String| {
+            let path = made.path().join(name);
+            std::fs::create_dir_all(path.parent().expect("a folder above")).expect("a folder");
+            std::fs::write(path, text).expect("a file");
+        };
+        let place = "kind = \"here\"\n[private]\nhide = [\"zofia\"]\n[box]\nkind = \"bwrap\"\n[limits]\nhours = 5\n";
+        write("config/places/near.toml", place.into());
+        for (name, mode) in [("config/places", 0o700), ("config/places/near.toml", 0o600)] {
+            std::fs::set_permissions(made.path().join(name), std::fs::Permissions::from_mode(mode)).expect("a private file");
+        }
+        let words = "Ran as zofia.";
+        let picture = json!({"task": 4, "title": "A picture", "text": words, "kind": "image", "file": format!("{}.png", "a".repeat(64)),
+                             "at": seconds_now(), "by": "zofia-squad", "asked": true});
+        write("state/page/demo/media/index.json", json!({"m1": picture}).to_string());
+        let job = jobs::store::Job { id: "j00000001".into(), repo: "demo".into(), ..Default::default() };
+        write("state/jobs/j00000001/job.json", serde_json::to_string(&job).expect("a record"));
+        let talk = json!({"id": "j00000001", "made": 1.0, "status": "done", "kind": "job", "why": format!("{}: Is a directory", made.path().display())});
+        write("state/page/demo/talks/j00000001.json", talk.to_string());
+        let line = "https://github.com/acme/demo/pull/3 ran as zofia";
+        let row = json!({"id": "zofia-1", "url": "https://x/zofia", "line": line});
+        write("state/page/demo/results.json", json!([row]).to_string());
+        let ask = json!({"id": "issue-5", "media": "m1"}).as_object().cloned().expect("a question");
+        let known = Known { asks: vec![ask], ..Known::default() };
+        let state = build(&computer, "demo", "acme/demo", &known, Depth::Whole).expect("a state");
+        assert_eq!(state["asks"][0]["media"]["alt"], "A picture. Ran as [hidden].");
+        assert_eq!(state["jobs"][0]["why"], "[a folder of this computer]: Is a directory");
+        let result = &state["results"][0];
+        assert_eq!((&result["id"], &result["url"]), (&json!("zofia-1"), &json!("https://x/zofia")));
+        assert_eq!(result["line"], "https://github.com/acme/demo/pull/3 ran as [hidden]");
     }
 
     #[test]

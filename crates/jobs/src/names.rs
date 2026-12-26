@@ -200,14 +200,15 @@ impl Leaving {
         roots.sort_by_key(|root| std::cmp::Reverse(root.len()));
         roots.dedup();
         let roots: Vec<String> = roots.iter().map(|root| regex::escape(root)).collect();
-        let paths = (!roots.is_empty()).then(|| pattern(&format!("(?:{})", roots.join("|"))));
+        // Only the whole name of a folder counts: what goes on with a letter, such as `alice` after `al`, is another one.
+        let paths = (!roots.is_empty()).then(|| pattern(&format!(r"(?:{})(?P<after>$|\.(?:\s|$)|[^\w.-])", roots.join("|"))));
         Leaving { names, paths }
     }
 
     /// The text as it may leave. A setting, a command and a file of a repository stay as they are.
     pub fn fit(&self, text: &str) -> String {
         let Some(names) = &self.names else { return HIDDEN.into() };
-        let text = self.paths.as_ref().map_or_else(|| text.into(), |paths| paths.replace_all(text, A_FOLDER));
+        let text = self.paths.as_ref().map_or_else(|| text.into(), |paths| paths.replace_all(text, format!("{A_FOLDER}${{after}}")));
         names.iter().fold(text.into_owned(), |text, names| names.clean(&text))
     }
 }
@@ -236,6 +237,10 @@ mod tests {
         let said = leaving.fit(&format!("{}/state/page/demo/results.json: Is a directory", home.display()));
         assert_eq!(said, "[a folder of this computer]/page/demo/results.json: Is a directory");
         assert_eq!(leaving.fit(&format!("{}/x", home.display())), "[a folder of this computer]/x");
+        assert_eq!(leaving.fit(&format!("in {}.", home.display())), "in [a folder of this computer].");
+        assert_eq!(leaving.fit(&format!("`{}`: gone", home.display())), "`[a folder of this computer]`: gone");
+        let other = format!("{}ue/x: no such file", home.display());
+        assert!(leaving.fit(&other).ends_with("ue/x: no such file") && !leaving.fit(&other).starts_with("[a folder"), "{other}");
         for harmless in [
             "`[sandbox] deny_read` of .skills/pulsar/config.toml has a fault",
             "run `pulsar place test far`",
