@@ -73,7 +73,7 @@ pub fn files_of(org: &str) -> BTreeMap<&'static str, Vec<u8>> {
     WEB.iter().map(file).chain([(".nojekyll", Vec::new())]).collect()
 }
 
-/// The same for the same files, in both programs.
+/// The same for the same files, in each version: a page of the person's own counts as old when it differs.
 pub fn stamp_of(files: &BTreeMap<&str, Vec<u8>>) -> String {
     let all = files.iter().flat_map(|(name, content)| [format!("{name}\0{}\0", content.len()).as_bytes(), content].concat());
     sha256(&all.collect::<Vec<u8>>())

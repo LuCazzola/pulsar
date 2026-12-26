@@ -143,7 +143,7 @@ What they do in another way than Python, on purpose:
 
 `crates/github/tests/newapp.rs` asks the page as others on this computer could. No case makes a real app, and none types in a terminal the address that GitHub gave.
 
-Of the control page the Rust program has each command, and its `run` takes what a session showed. Both programs work on the same files. `crates/page/tests/as_before.rs` holds what is kept of a session, the QR code and the files of a page of one's own to what Python made. The tests of the crate try the check of a phone's token on a stand-in for GitHub, and open the seals with `web/js/vault.js` and `web/js/sealed.js` in Node.
+Of the control page the Rust program has each command, and its `run` takes what a session showed. Both programs work on the same files. `crates/page/tests/as_before.rs` holds what is kept of a session, the QR code and the form of the stamp of a page to what Python made. It compares the files of a page of one's own with `web/`. The tests of the crate try the check of a phone's token on a stand-in for GitHub, and open the seals with `web/js/vault.js` and `web/js/sealed.js` in Node.
 
 Known differences of `publish` and `page`:
 
