@@ -1027,6 +1027,22 @@ fn a_job_of_this_project_is_stopped_also_in_a_pause() {
 }
 
 #[test]
+fn news_is_closed_from_the_page_and_a_stop_is_not() {
+    let place = Place::new();
+    let then = "2026-12-01T00:00:00Z";
+    let notes = json!({"settings-taken": {"text": "This computer took them.", "since": then, "news": true},
+                       "build": {"text": "no state", "since": then}});
+    place.write("state/page/demo/trouble.json", &notes.to_string());
+    let close = |key: &str, since: &str| json!({"news": key, "since": since});
+    place.is_refused("news-close", close("build", then), "That is not news");
+    place.is_refused("news-close", close("settings-taken", "2026-12-02T00:00:00Z"), "changed after you saw it");
+    assert_eq!(place.json("state/page/demo/trouble.json"), notes);
+    place.is_done("news-close", close("settings-taken", then), "It is closed.");
+    assert_eq!(place.json("state/page/demo/trouble.json"), json!({"build": {"text": "no state", "since": then}}));
+    place.is_done("news-close", close("settings-taken", then), "It is closed.");
+}
+
+#[test]
 fn a_planner_starts_after_the_quiet_time_and_only_when_nothing_holds_it() {
     let place = Place::new();
     assert!(!place.planner_soon(), "nothing came from the page");

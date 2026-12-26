@@ -44,7 +44,7 @@ export const tabs = tab => h('nav', {'aria-label': 'Views'}, h('div', {class: 'i
 
 // --- Requests that went wrong. Each stays until the person has seen it.
 const lost = app => app.waiting.filter(p => p.repo === app.repo && ['silent', 'unsent', 'failed'].includes(p.phase));
-const wrong = (app, view) => view.troubles.length + lost(app).length > 0;
+const wrong = (app, view) => down(view).length + lost(app).length > 0;
 export const notes = (app, act) => [app.lost > 0 && h('div', {class: 'note', key: 'lost', role: 'alert'},
   h('p', null, h('b', null, app.lost === 1 ? '1 request that waited here was not sent.' : `${app.lost} requests that waited here were not sent.`), h('br'), 'A new sign-in takes none along. Send again what you still want.'),
   acts(press('Close', () => act.seen()))), ...lost(app).map(p =>
@@ -67,9 +67,14 @@ export const unread = app => app.unread.map(m => h('div', {class: 'note', key: `
 export const readable = app => app.client?.sealed === false && h('div', {class: 'note', key: 'readable'}, h('p', null, h('b', null, 'Your token alone reads this page, and it can send nothing.'), h('br'),
   'To seal it, run on each computer ', h('code', null, 'pulsar update'), ', then ', h('code', null, 'pulsar page'), ', and scan the new code.'));
 // What stopped, and why. It stays until it works again: there is nothing to close.
-export const stopped = view => view.troubles.length > 0 && h('div', {class: 'note', key: 'stopped', role: 'alert'},
-  h('p', null, h('b', null, view.troubles.length === 1 ? 'Something needs a look' : `There are ${view.troubles.length} things to look at`)),
-  view.troubles.map(t => h('p', {key: `${t.at} ${t.text}`}, view.computers.length > 1 && `${t.computer}: `, t.text.trim().replace(/[^.!?]$/, '$&.'), t.since && h('span', {class: 'dim'}, ` First seen ${ago(t.since)}.`))));
+const down = view => view.troubles.filter(t => !t.news);
+const trouble = (view, t) => [view.computers.length > 1 && `${t.computer}: `, t.text.trim().replace(/[^.!?]$/, '$&.'), t.since && h('span', {class: 'dim'}, t.news ? ` ${cap(ago(t.since))}.` : ` First seen ${ago(t.since)}.`)];
+export const stopped = view => down(view).length > 0 && h('div', {class: 'note', key: 'stopped', role: 'alert'},
+  h('p', null, h('b', null, down(view).length === 1 ? 'Something needs a look' : `There are ${down(view).length} things to look at`)),
+  down(view).map(t => h('p', {key: `${t.at} ${t.text}`}, trouble(view, t))));
+// What happened and is over. It needs nothing, so it stands apart and can be closed.
+export const news = (view, act) => view.troubles.filter(t => t.news).map(t => h('div', {class: 'note news', key: `${t.at} ${t.news}`},
+  h('p', null, h('b', null, 'News'), h('br'), trouble(view, t)), acts(press('Close', () => act.closeNews(t)))));
 // Which computer has an older pulsar, and what to run there. The page cannot do it: a stolen phone would then install code.
 export function late(app, view) {
   const {last, late} = behind(view.computers, app.release);
@@ -348,7 +353,7 @@ const fold = (name, items, none) => h('details', {key: name}, h('summary', null,
 const DID = {pause: 'Pause', resume: 'Resume', answer: 'An answer', set: 'A setting', 'run-once': 'One run', restless: 'A restless run', stop: 'Stop after this session', 'stop-round': 'Stop after this round', 'stop-undo': 'A stop undone',
   'constellation-add': 'A new constellation', 'constellation-agents': 'The agents of a constellation', 'constellation-remove': 'A constellation removed', 'constellation-back': 'A constellation back',
   rank: 'The order of the milestones', 'milestone-close': 'A milestone closed', 'milestone-due': 'The due date of a milestone', 'talk-start': 'A new interview', 'talk-answer': 'An answer in an interview',
-  'talk-create': 'A milestone from an interview', 'talk-cancel': 'An interview stopped', 'ask-about': 'A question about a result', 'task-line': 'A task on another line', 'job-stop': 'A job stopped', 'job-ask': 'A question about a job'};
+  'talk-create': 'A milestone from an interview', 'talk-cancel': 'An interview stopped', 'ask-about': 'A question about a result', 'task-line': 'A task on another line', 'job-stop': 'A job stopped', 'job-ask': 'A question about a job', 'news-close': 'News closed'};
 const mine = (app, r) => app.sent.some(x => x.id === r.id && same(r, x.sum));
 const last = (app, view) => view.results.filter(r => r.when).sort((a, b) => a.when < b.when ? 1 : -1).slice(0, 30).map(r => line(Object.hasOwn(DID, r.what) ? DID[r.what] : 'A request that was not read',
   [moment(r.when) + on(view, r), !r.ok && 'Refused', r.text].filter(Boolean).join('. '), mine(app, r) ? 'This device' : `Not this device${r.by && r.by !== app.client.me ? `: ${r.by}` : ''}`, mine(app, r) ? 'tag' : 'tag w'));

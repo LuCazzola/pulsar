@@ -111,6 +111,8 @@ pub struct Held {
     pub said: String,
     /// An agent of this computer has it.
     pub here: bool,
+    /// The id of the agent that has it, as its computer wrote it.
+    pub agent: String,
 }
 
 /// A lock, as GitHub has it.
@@ -180,7 +182,8 @@ impl<'a> Locks<'a> {
         let held = |(name, lock): (&String, &Lock)| {
             let known = name.parse::<Name>().ok();
             let what = known.map_or_else(|| format!("`{}`", shown(name)), Name::said);
-            Held { name: known, said: format!("{what} is taken by {}", self.whose(lock)), here: self.is_here(lock) }
+            let agent = lock.owner.split_once('/').map(|(_, agent)| agent.to_string()).unwrap_or_default();
+            Held { name: known, said: format!("{what} is taken by {}", self.whose(lock)), here: self.is_here(lock), agent }
         };
         Ok(others.map(held).collect())
     }

@@ -30,7 +30,7 @@ An issue carries one, as a label: `ready-for-agent` (a `code` agent claims it), 
 
 Move it with `python3 .skills/azimuth/tools/set_state.py <n> <state>`; without azimuth, swap the label with `gh api`. With `.skills/azimuth/azimuth.toml`, its `RULES.md` and `tickets/README.md` bind you too.
 
-## A task, from claim to pull request
+## A task
 
 **Claim** before other work: create `agents/pulsar/<agent>/issue-<n>` from the target branch, `pulsar push` it, and move the issue to `in-progress`. When another session has the task, take the next.
 
@@ -38,13 +38,13 @@ The runner writes to GitHub for you: `pulsar push` (your checked-out branch; `--
 
 **Protected files are held** by a mount, so git stops at one that changed (`unable to unlink old`). Then `pulsar take-in <branch>` merges a branch (`--abort` undoes a conflicted one), and `pulsar switch <branch>` checks one out. A held file stays old: when the checks need the new one, run them in a clone in `.pulsar-run/`.
 
-**Checkpoints.** A session can be cut anytime: after each green step, commit, `pulsar push`, and say in the issue what is done and next. Add files by name: some are not yours.
+**Checkpoints.** Sessions get cut: after each green step, commit, `pulsar push`, and say in the issue what is done and next. Add files by name: some are not yours.
 
 **Long commands**, over some minutes, are jobs: `pulsar places` shows where and how. Do not wait; `pulsar job result <id>` brings files.
 
 **The checks.** `python3 .skills/azimuth/tools/check.py --full`, or without azimuth each command under `[checks]` in `.skills/pulsar/config.toml`, in the foreground. When the shell stops a run for its time: change no code, do not rerun, and end with `blocked: the shell stopped the checks after <n> minutes; [ci] check_minutes in .skills/pulsar/config.toml is <its value>`.
 
-**Pull request**, one per issue, once checks pass. Fill the repository's template from what you ran. The body has:
+**Pull request**, one per issue: first take in the target branch and settle conflicts, then pass the checks. Fill the repository's template from your runs, with:
 
 - `Fixes #<n>: <what fixed it>` as its first line.
 - `For the person: <one plain sentence>`. Here and below, 20 words a sentence at most (`{pulsar}/WRITING.md`).

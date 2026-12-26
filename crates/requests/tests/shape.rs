@@ -263,3 +263,19 @@ fn a_page_from_before_is_told_to_load_again() {
     let said = rust(&[from_before.to_string()]);
     assert!(said[0].contains("Load the page again"), "{said:?}");
 }
+
+/// The program before had no news to close, so the table has no line for it.
+#[test]
+fn a_request_to_close_news_names_the_news_and_its_time() {
+    let one =
+        |news: Value, since: Value| json!({"v": 1, "id": ID, "made": MADE, "do": "news-close", "news": news, "since": since}).to_string();
+    let said = rust(&[
+        one(json!("settings-taken"), json!("2026-12-25T05:00:00Z")),
+        one(json!("../trouble"), json!("2026-12-25T05:00:00Z")),
+        one(json!(""), json!("2026-12-25T05:00:00Z")),
+        one(json!("results"), json!("yesterday")),
+        one(json!("results"), Value::Null),
+    ]);
+    let [news, since] = ["The request's news is not valid.", "The request's since is not valid."];
+    assert_eq!(said, ["", news, news, since, since]);
+}

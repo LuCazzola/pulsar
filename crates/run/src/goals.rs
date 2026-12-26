@@ -19,6 +19,14 @@ const NOTE_DAYS: i64 = 3;
 const TITLE: usize = 60;
 const ALL: &str = "/milestones?state=all";
 
+/// A line about a milestone, as the control page keeps it.
+enum Told {
+    /// It happened and it is over.
+    News(String),
+    /// The person still has to do something.
+    Stop(String),
+}
+
 /// The milestones as they were before the session, or why GitHub did not say.
 pub(crate) struct Goals(Result<Vec<Milestone>>, Option<Watching>);
 
@@ -121,7 +129,7 @@ impl Goals {
                 return Vec::new();
             }
         };
-        let mut lines: Vec<(u64, String)> = Vec::new();
+        let mut lines: Vec<(u64, Told)> = Vec::new();
         for old in before {
             let new = after.iter().find(|new| new.number == old.number);
             if let Some(what) = change(old, new, left_by_the_person(computer, old).as_ref()) {
@@ -130,18 +138,20 @@ impl Goals {
                 let words = what.words;
                 lines.push((
                     old.number,
-                    format!("The milestone \"{title}\" {words} while the {agent} worked. GitHub does not say who did it. If it was not you, {end}"),
+                    Told::News(format!(
+                        "The milestone \"{title}\" {words} while the {agent} worked. GitHub does not say who did it. If it was not you, {end}"
+                    )),
                 ));
             }
             if let Some(new) = new {
                 match way::disown(computer, old, new) {
                     Ok(true) => lines.push((
                         old.number,
-                        format!(
+                        Told::News(format!(
                             "The choice of a branch in the milestone \"{}\" changed while the {agent} worked, so it counts for \
                              nothing. If it was you, set it with `pulsar milestone edit`.",
                             title_of(old)
-                        ),
+                        )),
                     )),
                     Ok(false) => {}
                     Err(fault) => computer.warn(format!("a changed choice of a branch could not be noted: {fault}")),
@@ -164,13 +174,24 @@ impl Goals {
                 Err(fault) => computer.warn(format!("it is not known who made a new milestone, so it stays open: {fault}")),
             }
         }
-        for (number, line) in &lines {
-            if let Err(fault) = trouble::note(computer, routine.repo(), &format!("milestone-{number}"), line, Some(NOTE_DAYS)) {
-                computer.warn(format!("the page does not show this: {line} {fault}"));
-            }
-        }
-        lines.into_iter().map(|(_, line)| line).collect()
+        keep(computer, routine.repo(), lines)
     }
+}
+
+/// Note each line for the control page, and give its words.
+fn keep(computer: &Computer, repo: &str, lines: Vec<(u64, Told)>) -> Vec<String> {
+    let note = |(number, told): (u64, Told)| {
+        let key = format!("milestone-{number}");
+        let (noted, line) = match told {
+            Told::News(line) => (trouble::news(computer, repo, &key, &line, NOTE_DAYS), line),
+            Told::Stop(line) => (trouble::note(computer, repo, &key, &line, Some(NOTE_DAYS)), line),
+        };
+        if let Err(fault) = noted {
+            computer.warn(format!("the page does not show this: {line} {fault}"));
+        }
+        line
+    };
+    lines.into_iter().map(note).collect()
 }
 
 struct Change {
@@ -203,12 +224,17 @@ fn put_back(old: &Milestone, folder: &Path) -> String {
     }
 }
 
-fn close(gh: &Gh, new: &Milestone, agent: &str) -> String {
-    let made = format!("The {agent} made the milestone \"{}\". Only you make milestones", title_of(new));
-    let closed: Result<_> = gh.patch(&format!("/milestones/{}", new.number), &json!({"state": "closed"}));
+fn close(gh: &Gh, new: &Milestone, agent: &str) -> Told {
+    let closed = gh.patch(&format!("/milestones/{}", new.number), &json!({"state": "closed"}));
+    closing(&title_of(new), agent, closed.map(drop))
+}
+
+/// What the person is told of a milestone that an agent made. One that stays open waits for them.
+fn closing(title: &str, agent: &str, closed: Result<()>) -> Told {
+    let made = format!("The {agent} made the milestone \"{title}\". Only you make milestones");
     match closed {
-        Ok(_) => format!("{made}, so pulsar closed it"),
-        Err(fault) => format!("{made}. Pulsar could not close it, so close it on GitHub: {}", fault.first_line()),
+        Ok(()) => Told::News(format!("{made}, so pulsar closed it")),
+        Err(fault) => Told::Stop(format!("{made}. Pulsar could not close it, so close it on GitHub: {}", fault.first_line())),
     }
 }
 
@@ -246,6 +272,20 @@ mod tests {
         let theirs = words_in(&one("Other.", "open"));
         assert!(change(&open, Some(&one("Other.", "open")), Some(&theirs)).is_none(), "the person wrote it with pulsar");
         assert!(change(&open, Some(&one("Third.", "open")), Some(&theirs)).is_some(), "somebody wrote after the person");
+    }
+
+    #[test]
+    fn a_milestone_that_could_not_be_closed_is_a_stop() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let at = folder.path();
+        let systemd = base::systemd::Systemd { units: at.join("units"), live: false };
+        let computer = Computer::at(at, at.join("state"), at.join("config"), systemd, vec![]);
+        let lines = vec![(1, closing("Shut", "planner", Ok(()))), (2, closing("Open", "planner", Err(Fault::new("refused"))))];
+        let said = keep(&computer, "demo", lines);
+        let news: Vec<String> = trouble::news_of(&computer, "demo").into_keys().collect();
+        assert_eq!(news, [trouble::as_kept(&said[0])]);
+        assert_eq!(trouble::noted(&computer, "demo").len(), 2);
+        assert!(said[1].ends_with("close it on GitHub: refused"), "{}", said[1]);
     }
 
     #[test]

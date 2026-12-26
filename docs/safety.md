@@ -87,6 +87,8 @@ A session and the setup command get none of your tokens, and no variable that le
 - **The password of a proxy** stays in the variables `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and `FTP_PROXY`, also in small letters and as `npm_config_…`. Without it, a session behind that proxy reaches nothing.
 - **`deny_read = ["/"]`** does not hide the system from the setup command, which needs its programs.
 
+**Copies.** Only a person starts a second copy of a constellation: the guard refuses `pulsar restless` in a session. The most that run at once stands in the person's own file, which no repository and no session writes. A copy gets no right that its original has not, and `[budget]`, a pause and `free_gb` hold for all of them together.
+
 ## Strangers wait
 
 Anyone can open an issue, comment, or send a pull request from a fork on a public repo. Pulsar asks GitHub who wrote each text, and never trusts what the text says.
