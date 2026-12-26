@@ -66,6 +66,8 @@ mod page_forged;
 mod page_sealed;
 #[path = "../found/page_words.rs"]
 mod page_words;
+#[path = "../found/printers.rs"]
+mod printers;
 #[path = "../found/reading.rs"]
 mod reading;
 #[path = "../found/record.rs"]
