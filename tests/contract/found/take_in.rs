@@ -4,7 +4,7 @@ use contract::github::bot;
 use contract::session::Answer::{Passes, Refused};
 use contract::session::Session;
 use contract::stage::{Stage, TARGET, config, does};
-use contract::{program, world};
+use contract::{World, program, world, world_with_boxes};
 use serde_json::json;
 
 const MINE: &str = "agents/pulsar/builder/issue-5";
@@ -14,7 +14,11 @@ const HOLD: &str = "set -e\ntrap 'chmod -R u+w GOALS.md deploy' EXIT\nchmod a-w 
 
 /// `GOALS.md` and `deploy/run.sh` are on each branch. The agent's branch changes `list.py`.
 fn stage() -> Stage {
-    let stage = Stage::new(world!(&config()));
+    stage_in(world!(&config()))
+}
+
+fn stage_in(world: World) -> Stage {
+    let stage = Stage::new(world);
     stage.commit("main", "main", "deploy/run.sh", "old run\n");
     stage.commit(TARGET, "main", "list.py", "x = 0\n");
     stage.commit(MINE, TARGET, "list.py", "x = 'mine'\n");
@@ -204,7 +208,7 @@ fn a_take_in_works_under_the_mounts_of_a_box() {
     if !program::box_for("take_in::a_take_in_works_under_the_mounts_of_a_box") {
         return;
     }
-    let stage = stage();
+    let stage = stage_in(world_with_boxes!(&config()));
     owner_changes(&stage, TARGET);
     let script = stage.script(&format!(
         r#"set -e
