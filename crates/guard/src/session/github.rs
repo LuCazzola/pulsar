@@ -2,7 +2,7 @@
 use serde_json::Value;
 
 use super::api::Api;
-use super::{Doing, Session, first_number, is_number};
+use super::{Doing, HOW_TO_SETTLE, Session, first_number, is_number};
 use crate::note::{Label, Role, WORK_STATES};
 use crate::running::{GIT_VALUES, is_assignment, is_time, subcommand};
 use crate::shell::{base, names};
@@ -73,6 +73,8 @@ struct Change {
     body: Option<String>,
     /// The text comes from a pipe or a file, and nothing of it could be read.
     unread: bool,
+    /// The text comes from a file that can hold another one when the call reads it.
+    changing: bool,
     /// It gives a label of the queue.
     queues: bool,
 }
@@ -525,7 +527,7 @@ impl Session<'_> {
         for (key, value) in &call.fields {
             self.strangers_refs(&format!("{key}={value}"))?;
             if let Some(file) = value.strip_prefix('@') {
-                self.strangers_refs(&format!("{key}={}", self.text(file)?.trim()))?;
+                self.strangers_refs(&format!("{key}={}", self.settled(file)?.trim()))?;
             }
         }
         if tail.starts_with("actions/") {
@@ -589,9 +591,14 @@ impl Session<'_> {
                  with no variable but the number: `repos/<owner>/<name>/issues/<n>`"
             ));
         }
+        // A comment is nothing but its text, so a file that can change is not sent as one.
+        let comments = bare.trim_end_matches('/').ends_with("/comments");
+        if comments && !call.input.is_empty() && self.may_change(&call.input) {
+            return refuse(HOW_TO_SETTLE);
+        }
         for (_, value) in call.fields.iter().filter(|(key, _)| key == "body" || key == "title") {
             match value.strip_prefix('@') {
-                Some(file) if !file.is_empty() => no_mention(&self.text(file)?)?,
+                Some(file) if !file.is_empty() => no_mention(&if comments { self.settled(file)? } else { self.text(file)? })?,
                 _ => no_mention(value)?,
             }
         }
@@ -632,7 +639,7 @@ impl Session<'_> {
     fn sent_labels(&self, call: &Api, body: &Value) -> Result<Vec<Label>> {
         let mut given = Vec::new();
         for (_, value) in call.fields.iter().filter(|(key, _)| key.starts_with("labels")) {
-            let file = value.strip_prefix('@').map(|file| self.text(file)).transpose()?.unwrap_or_default();
+            let file = value.strip_prefix('@').map(|file| self.settled(file)).transpose()?.unwrap_or_default();
             given.push(Label::of(if file.is_empty() { value } else { &file }));
         }
         let in_body = body.as_array().or_else(|| body["labels"].as_array()).into_iter().flatten();
@@ -646,7 +653,7 @@ impl Session<'_> {
         for call in [["issue", "comment"], ["pr", "comment"], ["issue", "create"], ["issue", "edit"]] {
             let Some(rest) = gh(words, &call) else { continue };
             for file in option(rest, &["-F", "--body-file"]) {
-                no_mention(&self.text(file)?)?;
+                no_mention(&if call[1] == "comment" { self.settled(file)? } else { self.text(file)? })?;
             }
             for text in option(rest, &["-b", "--body", "-t", "--title"]) {
                 no_mention(text)?;
@@ -771,7 +778,9 @@ impl Session<'_> {
         for verb in ["create", "edit"] {
             let Some(rest) = gh(words, &["issue", verb]).filter(|rest| !wants_help(rest)) else { continue };
             let milestone = option(rest, &["-m", "--milestone"]).last().map(ToString::to_string);
-            let file = option(rest, &["-F", "--body-file"]).last().map(|file| self.text(file)).transpose()?;
+            let named = option(rest, &["-F", "--body-file"]).last().copied();
+            let changing = named.is_some_and(|file| self.may_change(file));
+            let file = named.map(|file| self.text(file)).transpose()?;
             let unread = file.as_deref() == Some("");
             let mut body = file.or_else(|| option(rest, &["-b", "--body"]).last().map(ToString::to_string));
             // A new issue without a text, or with one that `gh` takes from a template or a saved try, has none that is read here.
@@ -781,7 +790,7 @@ impl Session<'_> {
             let labels: &[&str] = if verb == "edit" { &["--add-label"] } else { &["--label", "-l"] };
             let queues = self.queues(option(rest, labels).into_iter().flat_map(|value| value.split(',')).map(Label::of));
             let numbers = if verb == "edit" { edited(rest)? } else { Vec::new() };
-            changes.push(Change { numbers, milestone, body, unread, queues });
+            changes.push(Change { numbers, milestone, body, unread, changing, queues });
         }
         for change in changes {
             self.judge(change)?;
@@ -798,7 +807,7 @@ impl Session<'_> {
         } else if !call.fields.is_empty() {
             return refuse(HOW_TO_SEND);
         } else {
-            let read = serde_json::from_str::<Value>(&self.text(&call.input)?).ok().filter(Value::is_object);
+            let read = serde_json::from_str::<Value>(&self.settled(&call.input)?).ok().filter(Value::is_object);
             let Some(read) = read else { return refuse(HOW_TO_SEND) };
             read
         };
@@ -808,10 +817,11 @@ impl Session<'_> {
             Value::String(named) => Some(named.clone()),
             other => Some(other.to_string()),
         });
-        let mut unread = false;
+        let (mut unread, mut changing) = (false, false);
         let body = match field("body") {
             Some(value) => Some(match value.strip_prefix('@') {
                 Some(file) => {
+                    changing = self.may_change(file);
                     let read = self.text(file)?;
                     unread = read.is_empty();
                     read
@@ -822,7 +832,7 @@ impl Session<'_> {
         };
         let queues = self.queues(self.sent_labels(call, &sent)?.into_iter());
         let numbers = found.get(1).map(|number| number.as_str().to_string()).into_iter().collect();
-        Ok(Some(Change { numbers, milestone, body, unread, queues }))
+        Ok(Some(Change { numbers, milestone, body, unread, changing, queues }))
     }
 
     /// Whether one of these labels puts a task into the queue.
@@ -832,8 +842,12 @@ impl Session<'_> {
     }
 
     fn judge(&mut self, change: Change) -> Result {
-        let Change { numbers, milestone, body, unread, queues } = change;
+        let Change { numbers, milestone, body, unread, changing, queues } = change;
         let milestone = milestone.map(|one| one.trim_matches(['\'', '"']).to_string()).filter(|one| !["", "null"].contains(&one.as_str()));
+        // A milestone and a place in the queue are given by what the text says.
+        if changing && (milestone.is_some() || numbers.is_empty() && queues) {
+            return refuse(HOW_TO_SETTLE);
+        }
         if numbers.is_empty() {
             if let Some(milestone) = &milestone {
                 self.joins(None, milestone, body.clone())?;
@@ -851,11 +865,14 @@ impl Session<'_> {
             }
             // Without a new text, the move itself asks about the text on GitHub. A new one is asked about when the call puts
             // the task into the queue, or finds it there.
-            let Some(body) = body.as_deref().filter(|body| unread || strict::has_attacks(body)) else { continue };
+            let Some(body) = body.as_deref().filter(|body| unread || changing || strict::has_attacks(body)) else { continue };
             let found = self.get(&format!("/issues/{}", number.trim_matches(['\'', '"', '#'])))?;
             let has = found["labels"].as_array().into_iter().flatten().filter_map(|one| one["name"].as_str());
             if !queues && !self.queues(has.map(Label::of)) {
                 continue;
+            }
+            if changing {
+                return refuse(HOW_TO_SETTLE);
             }
             if unread {
                 return refuse(HOW_TO_GIVE_A_TEXT);
