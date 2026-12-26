@@ -22,7 +22,7 @@ use crate::programs::end_of;
 use crate::release::{self, Fetch, Release};
 use crate::text::last_line;
 use crate::version::Version;
-use crate::{Computer, Fault, Result, claude_code, fail, files};
+use crate::{Computer, Fault, Result, claude_code, fail, files, old_runs};
 
 /// A slow computer needs less, and a program that hangs does not hold the install for ever.
 const START_SECONDS: u64 = 60;
@@ -216,6 +216,8 @@ fn install_bytes(computer: &Computer, program: &[u8], expected: Option<&Version>
     if link.is_symlink() && holds(&link, program) {
         return Ok(Put::Installed);
     }
+    // Kept until the link has moved.
+    let _no_run = old_is_installed(computer).then(|| old_runs::hold_off(computer)).transpose()?;
     let part = versions.join(".part");
     let made = place(&versions, &part, program, expected);
     let _ = fs::remove_dir_all(&part); // it is there only after a fault, or beside a place that was good already
@@ -261,6 +263,15 @@ fn installed_folder(computer: &Computer) -> Option<PathBuf> {
     inside.iter().next().map(PathBuf::from)
 }
 
+/// Whether the folder of a version has the program in Python.
+fn is_python(folder: &Path) -> bool {
+    folder.join("pulsar_core").is_dir()
+}
+
+fn old_is_installed(computer: &Computer) -> bool {
+    installed_folder(computer).is_some_and(|folder| is_python(&versions(computer).join(folder)))
+}
+
 fn note_before(computer: &Computer) -> PathBuf {
     computer.state.join("bin/before")
 }
@@ -286,7 +297,7 @@ pub fn back(computer: &Computer) -> Result<()> {
     let program = folder.join("bin/pulsar");
     // The name of a folder in Python has the hash of all its files, `pulsar_core/` too, and not that of this one file. So
     // only its start is asked for.
-    let python = folder.join("pulsar_core").is_dir();
+    let python = is_python(&folder);
     if !python && !as_installed(&folder, &fs::read(&program).map_err(|error| Fault::at(&program, error))?) {
         return Err(Fault::at(&program, "was changed after its install, so nothing changes"));
     }
@@ -297,6 +308,7 @@ pub fn back(computer: &Computer) -> Result<()> {
     if !said.ok {
         return Err(Fault::at(&program, format!("does not start, so nothing changes: {}", last_line(&said.err))));
     }
+    let _no_run = (old_is_installed(computer) && !python).then(|| old_runs::hold_off(computer)).transpose()?;
     files::write_whole(&note_before(computer), &format!("{}\n", now.display()))?;
     point_to(computer, &before)?;
     computer.tell(format!(
