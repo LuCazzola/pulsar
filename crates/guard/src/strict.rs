@@ -138,15 +138,19 @@ pub fn has_attacks(body: &str) -> bool {
     body.lines().any(|line| attack_heading().is_match(line))
 }
 
-/// The numbers of the list under "Attack cases": what the work must refuse.
+/// The numbers of the list under "Attack cases": what the work must refuse. Sentences can stand in front of the list, up
+/// to the next heading. Behind bold words in a list item, the next item ends the part too.
 pub fn attack_numbers(body: &str) -> Vec<u64> {
     let mut lines = body.lines().skip_while(|line| !attack_heading().is_match(line));
-    lines.next();
+    let under_a_heading = lines.next().is_some_and(|line| line.starts_with('#'));
     let mut found = Vec::new();
     for line in lines {
+        let ends_the_part =
+            line.starts_with('#') || line.starts_with("**") || !under_a_heading && (line.starts_with("- ") || line.starts_with("* "));
+        let ends_the_list = !found.is_empty() && !line.trim().is_empty() && !line.starts_with(' ');
         if let Some(number) = pattern!(r"^\s*([0-9]{1,3})[.)]\s+\S").captures(line).and_then(|found| found[1].parse().ok()) {
             found.push(number);
-        } else if !line.trim().is_empty() && !line.starts_with(' ') {
+        } else if ends_the_part || ends_the_list {
             break;
         }
     }
@@ -226,5 +230,14 @@ mod tests {
         }
         assert!(has_attacks("## Attack cases\n\nx") && !has_attacks("Attack cases are listed."));
         assert!(attack_numbers("## Attack cases\n\nA write is refused.\n").is_empty());
+        let after_a_sentence = "## Attack cases\n\nEach of these is refused:\n\n1. a write\n2. a read\n\n## More\n\n3. other";
+        assert_eq!(attack_numbers(after_a_sentence), [1, 2]);
+        assert_eq!(attack_numbers("**Attack cases:**\nEach is refused:\n1. a write"), [1]);
+        // A list of another part is none.
+        for body in
+            ["## Attack cases\n\nText.\n\n## Steps\n1. x", "- **Attack cases:** x\n- other\n1. x", "**Attack cases:**\n**Steps:**\n1. x"]
+        {
+            assert!(attack_numbers(body).is_empty(), "{body}");
+        }
     }
 }

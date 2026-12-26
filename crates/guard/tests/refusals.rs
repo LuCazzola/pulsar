@@ -574,3 +574,60 @@ fn listed_security_work_is_queued_with_a_numbered_list() {
     task(&mut open, "A write is refused.");
     open.passes(&queue);
 }
+
+#[test]
+fn each_issue_of_one_call_is_asked_and_an_input_that_cannot_be_read_is_refused() {
+    let run = with_a_goal("", json!({"can": "plan"}));
+    run.write("p.json", r#"{"milestone":3,"title":"x"}"#);
+    run.write("no.json", "milestone: 3");
+    run.refuses(
+        "Proves:",
+        &[
+            "gh issue edit 5 7 --milestone 'Export works'",
+            "gh issue edit 5 7 -m 3 -b 'more'",
+            "gh issue edit 7 5 --milestone 'Export works'",
+            "gh api -X POST repos/acme/demo/issues --input p.json",
+        ],
+    );
+    run.refuses(
+        "--input <file>",
+        &[
+            "gh api -X POST repos/acme/demo/issues --input - < p.json",
+            "cat p.json | gh api -X POST repos/acme/demo/issues --input -",
+            "gh api -X POST repos/acme/demo/issues --input no.json",
+            "gh api -X POST repos/acme/demo/issues --input not-there.json",
+        ],
+    );
+}
+
+#[test]
+fn a_new_task_enters_the_queue_only_with_a_numbered_list() {
+    let mut run = with_a_goal("", json!({"can": "plan"}));
+    let mut found = issue(5, owner());
+    found["body"] = json!("## Acceptance checks\n\n- it opens");
+    run.hub.answers.insert("/issues/5".into(), found);
+    run.write("t.md", "**Attack cases:** a write is refused.");
+    run.write("q.json", r#"{"title":"x","labels":["afk"],"body":"**Attack cases:** a write is refused."}"#);
+    run.refuses(
+        "numbered list",
+        &[
+            "gh issue create -t x -l afk -b '**Attack cases:** a write is refused.'",
+            "gh issue create -t x --label=afk --body-file t.md",
+            "gh api -X POST repos/acme/demo/issues -f title=x -f 'labels[]=afk' -f 'body=**Attack cases:** a write is refused.'",
+            "gh api -X POST repos/acme/demo/issues --input q.json",
+            // A new text comes with the move: the call is judged as it leaves the task.
+            "gh issue edit 5 --add-label afk -b '**Attack cases:** a write is refused.'",
+        ],
+    );
+    run.refuses(
+        "a text that the guard can read",
+        &["gh issue create -t x -l afk --body-file not-there.md", "gh issue create -t x -l afk -b \"$text\""],
+    );
+    run.passes(&[
+        "gh issue create -t x -b '**Attack cases:** a write is refused.'",
+        "gh issue create -t x -l afk -b '**Attack cases:**\n1. a write'",
+        "gh issue create -t x -l afk -b 'No such part.'",
+    ]);
+    with_a_goal("- Security: open", json!({"can": "plan"}))
+        .passes(&["gh issue create -t x -l afk -m 3 -b 'Proves: app export writes\n**Attack cases:** a write.'"]);
+}
