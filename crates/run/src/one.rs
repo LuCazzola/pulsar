@@ -370,9 +370,13 @@ impl Attempt<'_> {
             Ok(End::TimedOut) => (How::Timeout, late(routine, minutes, prompt.settings)),
             Ok(End::Ended(answer)) => self.closed(work, answer, record),
         };
-        // Under the lock of the planning round: two computers cannot put one chore into two tasks.
+        // Under the lock of the planning round: two computers cannot put one chore into two tasks. It is taken again,
+        // because a computer that slept can have lost it to another one.
         if role == Role::Plan {
-            collect_chores(computer, &clone, routine, &project);
+            match desk.plan() {
+                Ok(()) => collect_chores(computer, &clone, routine, &project),
+                Err(why) => computer.warn(format!("chores wait for the next planner: {why}")),
+            }
         }
         // One answer for the note and for the locks: the next session needs both, or neither.
         let cut = is_cut(how, lost).then(|| noted(desk.locks.mine()));
