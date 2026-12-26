@@ -120,6 +120,36 @@ fn a_red_branch_comes_first_and_a_review_that_nobody_holds_has_the_time_of_its_l
     assert_eq!((&red["since"], &red["url"]), (&json!("2026-12-05T00:00:00Z"), &json!("")));
 }
 
+/// The first goal collects on a branch of its own. `red` says which of the two branches fails.
+fn goal_with_its_own_branch(red: &str) -> Value {
+    let mut world = world!();
+    world.with_work();
+    serve(&world, "/issues", json!([task(4, owner(), "A short list", "in-review")]));
+    let labeled = json!([{"event": "labeled", "label": {"name": "in-review"}, "created_at": "2026-12-01T00:00:00Z"}]);
+    serve(&world, "/issues/4/events", labeled);
+    let page = world.with_page();
+    let milestones = json!([{"number": 3, "id": 3, "title": "Export the list", "state": "open", "open_issues": 1, "closed_issues": 0,
+        "due_on": null, "description": "A goal.\n\nBranch: agents/pulsar/rust", "html_url": "", "creator": owner()}]);
+    serve(page.world, "/milestones", milestones);
+    for (branch, letter) in [("main", "c"), ("rust", "d")] {
+        let sha = letter.repeat(40);
+        let end = if branch == red { "failure" } else { "success" };
+        serve(page.world, &format!("/commits/agents%2Fpulsar%2F{branch}"), json!({"sha": sha}));
+        let run = json!({"status": "completed", "conclusion": end, "completed_at": "2026-12-05T00:00:00Z"});
+        serve(page.world, &format!("/commits/{sha}/check-runs"), json!({"total_count": 1, "check_runs": [run]}));
+    }
+    page.look();
+    goal_of(&page)
+}
+
+#[test]
+fn the_red_branch_is_the_one_that_the_goal_collects_on() {
+    let own = goal_with_its_own_branch("rust");
+    assert_eq!(own["text"], "Export the list waits: the checks of agents/pulsar/rust fail.", "{own:#}");
+    let usual = goal_with_its_own_branch("main");
+    assert_eq!(usual["text"], "Export the list waits: nobody reviews #4.", "{usual:#}");
+}
+
 #[test]
 fn a_pull_request_that_only_the_person_merges_waits_for_them() {
     let config = format!("{}\n[merge]\nowner_merges = [\"deploy/\"]\n", contract::world::CONFIG);

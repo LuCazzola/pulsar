@@ -190,7 +190,8 @@ fn read(computer: &Computer, repo: &str, url: &str) -> Result<Known> {
     asked.write()?;
     open.tasks.truncate(TASKS_SHOWN);
     let config = clone.config()?.unwrap_or_default();
-    let milestones = milestones(gh.all("/milestones?state=open")?);
+    let all_milestones: Vec<Milestone> = gh.all("/milestones?state=open")?;
+    let milestones = milestones(all_milestones.clone());
     let mut blocks = last_said(&computer.state.join("page").join(repo).join("github.json")).blocks;
     let seen = Seen {
         computer,
@@ -198,6 +199,7 @@ fn read(computer: &Computer, repo: &str, url: &str) -> Result<Known> {
         gh: &gh,
         policy: &policy,
         milestones: &milestones,
+        all_milestones: &all_milestones,
         issues: &open.issues,
         pulls: &pulls[..open_pulls],
         held: &open.held,
@@ -302,14 +304,24 @@ fn goal_now(computer: &Computer, repo: &str, url: &str) -> Result<Option<Goal>> 
     let clone = Clone::open(computer, repo, url)?;
     let gh = Gh::at(&clone.folder);
     let policy = Policy::accepted(computer, &gh, &clone)?;
-    let milestones = milestones(gh.all("/milestones?state=open")?);
+    let all_milestones: Vec<Milestone> = gh.all("/milestones?state=open")?;
+    let milestones = milestones(all_milestones.clone());
     let mut issues: Vec<Issue> = gh.all("/issues?state=open")?;
     issues.retain(|issue| issue.pull_request.is_none());
     let pulls: Vec<Pull> = gh.all("/pulls?state=open")?;
     let held = || Locks::of(computer, &clone.repo, "page")?.workers(&Hands::open(computer, &clone.repo, url)?);
     let held = held().unwrap_or_default();
-    let seen =
-        Seen { computer, clone: &clone, gh: &gh, policy: &policy, milestones: &milestones, issues: &issues, pulls: &pulls, held: &held };
+    let seen = Seen {
+        computer,
+        clone: &clone,
+        gh: &gh,
+        policy: &policy,
+        milestones: &milestones,
+        all_milestones: &all_milestones,
+        issues: &issues,
+        pulls: &pulls,
+        held: &held,
+    };
     let mut blocks = last_said(&computer.state.join("page").join(repo).join("github.json")).blocks;
     seen.goal(&mut blocks, |issue| {
         let comments = comments_of(&gh, issue.number)?;

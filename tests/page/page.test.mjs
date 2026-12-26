@@ -560,6 +560,33 @@ describe('the control page', {concurrency: 6, timeout: 120e3}, () => {
     assert.deepEqual(page.errors, []);
   });
 
+  it('the sentence on the first goal reads at 320 pixels, by day and by night', async t => {
+    const long = `${'Longname'.repeat(8)} waits in a circle: #1003 waits for #1005, #1005 waits for #1007, and #1007 waits for #1003.`;
+    const goal = {cause: 'circle', text: long, since: '2026-12-24T07:00:00Z', url: 'https://github.com/me/app/issues/12', old: true};
+    const page = await signed(t, {github: new GitHub(state({goal}))});
+    await page.call('Emulation.setDeviceMetricsOverride', {width: 320, height: 800, deviceScaleFactor: 1, mobile: true});
+    await page.says('Open it');
+    for (const scheme of ['light', 'dark']) {
+      await page.call('Emulation.setEmulatedMedia', {features: [{name: 'prefers-color-scheme', value: scheme}]});
+      assert.ok(await page.js(`matchMedia('(prefers-color-scheme: ${scheme})').matches`));
+      // The line of the milestones scrolls on purpose, and what a drawing holds is cut at its edge.
+      const wide = await page.js(`[...document.querySelectorAll('body *')].filter(e => !e.closest('#trace') && !e.ownerSVGElement)
+        .filter(e => { const r = e.getBoundingClientRect(); return r.width && (r.left < -0.5 || r.right > 320.5 || e.closest('.goal') && e.scrollWidth > e.clientWidth + 1); })
+        .map(e => e.outerHTML.slice(0, 120))`);
+      assert.deepEqual(wide, [], `wider than the screen, ${scheme}`);
+      // The contrast of each text of the sentence, against each colour of the sky behind it: WCAG asks for 4.5.
+      const faint = await page.js(`{const light = rgb => rgb.match(/[0-9.]+/g).slice(0, 3).map(v => v / 255).map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+        const ratio = (a, b) => (Math.max(light(a), light(b)) + 0.05) / (Math.min(light(a), light(b)) + 0.05);
+        const sky = getComputedStyle(document.querySelector('.goal').closest('.sky'));
+        const behind = [sky.backgroundColor, ...sky.backgroundImage.match(/rgb\([^)]*\)/g)];
+        const texts = [...document.querySelectorAll('.goal p, .goal span, .goal a')];
+        [texts.length, texts.flatMap(e => behind.map(b => ({text: e.textContent.slice(0, 40), ratio: ratio(getComputedStyle(e).color, b)}))).filter(x => !(x.ratio >= 4.5))];}`);
+      assert.ok(faint[0] >= 5, `only ${faint[0]} texts of the sentence were looked at`);
+      assert.deepEqual(faint[1], [], `too faint, ${scheme}`);
+    }
+    assert.deepEqual(page.errors, []);
+  });
+
   it('an answer leaves as one request, with the id of its question', async t => {
     const second = {...question, id: 'issue-13', title: 'And this?', head: 'b'.repeat(40)}, page = await signed(t, {github: new GitHub(state({asks: [question, second]}))});
     await page.press('Question 2 of 2');

@@ -4,13 +4,14 @@
 //! the goal's short name, and no title of an issue, so no word of a stranger is in it.
 use std::collections::{BTreeMap, BTreeSet};
 
-use base::repository::{COLLECT, Clone};
+use base::repository::Clone;
 use base::{Computer, Result, consent, limit, lines, pause, routines};
 use desk::locks::Name;
-use github::data::{Issue, Pull};
+use github::data::{Issue, Milestone, Pull};
 use github::reviews::{Checks, MergeRules, review_of};
 use github::trust::Whose;
 use github::unblock::last_word;
+use github::way;
 use github::writers::comments_of;
 use github::{Gh, Policy};
 use serde::{Deserialize, Serialize};
@@ -119,8 +120,7 @@ fn decide(facts: &Facts) -> Found {
     }
     if let Some(found) = circle(&facts.nodes).map(|ring| {
         let since = ring.iter().filter_map(|number| facts.nodes.get(number)?.since.clone()).max();
-        let named: Vec<String> = ring.iter().chain(ring.first()).map(|number| format!("#{number}")).collect();
-        Found { since, ..Found::new(Cause::Circle, format!("waits in a circle: {} waits for itself", named.join(" waits for "))) }
+        Found { since, ..Found::new(Cause::Circle, format!("waits in a circle: {}", around(&ring))) }
     }) {
         return found;
     }
@@ -132,6 +132,17 @@ fn decide(facts: &Facts) -> Found {
         return Found { issue: Some(number), ..Found::new(Cause::Review, format!("waits: nobody {what} #{number}")) };
     }
     Found::new(Cause::Idle, "waits: no task of it is ready".into())
+}
+
+/// Who waits for whom in a circle, one pair after the other.
+fn around(ring: &[u64]) -> String {
+    let next = ring.iter().cycle().skip(1);
+    let mut pairs: Vec<String> = ring.iter().zip(next).map(|(one, other)| format!("#{one} waits for #{other}")).collect();
+    match pairs.pop() {
+        Some(_) if ring.len() == 1 => format!("#{} waits for itself", ring[0]),
+        Some(last) => format!("{}, and {last}", pairs.join(", ")),
+        None => String::new(),
+    }
 }
 
 /// The first chain that leads back to itself, from its lowest number on. It keeps its own stack, so no chain is too long.
@@ -213,6 +224,8 @@ pub(crate) struct Seen<'a> {
     pub policy: &'a Policy,
     /// The open milestones, the first one of the owner's ranking first, as the state has them.
     pub milestones: &'a [Value],
+    /// The same as GitHub gave them, for the branch that each one collects on.
+    pub all_milestones: &'a [Milestone],
     /// The open issues, without the pull requests.
     pub issues: &'a [Issue],
     pub pulls: &'a [Pull],
@@ -234,7 +247,7 @@ impl Seen<'_> {
             return Ok(None);
         };
         let labels = lines::labels(self.clone.text(".skills/azimuth/azimuth.toml")?.as_deref());
-        let mut facts = Facts { goal, red: self.red()?, ..Facts::default() };
+        let mut facts = Facts { goal, red: self.red(milestone)?, ..Facts::default() };
         let mut next: Vec<u64> = facts.goal.iter().copied().collect();
         let mut kept = Blocks::new();
         while let Some(number) = next.pop() {
@@ -304,11 +317,20 @@ impl Seen<'_> {
         Ok(())
     }
 
-    /// The target branch, when a check of its head failed, and when the first one did.
-    fn red(&self) -> Result<Option<(String, Option<String>)>> {
+    /// The branch that collects the goal's work, chosen as the runner chooses it for a task. None where the choice cannot
+    /// be read: no task goes to any branch then.
+    fn collects_on(&self, milestone: u64) -> Option<way::Collection> {
         let of_a_routine = routines::of(self.computer, &self.clone.repo);
-        let target = of_a_routine.iter().map(|routine| routine.text("target")).find(|target| !target.is_empty());
-        let target = target.unwrap_or(COLLECT).to_string();
+        let usual = of_a_routine.iter().map(|routine| routine.text("target")).find(|target| !target.is_empty()).unwrap_or_default();
+        let milestone = self.all_milestones.iter().find(|one| one.number == milestone)?;
+        let way = way::trusted(self.computer, &self.clone.repo, milestone, &self.clone.default).ok()?;
+        way.target(usual, &self.clone.default).ok()
+    }
+
+    /// The branch of the goal, when a check of its head failed, and when the first one did.
+    fn red(&self, milestone: u64) -> Result<Option<(String, Option<String>)>> {
+        let Some(branch) = self.collects_on(milestone) else { return Ok(None) };
+        let target = branch.branch().to_string();
         // A branch that is not there yet is not red.
         let Ok(head) = self.gh.get::<Value>(&format!("/commits/{}", github::gh::quoted(&target))) else { return Ok(None) };
         let Some(sha) = head["sha"].as_str() else { return Ok(None) };
@@ -413,7 +435,9 @@ mod tests {
     #[test]
     fn a_circle_is_named_and_hangs_nothing() {
         let all = facts(&[(1, "blocked", &[5]), (5, "blocked", &[3]), (3, "blocked", &[5]), (7, "blocked", &[7])]);
-        assert_eq!(said(&all), (Cause::Circle, "waits in a circle: #3 waits for #5 waits for #3 waits for itself".into()));
+        assert_eq!(said(&all), (Cause::Circle, "waits in a circle: #3 waits for #5, and #5 waits for #3".into()));
+        assert_eq!(said(&facts(&[(7, "blocked", &[7])])).1, "waits in a circle: #7 waits for itself");
+        assert_eq!(around(&[1, 2, 3]), "#1 waits for #2, #2 waits for #3, and #3 waits for #1");
         assert_eq!(decide(&all).since, at(6));
         // A long chain ends no program.
         let chain: Vec<(u64, Vec<u64>)> = (1..100_000).map(|one| (one, vec![one + 1])).collect();
