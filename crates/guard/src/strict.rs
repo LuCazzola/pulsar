@@ -238,13 +238,6 @@ mod tests {
         for what in ["7", "1, 7", "1 and 7", "2 of 5 cases", "2.5", "1, 2 of them", "nothing"] {
             assert!(!names_a_failure(&format!("Fails: {what}"), three), "{what}");
         }
-        let three = "**Attack cases:**\n1. a\n2. b\n3. c";
-        for what in ["1, 2", "1 and 3", "1, 2 and 3", "1, 2, and 3", "2. A read passes", "2: a read passes"] {
-            assert!(names_a_failure(&format!("Fails: {what}"), three), "{what}");
-        }
-        for what in ["7", "1, 7", "1 and 7", "2 of 5 cases", "2.5", "1, 2 of them", "nothing"] {
-            assert!(!names_a_failure(&format!("Fails: {what}"), three), "{what}");
-        }
         assert!(has_attacks("## Attack cases\n\nx") && !has_attacks("Attack cases are listed."));
         assert!(attack_numbers("## Attack cases\n\nA write is refused.\n").is_empty());
         let after_a_sentence = "## Attack cases\n\nEach of these is refused:\n\n1. a write\n2. a read\n\n## More\n\n3. other";
