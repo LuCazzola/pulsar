@@ -64,6 +64,7 @@ main() {
     from="${PUBLISH_GIT:-https://github.com}"
     git clone -q "$from/$repo" "$work/pulsar" || stop "$repo did not come"
     cd "$work/pulsar"
+    grep -qv -e '^#' -e '^[[:space:]]*$' release/keys || stop "release/keys has no key, so no computer would take a release"
 
     tag="v$version"
     if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
