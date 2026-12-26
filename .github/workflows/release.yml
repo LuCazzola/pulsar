@@ -8,6 +8,10 @@ permissions:
 jobs:
   build:
     runs-on: ${{ matrix.machine }}
+    permissions:
+      contents: read
+      id-token: write      # GitHub signs who built the file, and from which commit
+      attestations: write
     strategy:
       matrix:
         machine: [ubuntu-24.04, ubuntu-24.04-arm]
@@ -19,6 +23,9 @@ jobs:
           sudo apt-get update -q && sudo apt-get install -yq musl-tools
           rustup target add "$(uname -m)-unknown-linux-musl"
       - run: sh scripts/release.sh out
+      - uses: actions/attest-build-provenance@96b4a1ef7235a096b17240c259729fdd70c83d45  # v2
+        with:
+          subject-path: out/pulsar-*-linux
       - uses: actions/upload-artifact@v4
         with:
           name: pulsar-${{ matrix.machine }}
