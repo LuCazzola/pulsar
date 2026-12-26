@@ -652,6 +652,22 @@ fn the_pull_request_opens_only_when_a_goal_asks_and_an_open_one_stays() {
     place.answers.insert(format!("GET {REPO}/issues"), task("closed"));
     assert_eq!(place.rust().calls(), ["POST repos/acme/demo/pulls", &word]);
 
+    // The change of the finished goal is behind a hundred newer ones of an unfinished one.
+    let goals = json!([goal[0], {"number": 5, "title": "Import", "state": "open", "html_url": ""}]);
+    let other = json!([{"number": 7, "node_id": "J", "title": "x", "state": "open", "labels": [], "user": app(), "milestone": goals[1]}]);
+    let tasks: Vec<Value> = [task("closed"), other].iter().flat_map(|one| one.as_array().cloned().unwrap_or_default()).collect();
+    let newer = (0..100).map(|number| {
+        let mut one = place.closed[0].clone();
+        one["number"] = (200 + number).into();
+        one["body"] = "Fixes #7: x".into();
+        one
+    });
+    let closed: Vec<Value> = newer.chain([place.closed[0].clone()]).collect();
+    place.answers.insert(format!("GET {REPO}/milestones"), goals);
+    place.answers.insert(format!("GET {REPO}/issues"), json!(tasks));
+    place.answers.insert(format!("GET {REPO}/pulls"), json!(closed));
+    assert!(place.rust().calls().contains(&"POST repos/acme/demo/pulls".to_string()), "each merged change is looked at");
+
     place.answers.insert(format!("GET {REPO}/milestones"), json!({"status": 502}));
     let seen = place.rust();
     assert!(seen.why.starts_with("fault: ") && seen.writes.is_empty(), "{seen:?}");

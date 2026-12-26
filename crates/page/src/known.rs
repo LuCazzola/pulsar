@@ -140,6 +140,8 @@ fn read(computer: &Computer, repo: &str, url: &str) -> Result<Known> {
     let mut pulls: Vec<Pull> = gh.all("/pulls?state=open")?;
     let is_ours = |pull: &&Pull| policy.whose(pull) == Whose::Collection && pull.base.branch == clone.default;
     let collected: Vec<u64> = pulls.iter().filter(is_ours).map(|pull| pull.number).collect();
+    // The questions that cannot be made now. None of them left takes the trouble away.
+    let mut unsaid = Vec::new();
     if !collected.is_empty() {
         let declined = files::note(&computer.state.join("page").join(repo).join("declined.json"));
         let work = Collected::of(computer, &clone)?;
@@ -150,13 +152,11 @@ fn read(computer: &Computer, repo: &str, url: &str) -> Result<Known> {
             // A question that cannot be made holds back only itself: the rest of the state is told.
             match asker.ask(number) {
                 Ok(ask) => open.asks.extend(ask.and_then(|ask| ask.as_object().cloned())),
-                Err(fault) => {
-                    let why = format!("Pulsar cannot say whether to ask about #{number}: {}", fault.first_line());
-                    trouble::note(computer, repo, "merge-question", &why, Some(1))?;
-                }
+                Err(fault) => unsaid.push(format!("Pulsar cannot say whether to ask about #{number}: {}", fault.first_line())),
             }
         }
     }
+    trouble::note(computer, repo, "merge-question", &unsaid.join(" "), Some(1))?;
     open.asks.sort_by(|one, other| tables::text(one, "asked").cmp(tables::text(other, "asked")));
     let closed: Vec<Pull> = gh.get("/pulls?state=closed&sort=updated&direction=desc&per_page=100")?;
     let merged = merged(&closed);

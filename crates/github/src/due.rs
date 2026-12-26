@@ -3,9 +3,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
+use base::repository::Clone;
 use base::text::{cut, pattern, plain_line};
-use base::{Computer, Result};
+use base::{Computer, Result, fail};
 use regex::Regex;
+use serde::Deserialize;
 
 use crate::data::{Issue, Milestone, Pull};
 use crate::milestones::is_bucket;
@@ -15,9 +17,35 @@ use crate::{Gh, Policy};
 /// How much of a title a question has, in signs.
 const TITLE: usize = 60;
 
+/// The most commits that GitHub lists of a pull request.
+const LISTED_MOST: usize = 250;
+
+#[derive(Deserialize)]
+struct Commit {
+    sha: String,
+}
+
+/// Each commit that the collection pull request brings. git has them all. Where the clone does not have its last one yet,
+/// GitHub's list serves, but not one that may be cut.
+pub fn commits_of(gh: &Gh, clone: &Clone, pull: &Pull) -> Result<BTreeSet<String>> {
+    let said = clone.git(&["rev-list", &format!("{}..{}", clone.main(), pull.head.sha)]);
+    if said.ok {
+        return Ok(said.text().lines().map(str::to_string).collect());
+    }
+    let listed: Vec<Commit> = gh.all(&format!("/pulls/{}/commits", pull.number))?;
+    if listed.len() >= LISTED_MOST {
+        return fail(format!(
+            "GitHub lists {LISTED_MOST} commits of #{} at most, and this computer does not have them all yet",
+            pull.number
+        ));
+    }
+    Ok(listed.into_iter().map(|commit| commit.sha).collect())
+}
+
 /// The merged pull requests of trusted authors whose merge is one of the commits in `inside`.
 pub fn changes_in(gh: &Gh, policy: &Policy, inside: &BTreeSet<String>) -> Result<Vec<Pull>> {
-    let mut closed: Vec<Pull> = gh.get("/pulls?state=closed&sort=updated&direction=desc&per_page=100")?;
+    // Each page: a change that is missed here can be the one that makes the question due.
+    let mut closed: Vec<Pull> = gh.all("/pulls?state=closed")?;
     let is_inside = |one: &Pull| one.merge_commit_sha.as_ref().is_some_and(|sha| inside.contains(sha));
     closed.retain(|one| one.merged_at.is_some() && is_inside(one) && policy.trusts(one.user.as_ref()));
     Ok(closed)

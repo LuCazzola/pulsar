@@ -1,6 +1,5 @@
 //! The question whether a person merges the agents' collected work. Its context comes from data, and from no agent's words: which
 //! changes are in it, and that checks and review passed.
-use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
 use base::repository::Clone;
@@ -8,12 +7,11 @@ use base::text::{cut, pattern};
 use base::{Computer, Result, Table, tables};
 use github::collection::{Collected, Word};
 use github::data::Pull;
-use github::due::{About, Due, Named, changes_in};
+use github::due::{About, Due, Named, changes_in, commits_of};
 use github::gh::quoted;
 use github::reviews::{Checks, REVIEW, review_of};
 use github::{Gh, Policy};
 use regex::Regex;
-use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::plain::{person_line, title_of};
@@ -34,11 +32,6 @@ pub struct Asker<'a> {
     pub declined: &'a Table,
 }
 
-#[derive(Deserialize)]
-struct Commit {
-    sha: String,
-}
-
 impl Asker<'_> {
     /// The question about one collection pull request. None while a person can do nothing with it.
     pub fn ask(&self, number: u64) -> Result<Option<Value>> {
@@ -55,7 +48,7 @@ impl Asker<'_> {
         if waits || matches!(checks, Checks::Failure | Checks::Pending) {
             return Ok(None);
         }
-        let inside: BTreeSet<String> = gh.all::<Commit>(&format!("{path}/commits"))?.into_iter().map(|commit| commit.sha).collect();
+        let inside = commits_of(gh, self.clone, &pull)?;
         let changes = changes_in(gh, self.policy, &inside)?;
         let about =
             About { computer: self.computer, repo: &self.clone.repo, gh, default: main, target: &pull.head.branch, waits: self.waits };

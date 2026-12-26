@@ -215,7 +215,7 @@ Else the page says why, and the owner runs `pulsar approve`.
 
 **When the owner is asked** is the milestone's `Ask:`, and `goal done` without the line (`github::due`). The runner opens the pull request only when the question is due, and the page asks only then. One that is open from before stays open.
 
-- **The goal of a change** is the milestone of the task in its `Fixes #<n>:`. A goal is done when no task of it is open but those in `ready-for-human`.
+- **The goal of a change** is the milestone of the task in its `Fixes #<n>:`. The commits come from git and each page of pull requests is read, so no cut list hides a change. A goal is done when no task of it is open but those in `ready-for-human`.
 - **`goal done`** asks when the goal is done, **`each change`** at once, **`never`** not at all.
 - **Work of no goal**, such as of `Issueless`, goes with the next question of a goal. It asks at once when a goal asks at each change, or when no unfinished goal here will ask.
 - **"Not until the goal is done"** writes `Ask: goal done` into each unfinished goal that asks at each change, with the person's own `gh`. So it holds on each computer. It is not offered while a finished goal asks.

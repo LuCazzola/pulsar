@@ -1481,3 +1481,69 @@ fn a_question_that_is_put_off_is_written_into_the_goal_by_the_person_only() {
     page.refuses("answer", json!({"ask": "merge-20", "value": "later", "head": head}));
     assert_eq!(written(), before);
 }
+
+/// Goal #3 is done, with the merged task #4. Goal #5 is not, so without the change of #4 nothing is asked.
+fn two_goals(world: &World) {
+    goal(world, "", ("closed", &[]));
+    let goals: Vec<Value> = [(3, "Export the list"), (5, "Import the list")]
+        .into_iter()
+        .map(|(number, title)| json!({"number": number, "id": number, "title": title, "state": "open", "description": "A goal.", "html_url": ""}))
+        .collect();
+    world.github.answer("GET /repos/acme/demo/milestones", 200, json!(goals));
+    let task = |number: u64, state: &str, goal: &Value| {
+        let mut task = issue(number, owner(), "A task", &[]);
+        task["state"] = json!(state);
+        task["milestone"] = goal.clone();
+        task
+    };
+    world.github.answer("GET /repos/acme/demo/issues", 200, json!([task(4, "closed", &goals[0]), task(7, "open", &goals[1])]));
+}
+
+#[test]
+fn a_change_past_the_commits_that_github_lists_is_found() {
+    let mut world = world!();
+    world.with_work();
+    let page = world.with_page();
+    let world = page.world;
+    two_goals(world);
+    let others: Vec<Value> = (0..250).map(|n| json!({"sha": format!("{:040x}", 0xabc000 + n)})).collect();
+    world.github.answer("GET /repos/acme/demo/pulls/20/commits", 200, json!(others));
+    assert_eq!(merge_question(&page), None);
+    let said = page.troubles().join(" ");
+    assert!(said.contains("250 commits of #20 at most"), "a computer without the commits cannot say: {said}");
+
+    let hub = world.path("demo.git").display().to_string();
+    let head = world.git(&["-C", &hub, "commit-tree", "-p", "main", "-m", "x", "main^{tree}"], "");
+    world.git(&["-C", &hub, "update-ref", "refs/heads/agents/pulsar/main", &head], "");
+    let branch = json!({"head": {"ref": "agents/pulsar/main", "sha": head, "repo": {"id": 10}}});
+    let work = pull(20, owner(), "agents/pulsar/main", "main", branch);
+    let done = json!({"state": "closed", "merged_at": hours(-1.0), "body": "Fixes #4: x", "merge_commit_sha": head});
+    world.github.answer("GET /repos/acme/demo/pulls/20", 200, work.clone());
+    let change = pull(30, bot(), "agents/pulsar/builder/issue-4", "agents/pulsar/main", done);
+    world.github.answer("GET /repos/acme/demo/pulls", 200, json!([work, change]));
+    let asked = merge_question(&page).expect("git has each commit of the range");
+    assert_eq!(asked["title"], "Merge the goal \"Export the list\" into main?");
+}
+
+#[test]
+fn a_fault_about_a_question_goes_away_when_it_is_over_and_only_then() {
+    let mut world = world!();
+    world.with_work();
+    let page = world.with_page();
+    let world = page.world;
+    let said = || page.troubles().into_iter().filter(|text| text.contains("cannot say whether to ask")).collect::<Vec<_>>();
+    goal(world, "Ask: sometimes", ("closed", &[]));
+    assert_eq!(merge_question(&page), None);
+    assert_eq!(said().len(), 1);
+    goal(world, "", ("closed", &[]));
+    assert!(merge_question(&page).is_some());
+    assert_eq!(said(), Vec::<String>::new());
+
+    // A second branch whose question fails: the good one beside it takes its note not away.
+    let pulls = [(20, "agents/pulsar/main"), (21, "agents/pulsar/other")];
+    let open: Vec<Value> = pulls.into_iter().map(|(number, head)| pull(number, owner(), head, "main", json!({}))).collect();
+    world.github.answer("GET /repos/acme/demo/pulls", 200, json!(open));
+    world.github.answer("GET /repos/acme/demo/pulls/21", 500, json!({}));
+    assert!(merge_question(&page).is_some());
+    assert!(said().join(" ").contains("#21"), "{:?}", said());
+}

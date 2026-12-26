@@ -5,7 +5,7 @@ use base::repository::Clone as Cached;
 use base::text::json;
 use base::{Computer, Result, consent, files, pause, routines};
 use github::data::{self, Issue, Pull};
-use github::due::{About, changes_in};
+use github::due::{About, changes_in, commits_of};
 use github::labels::Labels;
 use github::trust::Whose;
 use github::writers::comments_of;
@@ -13,7 +13,6 @@ use github::writing::quiet;
 use github::{Gh, Policy, blocks, milestones, waiting};
 use jiff::Timestamp;
 use run::spend::{Budget, Ledger};
-use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::No;
@@ -21,11 +20,6 @@ use crate::shape::{Item, Number, Question};
 
 /// Several answers in a row start one planner: so many seconds after the last one.
 const QUIET: f64 = 60.0;
-
-#[derive(Deserialize)]
-struct Commit {
-    sha: String,
-}
 
 /// The repository, as one request of a person finds it.
 pub(crate) struct Person<'a> {
@@ -97,8 +91,7 @@ impl Person<'_> {
         if self.policy.whose(pull) != Whose::Collection {
             return No::because(format!("#{} is not the agents' collected work.", pull.number));
         }
-        let inside: Vec<Commit> = self.gh.all(&format!("/pulls/{}/commits", pull.number))?;
-        let inside = inside.into_iter().map(|commit| commit.sha).collect();
+        let inside = commits_of(&self.gh, &Cached::of_checkout(self.computer, checkout)?, pull)?;
         let about = About {
             computer: self.computer,
             repo: self.repo,
