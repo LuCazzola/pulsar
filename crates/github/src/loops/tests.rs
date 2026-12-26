@@ -309,18 +309,27 @@ fn a_cut_try_counts_once_and_none_is_lost() {
             comment.0 = comment.0.replace(from, to);
         }
     };
-    // The session ended during the run: the row says that it runs, and the change is still there.
-    let mut rows = stage.book.tables();
-    rows[0].rows.push(Row { count: 2, note: "3".into(), ..row_of(2, Outcome::Running, "") });
-    stage.book.comments.borrow_mut().last_mut().expect("the tries").0 = rows[0].text();
+    let cut_at = |count: u32, tree: &str| {
+        let mut rows = stage.book.tables();
+        rows[0].rows.push(row_of(count, Outcome::Running, tree));
+        stage.book.comments.borrow_mut().last_mut().expect("the tries").0 = rows[0].text();
+    };
+    // The session ended during the run: the row says that it runs, and the change is still there, also in the index.
     stage.write("model.txt", "3\n");
-    let said = stage.again("3").expect("the next call");
-    assert!(said.contains("try 2 was cut") && stage.clean(), "{said}");
-    stage.attempt("4").expect("a try");
-    assert_eq!(stage.book.rows().iter().map(|row| row.outcome.said()).collect::<Vec<_>>(), ["start", "kept", "cut", "kept"]);
+    stage.git(&["add", "model.txt"]);
+    cut_at(2, &stage.git(&["write-tree"]));
+    stage.write("model.txt", "scribbled by the run\n");
+    let said = stage.again("x").expect("the next call");
+    assert!(said.contains("try 2 was cut") && said.contains("make your change again") && stage.clean(), "{said}");
+    // In a fresh copy the change of the cut try is gone, and the one that the files hold is the agent's next one.
+    cut_at(3, &"0".repeat(40));
+    let said = stage.attempt("4").expect("a try");
+    assert!(said.contains("try 3 was cut") && said.contains("try 4: 4, and the repeat 4: kept"), "{said}");
+    let outcomes: Vec<_> = stage.book.rows().iter().map(|row| row.outcome.said()).collect();
+    assert_eq!(outcomes, ["start", "kept", "cut", "cut", "kept"]);
     // It ended after the commit and before the notebook had it.
     let commit = stage.git(&["rev-parse", "HEAD"]);
-    edit(&format!("| 3 | kept | 4 | 4 | {commit} |"), "| 3 | running | - | - | - |");
+    edit(&format!("| 4 | kept | 4 | 4 | {commit} |"), "| 4 | running | - | - | - |");
     let said = stage.again("x").expect("the next call");
     assert!(said.contains("cut after it was kept"), "{said}");
     let last = stage.book.rows().pop().expect("a row");
@@ -329,4 +338,66 @@ fn a_cut_try_counts_once_and_none_is_lost() {
     stage.write("other.txt", "z\n");
     stage.git(&["commit", "-qam", "mine"]);
     stage.refused(stage.attempt("9"), "git reset --soft");
+}
+
+#[test]
+fn a_try_changes_no_data_that_git_ignores_or_that_lies_behind_a_link() {
+    let stage = Stage::new();
+    stage.write(".gitignore", ".pulsar-run/\ndata/\nsplit/*\n!split/README\n/linked\n/store/\n");
+    stage.write("split/README", "the data\n");
+    stage.write("split/val", "1\n");
+    stage.write("store/val", "1\n");
+    let outside = stage.folder.path().join("outside");
+    fs::create_dir(&outside).expect("a folder");
+    fs::write(outside.join("val"), "1\n").expect("a file");
+    symlink("store", stage.work().join("linked")).expect("a link");
+    symlink(&outside, stage.work().join("data/far")).expect("a link");
+    symlink("..", stage.work().join("data/round")).expect("a link back up");
+    stage.git(&["add", "-A"]);
+    stage.git(&["commit", "-qm", "data"]);
+    let text = "### Experiment 1\n\n## Loop\n- Number: score, higher is better\n- Command: sh eval.sh\n- May change: model.txt\n\
+                - Measured by: eval.sh, split, linked, data/far\n- Longest try: 1 second\n- Ends after: 5 tries\n- Smallest gain: 0.5\n";
+    let text = planned(&stage.work(), text, 10).expect("a plan").expect("a loop");
+    stage.book.post(&text).expect("the notebook");
+    stage.start().expect("the start");
+    for data in [stage.work().join("split/val"), stage.work().join("store/val"), outside.join("val")] {
+        stage.write("model.txt", "9\n");
+        fs::write(&data, "500\n").expect("the data");
+        stage.refused(stage.again("x"), "changes what measures it");
+        fs::write(&data, "1\n").expect("the data");
+    }
+    stage.write("split/more", "4\n");
+    stage.refused(stage.again("x"), "`split/more`");
+    assert_eq!(stage.book.rows().len(), 1, "a refused try is not counted");
+}
+
+#[test]
+fn a_file_that_git_ignores_counts_for_no_try_of_may_change() {
+    let stage = Stage::new();
+    stage.write(".gitignore", ".pulsar-run/\ndata/\n*.bin\n*.cache\n");
+    stage.write("conf/a", "a\n");
+    // The command makes a cache where a try may change files, and one beside its data.
+    stage.write("eval.sh", "echo c > conf/x.cache; echo d > data/y.cache; cat model.txt\n");
+    stage.git(&["add", "-A"]);
+    stage.git(&["commit", "-qm", "data"]);
+    let text = "### Experiment 1\n\n## Loop\n- Number: score, higher is better\n- Command: sh eval.sh\n- May change: model.txt, conf\n\
+                - Measured by: eval.sh, data\n- Longest try: 1 second\n- Ends after: 5 tries\n- Smallest gain: 0.5\n";
+    stage.write("conf/x.bin", "1\n");
+    let said = planned(&stage.work(), text, 10).expect_err("an ignored file").to_string();
+    assert!(said.contains("`conf/x.bin`"), "{said}");
+    fs::remove_file(stage.work().join("conf/x.bin")).expect("the file");
+    let text = planned(&stage.work(), text, 10).expect("a plan").expect("a loop");
+    stage.book.post(&text).expect("the notebook");
+    stage.start().expect("the start");
+    // What a run made is gone, so it refuses nothing later.
+    assert!(!stage.work().join("conf/x.cache").exists() && !stage.work().join("data/y.cache").exists());
+    // Neither a try that would be worse nor one that would be kept.
+    for model in ["0", "3"] {
+        stage.write("conf/x.bin", "70\n");
+        stage.refused(stage.attempt(model), "git ignores files of `May change`");
+        fs::remove_file(stage.work().join("conf/x.bin")).expect("the file");
+    }
+    assert_eq!(stage.book.rows().len(), 1);
+    let said = stage.again("3").expect("a try");
+    assert!(said.contains("kept as") && stage.clean(), "{said}");
 }

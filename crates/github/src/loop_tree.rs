@@ -2,7 +2,7 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use base::programs::{self, answer_to, command, must};
 use base::{Fault, Result, fail};
@@ -17,6 +17,11 @@ pub struct Change {
 }
 
 pub struct Tree<'a>(pub &'a Path);
+
+/// The first names of a list, for a refusal.
+fn listed<'a>(all: impl IntoIterator<Item = &'a str>) -> String {
+    all.into_iter().take(5).map(|one| format!("`{one}`")).collect::<Vec<_>>().join(", ")
+}
 
 impl Tree<'_> {
     fn git(&self, args: &[&str]) -> Result<Vec<u8>> {
@@ -75,24 +80,51 @@ impl Tree<'_> {
         Ok(all.filter(|change| !change.new || named(&change.path) || !self.is_placeholder(&change.path)).collect())
     }
 
+    /// The files that git ignores in these places.
+    fn ignored(&self, places: &[String]) -> Result<Vec<String>> {
+        let all = ["--literal-pathspecs", "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--"];
+        self.names(&all.into_iter().chain(places.iter().map(String::as_str)).collect::<Vec<_>>())
+    }
+
+    /// A file that git ignores in `May change` would count for the number, and be neither kept nor taken back.
+    pub fn none_ignored(&self, form: &Form) -> Result<()> {
+        let found = self.ignored(&form.change)?;
+        if !found.is_empty() {
+            return fail(format!(
+                "git ignores files of `May change`, so no try can keep them or take them back: {}. Delete them, or take their place \
+                 out of `May change`",
+                listed(found.iter().map(String::as_str))
+            ));
+        }
+        Ok(())
+    }
+
     /// Why these changes are no try, or nothing.
     pub fn refuse(&self, form: &Form, changes: &[Change], measured: &str) -> Result<()> {
-        let listed = |all: Vec<&Change>| all.iter().take(5).map(|one| format!("`{}`", one.path)).collect::<Vec<_>>().join(", ");
         let measuring: Vec<&Change> = changes.iter().filter(|one| form.measures.iter().any(|place| covers(place, &one.path))).collect();
         if !measuring.is_empty() || self.measured(&form.measures)? != measured {
-            let what = if measuring.is_empty() { "their data".to_string() } else { listed(measuring) };
+            let ignored = self.ignored(&form.measures)?;
+            let what = match (measuring.is_empty(), ignored.is_empty()) {
+                (false, _) => listed(measuring.iter().map(|one| one.path.as_str())),
+                (true, true) => "their data".to_string(),
+                (true, false) => format!("their data, where git ignores {}", listed(ignored.iter().map(String::as_str))),
+            };
             return fail(format!(
                 "this try changes what measures it, as compared with the plan: {what}. Take that change back. Another way to measure is a \
                  new plan, with a new start"
             ));
         }
+        self.none_ignored(form)?;
         let unnamed: Vec<&Change> = changes.iter().filter(|one| !form.change.iter().any(|place| covers(place, &one.path))).collect();
         if !unnamed.is_empty() {
-            return fail(format!("this try changes files that the plan does not name: {}. Take them back", listed(unnamed)));
+            return fail(format!(
+                "this try changes files that the plan does not name: {}. Take them back",
+                listed(unnamed.iter().map(|one| one.path.as_str()))
+            ));
         }
         let links: Vec<&Change> = changes.iter().filter(|one| self.0.join(&one.path).is_symlink()).collect();
         if !links.is_empty() {
-            return fail(format!("a try makes no link: {}", listed(links)));
+            return fail(format!("a try makes no link: {}", listed(links.iter().map(|one| one.path.as_str()))));
         }
         if changes.is_empty() {
             return fail("nothing changed, so there is nothing to try");
@@ -100,10 +132,9 @@ impl Tree<'_> {
         Ok(())
     }
 
-    /// One id for the names, contents, modes and links of what measures. A file that git ignores counts only where the whole
-    /// place is none of git's, such as data beside the code.
+    /// One id for the names, contents, modes and links of what measures. A file that git ignores counts too, and a link
+    /// counts with what it leads to.
     pub fn measured(&self, places: &[String]) -> Result<String> {
-        let mut all = BTreeSet::new();
         let mut lines = Vec::new();
         for place in places {
             for above in Path::new(place).ancestors().skip(1).filter(|above| !above.as_os_str().is_empty()) {
@@ -111,24 +142,20 @@ impl Tree<'_> {
                     lines.push(format!("link above {place}"));
                 }
             }
-            if self.names(&["ls-files", "-z", "--", place])?.is_empty() {
-                self.walk(place, &mut all)?;
-            } else {
-                all.extend(self.names(&["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", place])?);
-            }
         }
+        let all = self.files(places)?;
         let mut files = Vec::new();
         for name in &all {
             if name.contains('\n') {
                 return fail("a file of what measures has a line break in its name");
             }
             let path = self.0.join(name);
-            match fs::symlink_metadata(&path) {
-                Ok(about) if about.is_symlink() => {
-                    let to = fs::read_link(&path).map_err(|error| Fault::at(&path, error))?;
-                    lines.push(format!("link {name} {}", to.display()));
-                }
+            if let Ok(to) = fs::read_link(&path) {
+                lines.push(format!("link {name} {}", to.display()));
+            }
+            match fs::metadata(&path) {
                 Ok(about) if about.is_file() => files.push((name, about.permissions().mode() & 0o111 != 0)),
+                Ok(about) if about.is_dir() => {} // a link to a folder: its files are in the list
                 Ok(_) => lines.push(format!("other {name}")),
                 Err(_) => lines.push(format!("gone {name}")),
             }
@@ -141,18 +168,55 @@ impl Tree<'_> {
         self.hash(&["hash-object", "--stdin"], &lines.join("\n"))
     }
 
-    fn walk(&self, name: &str, all: &mut BTreeSet<String>) -> Result<()> {
+    /// All files and links of these places, also behind a link.
+    pub fn files(&self, places: &[String]) -> Result<BTreeSet<String>> {
+        let mut all = BTreeSet::new();
+        for place in places {
+            self.walk(place, &mut Vec::new(), &mut all)?;
+        }
+        Ok(all)
+    }
+
+    /// `above` has the true paths of the folders around `name`, so that a link back up ends.
+    fn walk(&self, name: &str, above: &mut Vec<PathBuf>, all: &mut BTreeSet<String>) -> Result<()> {
         let path = self.0.join(name);
-        if !fs::symlink_metadata(&path).is_ok_and(|about| about.is_dir()) {
+        let Some(real) = fs::canonicalize(&path).ok().filter(|real| real.is_dir()) else {
             all.insert(name.to_string());
             return Ok(());
+        };
+        if path.is_symlink() {
+            all.insert(name.to_string());
         }
+        if above.contains(&real) {
+            return Ok(());
+        }
+        above.push(real);
         for entry in fs::read_dir(&path).map_err(|error| Fault::at(&path, error))? {
             let entry = entry.map_err(|error| Fault::at(&path, error))?;
             let below = entry.file_name().into_string().map_err(|_| Fault::at(&path, "holds a name that is no text"))?;
-            self.walk(&format!("{name}/{below}"), all)?;
+            self.walk(&format!("{name}/{below}"), above, all)?;
+        }
+        above.pop();
+        Ok(())
+    }
+
+    /// Take away what a run made where git may not see it: new files of what measures, which had `before`, and ignored files
+    /// of `May change`, which had none. Nothing behind a link is deleted.
+    pub fn clear(&self, form: &Form, before: &BTreeSet<String>) -> Result<()> {
+        let through_link = |name: &str| Path::new(name).ancestors().skip(1).any(|above| self.0.join(above).is_symlink());
+        let new = self.files(&form.measures)?.into_iter().filter(|name| !before.contains(name) && !through_link(name));
+        for name in new.chain(self.ignored(&form.change)?) {
+            let file = self.0.join(&name);
+            if fs::symlink_metadata(&file).is_ok() {
+                fs::remove_file(&file).map_err(|error| Fault::at(&file, error))?;
+            }
         }
         Ok(())
+    }
+
+    /// The tree that the index holds.
+    pub fn staged(&self) -> Result<String> {
+        self.one(&["write-tree"])
     }
 
     fn hash(&self, args: &[&str], input: &str) -> Result<String> {
@@ -164,7 +228,7 @@ impl Tree<'_> {
     pub fn candidate(&self, changes: &[Change]) -> Result<String> {
         let paths: Vec<&str> = changes.iter().map(|one| one.path.as_str()).collect();
         self.git(&[&["--literal-pathspecs", "add", "-A", "-f", "--"][..], &paths].concat())?;
-        self.one(&["write-tree"])
+        self.staged()
     }
 
     /// Make the files those of this tree or commit. What git ignores stays.

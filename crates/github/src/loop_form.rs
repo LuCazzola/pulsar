@@ -162,7 +162,7 @@ pub struct Row {
     pub outcome: Outcome,
     pub number: Option<f64>,
     pub repeat: Option<f64>,
-    /// The whole id, "" for a try that left no commit.
+    /// The whole id, "" for a try that left no commit. A running try has the tree that it measures.
     pub commit: String,
     pub note: String,
 }

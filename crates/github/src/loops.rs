@@ -141,6 +141,7 @@ pub fn planned(work: &Path, text: &str, minutes: u64) -> Result<Option<String>> 
         ));
     }
     let tree = Tree(work);
+    tree.none_ignored(&form)?;
     if !tree.changes(&form)?.is_empty() {
         return fail("the plan is compared with the last commit: commit your files first, or take them back");
     }
@@ -312,7 +313,9 @@ impl Loop<'_> {
     /// Run the command on the tree `tree`, and take back all that it wrote there.
     fn run(&self, state: &State, tree: &str) -> Result<std::result::Result<f64, Outcome>> {
         let copy = Tree(self.work);
+        let before = copy.files(&state.form.measures)?;
         let came = measure(self.work, &state.form)?;
+        copy.clear(&state.form, &before)?;
         let same = copy.measured(&state.form.measures)? == state.measured;
         copy.restore(tree, &state.form)?;
         // A run that changes what measures it has measured nothing.
@@ -330,6 +333,7 @@ impl Loop<'_> {
             return fail(format!("no loop starts now: {why}"));
         }
         let copy = Tree(self.work);
+        copy.none_ignored(&state.form)?;
         if !copy.changes(&state.form)?.is_empty() || copy.head()? != state.commit || copy.measured(&state.form.measures)? != state.measured
         {
             return fail("the start is measured before any change, at the commit of the plan: take your changes back, or write a new plan");
@@ -356,8 +360,9 @@ impl Loop<'_> {
         }
     }
 
-    /// A try that the last session did not finish. It counts once, and the files are taken back.
-    fn recover(&self, state: &mut State, cut: Row) -> Result<String> {
+    /// A try that the last session did not finish. It counts once. Its changes are taken back, and a change that is not of it
+    /// stays: the answer then says to go on with that one.
+    fn recover(&self, state: &mut State, cut: Row) -> Result<(String, bool)> {
         let copy = Tree(self.work);
         let Some((_, best)) = state.best() else { return fail("the notebook has a try and no start: write a new plan") };
         let count = cut.count;
@@ -372,13 +377,19 @@ impl Loop<'_> {
             let commit = copy.head()?;
             let row = Row { outcome: Outcome::Kept, number: number(&found[1]), repeat: number(&found[2]), commit, ..cut };
             state.put(self.book, row)?;
-            return Ok(format!("try {count} was cut after it was kept, and now the notebook has it"));
+            return Ok((format!("try {count} was cut after it was kept, and now the notebook has it"), false));
         }
-        if copy.head()? == best {
+        // Only the copy that ran the try has it in its index. A fresh copy has none of its changes.
+        let here = copy.head()? == best && copy.staged()? == cut.commit;
+        if here {
             copy.restore(&best, &state.form)?;
         }
-        state.put(self.book, Row { outcome: Outcome::Cut, ..cut })?;
-        Ok(format!("try {count} was cut. It counts, and its changes are taken back. Make the next change, then `--try` again"))
+        state.put(self.book, Row { outcome: Outcome::Cut, commit: String::new(), ..cut })?;
+        if !here && !copy.changes(&state.form)?.is_empty() {
+            return Ok((format!("try {count} was cut. It counts. The change that the files hold now is the next try"), true));
+        }
+        let back = if here { "the files are at the best try again, so make your change again" } else { "make the next change" };
+        Ok((format!("try {count} was cut. It counts, and {back}. Then `--try`"), false))
     }
 
     /// Measure the change that the files hold now, and keep it or take it back.
@@ -394,14 +405,19 @@ impl Loop<'_> {
             return fail(format!("the loop ended: {why}. Another loop is a new plan, with a new start"));
         }
         let cut = state.rows().find(|row| row.outcome == Outcome::Running && row.count > 0).cloned();
+        let mut before = String::new();
         if let Some(cut) = cut {
-            return self.recover(&mut state, cut);
+            let (said, go_on) = self.recover(&mut state, cut)?;
+            if !go_on {
+                return Ok(said);
+            }
+            before = format!("{said}\n");
         }
         let (true, Some((old, best))) = (state.started(), state.best()) else {
             return fail(format!("measure the start first: `pulsar loop {} --start`", self.number));
         };
         if let Some(why) = state.over(self.book)? {
-            return state.end(self.book, why);
+            return Ok(format!("{before}{}", state.end(self.book, why)?));
         }
         let copy = Tree(self.work);
         if copy.head()? != best {
@@ -411,7 +427,7 @@ impl Loop<'_> {
         copy.refuse(&state.form, &changes, &state.measured)?;
         let candidate = copy.candidate(&changes)?;
         let count = state.tries() + 1;
-        let row = Row { count, outcome: Outcome::Running, number: None, repeat: None, commit: String::new(), note };
+        let row = Row { count, outcome: Outcome::Running, number: None, repeat: None, commit: candidate.clone(), note };
         let now = state.put(self.book, row.clone())?;
         if let Some(hours) = state.form.hours {
             let begun = state.tables.first().and_then(|(stamp, _)| stamp.at);
@@ -420,11 +436,12 @@ impl Loop<'_> {
             };
             if now.duration_since(begun).as_secs_f64() >= hours * 3600.0 {
                 copy.restore(&best, &state.form)?;
-                state.put(self.book, Row { outcome: Outcome::Cut, note: "did not run: the hours were over".into(), ..row })?;
-                return state.end(self.book, "its hours");
+                let note = "did not run: the hours were over".into();
+                state.put(self.book, Row { outcome: Outcome::Cut, commit: String::new(), note, ..row })?;
+                return Ok(format!("{before}{}", state.end(self.book, "its hours")?));
             }
         }
-        let row = self.judged(&state, &candidate, old, row)?;
+        let row = self.judged(&state, &candidate, old, Row { commit: String::new(), ..row })?;
         let said = if row.outcome == Outcome::Kept {
             let (first, again) = (row.number.unwrap_or(old), row.repeat.unwrap_or(old));
             let message = format!("loop #{} try {count}: {first} then {again}, kept\n\n{}", self.number, row.note);
@@ -440,8 +457,8 @@ impl Loop<'_> {
             said
         };
         match state.over(self.book)? {
-            Some(why) => Ok(format!("{said}\n{}", state.end(self.book, why)?)),
-            None => Ok(said),
+            Some(why) => Ok(format!("{before}{said}\n{}", state.end(self.book, why)?)),
+            None => Ok(format!("{before}{said}")),
         }
     }
 
