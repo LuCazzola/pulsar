@@ -238,7 +238,13 @@ enum Command {
         action: place::Action,
     },
     /// Merge a branch into what is checked out, and leave each file that the sandbox holds (for an agent session)
-    TakeIn { branch: String },
+    TakeIn {
+        #[arg(required_unless_present = "abort")]
+        branch: Option<String>,
+        /// Take back a merge that is not finished
+        #[arg(long, conflicts_with = "branch")]
+        abort: bool,
+    },
     /// Check out a branch, and leave each file that the sandbox holds (for an agent session)
     Switch { branch: String },
     /// Where this project's jobs can run, and how to start one (for an agent session)
@@ -457,7 +463,14 @@ fn run(computer: &Arc<Computer>, command: Command) -> Result<ExitCode> {
         }
         Command::Constellation { action } => constellation(computer, &action)?.ends(),
         Command::Place { action } => place::place(computer, action)?.ends(),
-        Command::TakeIn { branch } => said(computer, take_in::take_in(Path::new("."), &branch)?),
+        // Without a branch there is `--abort`: the parser asks for one of the two.
+        Command::TakeIn { branch, abort: _ } => said(
+            computer,
+            match branch {
+                Some(branch) => take_in::take_in(Path::new("."), &branch)?,
+                None => take_in::abort(Path::new("."))?,
+            },
+        ),
         Command::Switch { branch } => said(computer, take_in::switch(Path::new("."), &branch)?),
         Command::Places => job::places(computer)?.ends(),
         Command::Job { action } => job::job(computer, action)?.ends(),

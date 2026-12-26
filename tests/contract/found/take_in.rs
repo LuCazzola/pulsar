@@ -145,6 +145,42 @@ pulsar push
     has_the_owners(&stage);
 }
 
+/// A held file that changed stops `git merge --abort`. The way back of the command does not: also from a held file that was
+/// old before the merge.
+#[test]
+fn a_take_in_with_a_conflict_is_taken_back() {
+    for old_before in [false, true] {
+        let stage = stage();
+        if old_before {
+            owner_changes(&stage, "main");
+        }
+        owner_changes(&stage, TARGET);
+        stage.commit(TARGET, TARGET, "list.py", "x = 'theirs'\n");
+        let said = run(
+            &stage,
+            &format!(
+                r#"git switch -q --detach origin/main
+pulsar switch {MINE}
+before=$(git rev-parse HEAD)
+! pulsar take-in origin/{TARGET} 2> .pulsar-run/said
+grep -q 'pulsar take-in --abort' .pulsar-run/said
+! pulsar switch main 2> .pulsar-run/said
+grep -q 'pulsar take-in --abort' .pulsar-run/said
+! pulsar take-in main 2> .pulsar-run/said
+grep -q 'pulsar take-in --abort' .pulsar-run/said
+pulsar take-in --abort
+test "$(git rev-parse HEAD)" = "$before"
+test -z "$(git status --porcelain)"
+pulsar switch main
+test -z "$(git status --porcelain)"
+echo ran
+"#
+            ),
+        );
+        assert!(said.contains("ran"), "{said}");
+    }
+}
+
 /// The closed list of #335: each way that would put the session's own file, or another one than the target's, on GitHub.
 #[test]
 fn no_merge_brings_a_protected_file_of_the_sessions_choice_to_github() {
@@ -234,6 +270,39 @@ pulsar push
     ));
     stage.session("builder", vec![does(script)]);
     has_the_owners(&stage);
+}
+
+/// Where a protected file is missing, the sandbox of Claude Code puts `/dev/null`, which says that it can be written. Here
+/// the other side adds that file, and the merge is taken back once and then settled.
+#[test]
+fn a_placeholder_of_the_sandbox_is_held() {
+    if !program::box_for("take_in::a_placeholder_of_the_sandbox_is_held") {
+        return;
+    }
+    let stage = stage_in(world_with_boxes!(&config()));
+    owner_changes(&stage, TARGET);
+    stage.commit(TARGET, TARGET, ".mcp.json", "{}\n");
+    stage.commit(TARGET, TARGET, "list.py", "x = 'theirs'\n");
+    let script = stage.script(&format!(
+        r#"set -e
+git switch -q --no-track -c {MINE} origin/{MINE}
+box() {{ bwrap --dev-bind / / --unshare-user --ro-bind "$PWD/GOALS.md" "$PWD/GOALS.md" --ro-bind "$PWD/deploy" "$PWD/deploy" --ro-bind /dev/null "$PWD/.mcp.json" "$@"; }}
+if box pulsar take-in origin/{TARGET}; then exit 1; fi
+box pulsar take-in --abort
+test -z "$(box git status --porcelain --untracked-files=no)"
+box pulsar switch origin/{TARGET}
+test -z "$(box git status --porcelain --untracked-files=no)"
+box pulsar switch {MINE}
+if box pulsar take-in origin/{TARGET}; then exit 1; fi
+echo "x = 'both'" > list.py
+box git add list.py
+box git commit -q --no-edit
+pulsar push
+"#
+    ));
+    stage.session("builder", vec![does(script)]);
+    has_the_owners(&stage);
+    assert_eq!(there(&stage, MINE, ".mcp.json"), "{}");
 }
 
 /// The runner reads what a session pushed, and starts nothing that the working copy names.
