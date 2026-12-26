@@ -60,42 +60,42 @@ verified = "2026-12-24"
 # ending in "/" is that folder at any depth; anything else is a path from the top.
 # Good candidates: steering files, CI workflows, test and lint configuration.
 # Here: what holds an agent back, and what proves it. A change of these is the owner's, in a session of their own.
-# Open for the milestones that need them, by the lists in #255 and #259: some files of crates/guard/, session/, jobs/, desk/ and
-# run/, all of crates/requests/src/, turn.rs of talk, runner.rs and collection.rs of github, repository.rs of base, and place.rs
-# of pulsar. A crate with an open file is named file by file, so a new file in it is open too, until it is named here.
+# Open for the milestones on what we learned, on a stolen access and on copies (the list is in #319), and closed after them:
+# the files of crates/guard/, crates/session/, crates/jobs/, crates/requests/, crates/run/ and crates/desk/ that are not named
+# below, crates/talk/src/turn.rs, runner and collection in crates/github/src/, consent and repository in crates/base/src/,
+# place and sign_in in crates/pulsar/src/, web/js/vault.js, and of crates/page/: seal, token, statebox, remote and setup.
 paths = [
-  "AGENTS.md", "install.sh", "release/", "scripts/publish.sh", "scripts/release.sh", ".claude-plugin/", ".github/", "hooks/hooks.json", "templates/github/",
+  "AGENTS.md", "install.sh", ".claude-plugin/", ".github/", "hooks/hooks.json", "templates/github/",
   # the guards of a session, its sandbox and its account
   "crates/guard/src/session/from_python.json", "crates/guard/src/test_guard_rows.json", "crates/session/tests/fixed/", "crates/pulsar/src/guards.rs", "crates/pulsar/src/hook.rs", "crates/pulsar/src/verify.rs",
   "crates/pulsar/src/login_test.rs", "crates/base/src/places.rs", "crates/base/src/claude_code.rs", "crates/base/src/systemd.rs",
-  "crates/guard/Cargo.toml", "crates/guard/src/call.rs", "crates/guard/src/claude_code.rs", "crates/guard/src/lib.rs",
-  "crates/guard/src/login.rs", "crates/guard/src/paths.rs", "crates/guard/src/questions.rs", "crates/guard/src/role.rs",
-  "crates/guard/src/running.rs", "crates/guard/src/session/api.rs", "crates/guard/src/session/from_python.rs",
-  "crates/guard/src/session/from_python_turns.rs", "crates/guard/src/session/from_python_world.rs",
-  "crates/guard/src/session/memory.rs", "crates/guard/src/session/written.rs", "crates/guard/src/shell.rs",
-  "crates/guard/src/shell/options.rs", "crates/guard/src/shell/search.rs", "crates/guard/src/talk.rs",
-  "crates/guard/src/trust.rs", "crates/guard/src/writing.rs", "crates/guard/tests/refusals.rs",
-  "crates/jobs/Cargo.toml", "crates/jobs/src/launcher.rs", "crates/jobs/src/left.sh", "crates/jobs/src/lib.rs",
-  "crates/jobs/src/watcher.rs", "crates/session/src/bwrap.rs", "crates/session/src/checks.rs",
+  "crates/guard/src/call.rs", "crates/guard/src/claude_code.rs", "crates/guard/src/login.rs", "crates/guard/src/paths.rs",
+  "crates/guard/src/questions.rs", "crates/guard/src/role.rs", "crates/guard/src/running.rs", "crates/guard/src/talk.rs",
+  "crates/guard/src/trust.rs", "crates/guard/src/writing.rs", "crates/guard/src/session/api.rs",
+  "crates/guard/src/session/from_python.rs", "crates/guard/src/session/from_python_turns.rs",
+  "crates/guard/src/session/from_python_world.rs", "crates/guard/src/session/memory.rs", "crates/guard/src/shell/options.rs",
+  "crates/guard/src/shell/search.rs", "crates/session/src/bwrap.rs", "crates/session/src/checks.rs",
   "crates/session/src/environment.rs", "crates/session/src/group.rs", "crates/session/src/held.rs",
-  "crates/session/src/lib.rs", "crates/session/src/offers.rs", "crates/session/src/setup.rs", "crates/run/src/again.rs",
-  "crates/run/src/beside.rs",
+  "crates/session/src/offers.rs", "crates/session/src/setup.rs", "crates/jobs/src/launcher.rs", "crates/jobs/src/left.sh",
+  "crates/jobs/src/real.rs", "crates/jobs/src/reach.rs", "crates/jobs/src/trial.rs", "crates/jobs/src/watcher.rs",
+  "crates/run/src/again.rs", "crates/run/src/beside.rs",
   # who is trusted, what a person accepted, and what reaches GitHub
   "crates/github/src/trust.rs", "crates/github/src/rights.rs", "crates/github/src/app.rs", "crates/github/src/asking.rs",
   "crates/github/src/pushing.rs", "crates/github/src/reviews.rs",
   "crates/github/src/writers.rs", "crates/github/src/data.rs", "crates/github/src/reading.rs", "crates/github/src/login.rs",
   "crates/github/src/app_checks.rs", "crates/github/src/newapp.rs", "crates/github/src/api.rs", "crates/base/src/tables.rs",
   "crates/desk/Cargo.toml", "crates/desk/src/clock.rs", "crates/desk/src/commits.rs", "crates/desk/src/identity.rs", "crates/desk/src/job.rs",
-  "crates/desk/src/lib.rs", "crates/desk/src/locks.rs", "crates/desk/src/watch.rs", "crates/desk/tests/fixed/", "crates/desk/tests/locks.rs",
-  "crates/desk/tests/watch.rs", "crates/base/src/consent.rs", "crates/base/src/files.rs",
+  "crates/desk/src/lib.rs", "crates/desk/src/watch.rs", "crates/desk/tests/fixed/", "crates/desk/tests/locks.rs",
+  "crates/desk/tests/watch.rs", "crates/base/src/files.rs",
   "crates/pulsar/src/accept.rs", "crates/setup/src/accept.rs",
   # requests of the page and the sign-in, the box of a job, and the way to another computer
   "crates/pulsar/src/terminal.rs",
   # what asks GitHub and starts other programs, and what of a run and a setup holds a guard
   "crates/base/src/github.rs", "crates/base/src/programs.rs", "crates/github/src/gh.rs", "crates/setup/src/protection.rs",
-  "crates/page/src/seal.rs", "crates/page/src/token.rs",
-  "crates/page/src/statebox.rs", "crates/page/src/remote.rs", "crates/page/src/setup.rs", "crates/page/src/github_api.rs",
-  "crates/pulsar/src/sign_in.rs", "crates/jobs/src/far.sh", "crates/jobs/src/tries.sh", "web/js/vault.js", "web/js/dom.js",
+  "crates/page/src/github_api.rs",
+  "crates/jobs/src/far.sh", "crates/jobs/src/tries.sh", "web/js/dom.js",
+  # the owner's keys and the command that makes a release
+  "release/", "scripts/publish.sh", "scripts/release.sh",
   # their tests, and what runs the cases from outside
   "tests/contract/attacks/", "tests/contract/src/", "crates/page/tests/token.rs",
 ]
