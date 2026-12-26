@@ -60,7 +60,9 @@ impl WorkingCopy {
     /// sandbox hides that clone, and git could not read what the copy still borrowed. No other commit is checked out on the way.
     pub fn fresh(clone: &Clone, url: &str, commit: &str, to: &Path, waits: &[u64]) -> Result<WorkingCopy> {
         let new = || {
-            let mut new = command("git", &["clone", "--quiet", "--no-checkout", "--reference-if-able"], None);
+            // A new branch gets no upstream: git would write it into the settings, which the sandbox holds, and leave `HEAD` behind.
+            let mut new = command("git", &["clone", "--config", "branch.autoSetupMerge=false", "--quiet", "--no-checkout"], None);
+            new.arg("--reference-if-able");
             new.arg(&clone.folder).args(["--dissociate", "--", url]).arg(to);
             end_of(new, Some(CLONE))
         };

@@ -47,5 +47,5 @@ As azimuth's `tickets/README.md` says, when it exists:
 ## 4. The milestone `Issueless`
 
 - **Move out** an issue that serves or blocks another milestone (`gh api -X PATCH repos/<repo>/issues/<n> -F milestone=<number>`), with one line why.
-- **Check** the three oldest issues that you did not check in the last week. Still true and useful: say in one line what you checked. Fixed, untrue or about gone code: close with the evidence. Needed by nothing and untouched for three months: close as not planned, without the human.
+- **Check** the three oldest issues that you did not check in the last week against the code. Still true and useful: say in one line what you checked. Fixed, untrue or about gone code: close with the evidence. Needed by nothing and untouched for three months: close as not planned, without the human.
 - **Queue from it** only when a dated milestone task needs it, or those have fewer than three ready and nothing to cut.
