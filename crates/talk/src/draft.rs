@@ -6,6 +6,7 @@ use std::path::Path;
 
 use base::text::cut;
 use github::milestones::{Milestone, today};
+use guard::strict;
 use serde::{Deserialize, Serialize};
 
 use crate::turn::NOTES;
@@ -33,20 +34,29 @@ pub struct Draft {
     pub out_of_scope: Vec<String>,
     pub decisions: Vec<String>,
     pub limits: Vec<String>,
+    /// The values of how strict the work is that this goal wants otherwise, such as `Finish line: open. <reason>`.
+    #[serde(default)]
+    pub how_to_work: Vec<String>,
 }
 
 impl Draft {
     /// The sections after the proofs, by their heads.
-    fn parts(&self) -> [(&'static str, &[String]); 4] {
-        [("In scope", &self.in_scope), ("Out of scope", &self.out_of_scope), ("Decisions", &self.decisions), ("Limits", &self.limits)]
+    fn parts(&self) -> [(&'static str, &[String]); 5] {
+        [
+            ("In scope", &self.in_scope),
+            ("Out of scope", &self.out_of_scope),
+            ("Decisions", &self.decisions),
+            ("Limits", &self.limits),
+            ("How to work", &self.how_to_work),
+        ]
     }
 
     fn texts(&self) -> [&String; 5] {
         [&self.title, &self.short, &self.plain, &self.due, &self.outcome]
     }
 
-    fn lists(&self) -> [&Vec<String>; 5] {
-        [&self.done_when, &self.in_scope, &self.out_of_scope, &self.decisions, &self.limits]
+    fn lists(&self) -> [&Vec<String>; 6] {
+        [&self.done_when, &self.in_scope, &self.out_of_scope, &self.decisions, &self.limits, &self.how_to_work]
     }
 
     /// The file of the milestone, as `pulsar milestone create` reads it.
@@ -80,6 +90,11 @@ impl Draft {
             )];
         }
         let mut faults = self.milestone().err().unwrap_or_default();
+        let names = strict::RULES.map(|rule| format!("`{}: {}`", rule.name, rule.values[1]));
+        let named = |line: &&String| strict::RULES.iter().any(|rule| line.starts_with(&format!("{}: ", rule.name)));
+        if let Some(line) = self.how_to_work.iter().find(|line| !named(line)) {
+            faults.push(format!("`how_to_work` holds lines such as {}, not \"{}\"", names.join(" or "), cut(line, 60)));
+        }
         if self.in_scope.len() > TASKS_MOST {
             let count = self.in_scope.len();
             faults.push(format!("`in_scope` has {count} behaviours, {TASKS_MOST} at most: ask which part comes first"));
@@ -153,6 +168,7 @@ mod tests {
         };
         for (key, fine) in [
             ("title", json!("Export works")),
+            ("how_to_work", json!(["Finish line: open. The list grows."])),
             ("due", json!("")),
             ("limits", json!(["The page shows this line now", "run the tests", "A line of GitHub's own data here"])),
         ] {
@@ -171,6 +187,8 @@ mod tests {
             ("limits", json!([" "]), "each list"),
             ("limits", json!(vec!["x"; 31]), "30 texts"),
             ("in_scope", json!(vec!["x"; 13]), "13 behaviours"),
+            ("how_to_work", json!(["Finish line: ajar"]), "`closed` or `open`"),
+            ("how_to_work", json!(["Speed: high"]), "`how_to_work` holds lines"),
             ("done_when", json!(vec!["x"; 13]), "13 lines"),
             ("outcome", json!(key), "a line of a file here"),
             ("limits", json!([key]), "a line of a file here"),

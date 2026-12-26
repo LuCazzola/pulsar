@@ -133,6 +133,8 @@ pub struct Constellation {
     pub max_rounds: i64,
     pub runs: i64,
     pub prefer: Vec<String>,
+    /// What its file sets of [`local::STRICT`], by key.
+    pub strict: BTreeMap<String, String>,
 }
 
 impl Constellation {
@@ -169,7 +171,17 @@ impl Constellation {
             None => Ok(Vec::new()),
             Some(value) => serde_json::from_value::<Vec<String>>(value.clone()).map_err(|_| format!("`{key}` is a list of {what}")),
         };
+        let mut strict = BTreeMap::new();
+        for (key, _) in local::STRICT {
+            if let Some(value) = spec.get(key) {
+                if let Some(problem) = local::problem(&local::CONSTELLATION_KEYS, key, value) {
+                    return Err(problem);
+                }
+                strict.insert(key.to_string(), words(key)?);
+            }
+        }
         let out = Constellation {
+            strict,
             description: words("description")?,
             schedule: words("schedule")?,
             target: words("target")?,
@@ -247,6 +259,7 @@ mod tests {
             "agents = [\"a:tiger\"]",
             "agents = [\"a\"]\nruns = 0",
             "agents = [\"a\"]\nschedule = 7",
+            "agents = [\"a\"]\nfinish_line = \"ajar\"",
             "agents = [\"a\", \"b\"]\nloop = [\"b\", \"a\"]",
             "first = [\"a\"]",
             "branches = 3",

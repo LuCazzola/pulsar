@@ -312,7 +312,9 @@ impl Attempt<'_> {
             Role::Plan => measures::of(computer, &clone, routine, (project.hands)().and_then(|hands| desk.locks.others(&hands))),
             _ => String::new(),
         };
-        let extra = [self.start.preference.words.as_str(), branches.as_str(), measured.as_str()];
+        let sets = base::local::STRICT.iter().filter_map(|(key, _)| Some((key.to_string(), routine.0.get(*key)?.as_str()?.to_string())));
+        let strictness = goals.strictness(&sets.collect());
+        let extra = [self.start.preference.words.as_str(), branches.as_str(), strictness.as_str(), measured.as_str()];
         let extra = extra.into_iter().filter(|words| !words.is_empty());
         let extra = extra.collect::<Vec<_>>().join("\n\n");
         let prompt = Prompt {

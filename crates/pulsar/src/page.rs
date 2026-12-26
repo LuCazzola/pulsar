@@ -26,6 +26,9 @@ pub struct Setup {
     /// Show the code that another computer of yours asks for, and do nothing else
     #[arg(long, conflicts_with_all = ["off", "name", "create", "address", "site", "repo"])]
     code: bool,
+    /// After a lost device: a new secret, so that no old device and no old request does anything
+    #[arg(long, conflicts_with_all = ["off", "name", "create", "address", "site", "repo", "code"])]
+    new_secret: bool,
     /// The name of this computer on the page
     #[arg(long, default_value = "")]
     name: String,
@@ -50,6 +53,9 @@ pub fn page(computer: &Computer, asked: &Setup) -> Result<()> {
             return fail("the code is shown at a terminal only: run `pulsar page --code` in one");
         }
         return show_secret(&Secret::need(computer)?);
+    }
+    if asked.new_secret {
+        return new_secret(computer);
     }
     let repo = routines::named_or_here(computer, &asked.repo)?;
     if asked.off {
@@ -94,9 +100,23 @@ pub fn page(computer: &Computer, asked: &Setup) -> Result<()> {
         computer.tell("\nThe page is sealed now. Each device that was signed in signs in once more.");
     }
     let known = if needed { String::new() } else { tables::text(&setup.0, "sign_in_ends").to_string() };
-    let was_used = connected.was_used && !needed;
+    sign_in(computer, &connected.full, &address, &known, connected.was_used && !needed)
+}
+
+/// `pulsar page --new-secret`: the secret, then the sign-in of a device that gets it. At a terminal only, since it shows the code.
+fn new_secret(computer: &Computer) -> Result<()> {
+    if !crate::at_terminal() {
+        return fail("a new secret is shown at a terminal only: run `pulsar page --new-secret` in one");
+    }
+    let person = Person { hears: &|line| computer.tell(line), lets_make: &|_| false, names: &|_| String::new(), code: &|| None };
+    let setup = connect::new_secret(computer, &person)?;
+    sign_in(computer, setup.state_repo(), connect::address(&setup), "", false)
+}
+
+/// Sign a device in, and note that one is.
+fn sign_in(computer: &Computer, full: &str, address: &str, known: &str, was_used: bool) -> Result<()> {
     let secret = Secret::need(computer)?;
-    let sign_in = SignIn { full: &connected.full, address: &address, known: &known, was_used, secret: &secret };
+    let sign_in = SignIn { full, address, known, was_used, secret: &secret };
     if let Some(ends) = sign_in.run(computer)? {
         let mut setup = connect::after_connect(computer)?; // the page's loop can have written it since
         setup.0.remove("sign_in_needed");

@@ -9,6 +9,7 @@ use github::data::Milestone;
 use github::milestones::{file_of, fill_the_bucket, left_by_the_person, ranking, words_in};
 use github::way::{self, Collection, Watching};
 use github::{Gh, Policy};
+use guard::strict::{self, Chosen};
 use guard::trust::Standing;
 use serde_json::json;
 
@@ -43,6 +44,37 @@ impl Goals {
     /// The owner's order, "" when it is not known or there is none.
     pub fn ranking(&self) -> String {
         self.0.as_deref().map(ranking).unwrap_or_default()
+    }
+
+    /// How strict the work is, in the words of a prompt: each value and who set it. `own` is what the constellation sets. A
+    /// milestone that sets others is named for its tasks.
+    pub fn strictness(&self, own: &Chosen) -> String {
+        let usual: Vec<String> = strict::RULES
+            .iter()
+            .map(|rule| {
+                let (value, by) = rule.holds(&Chosen::new(), own);
+                format!("{}: {value} (from {by})", rule.name)
+            })
+            .collect();
+        let mut said = vec![format!("How strict the work is: {}.", usual.join(", "))];
+        for one in self.0.iter().flatten().filter(|one| !is_closed(one)) {
+            let by = one.creator.as_ref();
+            let (kind, login) = by.map_or(("", ""), |by| (by.kind.as_str(), by.login.as_str()));
+            let title = title_of(one);
+            match strict::set_by(kind, login, one.description.as_deref().unwrap_or("")) {
+                Ok(chosen) if chosen.is_empty() => {}
+                Ok(chosen) => {
+                    let theirs: Vec<String> = strict::RULES
+                        .iter()
+                        .filter(|rule| chosen.contains_key(rule.key))
+                        .map(|rule| format!("{}: {}", rule.name, rule.holds(&chosen, own).0))
+                        .collect();
+                    said.push(format!("For a task of the milestone \"{title}\", the milestone sets {}.", theirs.join(", ")));
+                }
+                Err(fault) => said.push(format!("The text of the milestone \"{title}\" has a line that cannot be read: {fault}.")),
+            }
+        }
+        said.join(" ")
     }
 
     /// The goals that collect on a branch of their own, in the words of a prompt, "" without one. With `keeps` each such
@@ -214,5 +246,37 @@ mod tests {
         let theirs = words_in(&one("Other.", "open"));
         assert!(change(&open, Some(&one("Other.", "open")), Some(&theirs)).is_none(), "the person wrote it with pulsar");
         assert!(change(&open, Some(&one("Third.", "open")), Some(&theirs)).is_some(), "somebody wrote after the person");
+    }
+
+    #[test]
+    fn a_prompt_names_each_value_and_who_set_it() {
+        let by = |kind: &str| Some(guard::trust::Account { kind: kind.into(), login: "sam".into(), ..Default::default() });
+        let one = |title: &str, text: &str, kind: &str| Milestone {
+            title: title.into(),
+            description: Some(text.into()),
+            creator: by(kind),
+            ..Milestone::default()
+        };
+        let goals = Goals(
+            Ok(vec![
+                one("Export", "## How to work\n- Finish line: open. It grows.\n", "User"),
+                one("Quiet", "Text.", "User"),
+                one("Made by an app", "## How to work\n- Security: open\n", "Bot"),
+            ]),
+            None,
+        );
+        let said = goals.strictness(&Chosen::from([("security".into(), "open".into())]));
+        assert_eq!(
+            said,
+            "How strict the work is: Finish line: closed (from pulsar), Task size: large (from pulsar), Security: open (from the \
+             constellation). For a task of the milestone \"Export\", the milestone sets Finish line: open."
+        );
+    }
+
+    /// `base` checks a constellation's file and `guard` a milestone's text, and neither imports the other.
+    #[test]
+    fn both_places_take_the_same_values() {
+        let of_guard = strict::RULES.map(|rule| (rule.key, rule.values));
+        assert_eq!(of_guard, base::local::STRICT);
     }
 }

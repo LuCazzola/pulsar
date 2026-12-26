@@ -5,6 +5,7 @@ use std::sync::LazyLock;
 
 use base::text::{pattern, slug};
 use base::{Computer, Fault, Result, fail, files};
+use guard::strict;
 use jiff::Zoned;
 use jiff::civil::Date;
 use regex::Regex;
@@ -101,6 +102,7 @@ impl Milestone {
         if is_bucket(&title) {
             faults.push(format!("`{BUCKET}` is pulsar's own milestone: it is never written here"));
         }
+        faults.extend(strict::of_milestone(&rest).err().map(|fault| format!("`## How to work`: {fault}")));
         // The default branch is not known here. A choice of it is refused anyway: it is not under `agents/pulsar/`.
         faults.extend(Way::of_text(&rest, "main").err().map(|fault| fault.to_string()));
         if !faults.is_empty() {
@@ -430,6 +432,7 @@ mod tests {
         assert_eq!(read(&WHOLE.replace("2099-03-01", "none")).map(|one| one.due), Ok(Due::Never));
         assert_eq!(read(&WHOLE.replace("Due: 2099-03-01\n", "")).map(|one| one.due), Ok(Due::Unsaid));
         let gaps = [
+            ("- CSV", "- CSV\n\n## How to work\n- Finish line: ajar", "`closed` or `open`"),
             ("- CSV", "- <each behaviour>", "`## In scope`"),
             ("2099-03-01", "2099-3-1", "the due date is a day"),
             ("# Export", "Export", "the title"),

@@ -57,6 +57,12 @@ struct Shape {
     max_rounds: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     runs: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    finish_line: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    task_size: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    security: Option<String>,
     #[serde(skip_serializing_if = "String::is_empty")]
     usual_schedule: String,
     /// The last one: in TOML a table ends the plain values before it.
@@ -81,7 +87,11 @@ impl Shape {
     fn of(spec: &Table, read: Constellation, own: &OfConstellation, can: impl Fn(&str) -> String) -> Shape {
         let number = |key: &str| own.table.get(key).or(spec.get(key)).and_then(Value::as_i64);
         let schedule = [own.table.get("schedule"), spec.get("schedule"), spec.get("usual_schedule")].into_iter().flatten().next();
+        let word = |key: &str| own.table.get(key).or(spec.get(key)).and_then(Value::as_str).map(str::to_string);
         let mut out = Shape {
+            finish_line: word("finish_line"),
+            task_size: word("task_size"),
+            security: word("security"),
             description: read.description,
             max_rounds: number("max_rounds"),
             runs: number("runs"),

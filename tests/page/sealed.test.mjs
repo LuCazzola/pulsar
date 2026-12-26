@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {test} from 'node:test';
-import {GitHub, nameOf, sealFile, SECRET, state, TOKEN} from './github.mjs';
+import {GitHub, nameOf, openRequest, sealFile, SECRET, state, TOKEN} from './github.mjs';
 import {module} from './module.mjs';
 
 const {connect} = await module('github.js');
@@ -70,4 +70,27 @@ test('a picture has a name that says nothing, and only the right one at its plac
     github.answer = () => ({status: 200, body: file, headers: {}});
     await refused(page.media(PLACE, NAME), 'missing');
   }
+});
+
+test('a request goes out sealed, for its computer and its id alone, and a second try sends the same file', async () => {
+  const {page} = await client(), {sum} = await module('logic.js');
+  const body = {v: 1, id: '00000000-0000-4000-8000-000000000001', made: '', do: 'answer', value: 'a very secret answer'};
+  const content = await page.seal(PLACE, body), file = Buffer.from(content, 'base64');
+  assert.ok(!file.includes('secret') && !file.includes('answer'), 'the content is in the clear');
+  assert.deepEqual(JSON.parse(openRequest(PLACE, body.id, file)), body);
+  for (const [place, id, code] of [['me.other/app', body.id, SECRET], [PLACE, body.id.replace(/1$/, '2'), SECRET], [PLACE, body.id, OTHER]]) {
+    assert.throws(() => openRequest(place, id, file, code));
+  }
+  const put = [];
+  globalThis.fetch = async (url, {body}) => { put.push(JSON.parse(body).content); return new Response('{}', {status: 201}); };
+  await page.send(PLACE, body.id, content);
+  await page.send(PLACE, body.id, content);
+  assert.deepEqual(put, [content, content]);
+  assert.equal(await sum(content), createHash('sha1').update(`blob ${file.length}\0`).update(file).digest('hex'), 'git names the file so');
+});
+
+test('a device without the secret sends nothing', async () => {
+  const {page, github} = await client('', {sealed: false});
+  await refused(page.seal(PLACE, {id: 'x'}), 'nosecret');
+  assert.deepEqual([github.requests, github.wrong], [[], []]);
 });

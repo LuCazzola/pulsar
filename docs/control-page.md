@@ -9,7 +9,7 @@ Look at it first: <https://lucazzola-pulsar.github.io/?demo>. The example speaks
 **<https://lucazzola-pulsar.github.io>. Everybody uses this one page, so you host nothing.** You need a GitHub account.
 
 - What you see comes from your own private repository, `pulsar-state`, with your own token. Your browser speaks to GitHub, and to no other server.
-- What your computers write there is [sealed](#the-sealed-page): GitHub, and somebody who has the token alone, cannot read it.
+- What your computers write there, and what you ask from the page, is [sealed](#the-sealed-page): GitHub, and somebody who has the token alone, cannot read it, and orders nothing.
 - Several repositories are on the same page. Run `pulsar page` in each one, then choose at the top. Each has its own constellations, questions and "Pause".
 - Several computers can work on one repository. The page shows the project once, and the agents of each computer under its name, with their own switches.
 - You choose that name at `pulsar page`; `--name` changes it. People who can read the project can read it. `--off` takes this computer off the page.
@@ -61,10 +61,12 @@ A computer encrypts `state.json` and each picture before it pushes them: AES-256
 - Each file is bound to its folder and its kind. A device with the secret shows nothing of a file that was changed, moved, or is not sealed, and says so. Of a state that is not sealed, it takes only the computer's name.
 - A picture has a name there that says nothing about it: an HMAC of its name here.
 - All repositories and computers of yours have one secret. A second computer asks for it once, at `pulsar page` in a terminal. `pulsar page --code` shows it on a computer that has it.
+- Each request is sealed too, for one computer and one id, with a key of its own. A computer opens the seal before it reads anything of the request. A plain, changed or moved one is refused.
 - Without the secret, or with a damaged file of it, a computer writes nothing and does no request of the page. `pulsar status` and `pulsar doctor` say why.
-- What stays visible there: the names of the folders, which hold the names of your repositories, the sizes and the times. Your requests from the page are still plain text.
+- After a lost device, `pulsar page --new-secret` in a terminal makes a new secret and shows the code that signs a device in. It leaves a note, sealed with the old secret, in `changed/`. Each other computer that reads it gives its old secret up and does nothing until you type the new code at `pulsar page`. The computer that made the new secret runs `pulsar page` as before. A new sign-in takes no request along that still waited on the device: the page says how many were not sent.
+- What stays visible there: the names of the folders, which hold the names of your repositories, the sizes and the times.
 
-**When you come from an older pulsar.** On each computer, run `pulsar update`, then `pulsar page`. Then scan the new code on each device: a sign-in from before has no secret. Until then the page says what to run. The first sealed state takes the plain files away. GitHub replaces the history of `pulsar-state` at most writes, but it is not known how long it keeps the old commits. Who must be sure deletes the repository, and runs `pulsar page` again.
+**When you come from an older pulsar.** On each computer, run `pulsar update`, then `pulsar page`. Then scan the new code on each device: a sign-in from before has no secret. Until then the page says what to run. A page of an older version sends plain requests, which are refused: load the page again. The first sealed state takes the plain files away. GitHub replaces the history of `pulsar-state` at most writes, but it is not known how long it keeps the old commits. Who must be sure deletes the repository, and runs `pulsar page` again.
 
 ## The password
 
@@ -129,7 +131,7 @@ The page never merges. "OK" opens the pull request on GitHub, in a new tab, and 
 | The page is hidden | It reads nothing. |
 | The state is older than 20 minutes | It says "Last seen …", and names the computer that may be off. |
 | You want to see what was asked | "Last requests" under "Work" shows each one, its time and its result. One that this device did not send is marked. |
-| A state was changed, moved, or is not sealed | The page shows nothing of it, and names the computer that needs an update. |
+| A state was changed, moved, or is not sealed | The page shows nothing of it, and names the computer that needs an update. What waited for that computer is told as not done. |
 | Somebody else changed the state | A push of your computer that fails does not count. Your computer writes its own again within a minute, and the page says so for 3 days. |
 | Something stopped | It says what, why, and since when. The note goes when it works again. |
 

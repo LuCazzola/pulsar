@@ -1,6 +1,6 @@
 // What this device keeps, and only encrypted: the token, and the requests that still wait. The key comes from the password.
 export const TRIES = 10, LENGTH = 12, ROUNDS = 1e6;
-const BOX = 'pulsar.box', COUNT = 'pulsar.tries', KEPT = 'pulsar.kept';
+const BOX = 'pulsar.box', COUNT = 'pulsar.tries', KEPT = 'pulsar.kept', UNSENT = 'pulsar.unsent';
 const text = new TextEncoder(), random = n => crypto.getRandomValues(new Uint8Array(n));
 const pack = bytes => btoa(Array.from(new Uint8Array(bytes), b => String.fromCharCode(b)).join('')), unpack = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 const read = name => { try { return localStorage.getItem(name); } catch { return null; } };
@@ -62,7 +62,7 @@ export function weak(password) {
 }
 
 let turn = 0;
-export function clear() { turn++; [BOX, COUNT, KEPT, 'pulsar.token', 'pulsar.waiting', 'pulsar.repo'].forEach(drop); }
+export function clear() { turn++; [BOX, COUNT, KEPT, UNSENT, 'pulsar.token', 'pulsar.waiting', 'pulsar.repo'].forEach(drop); }
 
 // Keeps the token under a new password. Returns the key.
 export async function make(password, secret) {
@@ -87,6 +87,11 @@ export const open = password => alone(async () => {
     return {left: TRIES - n};
   }
 });
+
+// How many requests still wait here. It is the one thing that is kept in the clear: a new sign-in cannot open the others,
+// and says how many it drops.
+export function tally(count) { try { localStorage.setItem(UNSENT, String(count)); } catch { /* nothing is kept */ } return true; }
+export const tallied = () => Number(/^\d{1,3}$/.exec(read(UNSENT) ?? '')?.[0] ?? 0);
 
 export async function keep(key, data) {
   const mine = ++turn, sealed = await seal(key, KEPT, data);

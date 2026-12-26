@@ -7,7 +7,7 @@ import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {Browser, Page, serve} from './browser.mjs';
 import {module} from './module.mjs';
-import {CODE, sealLink, TOKEN} from './github.mjs';
+import {CODE, openRequest, sealLink, TOKEN} from './github.mjs';
 
 const sealed = await module('sealed.js');
 const [bare, place, spool] = process.argv.slice(2), secret = readFileSync(join(bare, '..', 'config', 'page.key'), 'utf8').trim(), API = 'https://api.github.com', HOME = '/repos/acme/pulsar-state';
@@ -41,7 +41,7 @@ const github = {
     const [, id] = method === 'PUT' && new RegExp(`^${HOME}/contents/${place.replaceAll('.', '\\.')}/requests/([0-9a-f-]{36})\\.json$`).exec(path) || [];
     if (id) {
       const body = Buffer.from(JSON.parse(postData).content, 'base64');
-      requests.push(JSON.parse(body));
+      requests.push(JSON.parse(openRequest(place, id, body, secret)));
       writeFileSync(join(spool, `${id}.tmp`), body);
       renameSync(join(spool, `${id}.tmp`), join(spool, `${id}.json`));  // the computer never reads half a request
       return say(201);

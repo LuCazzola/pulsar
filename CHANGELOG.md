@@ -8,15 +8,19 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 
 - A loop on one number for the scientist: a plan with a `## Loop` part, then `pulsar loop`. It keeps a try only when it is better twice, as a commit, and takes each other one back.
 - A try of that loop can be a job at a place, with the line `- Job:` in `## Loop`, so that it may take hours.
+- How strict the work is: `finish_line`, `task_size` and `security` in a constellation, or `## How to work` in a milestone. With the usual values, a task of the agents joins a milestone only with a line `Proves:` of one of its "Done when" lines.
 - Each task has a scratch folder that its next session finds again, in `$PULSAR_SCRATCH/<issue>/`, until the task is closed. `[limits] scratch_gb` (2) limits one.
 
 **Changed**
 
+- A loop on one number counts no run that changed a measuring file and put it back, and no try with an empty folder in `May change`. An empty folder that a run made is deleted. A session that was cut after the push of a try goes on with `pulsar loop` alone.
 - The end of a job's log goes to no issue, also in a private repository, unless the file of the place says `public_log = true`. A text for the control page names no path and no machine of this computer.
 - What your computers write into `pulsar-state` is encrypted with a secret that GitHub never gets. On each computer, run `pulsar page`, then scan the new code on each device. A second computer asks for the code that `pulsar page --code` shows on the first.
+- What you ask from the page is sealed with that secret too, so the token of the page alone orders nothing. Load the page again after the update: a plain request of an older page is refused. After a lost device, `pulsar page --new-secret` locks it out.
 - The question about a merge into your default branch comes when a goal says so. Without a line `Ask:` in its milestone, that is when its last task is closed. `Ask: each change` asks as before, and `Ask: never` not at all. A new third answer, "Not until the goal is done", is kept in the milestone.
 - A session's guard refuses a `gh` call that is hidden behind `hash -p`, `BASH_ALIASES`, or the input or the joined words of `ssh`.
 - The guard also refuses a call that writes Bash's table of aliases by its name, and a `gh` call that `watch` joins from words.
+- After you change a protected file, each open branch of an agent can still take it in. A session has two new commands for that: `pulsar take-in` and `pulsar switch`. `pulsar take-in --abort` takes a merge with conflicts back.
 - `pulsar update` alone brings a computer up to date: no repository needs a change for a version. It opens one pull request where the owner's workflow is an untouched older one. A new repository gets no line `version`, and an older line decides nothing.
 - A setting that the program does not know in a table on safety, such as `[sandbox]` or `[review]`, stops the start and says `pulsar update`.
 - Settings without `[sandbox] deny_read` now hide the home folder, as the template does.

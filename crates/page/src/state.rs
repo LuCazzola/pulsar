@@ -400,6 +400,8 @@ struct Draft {
     decisions: Vec<String>,
     #[serde(default)]
     limits: Vec<String>,
+    #[serde(default)]
+    how_to_work: Vec<String>,
 }
 
 /// The talks of one repository as `state.json` has them: the interviews, the oldest first, and what was said about each
@@ -430,8 +432,13 @@ impl Talk {
 impl Draft {
     fn shown(&self) -> Value {
         let plain = |lines: &[String]| lines.iter().map(|line| plain_text(line)).collect::<Vec<_>>();
-        let parts =
-            [("In scope", &self.in_scope), ("Out of scope", &self.out_of_scope), ("Decisions", &self.decisions), ("Limits", &self.limits)];
+        let parts = [
+            ("In scope", &self.in_scope),
+            ("Out of scope", &self.out_of_scope),
+            ("Decisions", &self.decisions),
+            ("Limits", &self.limits),
+            ("How to work", &self.how_to_work),
+        ];
         let part = |(name, lines): (&str, &Vec<String>)| (!lines.is_empty()).then(|| json!({"name": name, "lines": plain(lines)}));
         json!({
             "short": self.short, "plain": self.plain, "done_when": plain(&self.done_when), "due": self.due, "tasks": self.in_scope.len(),
