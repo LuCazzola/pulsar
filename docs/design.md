@@ -63,7 +63,7 @@ The program reads and writes the files of 0.3, so an update keeps everything. It
 | `crates/desk` | what the runner does on GitHub with its own token: what a session asks for, the locks of several computers, and the watch over the default branch | `crates/base`, `crates/github`, `crates/guard` and `crates/jobs` |
 | `crates/github` | issues, pull requests, runs, records, notebooks and milestones, whose word counts, the pull request of the collected work, the loop on one number, and the app: how it is made, its checks and its tokens | `crates/base` and `crates/guard` |
 | `crates/guard` | the guards of a session: what a tool call may do, and who is trusted | no other crate of ours |
-| `crates/page` | the control page's side of this computer: its state and the private repository of it, what an agent shows, checked twice, and the token, the seal and the QR code that sign a phone in. The page itself, `web/`, is in the program | `crates/base`, `crates/desk`, `crates/github`, `crates/guard`, `crates/jobs` and `crates/session` |
+| `crates/page` | the control page's side of this computer: its state and the private repository of it, what an agent shows, checked twice, and the secret that seals the state, the token, the seal and the QR code that sign a phone in. The page itself, `web/`, is in the program | `crates/base`, `crates/desk`, `crates/github`, `crates/guard`, `crates/jobs` and `crates/session` |
 | `crates/repository` | what pulsar puts into a repository and takes out of it: its files against their templates, and the clean-up of an older pulsar | `crates/base` |
 | `crates/requests` | what the control page asks of this computer: each request in its exact form, from a person who may control pulsar, and once | `crates/base`, `crates/github`, `crates/guard`, `crates/jobs`, `crates/page`, `crates/run` and `crates/talk` |
 | `crates/session` | one session of a coding agent: its account, its environment, its texts, its setup in a box, the locked start, its end, and whether a cut one may go on | `crates/base` |
@@ -175,7 +175,8 @@ Some work has no acceptance check: nobody can say beforehand what a good result 
   - A better try is run again. It is kept only when both runs gain enough, as one commit that is pushed at once. The number that counts is the worse of the two. Any other try leaves the files as they were.
   - What measures is compared with the commit of the plan, never with the try before, so that small changes cannot add up. A file that git ignores counts too, and a link counts with what it leads to. What a run adds there is deleted. `May change` holds no file that git ignores, no link and no repository of its own, since no try could keep them or take them back.
   - The tries stand in one comment for each 25 of them, which is rewritten after each run. A row is there before its command runs, so a cut session counts that try once and loses none.
-  - It ends at its number of tries, at its hours by GitHub's clock, at a planned stop or at a pause. A try in it is no failed try of the question. A try cannot be a job yet, so it has to fit into one command.
+  - It ends at its number of tries, at its hours by GitHub's clock, at a planned stop or at a pause. A try in it is no failed try of the question. A run without a job has to fit into one command.
+  - With `- Job:` each run is a job ([jobs.md](jobs.md#a-loop-whose-runs-are-jobs)). A job takes a commit on GitHub, so a try is committed and pushed before it is judged, and a try that is not kept is taken off the branch again with a forced push of the agent's own branch.
 - **No experiment merges.** A `research` session has its own branch pushed, and opens no pull request. A result that should become code is a normal task for the builder.
 - Long runs are jobs ([jobs.md](jobs.md)). The session ends, and the job puts the question back.
 
@@ -199,7 +200,7 @@ Milestones go by the owner's ranking: a line `Rank: 2` at the end of the milesto
 
 **Branches.** All are under `agents/pulsar/`. `agents/pulsar/<agent>/<name>` is a work branch, and goes at its merge. `agents/pulsar/<name>` is a collection branch, the target of a constellation: `main` by default, another for a release line. The runner makes it, and brings the default branch in at each sync. When both changed the same lines, the sync stops, and a person merges.
 
-**A goal can collect on a branch of its own.** Three lines at the end of a milestone's text say so: `Branch: agents/pulsar/<name>`, `Next: agents/pulsar/<name>` and `Ask: each change`, `goal done` or `never`. `github::way` reads them. `Ask:` is read and kept, and nothing acts on it yet.
+**A goal can collect on a branch of its own.** Three lines at the end of a milestone's text say so: `Branch: agents/pulsar/<name>`, `Next: agents/pulsar/<name>` and `Ask: each change`, `goal done` or `never`. `github::way` reads them.
 
 - **What wins** for a task is the milestone's `Branch:`, then the `target` of the constellation, then `agents/pulsar/main`. The runner notes the branch at the task's first push, and the task keeps it.
 - **The branch** is made before the first session of a goal with an open issue, and takes in the next one there. The prompt names it. A line that cannot be read holds the tasks of that milestone.
@@ -218,6 +219,14 @@ Milestones go by the owner's ranking: a line `Rank: 2` at the end of the milesto
 - Each commit is one of three: a merge that the reviewer approved, git's own merge of the default branch, or the owner's push.
 
 Else the page says why, and the owner runs `pulsar approve`.
+
+**When the owner is asked** is the milestone's `Ask:`, and `goal done` without the line (`github::due`). The runner opens the pull request only when the question is due, and the page asks only then. One that is open from before stays open.
+
+- **The goal of a change** is the milestone of the task in its `Fixes #<n>:`. The commits come from git and each page of pull requests is read, so no cut list hides a change. A goal is done when no task of it is open but those in `ready-for-human`.
+- **`goal done`** asks when the goal is done, **`each change`** at once, **`never`** not at all.
+- **Work of no goal**, such as of `Issueless`, goes with the next question of a goal. It asks at once when a goal asks at each change, or when no unfinished goal here will ask.
+- **"Not until the goal is done"** writes `Ask: goal done` into each unfinished goal that asks at each change, with the person's own `gh`. So it holds on each computer. It is not offered while a finished goal asks.
+- **In doubt** nothing is opened or asked: a milestone that cannot be read, or no answer of GitHub. The run and the page say why.
 
 **The owner's own work is not slowed.** With `[review] scope = "agents"`, a workflow posts the status on the owner's pull requests. GitHub cannot require a status for some only. It runs from the base branch, so a pull request cannot change its judge. The owner must have opened it, made the last change and made each commit, by the account's id. An organization is no person: there it takes the names in `[trust] control`. Any doubt means no status.
 
@@ -260,6 +269,10 @@ Only strangers wait. Nothing asks a trusted person for an extra step.
 - The status belongs to a commit, not to a base. So the base is checked at the creation, at the status and at the merge.
 
 **Two guards.** The `role-guard` holds roles and protected files. The `session-guard` holds what needs GitHub's answer or a memory of the session. Both come from the program and fail closed. `max_tasks` is counted for `code` and `research` sessions: a reviewer's work is done before a hook could refuse it.
+
+**The next task goes by time.** The runner notes when a session starts and ends, and the session cannot write that note. While more than half of the time is left, a next task is allowed whatever `max_tasks` says. After that `max_tasks` counts again, so the setting limits the second half only. A coder also needs the pull request of each task before, unless that task was closed or set aside. The guard judges this where the model types it, at a new issue branch and at the move to `in-progress`. The runner does not: `pulsar push` in a script claims as before.
+
+**Chores are one task.** A planner's task says its outcome for a person, a reason, its checks and one reach goal. A task with the label `chore` says less, and the runner puts it into the one `chores` task of its milestone, after a planner's session and under the lock of the planning round. A planner that lost the round while it worked collects nothing. `Prio:CRITICAL`, `Prio:HIGH`, a task that another waits for, and every chore while the target branch is red stay alone. A stranger's chore, or a chores task that a stranger changed, brings nothing into the queue.
 
 ## The computer
 
@@ -314,6 +327,7 @@ A move from an older layout is still a text in `/pulsar:init`, with `pulsar comp
 
 **No server.** Page and computer meet in one small private repository, `pulsar-state`. The page reads `state.json`, and writes one file for each request.
 
+- **The state is sealed, because the token is on a phone.** A secret of 128 bits, which never goes to GitHub, encrypts what a computer writes (`page::secret`, `web/js/sealed.js`). HKDF makes one key for each use. Each file is bound to its folder and kind, so it cannot be moved. The code that a second computer asks for is the secret itself, so nothing has to lie on GitHub for it. One secret for all computers and repositories, because they share one repository and one page. A computer without it writes nothing: a plain state is never a way out.
 - **A token of your own, not a login button.** GitHub's web login needs a client secret, and its device login gives no cross-origin answer. A fine-grained token works: one repository, Contents only.
 - **One page for everybody**, so nobody hosts anything. The price: who can change its files could read tokens. An organization holds that page and nothing else, because browser storage is shared by all pages of one origin.
 - **One question at a time**, with all that an answer needs. A graph of the runs, folded constellations and long texts were tried and dropped.

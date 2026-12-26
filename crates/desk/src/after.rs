@@ -5,17 +5,18 @@ use base::lines::labels;
 use base::repository::collection;
 use base::text::{cut, pattern};
 use base::{Fault, Result};
-use github::Asks;
+use github::chores;
 use github::data::{Comment, Issue, Pull};
 use github::labels::Labels;
 use github::trust::Whose;
 use github::unblock::{Waiting, release};
+use github::{Asks, Policy};
 use guard::trust::Standing;
 use serde::Deserialize;
 use serde_json::json;
 
 use crate::project::{Now, PREFIX, whole_task};
-use crate::review::{Merging, merge_one};
+use crate::review::{Merging, merge_one, rounds_before};
 use crate::{Locks, Project};
 
 /// Merge what the reviewer approved and GitHub did not merge then: no reviewer looks at an approved commit again. One line for
@@ -50,6 +51,33 @@ pub fn merge_approved(project: &Project) -> Vec<String> {
         lines.push(format!("approved pull requests were not looked at: {}", cut(fault.first_line(), 160)));
     }
     lines
+}
+
+/// Put each new chore into the chores task of its milestone. The caller holds the lock of the planning round, so that no
+/// other computer does the same at once. `red`: the target branch is red.
+pub fn collect_chores(project: &Project, red: bool) -> Vec<String> {
+    let mut lines = Vec::new();
+    if project.is_paused() {
+        return lines;
+    }
+    let mut each = || -> Result<()> {
+        let now = project.open()?;
+        let azimuth = now.clone.text(".skills/azimuth/azimuth.toml")?;
+        let labels = Labels::noted(&labels(azimuth.as_deref()));
+        chores::collect(now.hands.github(), &now.policy, &labels, red, |chore, into| {
+            lines.push(format!("#{chore} is part of the chores task #{into}"));
+        })
+    };
+    if let Err(fault) = each() {
+        lines.push(format!("chores were not collected: {}", cut(fault.first_line(), 160)));
+    }
+    lines
+}
+
+/// How often a verdict sent a pull request back, in all.
+pub fn sent_back(github: &impl Asks, policy: &Policy, number: u64) -> Result<usize> {
+    // No commit is left out: no head has an empty name.
+    rounds_before(github, policy, number, "")
 }
 
 /// Close the task of each pull request of the agents that merged into the target, and free what waited for it. This finds

@@ -130,6 +130,10 @@ impl Desk<'_> {
         done.map_err(|why| not_pushed(branch, why))?;
         if let Some((issue, target)) = &task {
             now.start(*issue, target)?;
+            // A rework goes on with an open pull request, and opens none: the next task counts it as this one's.
+            if let Some(pull) = now.open_pulls().ok().into_iter().flatten().find(|pull| pull.head.branch == *branch) {
+                memory::opened(self.work, pull.number, *issue).map_err(crate::desk::no)?;
+            }
         }
         Ok(format!("{branch} is at {short} on GitHub"))
     }

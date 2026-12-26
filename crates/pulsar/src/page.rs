@@ -6,10 +6,11 @@ use base::{Computer, Fault, Result, computer, fail, routines, tables};
 use clap::Args;
 use page::connect::{self, Person, Wish as Connect};
 use page::publish::{self, Outcome};
+use page::secret::Secret;
 use page::show::{self, Wish};
 
-use crate::sign_in::SignIn;
-use crate::terminal::{ask, says_yes};
+use crate::sign_in::{SignIn, show_secret};
+use crate::terminal::{ask, line, says_yes};
 
 /// So long the first build of a page of one's own may take at GitHub.
 const FIRST_BUILD: Duration = Duration::from_secs(5 * 60);
@@ -22,6 +23,9 @@ pub struct Setup {
     /// The page shows this repository no more
     #[arg(long, conflicts_with_all = ["name", "create", "address", "site"])]
     off: bool,
+    /// Show the code that another computer of yours asks for, and do nothing else
+    #[arg(long, conflicts_with_all = ["off", "name", "create", "address", "site", "repo"])]
+    code: bool,
     /// The name of this computer on the page
     #[arg(long, default_value = "")]
     name: String,
@@ -41,6 +45,12 @@ pub fn page(computer: &Computer, asked: &Setup) -> Result<()> {
     if computer::in_session_of_an_agent() {
         return fail("the control page is the owner's; an agent session does not set it up");
     }
+    if asked.code {
+        if !crate::at_terminal() {
+            return fail("the code is shown at a terminal only: run `pulsar page --code` in one");
+        }
+        return show_secret(&Secret::need(computer)?);
+    }
     let repo = routines::named_or_here(computer, &asked.repo)?;
     if asked.off {
         computer.tell(connect::take_off(computer, &repo)?);
@@ -54,6 +64,11 @@ pub fn page(computer: &Computer, asked: &Setup) -> Result<()> {
         names: &|free| {
             let question = format!("The name of this computer on the page. People who can read the project see it too. [{free}] ");
             if is_there { ask(&question).unwrap_or_default() } else { String::new() }
+        },
+        code: &|| {
+            let question =
+                "Another computer of yours seals the page. On it, run `pulsar page --code`, and type that code here (it does not show): ";
+            is_there.then(|| line(question, false).ok()).flatten()
         },
     };
     let wish = Connect { repo: &repo, address: asked.address.as_deref(), name: &asked.name, state_repo: &asked.create };
@@ -73,10 +88,18 @@ pub fn page(computer: &Computer, asked: &Setup) -> Result<()> {
         computer.tell("Sign your phone in: run `pulsar page` in a terminal.");
         return Ok(());
     }
-    let known = tables::text(&setup.0, "sign_in_ends").to_string();
-    let sign_in = SignIn { full: &connected.full, address: &address, known: &known, was_used: connected.was_used };
+    // A sign-in from before the page was sealed opens nothing any more.
+    let needed = tables::says(setup.0.get("sign_in_needed"));
+    if needed && connected.was_used {
+        computer.tell("\nThe page is sealed now. Each device that was signed in signs in once more.");
+    }
+    let known = if needed { String::new() } else { tables::text(&setup.0, "sign_in_ends").to_string() };
+    let was_used = connected.was_used && !needed;
+    let secret = Secret::need(computer)?;
+    let sign_in = SignIn { full: &connected.full, address: &address, known: &known, was_used, secret: &secret };
     if let Some(ends) = sign_in.run(computer)? {
         let mut setup = connect::after_connect(computer)?; // the page's loop can have written it since
+        setup.0.remove("sign_in_needed");
         setup.0.insert("sign_in_ends".into(), ends.into());
         setup.write(computer)?;
     }
