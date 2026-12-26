@@ -39,7 +39,9 @@ pause() {
 land() {
     head="$(git rev-parse HEAD)"
     git push -qf origin "HEAD:refs/heads/$1" || stop "$repo did not take the branch $1"
-    open="$(gh pr list --repo "$repo" --head "$1" --state open --json number --jq '.[0].number // ""')" ||
+    # A fork can have a branch of the same name: its pull request is not this one.
+    open="$(gh pr list --repo "$repo" --head "$1" --state open --json number,isCrossRepository \
+        --jq 'map(select(.isCrossRepository | not)) | .[0].number // ""')" ||
         stop "GitHub did not list the pull requests of $1"
     [ -n "$open" ] || gh pr create --repo "$repo" --base main --head "$1" --title "$2" --body "Made by scripts/publish.sh." >&2 ||
         stop "GitHub did not open the pull request of $1"
@@ -80,7 +82,11 @@ main() {
     for program in git gh jq ssh-keygen awk sha256sum; do
         command -v "$program" >/dev/null 2>&1 || stop "$program is missing: install it"
     done
-    gh attestation verify --help >/dev/null 2>&1 || stop "this gh has no \`gh attestation\`: install gh 2.49 or newer"
+    # An older `gh` has the command and not each option of the check before the seal, which would stop a release half way.
+    help="$(gh attestation verify --help 2>/dev/null)" || stop "this gh has no \`gh attestation\`: install a newer gh"
+    for option in --signer-workflow --source-digest --source-ref; do
+        case "$help" in *"$option "*) ;; *) stop "this gh has no \`$option\` for \`gh attestation verify\`: install a newer gh" ;; esac
+    done
     key="$(realpath -- "$2")" && [ -f "$key" ] || stop "there is no sealing key at $2"
     work="$(mktemp -d)"
     trap 'rm -rf "$work"' EXIT

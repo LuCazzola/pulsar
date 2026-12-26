@@ -19,18 +19,28 @@ after() { option="$1"; shift; while [ "$1" != "$option" ]; do shift; done; print
 # The file that stands for the open pull request of the branch $1.
 pull() { printf '%s/pull-%s' "$at" "$(printf '%s' "$1" | tr / -)"; }
 cut() { grep -qxF "$2" "$at/cut-$1" 2>/dev/null; }
+# What GitHub knows of the files: the line of $at/$1, or else $2.
+truth() { cat "$at/$1" 2>/dev/null || printf '%s' "$2"; }
+# As GitHub: a call that asks with the option $1 for another value than $2 is refused, and one that does not ask is not.
+asks() { flag="$1" true="$2"; shift 2; case " $* " in *" $flag $true "*) ;; *" $flag "*) exit 1 ;; esac; }
 case "$1 $2" in
 "run list")
     case "$*" in *release.yml*) echo '[]'; exit 0 ;; esac
     [ ! -e "$at/cut-checks" ] || exit 1
-    if [ -e "$at/red" ] || { [ -e "$at/red-at" ] && [ "$(after --commit "$@")" = "$(cat "$at/red-at")" ]; }; then echo '[{"status":"completed","conclusion":"failure"}]'
+    red="$(truth red-at none)"
+    [ ! -e "$at/red-branch" ] || red="$(git -C "$bare" rev-parse "refs/heads/$(cat "$at/red-branch")" 2>/dev/null)"
+    if [ -e "$at/red" ] || [ "$(after --commit "$@")" = "$red" ]; then echo '[{"status":"completed","conclusion":"failure"}]'
     else echo '[{"status":"completed","conclusion":"success"}]'; fi ;;
 "release download")
     [ ! -e "$at/cut-build" ] || exit 1
     while [ "$1" != --dir ]; do shift; done
     cp "$at"/built/* "$2" ;;
 "pr list")
-    [ ! -e "$(pull "$(after --head "$@")")" ] || echo 1 ;;
+    # A pull request of a fork, whose branch has the same name, is listed too.
+    own="" fork=""
+    [ ! -e "$(pull "$(after --head "$@")")" ] || own='{"number":1,"isCrossRepository":false}'
+    [ ! -e "$at/fork" ] || fork='{"number":2,"isCrossRepository":true}'
+    printf '[%s]' "$fork${fork:+${own:+,}}$own" | jq -r "$(after --jq "$@")" ;;
 "pr create")
     branch="$(after --head "$@")"
     ! cut pr "$branch" || exit 1
@@ -44,9 +54,14 @@ case "$1 $2" in
     rm "$(pull "$3")" ;;
 "attestation verify")
     [ ! -e "$at/no-command" ] || exit 1
-    [ "$3" != --help ] || exit 0
+    if [ "$3" = --help ]; then
+        printf '      %s string\n' --repo --signer-workflow --source-digest --source-ref | grep -vF -e " $(truth no-flag none) "
+        exit 0
+    fi
     [ ! -e "$at/no-attestation" ] || exit 1
-    [ ! -e "$at/built-from" ] || case "$*" in *"--source-digest $(cat "$at/built-from") "*) ;; *) exit 1 ;; esac ;;
+    asks --source-digest "$(truth built-from "$(git -C "$bare" rev-parse 'refs/tags/v9.0.0^{commit}')")" "$@"
+    asks --source-ref "$(truth built-ref refs/tags/v9.0.0)" "$@"
+    asks --signer-workflow "$(truth built-by LuCazzola/pulsar/.github/workflows/release.yml)" "$@" ;;
 *) exit 1 ;;
 esac
 "#;
@@ -186,16 +201,20 @@ fn one_command_makes_a_release_that_an_update_finds_and_a_cut_leaves_no_half_of_
     let owner = Owner::new();
     let here = &owner.here;
     assert!(here.start(Path::new(super::MINE), &["install"]).status.success());
+    owner.cut("fork", "");
     for (file, content, said) in [
         ("cut-checks", "", "did not list the runs"),
         ("red", "", "is not green"),
         ("cut-push", "pulsar: release: v9.0.0", "did not take the branch release/v9.0.0"),
         ("cut-pr", "release/v9.0.0", "did not open the pull request"),
+        ("red-branch", "release/v9.0.0", "is not green"),
         ("cut-merge", "release/v9.0.0", "is not merged yet"),
         ("cut-push", "tag", "did not take the tag"),
         ("cut-build", "", "are not there yet"),
         ("no-attestation", "", "does not attest"),
         ("built-from", "0123456789012345678901234567890123456789", "does not attest"),
+        ("built-ref", "refs/heads/other", "does not attest"),
+        ("built-by", "LuCazzola/pulsar/.github/workflows/other.yml", "does not attest"),
         ("cut-push", "pulsar: release: v9.0.0, sealed", "did not take the branch release/v9.0.0-sealed"),
         ("cut-pr", "release/v9.0.0-sealed", "did not open the pull request"),
         ("cut-merge", "release/v9.0.0-sealed", "is not merged yet"),
@@ -298,9 +317,17 @@ fn a_tag_that_main_never_had_or_that_is_not_green_gets_no_seal() {
 #[test]
 fn a_gh_without_attestations_stops_the_release_before_it_changes_anything() {
     let owner = Owner::new();
-    owner.cut("no-command", "");
     let before = owner.published();
-    let done = owner.publish();
-    assert!(!done.status.success() && text(&done).contains("has no `gh attestation`"), "{}", text(&done));
-    assert_eq!(owner.published(), before);
+    for (file, content, said) in [
+        ("no-command", "", "has no `gh attestation`"),
+        ("no-flag", "--signer-workflow", "has no `--signer-workflow`"),
+        ("no-flag", "--source-digest", "has no `--source-digest`"),
+        ("no-flag", "--source-ref", "has no `--source-ref`"),
+    ] {
+        owner.cut(file, content);
+        let done = owner.publish();
+        assert!(!done.status.success() && text(&done).contains(said), "{file} {content}: {}", text(&done));
+        assert_eq!(owner.published(), before, "{file} {content}");
+        fs::remove_file(owner.here.path("home/github").join(file)).expect("the cut");
+    }
 }
