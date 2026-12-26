@@ -1,7 +1,7 @@
 ---
 name: reviewer-2
 can: challenge
-model: claude-opus-5-5
+model: claude-opus-5-6
 effort: high
 max_minutes: 60
 max_tasks: 1

@@ -136,7 +136,7 @@ impl Now<'_> {
     }
 
     fn started(&self, issue: u64) -> PathBuf {
-        self.project.computer.state.join("goals").join(self.project.routine.repo()).join(issue.to_string())
+        way::started_note(self.project.computer, self.project.routine.repo(), issue)
     }
 
     /// The commit of a branch on GitHub, "" when it is not there.

@@ -81,6 +81,8 @@ fn with<T>(work: &Path, github: &dyn GitHub, act: impl FnOnce(&mut Session) -> R
         line: Default::default(),
         beside: false,
         moved: false,
+        queued: Vec::new(),
+        unqueued: Vec::new(),
     };
     let answer = act(&mut session);
     held.memory = session.memory;

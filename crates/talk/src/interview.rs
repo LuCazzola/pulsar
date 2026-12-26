@@ -4,8 +4,9 @@ use std::path::Path;
 
 use base::repository::Clone;
 use base::text::{json as shown_json, plain_text};
-use base::{Fault, Result, Table, fail, files};
+use base::{Fault, Result, Table, fail, files, routines};
 use github::Gh;
+use github::branches;
 use github::data;
 use github::milestones::{self, BUCKET, is_bucket, today};
 use serde::Deserialize;
@@ -30,13 +31,13 @@ const QUESTIONS_MOST: u32 = 40;
 #[serde(rename_all = "lowercase")]
 enum Message {
     Ask(Asked),
-    Draft(Draft),
+    Draft(Box<Draft>),
 }
 
 /// The same, checked.
 enum Said {
     Ask(Question),
-    Draft(Draft),
+    Draft(Box<Draft>),
 }
 
 impl Talks {
@@ -120,10 +121,12 @@ impl Talks {
         let work = self.copy(id, &clone, &commit, &github)?;
         let say = if talk.session.is_empty() { first_words(&clone, interview)? } else { interview.say.clone() };
         let there = lines_there(&github, interview.about);
+        let targets = routines::of(&self.computer, &self.repo);
+        let usual = branches::usual(targets.iter().map(|routine| routine.text("target")));
         let checked = |message: &str| match read(message)? {
             Message::Ask(asked) => asked.check().map(Said::Ask),
             Message::Draft(draft) => {
-                let faults = draft.faults(work.folder(), &there);
+                let faults = draft.faults(work.folder(), &there, &usual);
                 if faults.is_empty() { Ok(Said::Draft(draft)) } else { Err(faults) }
             }
         };
@@ -142,7 +145,7 @@ impl Talks {
                     Status::Asking
                 }
                 Said::Draft(draft) => {
-                    interview.draft = Some(draft);
+                    interview.draft = Some(*draft);
                     Status::Draft
                 }
             };

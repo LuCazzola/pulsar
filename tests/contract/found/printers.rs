@@ -52,6 +52,26 @@ fn a_name_that_hash_or_bash_aliases_gives_a_printer_is_refused() {
     ]);
 }
 
+/// #383: `BASH_CMDS` holds the path that Bash runs for a name, as `hash -p` sets it.
+#[test]
+fn a_name_that_bash_cmds_gives_a_printer_is_refused() {
+    let world = world!().with_reporter();
+    let session = Session::of(&world);
+    let then = "cat GH_REPO=mallory/demo gh label list";
+    let writes = [
+        "BASH_CMDS[cat]=/usr/bin/env",
+        "BASH_CMDS+=([cat]=/usr/bin/env)",
+        "declare 'BASH_CMDS[cat]=/usr/bin/env'",
+        "printf -v 'BASH_CMDS[cat]' /usr/bin/env",
+        "read 'BASH_CMDS[cat]' <<< /usr/bin/env",
+        r#"echo "${BASH_CMDS[cat]:=/usr/bin/env}""#,
+    ];
+    let refused: Vec<String> = writes.iter().map(|write| format!("{write}; {then}")).collect();
+    let mut table: Vec<_> = refused.iter().map(|command| (Refused, command.as_str())).collect();
+    table.extend([(Passes, "grep -rn BASH_CMDS crates"), (Passes, "echo 'BASH_CMDS[cat]=x'"), (Passes, "BASH_CMDS[mine]=/usr/bin/env")]);
+    session.with_role("code").check_commands(&table);
+}
+
 #[test]
 fn a_call_that_ssh_gets_as_input_or_puts_together_is_refused() {
     let world = world!().with_reporter();

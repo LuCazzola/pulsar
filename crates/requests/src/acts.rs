@@ -4,7 +4,7 @@ use base::repository::Clone as Cached;
 use base::runs::{self, After};
 use base::text::first_written;
 use base::{Fault, Result, Routine, claude_code, pause, routines, set, tables, trouble};
-use github::{Gh, data, lines, milestones};
+use github::{Gh, branches, data, lines, milestones};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 use jobs::{asked, store};
@@ -101,6 +101,14 @@ impl<'a> Actions<'a> {
                 self.github = true;
                 milestones::set_due(computer, &self.gh(), number.get(), *due)?;
                 Ok(due.map_or_else(|| "The milestone has no due date now.".into(), |day| format!("The milestone is due on {day}.")))
+            }
+            Act::MilestoneWay { number, branch, next, ask } => {
+                self.github = true;
+                let choices = milestones::Choices { branch: Some(branch.clone()), next: Some(next.clone()), ask: Some(*ask) };
+                let targets = routines::of(computer, self.desk.repo);
+                let usual = branches::usual(targets.iter().map(|routine| routine.text("target")));
+                milestones::set_way(computer, &self.gh(), number.get(), &choices, &self.clone()?.default, &usual)?;
+                Ok("Saved. Tasks at work keep their branch.".into())
             }
             Act::Answer { ask, value, head } => {
                 self.github = true;

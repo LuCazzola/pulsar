@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
 use base::computer::seconds_now;
+use base::repository::COLLECT;
 use base::routines::{agent_in, in_constellation, members};
 use base::text::{cut, json, line_of, pattern, plain_text, slug};
 use base::version::Version;
@@ -303,8 +304,12 @@ fn running(computer: &Computer, routine: &Routine, steps: &[Routine], tasks: &[T
     };
     let since = Some(tables::text(&active, "agent_since")).filter(|since| !since.is_empty()).unwrap_or(tables::text(&active, "started"));
     let until = (tables::text(&active, "mode") == "restless").then(|| iso(tables::text(&active, "until"))).flatten();
+    // The branch of the task that it works on, else the one of its constellation.
+    let branch = tasks.iter().find(|task| !url.is_empty() && task.url == url).map(|task| task.branch.as_str());
+    let target = routine.text("target");
+    let branch = branch.filter(|branch| !branch.is_empty()).unwrap_or(if target.is_empty() { COLLECT } else { target });
     Ok(Some(json!({
-        "agent": agent, "since": iso_or_empty(since), "does": does, "url": url, "restless_until": until,
+        "agent": agent, "since": iso_or_empty(since), "does": does, "url": url, "restless_until": until, "branch": branch,
         "stopping": stops.is_some(), "stops": stops.unwrap_or(""), // a page from before 0.3.18 reads the first one
     })))
 }
@@ -416,6 +421,12 @@ struct Draft {
     limits: Vec<String>,
     #[serde(default)]
     how_to_work: Vec<String>,
+    #[serde(default)]
+    branch: String,
+    #[serde(default)]
+    next: String,
+    #[serde(default)]
+    ask: String,
 }
 
 /// The talks of one repository as `state.json` has them: the interviews, the oldest first, and what was said about each
@@ -446,7 +457,11 @@ impl Talk {
 impl Draft {
     fn shown(&self) -> Value {
         let plain = |lines: &[String]| lines.iter().map(|line| plain_text(line)).collect::<Vec<_>>();
+        // A part of its own, so that each page shows it.
+        let way = [("Collected on", &self.branch), ("Then into", &self.next), ("Ask me to merge", &self.ask)];
+        let way: Vec<String> = way.iter().filter(|(_, value)| !value.is_empty()).map(|(key, value)| format!("{key}: {value}")).collect();
         let parts = [
+            ("Branch", &way),
             ("In scope", &self.in_scope),
             ("Out of scope", &self.out_of_scope),
             ("Decisions", &self.decisions),
@@ -472,6 +487,7 @@ mod tests {
         assert_eq!(split_zone("Mon..Fri 22:00 Europe/Rome"), ("Mon..Fri 22:00", "Europe/Rome"));
         assert_eq!(split_zone("Mon 22:00"), ("Mon 22:00", ""));
         let task = |number: u64, by: &str| Task {
+            branch: String::new(),
             number,
             title: "The list".into(),
             state: "in-progress".into(),

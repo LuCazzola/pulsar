@@ -380,6 +380,7 @@ const act = app.act = {
   rank(order) { app.ui.order = null; app.ui.sure = false; ask('rank', {order}, 'The new order', {now: true}); },
   close(m) { ask('milestone-close', {number: m.number}, `${cut(m.short, 40)}: closed`); act.go('work'); },
   due: (m, due) => ask('milestone-due', {number: m.number, due}, `Due ${date(due)}`),
+  way: (m, {branch, next, ask: when}) => { ask('milestone-way', {number: m.number, branch, next, ask: when}, `${cut(m.short, 40)}: its branch`); draw(); },
   // About a result. For a video, the question keeps the moment that was on the screen.
   wonder(item, from) {
     const video = from.closest('article').querySelector('video'), at = video && video.currentTime > .05 ? Math.round(video.currentTime * 10) / 10 : null;

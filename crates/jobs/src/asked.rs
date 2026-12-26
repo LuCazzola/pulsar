@@ -338,6 +338,8 @@ fn pack(clone: &Clone, sha: &str, file: &Path) -> Result<()> {
 pub enum Act {
     Places,
     List,
+    /// The ids of the jobs of this name, as JSON. A loop finds with it a job whose name it could not note.
+    Named(String),
     /// What to do with the job of this name.
     Of(String, OfJob),
 }
@@ -358,6 +360,7 @@ impl Act {
         let of_job = match request["act"].as_str() {
             Some("places") => return Ok(Act::Places),
             Some("list") => return Ok(Act::List),
+            Some("named") => return Ok(Act::Named(request["id"].as_str().unwrap_or("").into())),
             Some("show") => OfJob::Show,
             Some("state") => OfJob::State,
             Some("log") => OfJob::Log,
@@ -383,6 +386,10 @@ fn answer(asker: &Asker, act: &Act, answers: &Path) -> Result<String> {
             let jobs: Vec<Job> = store::every(computer).into_iter().filter(|job| job.repo == asker.repo).collect();
             let lines: Vec<String> = jobs[jobs.len().saturating_sub(LISTED)..].iter().map(view::line).collect();
             return Ok(if lines.is_empty() { "no job yet".into() } else { lines.join("\n") });
+        }
+        Act::Named(name) => {
+            let jobs = store::every(computer).into_iter().filter(|job| job.repo == asker.repo && job.name == *name);
+            return Ok(serde_json::json!(jobs.map(|job| job.id).collect::<Vec<_>>()).to_string());
         }
         Act::Of(id, act) => (id, act),
     };

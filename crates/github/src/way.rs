@@ -49,6 +49,19 @@ pub enum Ask {
 
 impl Ask {
     const WORDS: [(&str, Ask); 3] = [("each change", Ask::EachChange), ("goal done", Ask::GoalDone), ("never", Ask::Never)];
+
+    /// The one of these words, as a line `Ask:` writes it.
+    pub fn of_word(word: &str) -> Option<Ask> {
+        Ask::WORDS.iter().find(|(one, _)| *one == word).map(|(_, ask)| *ask)
+    }
+
+    pub fn word(self) -> &'static str {
+        match self {
+            Ask::EachChange => "each change",
+            Ask::GoalDone => "goal done",
+            Ask::Never => "never",
+        }
+    }
 }
 
 /// What one milestone chose. None: it says nothing, and what holds without it counts.
@@ -80,9 +93,8 @@ impl Way {
                 "Branch" => way.collect = Some(named()?),
                 "Next" => way.next = Some(named()?),
                 "Ask" => {
-                    let known = Ask::WORDS.iter().find(|(word, _)| *word == value);
                     let words = || Ask::WORDS.map(|(word, _)| format!("`Ask: {word}`")).join(", ");
-                    way.ask = known.map(|(_, ask)| *ask).ok_or_else(|| Fault::new(format!("the line `Ask:` is one of {}", words())))?;
+                    way.ask = Ask::of_word(value).ok_or_else(|| Fault::new(format!("the line `Ask:` is one of {}", words())))?;
                 }
                 _ => {}
             }
@@ -114,7 +126,7 @@ pub fn trusted(computer: &Computer, repo: &str, milestone: &data::Milestone, def
 
 /// The lines of those choices. `repo`: whose sessions can have made a milestone that no note holds, None for the person's
 /// own edit.
-fn counted(computer: &Computer, repo: Option<&str>, milestone: &data::Milestone) -> Result<String> {
+pub(crate) fn counted(computer: &Computer, repo: Option<&str>, milestone: &data::Milestone) -> Result<String> {
     // Only the owner makes milestones, so one of an app, such as the agents' own, chooses nothing.
     if milestone.creator.as_ref().is_some_and(|by| by.kind == "Bot" || by.login.ends_with("[bot]")) {
         return Ok(String::new());
@@ -172,12 +184,23 @@ pub(crate) fn when_done(computer: &Computer, before: &data::Milestone) -> Result
     let counted = counted(computer, None, before)?;
     let mut chosen: Vec<&str> = counted.lines().filter(|line| !line.starts_with("Ask:")).collect();
     chosen.push("Ask: goal done");
-    let text = before.description.as_deref().unwrap_or("").replace("\r\n", "\n");
+    Ok(with_choices(before.description.as_deref().unwrap_or(""), &chosen))
+}
+
+/// A text of a milestone with these lines in the place of those at its end. It drops its rank too.
+pub(crate) fn with_choices(text: &str, choices: &[&str]) -> String {
+    let text = text.replace("\r\n", "\n");
     let mut body: Vec<&str> = text.lines().collect();
     while body.last().is_some_and(|line| line.trim().is_empty() || is_choice(line.trim_end())) {
         body.pop();
     }
-    Ok(format!("{}\n\n{}", body.join("\n"), chosen.join("\n")))
+    let body = body.join("\n");
+    if choices.is_empty() { body } else { format!("{body}\n\n{}", choices.join("\n")) }
+}
+
+/// Where the runner notes the branch that a task started with: it keeps that one.
+pub fn started_note(computer: &Computer, repo: &str, issue: u64) -> PathBuf {
+    computer.state.join("goals").join(repo).join(issue.to_string())
 }
 
 /// GitHub took the person's text, so its choices count: the one way to vouch for them. A rank or a day that the person sets
@@ -325,7 +348,7 @@ fn record_of(computer: &Computer, milestone: &data::Milestone) -> PathBuf {
 }
 
 /// The lines of the three choices in a milestone's text.
-fn chosen(milestone: &data::Milestone) -> String {
+pub(crate) fn chosen(milestone: &data::Milestone) -> String {
     let text = milestone.description.as_deref().unwrap_or("").replace("\r\n", "\n");
     end_of(&text).into_iter().filter(|line| !line.starts_with("Rank:")).collect::<Vec<_>>().join("\n")
 }

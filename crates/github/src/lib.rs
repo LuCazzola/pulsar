@@ -5,6 +5,7 @@
 //! - [`login`] is what a session gets of that token.
 //! - Each command of a session or a person asks through [`gh`], with the login of whoever typed it.
 //! - What a session may not do itself is a request to the runner: [`asking`].
+//! - [`branches`] is what a person is shown of the branches of each goal.
 //! - [`loops`] runs the tries of a loop on one number, and keeps the better ones.
 //! - Each answer is read into a type of [`data`]. One in another form is a fault, and never a yes.
 //! - [`runner`] is the runner's own way there. No command of a session has it.
@@ -24,6 +25,7 @@ pub mod app_checks;
 pub mod ask;
 pub mod asking;
 pub mod blocks;
+pub mod branches;
 pub mod chores;
 pub mod collection;
 pub mod data;

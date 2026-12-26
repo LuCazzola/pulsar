@@ -1,6 +1,6 @@
 //! Copies of a constellation side by side: `restless --another`.
 use contract::github::{bot, owner, stranger};
-use contract::stage::{TARGET, config, does};
+use contract::stage::{Act, TARGET, config, does};
 use contract::world::Running;
 use contract::{Stage, World, json_file, world};
 use serde_json::{Value, json};
@@ -313,10 +313,64 @@ fn the_budget_holds_for_all_copies_together() {
 #[test]
 fn a_pause_holds_for_a_copy_too() {
     let world = team();
+    plays(&world, &["zoe", "zoe-b"]);
+    let first = started(&world, &[], "zoe");
+    let second = started(&world, &["--another"], "zoe-b");
     assert_eq!(world.pulsar(&["pause", "demo"]).code, Some(0));
-    let refused = world.pulsar(&["restless", "squad", "--another", "--hours", "1"]);
-    assert!(world.sessions().is_empty(), "{refused:?}");
-    assert!(format!("{}{}", refused.out, refused.err).contains("pause"), "{refused:?}");
+    ends_well(&world, first, "zoe");
+    ends_well(&world, second, "zoe-b");
+    assert_eq!((sessions_of(&world, "zoe").len(), sessions_of(&world, "zoe-b").len()), (1, 1), "a paused run started a session");
+    let third = world.pulsar(&["restless", "squad", "--another", "--hours", "1"]);
+    assert!(format!("{}{}", third.out, third.err).contains("pause"), "{third:?}");
+    assert_eq!(world.sessions().len(), 2, "{third:?}");
+}
+
+#[test]
+fn a_copy_starts_no_session_on_a_disk_with_too_little_room() {
+    let stage = Stage::new(world!(&config()));
+    let world = &stage.world;
+    world.agent("zoe", "code");
+    world.constellation("squad", "agents = [\"zoe\"]\n");
+    world.sync();
+    plays(world, &["zoe", "zoe-b"]);
+    let first = started(world, &[], "zoe");
+    // The original has looked at the disk. From here on, the settings ask for more room than any disk has.
+    let more = config().replace("free_gb = 0", "free_gb = 1000000000");
+    stage.commit("main", "main", ".skills/pulsar/config.toml", &more);
+    let yes = world.at_terminal(&["accept", "demo"], "y\n");
+    assert_eq!(yes.code, Some(0), "{yes:?}");
+    let second = world.pulsar(&["restless", "squad", "--another", "--hours", "1"]);
+    assert!(sessions_of(world, "zoe-b").is_empty(), "{second:?}");
+    let said = format!("{}{}", second.out, second.err);
+    assert!(said.contains("GB free") && said.contains("free_gb"), "{second:?}");
+    // The new limit holds the original too: its next pass would only wait.
+    assert_eq!(world.pulsar(&["stop", "squad"]).code, Some(0));
+    ends_well(world, first, "zoe");
+}
+
+/// The sandbox of the coding agent holds `.git/config.lock` as a device, so git writes no setting of the copy. A file there
+/// does the same to git. A first command on a task still makes its branch, and leaves nothing half done.
+#[test]
+fn a_task_branch_is_made_in_one_step_while_gits_settings_are_locked() {
+    let stage = Stage::new(world!(&config()));
+    let branch = |number: u32| format!("agents/pulsar/builder/issue-{number}");
+    stage.commit(&branch(9), "main", "earlier.txt", "from an earlier session\n");
+    for number in [5, 6, 9] {
+        stage.issue(number, bot(), &["ready-for-agent"]);
+    }
+    let lock = || does(Act { command: ": > .git/config.lock".into(), inside: true });
+    let stands_on = |name: &str| format!("test \"$(git branch --show-current)\" = {name} && git diff --cached --quiet");
+    let checkout = format!("git checkout -b {} origin/{TARGET} && {}", branch(5), stands_on(&branch(5)));
+    stage.session_on(None, "builder", vec![lock(), does(checkout)], true);
+    // The session that was cut goes on, with the settings of its start.
+    let switch = format!("git switch -c {} origin/{TARGET} && {}", branch(6), stands_on(&branch(6)));
+    let by_name = format!("git switch {0} && {1} && cat earlier.txt", branch(9), stands_on(&branch(9)));
+    let publishes = "echo 1 > more.txt && git add more.txt && git commit -q -m more && pulsar push \
+         && printf 'Fixes #9: it.\\n\\nFor the person: It works.\\n\\nNo effect claimed: a case.\\n' > .pulsar-run/pr.md \
+         && pulsar pull --title 'The work' --body .pulsar-run/pr.md";
+    let said = stage.session_on(None, "builder", vec![lock(), does(switch), does(by_name), does(publishes)], false);
+    assert!(said[2].contains("from an earlier session"), "{said:?}");
+    assert_eq!(stage.world.sessions().last().expect("a session")["resumed"], true, "the cut session did not go on");
 }
 
 #[test]
