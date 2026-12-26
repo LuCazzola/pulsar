@@ -2,7 +2,7 @@
 //!
 //! - [`passes`] runs its agents in their order, after [`preflight`] found nothing against it. [`waiting`] says which of its lines
 //!   have work, and [`after`] brings its approved work in. [`restless`] repeats such a pass for hours, and [`review`] starts the
-//!   reviewer alone.
+//!   reviewer alone. `look` is what a waiting copy asks GitHub before any session.
 //! - [`one`] is one session, from its working copy to its record. Meanwhile [`beside`] keeps its login, and the desk of `desk`
 //!   serves it. Nothing else starts a desk. [`again`] takes up one that was cut, and [`goals`] looks whether a milestone changed
 //!   meanwhile.
@@ -15,6 +15,7 @@ mod again;
 pub mod beside;
 pub mod disk;
 mod goals;
+mod look;
 mod measures;
 pub mod one;
 pub mod passes;

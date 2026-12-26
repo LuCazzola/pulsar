@@ -125,6 +125,12 @@ impl<'a> Desk<'a> {
         self.locks.take(Name::PlanRound, &hands)
     }
 
+    /// The lock of the repair of a red target branch: one agent repairs it, on all computers together.
+    pub fn repair(&mut self) -> Result<(), NotTaken> {
+        let hands = (self.project.hands)()?;
+        self.locks.take(Name::Repair, &hands)
+    }
+
     /// The session is over. Its locks are free, and the results of jobs that it read go from the disk. One that was cut keeps its
     /// locks: the agent comes back for its work.
     pub fn end(mut self, was_cut: bool) -> Result<()> {

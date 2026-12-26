@@ -3,12 +3,14 @@
 //! A failed pass does not end it, such as one with a spent usage limit or a cut line: it waits, longer each time, and goes on.
 //! When the limit's message says when it ends, the run waits until then instead.
 //! It ends at its deadline, by a person, by the budget, and after a pass that found nothing to do. The record says which.
+use std::collections::BTreeMap;
 use std::os::unix::process::CommandExt;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
 use base::computer::variable;
-use base::runs::{self, After, Note, Outcome, Way};
+use base::repository::Clone;
+use base::runs::{self, After, Note, Outcome, Waiting, Way};
 use base::text::slug;
 use base::{Computer, Fault, Result, Routine, copies, fail, limit, pause, routines};
 use github::milestones::Preference;
@@ -17,12 +19,15 @@ use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp, Zoned};
 
 use crate::passes::{LEAST, Over, Pass, Passed, Running, fresh, held};
-use crate::{preflight, stop};
+use crate::look::{Sight, Wake};
+use crate::{look, preflight, stop};
 
 /// How long it waits after a failed pass, in seconds, and after each further one. A usage limit comes back with time.
 const WAITS: [u64; 3] = [300, 600, 900];
 /// Between two looks for a person's stop.
 const LOOK: Duration = Duration::from_secs(5);
+/// Between two looks of a waiting copy at GitHub, in seconds.
+const LOOK_EVERY: u64 = 300;
 
 /// What a person asks for.
 pub struct Asked {
@@ -82,7 +87,9 @@ pub fn restless(computer: &Computer, asked: &Asked) -> Result<bool> {
         stop::forget(computer, &id)?; // the updated program goes on with what the person wished for this run
     }
     let run = Run { computer, asked, deadline: given.deadline()?, waits: waits() };
+    look::prefer(computer, &id, Some(&run.preference(&routine).words))?;
     let ended = run.to_its_end(routine.clone());
+    look::prefer(computer, &id, None)?;
     let stop = match &ended {
         Ok(end) => (!end.recorded).then(|| (format!("the restless run ended: {}", end.why), Outcome::Success)),
         Err(fault) => Some((fault.first_line().to_string(), Outcome::Error)),
@@ -147,16 +154,47 @@ impl Run<'_> {
         let mut passes = self.asked.going_on.as_ref().map_or(0, |before| before.passes);
         // In a row. Only the first of them is recorded as a fault of its own: a night without a line is one, and not forty.
         let mut failures = 0;
+        // The work by line for which its agents found nothing to do, and since when this copy waits.
+        let (mut idle, mut since) = (BTreeMap::new(), None);
         while Zoned::now() < self.deadline {
             if let Some(why) = self.wait_for_the_limit(&routine, passes)? {
                 return end(&why);
             }
-            passes = passes.saturating_add(1);
-            let passed = match fresh(self.computer, &routine) {
+            let synced = match fresh(self.computer, &routine) {
                 Ok(None) => return end("the constellation is gone from the default branch"),
                 Ok(Some(now)) => {
                     routine = now;
-                    self.pass(&routine, passes).or_else(|fault| self.failed(&routine, &fault, Outcome::Error, failures))?
+                    Ok(())
+                }
+                Err(fault) => Err(fault),
+            };
+            let mut wake = None;
+            if synced.is_ok() && look::waits(self.computer, &routine) && !pause::on(self.computer, routine.repo()) {
+                let what = match self.look(&routine, &idle) {
+                    Ok(Sight::AsToday) => None,
+                    Ok(Sight::Wake(found)) => {
+                        wake = Some(found);
+                        None
+                    }
+                    Ok(Sight::Wait(what)) => Some(what),
+                    Ok(Sight::Done) => return end("each open task is done or waits for the person"),
+                    Err(fault) => Some(format!("an answer of GitHub, which did not come: {}", fault.first_line())),
+                };
+                if let Some(what) = what {
+                    let since = since.get_or_insert_with(|| runs::time(&Zoned::now())).clone();
+                    if self.wait_for_work(&routine, passes, Waiting { since, what })? {
+                        return end("stopped by the person");
+                    }
+                    self.go_on_as_the_new_program(&routine, passes);
+                    continue;
+                }
+            }
+            since = None;
+            passes = passes.saturating_add(1);
+            let passed = match synced {
+                Ok(()) => {
+                    let done = self.pass(&routine, passes, wake.as_ref());
+                    done.or_else(|fault| self.failed(&routine, &fault, Outcome::Error, failures))?
                 }
                 Err(fault) => self.failed(&routine, &fault, Outcome::PreflightFailed, failures)?,
             };
@@ -171,6 +209,7 @@ impl Run<'_> {
             }
             if passed.worked {
                 failures = 0;
+                idle.clear();
             } else if limited || passed.failed && held(self.computer, &routine).is_ok_and(|until| until.is_some()) {
                 // The next turn waits until the limit ends.
             } else if passed.failed {
@@ -184,6 +223,9 @@ impl Run<'_> {
                 if self.stopped_during(wait, &routine)? {
                     return end("stopped by the person");
                 }
+            } else if let Some(wake) = wake.filter(|_| passed.blocked.is_empty()) {
+                // A waiting copy does not end here: what gave no work wakes it no more.
+                idle.extend(wake.lines);
             } else {
                 let why = if passed.blocked.is_empty() { "every agent reports nothing to do".into() } else { passed.blocked.join("; ") };
                 return Ok(End { why, recorded: true });
@@ -193,7 +235,27 @@ impl Run<'_> {
         end("its time is over")
     }
 
-    fn pass(&self, routine: &Routine, number: u32) -> Result<Passed> {
+    fn look(&self, routine: &Routine, idle: &BTreeMap<String, String>) -> Result<Sight> {
+        let clone = Clone::open(self.computer, routine.repo(), routine.text("url"))?;
+        look::look(self.computer, &clone, routine, idle)
+    }
+
+    /// Say that it waits, and wait until the next look. A stop returns true.
+    fn wait_for_work(&self, routine: &Routine, passes: u32, waiting: Waiting) -> Result<bool> {
+        let way = Way::Restless { run: passes, until: runs::time(&self.deadline), goal: self.asked.goal.clone() };
+        let note = Note { way, started: runs::time(&Zoned::now()), at_work: None, waiting: Some(waiting.clone()) };
+        let before = runs::active(self.computer, routine)?;
+        runs::write_note(self.computer, routine.id(), &note)?;
+        if before.is_none_or(|before| base::tables::text(&before, "waiting_for") != waiting.what) {
+            self.computer.tell(format!("waits for {}", waiting.what));
+            preflight::show_on_the_page(self.computer, routine.repo());
+        }
+        let every = variable("PULSAR_LOOK").and_then(|text| text.trim().parse().ok()).unwrap_or(LOOK_EVERY);
+        let left = Duration::try_from(self.deadline.duration_since(&Zoned::now())).unwrap_or_default();
+        self.stopped_during(Duration::from_secs(every).min(left), routine)
+    }
+
+    fn pass(&self, routine: &Routine, number: u32, only: Option<&Wake>) -> Result<Passed> {
         let way = Way::Restless { run: number, until: runs::time(&self.deadline), goal: self.asked.goal.clone() };
         let preference = self.preference(routine);
         Pass {
@@ -204,6 +266,7 @@ impl Run<'_> {
             label: format!("pass {number} "),
             preference,
             deadline: Some(&self.deadline),
+            only,
         }
         .run()
     }
@@ -243,7 +306,7 @@ impl Run<'_> {
                 told = Some(until);
                 self.computer.tell(format!("{}: waiting until then", Over::Limited(until)));
                 let way = Way::Restless { run: passes, until: runs::time(&self.deadline), goal: self.asked.goal.clone() };
-                let note = Note { way, started: runs::time(&Zoned::now()), at_work: None };
+                let note = Note { way, started: runs::time(&Zoned::now()), at_work: None, waiting: None };
                 runs::write_note(self.computer, routine.id(), &note)?;
                 preflight::show_on_the_page(self.computer, routine.repo());
             }

@@ -3,6 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use base::lines::Line;
 use base::repository::{COLLECT, Clone};
 use base::routines::{self, agent_in};
 use base::runs::{self, Alone, Around, How, Told};
@@ -25,7 +26,7 @@ use session::briefing::{Briefing, project_words};
 use session::checks::command_minutes;
 use session::copy::REPORT;
 use session::cut::{self, Cut};
-use session::reach::{self, Reach};
+use session::reach::{self, Reach, mark_of};
 use session::scratch::{self, Scratch};
 use session::setup::Setup;
 use session::{Environment, Session, WorkingCopy};
@@ -37,7 +38,7 @@ use crate::goals::Goals;
 use crate::passes::{self, Over};
 use crate::prompt::Prompt;
 use crate::spend::{Budget, Ledger};
-use crate::{measures, preflight, waiting};
+use crate::{look, measures, preflight, waiting};
 
 /// How long a session may work without a setting, in minutes, and how much later it is stopped.
 const USUAL: u64 = 120;
@@ -174,6 +175,17 @@ fn keep_the_last(computer: &Computer, id: &str) {
             let _ = fs::remove_dir_all(work);
         }
     }
+}
+
+fn lines_of(computer: &Computer, repo: &str) -> Vec<Line> {
+    routines::of(computer, repo).iter().flat_map(Routine::lines).collect()
+}
+
+/// Whether the target branch is red. Without an answer of GitHub it is not: the session then looks for itself.
+fn is_red(computer: &Computer, clone: &Clone, routine: &Routine) -> bool {
+    let gh = Gh::at(&clone.folder);
+    let looked = Policy::accepted(computer, &gh, clone).and_then(|policy| waiting::target_is_red(clone, routine, &gh, &policy));
+    looked.unwrap_or(false)
 }
 
 /// What a new session hears of the cut one before it.
@@ -338,7 +350,10 @@ impl Attempt<'_> {
         let strictness = goals.strictness(&sets.collect());
         let handed = handover.map(|_| handed_over(why_not.as_deref().unwrap_or_default())).unwrap_or_default();
         let preferred = self.start.preference.words.as_str();
-        let extra = [handed.as_str(), preferred, branches.as_str(), strictness.as_str(), measured.as_str()];
+        // The copies are those of the constellation that started this session.
+        let squad = self.start.of.as_ref().filter(|_| role == Role::Plan).and_then(|(id, _)| routines::load(computer, id).ok());
+        let others = squad.map(|squad| look::of_the_others(computer, &squad)).unwrap_or_default();
+        let extra = [handed.as_str(), preferred, others.as_str(), branches.as_str(), strictness.as_str(), measured.as_str()];
         let extra = extra.into_iter().filter(|words| !words.is_empty());
         let extra = extra.collect::<Vec<_>>().join("\n\n");
         let prompt = Prompt {
@@ -389,7 +404,12 @@ impl Attempt<'_> {
         let by = self.start.of.as_ref().map_or_else(String::new, |(by, _)| copies::family(computer, by));
         let spending = ledger.begin(routine.original(), &by, session.limit)?;
         // The last things that can hold the session back: from here on, the locks are given back below.
-        let planned = if role == Role::Plan { desk.plan() } else { Ok(()) };
+        // A red target branch is repaired by one agent: the others of its line start nothing, since that is the only code work.
+        let planned = match role {
+            Role::Plan => desk.plan(),
+            Role::Code if mark_of(routine, &lines_of(computer, repo)).is_empty() && is_red(computer, &clone, routine) => desk.repair(),
+            _ => Ok(()),
+        };
         let held = match planned {
             Err(why @ NotTaken::Taken(_)) => Some((How::Busy, why.to_string())),
             Err(why) => Some((How::PreflightFailed, why.to_string())),
