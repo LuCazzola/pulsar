@@ -22,7 +22,8 @@ const ALL: &str = "/milestones?state=all";
 pub(crate) struct Goals(Result<Vec<Milestone>>, Option<Watching>);
 
 impl Goals {
-    /// `plans`: before a planner, each open issue with no open milestone goes to `Issueless`. A fault here holds the session only in [`Goals::watch`].
+    /// `plans`: before a planner, each open issue with no open milestone goes to `Issueless`. No fault of that holds the
+    /// session. A list that GitHub did not give is kept, and [`Goals::watch`] refuses the session for it.
     pub fn before(computer: &Computer, clone: &Clone, plans: bool) -> Goals {
         let gh = Gh::at(&clone.folder);
         if plans && let Err(fault) = fill_the_bucket(&gh) {
