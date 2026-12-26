@@ -2192,3 +2192,32 @@ fn a_task_goes_where_its_milestone_says_and_keeps_that_branch() {
         assert_eq!(stage.tip(&held), "", "{bad}");
     }
 }
+
+#[test]
+fn a_task_that_brings_the_next_branch_into_a_goal_merges_with_a_merge_commit() {
+    const GOAL: &str = "agents/pulsar/rust";
+    let stage = Stage::new();
+    let reviewer = stage.session("reviewer", "review");
+    stage.git("run/work", &["push", "-q", "origin", &format!("origin/main:refs/heads/{GOAL}")]);
+    // The next branch went on, and the builder of #5 took it in. The builder of #7 did not.
+    let next = stage.on_github(TARGET, "src/next.py");
+    let how = |number: u64, brings: bool| {
+        let mine = format!("{MINE}/issue-{number}");
+        stage.git("run/work", &["checkout", "-q", "-B", &mine, &format!("origin/{GOAL}")]);
+        stage.write(&format!("src/{number}.py"), "work\n");
+        stage.git("run/work", &["add", "-f", &format!("src/{number}.py")]);
+        stage.git("run/work", &["commit", "-q", "-m", "work"]);
+        if brings {
+            stage.git("run/work", &["merge", "-q", "--no-ff", "-m", "settled", &next]);
+        }
+        stage.git("run/work", &["push", "-q", "-f", "origin", &format!("HEAD:refs/heads/{mine}")]);
+        stage.answers(&format!("/issues/{number}"), goal_issue(number, &format!("A goal.\n\nBranch: {GOAL}")));
+        let sha = stage.tip(&mine);
+        let work = Work { number, branch: mine, sha, base: GOAL.into(), user: bot(), from: 10, mergeable: true, check: "success" };
+        stage.pulls(&[&work]);
+        reviewer.approves(&work).expect("an approval");
+        stage.sent("PUT", &format!("/pulls/{number}/merge"))[0]["merge_method"].clone()
+    };
+    assert_eq!(how(5, true), "merge");
+    assert_eq!(how(7, false), "squash");
+}

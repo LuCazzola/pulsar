@@ -1,5 +1,6 @@
 //! What the runner does by itself after a pass. The approved work goes into its target, what ended goes away, and one pull request
 //! brings the collected work to the owner. No model takes part, and nothing happens in a pause.
+use base::lines::labels;
 use base::repository::Clone;
 use base::text::cut;
 use base::{Computer, Result, Routine, consent, pause, routines};
@@ -8,6 +9,7 @@ use desk::{Hands, Project, after};
 use github::Gh;
 use github::collection::{self, Carried, Collected};
 use github::data::Milestone;
+use github::labels::Labels;
 use github::way::{self, Collection};
 use guard::role::PROTECTED;
 use session::reach;
@@ -63,6 +65,13 @@ fn carry_goals(computer: &Computer, clone: &Clone, routine: &Routine) -> Result<
         match work.carry(&goal, &next) {
             Ok(Carried::Nothing) => {}
             Ok(Carried::Merged) => lines.push(format!("the goal of `{from}` is reached: the branch is in `{into}`")),
+            Ok(Carried::Conflict) => {
+                let azimuth = clone.text(".skills/azimuth/azimuth.toml")?;
+                let label = Labels::noted(&labels(azimuth.as_deref())).name("ready-for-agent").to_string();
+                if let Some(task) = work.ask_for_merge(&goal, &next, one.number, &label)? {
+                    lines.push(format!("`{from}` and `{into}` changed the same lines: #{task} asks a builder to merge them"));
+                }
+            }
             Ok(Carried::Held(why)) => lines.push(format!("`{from}` does not go into `{into}` yet: {}", cut(&why, WHY))),
             Err(fault) => lines.push(format!("`{from}` did not go into `{into}`: {}", cut(fault.first_line(), WHY))),
         }

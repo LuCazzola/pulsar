@@ -297,12 +297,20 @@ fn a_look_in_a_process_of_its_own() {
     if std::env::var(CHILD).is_ok_and(|what| what == "carry") {
         let clone = Clone::open(&computer, "demo", URL).expect("a clone");
         let [goal, next] = [GOAL, MAIN].map(|name| Collection::of(name, "main").expect("a collection branch"));
-        let said = Collected::of(&computer, &clone).and_then(|work| work.carry(&goal, &next));
+        let said = Collected::of(&computer, &clone).and_then(|work| {
+            let said = work.carry(&goal, &next)?;
+            if said == Carried::Conflict {
+                let task = work.ask_for_merge(&goal, &next, 3, "ready-for-agent")?;
+                println!("\nasked: {task:?}");
+            }
+            Ok(said)
+        });
         println!(
             "\nsaid: {}",
             json!(match said {
                 Ok(Carried::Merged) => "merged".to_string(),
                 Ok(Carried::Nothing) => "nothing".to_string(),
+                Ok(Carried::Conflict) => "conflict".to_string(),
                 Ok(Carried::Held(why)) => why,
                 Err(fault) => format!("fault: {fault}"),
             })
@@ -754,4 +762,50 @@ fn a_goals_branch_with_a_commit_that_nobody_approved_stays() {
     let said = place.carried();
     assert!(said.contains(&format!("did not approve commit {}", &unread[..7])), "{said}");
     assert_eq!(place.there(MAIN), before);
+}
+
+#[test]
+fn a_conflict_on_the_way_becomes_one_task_for_a_builder() {
+    let mut place = Place::new();
+    place.goal();
+    place.approved(3, "goal.py", "another");
+    place.git(&["push", "-q", "origin", MAIN]);
+    let before = place.there(MAIN);
+    place.answers.insert(format!("GET {REPO}/issues"), json!([]));
+    place.answers.insert(format!("POST {REPO}/issues"), json!({"number": 31}));
+    assert_eq!(place.carried(), "conflict");
+    let log = place.log();
+    let asked: Vec<&Value> = log.iter().filter(|call| call[0] == "POST" && call[1] == REPO[1..].to_string() + "/issues").collect();
+    let [task] = &asked[..] else { panic!("one task: {log:?}") };
+    let task = task.to_string();
+    assert!(task.contains(&format!("Merge `{MAIN}` into `{GOAL}`")) && task.contains("ready-for-agent"), "{task}");
+    assert_eq!(place.there(MAIN), before);
+    // It is there now, so a second pass makes none.
+    let there = json!([{"number": 31, "node_id": "I", "title": format!("Merge `{MAIN}` into `{GOAL}`"), "user": owner(), "state": "open", "labels": [],
+                        "milestone": {"number": 3, "title": "Rust", "html_url": "", "open_issues": 1, "closed_issues": 0}}]);
+    place.answers.insert(format!("GET {REPO}/issues"), there);
+    assert_eq!(place.carried(), "conflict");
+    assert!(!place.log().iter().any(|call| call[0] == "POST"));
+}
+
+#[test]
+fn a_merge_commit_of_a_pull_request_counts_when_it_holds_the_reviewed_tree_alone() {
+    for (more, ok) in [(false, true), (true, false)] {
+        let mut place = Place::new();
+        // The builder's branch settled the merge, and its pull request went in with a merge commit.
+        place.git(&["switch", "-q", "-c", "work"]);
+        let head = place.commit(&[("c.py", "settled")]);
+        place.git(&["switch", "-q", MAIN]);
+        place.git(&["merge", "-q", "--no-ff", "--no-commit", "work"]);
+        let merge = if more { place.commit(&[("d.py", "nobody saw this")]) } else { place.commit(&[]) };
+        place.merged(2, &merge);
+        let closed = place.closed.last_mut().expect("the pull request");
+        closed["head"]["sha"] = json!(head);
+        place.reviews(&head, json!([review("success", app(), &format!("The reviewer approved #2 into {MAIN}"))]));
+        if ok {
+            place.gets_the_word();
+        } else {
+            place.is_refused(&format!("did not approve commit {}", &merge[..7]));
+        }
+    }
 }

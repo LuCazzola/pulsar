@@ -13,7 +13,7 @@ use guard::trust::{Account, Standing};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::data::{self, Pull};
+use crate::data::{self, Issue, Pull};
 use crate::gh::quoted;
 use crate::reviews::{Checks, MergeRules, REVIEW, checks_of, is_approved, last_review};
 use crate::trust::Whose;
@@ -36,6 +36,8 @@ pub enum Carried {
     Nothing,
     Merged,
     Held(String),
+    /// Both changed the same lines, so it is a task for a builder.
+    Conflict,
 }
 
 fn withheld(why: impl Into<String>) -> Result<Word> {
@@ -198,6 +200,26 @@ impl Collected<'_> {
         }
     }
 
+    /// The one task for a builder that settles a conflict of a goal's branch with the next one. None when it is there.
+    pub fn ask_for_merge(&self, goal: &Collection, next: &Collection, milestone: u64, label: &str) -> Result<Option<u64>> {
+        let (from, into) = (goal.branch(), next.branch());
+        let title = format!("Merge `{into}` into `{from}`");
+        let open: Vec<Issue> = self.gh.all(&format!("/issues?state=open&milestone={milestone}"))?;
+        // A stranger's issue of the same name holds no task back.
+        if open.iter().any(|one| one.title == title && self.policy.trusts(one.user.as_ref())) {
+            return Ok(None);
+        }
+        let body = format!(
+            "The goal is reached, and `{from}` cannot go into `{into}`: both changed the same lines.\n\n## Acceptance checks\n\n\
+             - Your branch starts at `origin/{from}` and has `git merge origin/{into}` with each conflict settled.\n\
+             - The merge commit stays: no rebase and no squash of it.\n\
+             - The checks pass."
+        );
+        let task = json!({"title": title, "body": body, "milestone": milestone, "labels": [label]});
+        let made = self.write(|gh| gh.post("/issues", &task))?;
+        made["number"].as_u64().map(Some).ok_or_else(|| Fault::new("GitHub did not say the number of the task: look there"))
+    }
+
     /// The commits that `head` of `target` has and `base` lacks, which nobody approved and the owner did not push. With
     /// `goals` a merge of a goal's branch counts by the commits of that branch.
     fn unread(&self, target: &str, base: &str, head: &Commit, goals: bool) -> Result<Vec<Made>> {
@@ -248,6 +270,9 @@ impl Collected<'_> {
         let settings = consent::accepted_config(self.computer, self.clone)?;
         if MergeRules::of(&settings)?.branches.iter().any(|branch| branch == next.branch()) {
             return held(format!("you merge into `{}` yourself", next.branch()));
+        }
+        if self.clone.conflicts(goal.branch(), next.branch()) {
+            return Ok(Carried::Conflict);
         }
         // What the next branch has and this one lacks comes in first: the checks then run on what merges.
         self.clone.follow(self.computer, goal.branch(), next.branch())?;
@@ -330,10 +355,13 @@ impl Collected<'_> {
         let closed: Vec<Pull> = self.gh.all(&format!("/pulls?state=closed&base={}", quoted(target)))?;
         let mut left = Vec::new();
         for made in open.drain(..) {
-            // The runner squashes. A merge commit can hold more than was reviewed.
+            // The runner squashes. A merge commit can hold more than was reviewed, so it counts only when its tree is that
+            // of the reviewed commit, which settles a conflict between two collection branches.
             let its = |one: &&Pull| {
                 // One that nobody merged has a commit too.
-                made.parents.len() == 1 && one.merged_at.is_some() && one.merge_commit_sha.as_deref() == Some(made.commit.0.as_str())
+                one.merged_at.is_some()
+                    && one.merge_commit_sha.as_deref() == Some(made.commit.0.as_str())
+                    && (made.parents.len() == 1 || self.holds_only(&made, &one.head.sha))
             };
             let approved = match closed.iter().find(its) {
                 Some(one) => self.is_approved(one, target)?,
@@ -345,6 +373,12 @@ impl Collected<'_> {
         }
         *open = left;
         Ok(())
+    }
+
+    fn holds_only(&self, made: &Made, head: &str) -> bool {
+        let tree =
+            Commit::try_from(head.to_string()).and_then(|head| self.git(&["rev-parse", "--verify", &format!("{}^{{tree}}", head.0)]));
+        matches!(&made.parents[..], [_, brought] if brought == head) && tree.is_ok_and(|tree| tree == made.tree)
     }
 
     fn is_approved(&self, pull: &Pull, target: &str) -> Result<bool> {

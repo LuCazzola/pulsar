@@ -156,6 +156,12 @@ impl Clone {
         self.send(&commit, target)
     }
 
+    /// Whether git cannot merge the two collection branches by itself: both changed the same lines.
+    pub fn conflicts(&self, target: &str, next: &str) -> bool {
+        let [ours, theirs] = [target, next].map(|name| format!("refs/remotes/origin/{name}"));
+        self.has(&ours) && self.has(&theirs) && !self.git(&["merge-tree", "--write-tree", "--no-messages", &ours, &theirs]).ok
+    }
+
     /// Put a finished goal's branch into the branch where it goes next, with a merge commit. `goal` is the whole name of
     /// the commit that was looked at, and it holds all of `next`, so the merged result is that very tree. A branch that
     /// moved in the meantime refuses the push.

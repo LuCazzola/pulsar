@@ -197,7 +197,7 @@ Milestones go by the owner's ranking: a line `Rank: 2` at the end of the milesto
 - **The branch** is made before the first session of a goal with an open issue, and takes in the next one there. The prompt names it. A line that cannot be read holds the tasks of that milestone.
 - **A choice that changed while a session worked counts for nothing.** GitHub does not say who changed it. The person sets it with `pulsar milestone edit`.
 - **A finished goal** has no open issue. Then the runner puts its branch into `Next:`, or into the constellation's target, with a merge commit (`Collected::carry`). Each commit was approved, no protected file differs, and the checks passed on the merged result. The word on the collected work reads such a merge by the approvals of the goal's branch.
-- **A conflict** between the two branches stops this with one line in each pass, and a person merges them.
+- **A conflict** on that way becomes one task in the milestone (`ask_for_merge`). Its pull request goes into the goal's branch with a merge commit and not a squash, so that git knows the conflict is settled. The word on the collected work takes that merge commit only when its tree is the one that was reviewed.
 
 **The gate** is the commit status `pulsar/review`. The runner posts it for the reviewer, and merges at that commit. A person's `[merge]` list keeps paths and branches back. When GitHub refused a merge, the runner tries again after each pass (`merge_approved`). No reviewer looks at an approved commit twice.
 

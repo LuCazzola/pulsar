@@ -6,6 +6,7 @@ use github::labels::Labels;
 use github::records::signed;
 use github::reviews::{Checks, REVIEW, approval, checks_of, is_approved};
 use github::trust::Whose;
+use github::way;
 use github::writing::calls_nobody;
 use github::{Asks, Session, reading};
 use guard::note::{Note, Role, beside};
@@ -20,6 +21,7 @@ use crate::after::close;
 use crate::commits::{Commits, protected};
 use crate::desk::no;
 use crate::project::{Now, issue_of, whole_task};
+use crate::request::Target;
 use crate::{Desk, Name};
 
 /// A second try after a cut line comes soon.
@@ -246,6 +248,18 @@ fn why_unchecked(now: &Now, sha: &str) -> Result<Option<&'static str>> {
     })
 }
 
+/// Whether a pull request into a goal's branch brings commits of the branch where the goal goes next.
+fn brings_the_next(now: &Now, pull: &Pull, target: &Target) -> Result<bool> {
+    let usual = now.target()?;
+    let Some(issue) = whole_task(&pull.head.branch).filter(|_| *target != usual) else { return Ok(false) };
+    let issue: Issue = now.hands.github().get(&format!("/issues/{issue}"))?;
+    let (computer, repo) = (now.project.computer, now.project.routine.repo());
+    let next = issue.milestone.as_ref().and_then(|one| way::trusted(computer, repo, one, &now.clone.default).ok()?.next);
+    let next = now.tip(next.as_ref().map_or(usual.branch(), |next| next.branch()));
+    let common = now.clone.git(&["merge-base", &pull.head.sha, &next]);
+    Ok(common.ok && !now.clone.git(&["merge-base", "--is-ancestor", &common.text(), &now.tip(target.branch())]).ok)
+}
+
 /// Merge one pull request that the reviewer approved. Only an agent's, into the target of its constellation, and only at the
 /// commit that was approved: a push in between stops it.
 pub(crate) fn merge_one(now: &Now, number: u64) -> Result<Merging> {
@@ -279,7 +293,9 @@ pub(crate) fn merge_one(now: &Now, number: u64) -> Result<Merging> {
         let into = target.branch();
         return Ok(Merging::Waits(format!("#{number} is approved and does not merge cleanly into {into}: the reviewer sends it back")));
     }
-    let said = github.put(&format!("/pulls/{number}/merge"), &json!({"merge_method": "squash", "sha": sha}))?;
+    // A squash would forget that the next branch came in, and the same conflict would be there again.
+    let how = if brings_the_next(now, &pull, &target)? { "merge" } else { "squash" };
+    let said = github.put(&format!("/pulls/{number}/merge"), &json!({"merge_method": how, "sha": sha}))?;
     let _ = now.delete(&pull.head.branch, sha); // else the runner does it after the pass
     pull.merge_commit_sha = said["sha"].as_str().map(str::to_string);
     // The merge stands whatever happens now: the runner closes after the pass what is still open.
