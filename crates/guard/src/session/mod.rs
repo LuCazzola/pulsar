@@ -187,6 +187,8 @@ const OWNER_COMMANDS: [&str; 19] = [
 const BESIDE_A_DECISION: [&str; 7] = ["cd", "cat", "echo", "printf", "mkdir", "head", "tail"];
 const ANOTHER_NAME: &str = "this line gives a function or an alias the name of a program that only reads or prints, such as `echo` or \
     `cat`. The guard would then not see what runs: give the function or the alias another name";
+const THE_TABLE: &str = "`BASH_ALIASES` is Bash's table of aliases, and a name in it can hide what really runs: leave the call out, \
+    and give a command a function or an alias with a name of its own. `grep` and `echo` can name the table";
 /// With the disk almost full, a session may still look, delete, commit, push and record.
 const SMALL_COMMANDS: [&str; 14] = ["rm", "du", "df", "ls", "find", "cat", "cd", "echo", "grep", "head", "tail", "date", "gh", "git"];
 
@@ -373,6 +375,9 @@ impl Session<'_> {
             }
             self.typed = part.input.join("\n");
             self.line.onward = part.goes_on;
+            if written::writes_the_alias_table(&part.words, &self.line) {
+                return refuse(THE_TABLE);
+            }
             // A word with an expansion or a pattern of file names. Without quotes the shell can make several words of it.
             let hidden: Vec<usize> = part.hidden.iter().copied().filter(|at| !is_a_label(&part.words[*at])).collect();
             // `xargs` and `parallel` add words that no rule sees.

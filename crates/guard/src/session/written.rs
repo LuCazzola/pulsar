@@ -7,7 +7,7 @@ use super::Session;
 use super::api::Api;
 use super::github::{HOW_TO_STAY, git_verb, is_script, noun_and_verb, runs, script_at};
 use crate::running::{LEADS, PRINTS, is_assignment, is_language};
-use crate::shell::{Part, base, holds_a_command, is_shell, names};
+use crate::shell::{Part, base, can_be_a_printer, holds_a_command, is_shell, names};
 use crate::{Result, pattern, refuse};
 
 const HOW: &str = "a call to GitHub is judged by its words, so write out each word of the call, with no variable and no `*` or `?` \
@@ -225,6 +225,21 @@ impl Session<'_> {
     }
 }
 
+/// Whether a word of this command names Bash's table of aliases where it can be written, with `+=`, `declare`, `read`,
+/// `printf -v` or a form that no list has. A program that carries the word writes nothing, and `BASH_ALIASES[ll]=` renames no
+/// printer.
+pub(super) fn writes_the_alias_table(words: &[String], line: &Line) -> bool {
+    // The rest is looked at only for such a word: the guard answers each command.
+    words.iter().enumerate().filter(|(_, word)| word.contains("BASH_ALIASES")).any(|(at, word)| {
+        // A `$x` in front can be empty, or a builtin that assigns.
+        let expanded = names(words).0.into_iter().any(|program| program < at && words[program].starts_with('$'));
+        let key = word.strip_prefix("BASH_ALIASES[").filter(|_| is_assignment(word)).and_then(|rest| rest.split_once(']'));
+        pattern!(r"^([A-Za-z_]\w*=)?BASH_ALIASES\b").is_match(word)
+            && (expanded || !carried(words, at, line))
+            && key.is_none_or(|(key, _)| can_be_a_printer(key))
+    })
+}
+
 /// Whether a `gh` or a script of azimuth runs from the word at `from` on.
 fn calls(words: &[String], from: usize, line: &Line) -> bool {
     (from..words.len()).any(|at| (base(&words[at]) == "gh" || is_script(&words[at])) && !carried(words, at, line))
@@ -299,9 +314,13 @@ fn runs_a_text_with_a_call(words: &[String]) -> bool {
     let (mut again, mut handed, mut env) = (false, false, false);
     for (at, word) in words.iter().enumerate() {
         let reads = only_reads(words, at);
-        // `ssh` joins its words with a blank, and the shell there reads the line again: `ssh host gh issue 'view 6'`.
+        // `ssh` and `watch` join their words with a blank, and a shell reads the line again: `ssh host gh issue 'view 6'`.
         let behind = &words[at + 1..];
-        if base(word) == "ssh" && !reads && names_a_call(behind.iter()) && behind.iter().any(|word| word.contains(SPLITS)) {
+        if ["ssh", "watch"].contains(&base(word))
+            && !reads
+            && names_a_call(behind.iter())
+            && behind.iter().any(|word| word.contains(SPLITS))
+        {
             return true;
         }
         env |= base(word) == "env" && !reads;
