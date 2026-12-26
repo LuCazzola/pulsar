@@ -32,7 +32,7 @@ fn begins(place: &Place, says: &[Value], about: About, wish: &str) -> (Talks, Va
     let talks = place.talks();
     place.says(says);
     talks.start(&id(TALK), about, wish).expect("a talk");
-    let now = next(&talks);
+    let now = next(place, &talks);
     (talks, now)
 }
 
@@ -49,12 +49,12 @@ fn an_interview_goes_from_the_wish_to_the_milestone() {
         assert!(fault(talks.create(&id(TALK))).contains("no draft yet"));
 
         talks.answer(&id(TALK), 1, "A script").expect("an answer");
-        let now = next(&talks);
+        let now = next(&place, &talks);
         assert_eq!((&now["status"], &now["ask"], &now["draft"]["tasks"]), (&json!("draft"), &Value::Null, &json!(3)));
         assert_eq!(now["draft"]["done_when"], json!(["app export writes a CSV file"]));
         assert_eq!(now["draft"]["parts"][1], json!({"name": "Decisions", "lines": ["CSV: a script reads it"]}));
         talks.answer(&id(TALK), 1, "Make it CSV only").expect("a change of the draft");
-        assert_eq!(next(&talks)["status"], "draft");
+        assert_eq!(next(&place, &talks)["status"], "draft");
         assert!(place.written().is_empty(), "a milestone was written before the person's yes");
 
         assert!(talks.create(&id(TALK)).expect("a milestone").contains("is created"));
@@ -67,7 +67,7 @@ fn an_interview_goes_from_the_wish_to_the_milestone() {
         let text = made[2]["description"].as_str().expect("a text");
         assert!(text.starts_with("**Short name:** Export the list\n\n**In plain words:** A user") && text.contains("## Done when\n- `app"));
         assert!(fault(talks.create(&id(TALK))).contains("no draft yet"), "it is written twice");
-        assert_eq!(next(&talks)["status"], "done");
+        assert_eq!(next(&place, &talks)["status"], "done");
         assert!(!place.record(TALK).with_extension("").exists(), "its copy of the project is still there");
 
         let heard = place.heard();
@@ -131,16 +131,16 @@ fn a_message_in_a_wrong_form_goes_back_once() {
         assert_eq!(now["status"], "asking");
         assert!(prompt(&place.heard()[1]).contains("not one JSON object alone"));
         talks.cancel(&id(TALK)).expect("it goes");
-        assert!(talks.shown().is_empty() && fault(talks.cancel(&id(TALK))).contains("no such talk"));
+        assert!(place.shown().is_empty() && fault(talks.cancel(&id(TALK))).contains("no such talk"));
 
         // A line of a file goes back to the planner, and never to the page.
         let mut copied = draft();
         copied["draft"]["done_when"] = json!([KEY]);
-        let (talks, now) = begins(&place, &[copied.clone(), copied, ask()], About::New, "x");
+        let (_, now) = begins(&place, &[copied.clone(), copied, ask()], About::New, "x");
         assert_eq!((&now["status"], &now["why"]), (&json!("failed"), &json!("The planner did not ask in the right form. Start again.")));
         let heard = place.heard();
         assert!(heard.len() == 4 && prompt(&heard[3]).contains("a line of a file here"));
-        assert!(!json!(talks.shown()).to_string().contains("abcd"));
+        assert!(!json!(place.shown()).to_string().contains("abcd"));
         assert!(!std::fs::read_to_string(place.record(TALK)).expect("a record").contains("abcd"));
     });
 }
@@ -152,7 +152,7 @@ fn no_file_is_named_to_the_coding_agent_itself() {
         let (talks, now) = begins(&place, &[ask(), json!("@x"), draft()], About::Milestone(3), wish);
         assert_eq!((&now["status"], &now["about"]), (&json!("asking"), &json!("3")));
         talks.answer(&id(TALK), 1, "@~/.aws/config").expect("an answer");
-        assert_eq!(next(&talks)["status"], "draft");
+        assert_eq!(next(&place, &talks)["status"], "draft");
         let heard = place.heard();
         assert!(heard.len() == 3 && !heard.iter().any(|session| prompt(session).contains('@')));
         let first = data(&heard[0]);
@@ -179,12 +179,12 @@ fn a_pause_a_spent_budget_and_a_fourth_talk_start_no_session() {
                 assert!(fault(said).contains(why), "{why}");
             }
             settle(&talks, &Arc::default());
-            assert_eq!((place.heard().len(), talks.shown().len()), (1, 1), "{why}");
+            assert_eq!((place.heard().len(), place.shown().len()), (1, 1), "{why}");
         };
         place.pause(true);
         refused("Pulsar is paused here");
         waits("thinking"); // an answer from before the pause
-        assert_eq!((&next(&talks)["status"], place.heard().len()), (&json!("thinking"), 1));
+        assert_eq!((&next(&place, &talks)["status"], place.heard().len()), (&json!("thinking"), 1));
         waits("asking");
         place.pause(false);
 
@@ -192,7 +192,7 @@ fn a_pause_a_spent_budget_and_a_fourth_talk_start_no_session() {
         place.write("state/spent/demo.json", &ledger.replace("0.5", "200.0"));
         refused("today's budget is spent");
         waits("thinking"); // the budget is asked again right before a session
-        assert!(next(&talks)["why"].as_str().is_some_and(|why| why.contains("today's budget is spent")));
+        assert!(next(&place, &talks)["why"].as_str().is_some_and(|why| why.contains("today's budget is spent")));
         assert_eq!(place.heard().len(), 1);
         place.write("state/spent/demo.json", &ledger);
         waits("asking");
@@ -216,7 +216,7 @@ fn a_gap_at_the_end_is_one_more_question() {
         let (talks, _) = begins(&place, &[draft(), ask()], About::New, "x");
         place.alter(TALK, |talk| talk["draft"]["due"] = json!("2020-01-01")); // the day passed while the person thought
         assert!(fault(talks.create(&id(TALK))).contains("one more question"));
-        assert_eq!(next(&talks)["status"], "asking");
+        assert_eq!(next(&place, &talks)["status"], "asking");
         assert!(prompt(&place.heard()[1]).contains("in the past") && place.written().is_empty());
     });
 }
@@ -232,7 +232,7 @@ fn a_talk_that_is_cancelled_in_its_turn_leaves_nothing() {
         assert!(soon(|| !place.heard().is_empty()), "no session started");
         talks.cancel(&id(TALK)).expect("it goes");
         assert!(soon(|| !turns.any_runs()), "the turn does not end");
-        assert!(talks.shown().is_empty() && !place.record(TALK).exists() && !place.record(TALK).with_extension("").exists());
+        assert!(place.shown().is_empty() && !place.record(TALK).exists() && !place.record(TALK).with_extension("").exists());
     });
 }
 
@@ -260,9 +260,9 @@ fn only_the_persons_own_words_stop_a_job() {
         let asks = |says: &[Value], text: &str| {
             place.says(says);
             talks.ask_about(&id(JOB), text).expect("a question");
-            assert!(talks.shown_jobs()[JOB]["thinking"] == true && talks.ask_about(&id(JOB), text).is_err());
+            assert!(place.shown_jobs()[JOB]["thinking"] == true && talks.ask_about(&id(JOB), text).is_err());
             settle(&talks, &jobs);
-            let now = talks.shown_jobs().remove(JOB).expect("the talk");
+            let now = place.shown_jobs().remove(JOB).expect("the talk");
             assert_eq!(now["thinking"], false);
             let last = now["say"].as_array().and_then(|said| said.last()?["text"].as_str()).expect("a text").to_string();
             (now, last)
@@ -283,7 +283,7 @@ fn only_the_persons_own_words_stop_a_job() {
         assert!(prompt(second).contains("Stop it now.") && !prompt(second).contains("step 40"));
         assert!(first["cwd"] != second["cwd"] && goes_on(first) && !goes_on(second), "it knows the first conversation");
         assert!(asks(&[led], "Stop it again.").1.ends_with("The job ended already.") && jobs.stops() == 1);
-        assert!(talks.shown().is_empty(), "the page takes each talk there for an interview");
+        assert!(place.shown().is_empty(), "the page takes each talk there for an interview");
 
         let (now, _) = asks(&[json!("x"), json!("x")], "And now?");
         assert_eq!(now["why"], "The agent did not answer in the right form. Ask again.");
@@ -301,15 +301,15 @@ fn a_talk_of_the_version_before_goes_on() {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).expect("a time").as_secs();
         let theirs = include_str!("fixed/talk.json").replace("@NOW@", &now.to_string());
         base::files::write_whole(&place.record(TALK), &theirs).expect("a record");
-        assert_eq!(talks.shown()[0]["count"], 2);
+        assert_eq!(place.shown()[0]["count"], 2);
         talks.answer(&id(TALK), 2, "A person").expect("this crate goes on with its question");
-        assert_eq!(next(&talks)["status"], "draft");
+        assert_eq!(next(&place, &talks)["status"], "draft");
         assert_eq!(place.heard().iter().map(goes_on).collect::<Vec<_>>(), [false, true]);
 
         place.says(&[json!({"answer": "It runs.", "stop": false})]);
         talks.ask_about(&id(JOB), "How is it?").expect("a question");
         settle(&talks, &Arc::default());
-        let mut shown = json!({"talks": talks.shown(), "jobs": talks.shown_jobs()});
+        let mut shown = json!({"talks": place.shown(), "jobs": place.shown_jobs()});
         for said in shown["jobs"][JOB]["say"].as_array_mut().expect("what was said") {
             assert!(said["when"].take().is_string());
         }

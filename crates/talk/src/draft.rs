@@ -4,10 +4,9 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-use base::text::{cut, plain_text};
+use base::text::cut;
 use github::milestones::{Milestone, today};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
 
 use crate::turn::NOTES;
 
@@ -99,17 +98,6 @@ impl Draft {
         faults.extend(copied.iter().map(|line| format!("\"{}\" is a line of a file here: say it in your own words", cut(line, 60))));
         faults
     }
-
-    /// As `state.json` has it.
-    pub fn shown(&self) -> Value {
-        let plain = |lines: &[String]| lines.iter().map(|line| plain_text(line)).collect::<Vec<_>>();
-        let parts = self.parts().into_iter().filter(|(_, lines)| !lines.is_empty());
-        json!({
-            "short": self.short, "plain": self.plain, "done_when": plain(&self.done_when), "due": self.due, "tasks": self.in_scope.len(),
-            "title": self.title, "outcome": plain_text(&self.outcome),
-            "parts": parts.map(|(name, lines)| json!({"name": name, "lines": plain(lines)})).collect::<Vec<_>>(),
-        })
-    }
 }
 
 /// The words of a line alone, so that quotes or other signs around them do not hide what it is.
@@ -137,6 +125,8 @@ fn take_copied<'a>(folder: &Path, wanted: &mut BTreeMap<String, &'a String>, fou
 
 #[cfg(test)]
 mod tests {
+    use serde_json::{Value, json};
+
     use super::*;
 
     fn whole() -> Value {

@@ -777,6 +777,7 @@ dependencies = [
  "github",
  "guard",
  "jiff",
+ "page",
  "regex",
  "run",
  "serde",
