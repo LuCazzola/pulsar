@@ -53,7 +53,7 @@ export function read(raw, repo) {
   if (raw.v !== VERSION) throw Object.assign(new Error('version'), {kind: 'version'});
   const ready = obj(raw.available);
   return {
-    written: str(raw.written), repo: str(raw.repo), runner: str(raw.runner), paused: raw.paused === true,
+    written: str(raw.written), repo: str(raw.repo), runner: str(raw.runner), paused: raw.paused === true, waits_until: str(raw.waits_until, 40),
     agents: rows(ready.agents, a => ({id: str(a.id), name: str(a.name) || str(a.id), ready: a.ready === true, why_not: str(a.why_not),
       models: rows(a.models, m => ({id: str(m.id), name: str(m.name) || str(m.id)})), efforts: strs(a.efforts)})),
     computer: str(list(raw.computers, obj).find(c => c.serves === true)?.name, 60),
@@ -102,7 +102,7 @@ export function join(parts, now = Date.now()) {
   // A question counts from each computer that is on: none of them can take one away that another one asks.
   const asks = newest.filter((p, i) => !i || !isOld(p.state.written, now)).flatMap(p => p.state.asks.map(a => ({...a, at: p.at, computer: p.state.computer})))
     .filter(a => { const id = JSON.stringify([a.id, a.head, a.title, a.why, a.context, a.options.map(o => o.text)]); return !put.has(id) && put.add(id); });
-  return {...top, asks, at: newest[0].at, computers: all.map(p => ({at: p.at, name: p.state.computer || 'A computer', written: p.state.written, runner: p.state.runner, paused: p.state.paused, agents: p.state.agents, crew: p.state.crew, removed: p.state.removed})),
+  return {...top, asks, at: newest[0].at, computers: all.map(p => ({at: p.at, name: p.state.computer || 'A computer', written: p.state.written, runner: p.state.runner, paused: p.state.paused, waits_until: p.state.waits_until, agents: p.state.agents, crew: p.state.crew, removed: p.state.removed})),
     paused: all.every(p => p.state.paused), constellations: many('constellations'), troubles: many('troubles'), talks: many('talks'), results: many('results'), jobs: many('jobs'), places: many('places'),
     runs: many('runs').sort((a, b) => a.started < b.started ? 1 : -1),
     report: many('report').map(r => ({...r, items: r.items.filter(i => !seen.has(i.id) && seen.add(i.id)).map(i => ({...i, at: r.at}))}))};
@@ -280,6 +280,8 @@ export function ago(iso, now = Date.now()) {
   if (isNaN(min)) return 'a long time ago';
   return min < 1 ? 'just now' : min < 60 ? say(min, 'minute') : min < 2880 ? say(Math.floor(min / 60), 'hour') : say(Math.floor(min / 1440), 'day');
 }
+// Until when a computer's account waits for its usage limit, in words. Nothing once that moment passed.
+export const waitsUntil = (iso, now = Date.now()) => Date.parse(iso) > now ? moment(iso) : '';
 export const isOld = (iso, now = Date.now()) => !(now - Date.parse(iso) <= OLD) || Date.parse(iso) > now + SKEW;
 
 // Hours of a job, in words: how long it runs or ran, by the clock of the page.

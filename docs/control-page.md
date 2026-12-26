@@ -96,6 +96,7 @@ The page never merges. "OK" opens the pull request on GitHub, in a new tab, and 
 | A constellation has lines | Its map shows the agent that chooses, and one way for each line with the tasks that wait there. The line at work is bright. A line without a task runs no session, and says "Nothing to do". |
 | You tap a line | It shows its tasks. "To Research" gives a task another label on GitHub, so the other line takes it. A task that an agent works on stays. |
 | A task has a label that nobody takes | The page says how many wait. They stay in the queue until a constellation with that line is on. |
+| A session reached the usage limit | When the message names the end, the top says until when the agents wait. After that moment it says nothing. The page reads it from `waits_until` in `state.json`, which is there only while the account waits. |
 | You switch Restless off | The agents of this round finish, then no new round starts. The run ends. |
 | You tap "Stop after this session" | The run ends when the present session is done. |
 | An end is planned | The card says which one. "Undo", or the Restless switch, lets the run go on to its old end time. When the run has ended already, the page says so. |

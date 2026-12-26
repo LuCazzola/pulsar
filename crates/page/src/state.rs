@@ -7,13 +7,13 @@ use base::computer::seconds_now;
 use base::routines::{agent_in, in_constellation, members};
 use base::text::{cut, json, line_of, pattern, plain_text, slug};
 use base::version::Version;
-use base::{Computer, Result, Routine, Table, claude_code, files, local, pause, routines, runs, tables, trouble};
+use base::{Computer, Result, Routine, Table, claude_code, files, limit, local, pause, routines, runs, tables, trouble};
 use desk::identity::Identity;
 use jiff::Timestamp;
 use regex::Regex;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use session::offers;
+use session::{agent, offers};
 
 use crate::jobs_view;
 use crate::known::{Known, Task};
@@ -61,7 +61,7 @@ pub fn build(computer: &Computer, repo: &str, full: &str, known: &Known, depth: 
     };
     let results = files::text(&page.join("results.json"))?.and_then(|text| serde_json::from_str::<Vec<Value>>(&text).ok());
     let said = |job: &str| about_jobs.get(job).cloned().unwrap_or_default();
-    Ok(json!({
+    let mut state = json!({
         "v": 1, "written": "", "repo": full, "runner": Version::mine().to_string(), "paused": pause::on(computer, repo),
         "computers": [{"id": here.id, "name": here.name, "serves": true}],
         "troubles": troubles(computer, repo, &routines)?,
@@ -76,7 +76,12 @@ pub fn build(computer: &Computer, repo: &str, full: &str, known: &Known, depth: 
         "talks": talks,
         "results": results.unwrap_or_default(),
         "jobs": jobs_view::jobs(computer, repo, said)?, "places": jobs_view::places(computer, full)?,
-    }))
+    });
+    // Only while it waits: the page hides it once the moment passed. A note that cannot be read is told by the run.
+    if let Ok(Some(until)) = agent::named("").and_then(|agent| limit::until(computer, &agent.account(computer, repo)?)) {
+        state["waits_until"] = until.to_string().into();
+    }
+    Ok(state)
 }
 
 /// What goes out when the state cannot be built: who writes, and why the rest is missing. `said` is that reason, and the other

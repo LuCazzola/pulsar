@@ -307,7 +307,7 @@ fn review_starts_the_reviewer_on_one_pull_request_and_on_no_fork() {
     assert!(session["prompt"].as_str().is_some_and(|prompt| prompt.contains("#31")), "{}", session["prompt"]);
 }
 
-/// The run ends in 5 minutes, and the agent may work for 120.
+/// The run ends in 15 minutes, and the agent may work for 120.
 #[test]
 fn a_session_ends_with_the_time_of_its_run() {
     let world = team(&["zoe"], &[("squad", "agents = [\"zoe\"]\n")]);
@@ -326,7 +326,7 @@ fn a_session_ends_with_the_time_of_its_run() {
         assert!(told, "{minutes} minutes: {prompt}");
     };
     stopped_at(&["run", "demo-squad"], 120);
-    stopped_at(&["restless", "squad", "--hours", "0.08333333"], 5);
+    stopped_at(&["restless", "squad", "--hours", "0.25"], 15);
 }
 
 /// A session can change a milestone, and GitHub does not say who did. So the person hears of each change that is not their own.
