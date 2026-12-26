@@ -92,10 +92,7 @@ fn left(held: &[PathBuf]) -> String {
     }
     let shown: Vec<_> = held.iter().take(5).map(|path| path.display().to_string()).collect();
     let more = if held.len() > shown.len() { format!(" and {} more", held.len() - shown.len()) } else { String::new() };
-    format!(
-        ". Held by the sandbox, so the file here stays as it was, and the commit has the other version: {}{more}",
-        shown.join(", ")
-    )
+    format!(". Held by the sandbox, so the file here stays as it was, and the commit has the other version: {}{more}", shown.join(", "))
 }
 
 /// One line of git's list of files: a mode, git's name for the content, and a stage. A mode `0` takes the path out.

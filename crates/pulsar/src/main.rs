@@ -452,8 +452,8 @@ fn run(computer: &Arc<Computer>, command: Command) -> Result<ExitCode> {
         }
         Command::Constellation { action } => constellation(computer, &action)?.ends(),
         Command::Place { action } => place::place(computer, action)?.ends(),
-        Command::TakeIn { branch } => computer.tell(take_in::take_in(Path::new("."), &branch)?).ends(),
-        Command::Switch { branch } => computer.tell(take_in::switch(Path::new("."), &branch)?).ends(),
+        Command::TakeIn { branch } => said(computer, take_in::take_in(Path::new("."), &branch)?),
+        Command::Switch { branch } => said(computer, take_in::switch(Path::new("."), &branch)?),
         Command::Places => job::places(computer)?.ends(),
         Command::Job { action } => job::job(computer, action)?.ends(),
         Command::JobLook => jobs::watcher::watch(computer)?.ends(),
@@ -483,6 +483,12 @@ impl Ends for bool {
     fn ends(self) -> ExitCode {
         if self { ExitCode::SUCCESS } else { ExitCode::FAILURE }
     }
+}
+
+/// A command whose whole work is what it says.
+fn said(computer: &Computer, text: String) -> ExitCode {
+    computer.tell(text);
+    ExitCode::SUCCESS
 }
 
 /// `pulsar set --json`: one JSON object on standard output, also for a fault.
