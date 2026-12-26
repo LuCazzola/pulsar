@@ -12,7 +12,7 @@ mod hosted;
 mod last;
 
 use base::repository::{CONFIG, Clone};
-use base::sync::is_verified;
+use base::sync::is_linked;
 use base::text::{plain_line, quoted};
 use base::{Computer, Fault, Result, Table, fail, tables};
 use rustix::fs::Mode;
@@ -91,6 +91,8 @@ pub trait Person {
     fn make_app(&self, repo: &str) -> Result<()>;
     /// Open a page where they see it, when they can see one here.
     fn open_page(&self, address: &str);
+    /// What is still to ask them before the setup waits for their merge: after it, nothing asks.
+    fn before_merge(&self);
 }
 
 /// What a gate needs before it can be looked at.
@@ -126,14 +128,14 @@ const GATES: [Step; 20] = [
     step("files", files::files, Some(files::write), &["branch"]),
     step("labels", hosted::labels, Some(hosted::make_labels), &["github"]),
     step("identity", hosted::identity, Some(hosted::make_identity), &["files"]),
-    after_all("verify", last::verify, Some(last::run_verify)),
+    step("workflows", last::workflows, None, &["github"]),
     after_all("pull request", hosted::pull_request, Some(hosted::open_pull_request)),
     after_all("merge", hosted::merged, Some(hosted::wait_for_merge)),
+    after_all("settings", last::settings, Some(last::keep_settings)),
     after_all("collection", hosted::collection, Some(hosted::make_collection)),
     after_all("protection", hosted::protection, Some(hosted::protect)),
     after_all("own pull requests", hosted::events, Some(hosted::allow_events)),
-    after_all("workflows", last::workflows, None),
-    after_all("settings", last::settings, Some(last::keep_settings)),
+    after_all("verify", last::verify, Some(last::run_verify)),
     after_all("timers", last::timers, Some(last::make_timers)),
     after_all("health", last::health, None),
 ];
@@ -256,7 +258,7 @@ impl<'a> Setup<'a> {
 
     /// Whether the setup's files are on the default branch: then nothing in the repository is left to do.
     fn installed(&mut self) -> Result<bool> {
-        Ok(is_verified(&self.merged_config()?))
+        Ok(is_linked(&self.merged_config()?))
     }
 
     fn git(&self, args: &[&str]) -> base::programs::Said {
@@ -302,14 +304,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_gates_are_those_of_python_and_each_needs_one_before_it() {
+    fn the_pull_request_and_its_merge_come_before_the_checks_and_each_need_is_before() {
         let names: Vec<&str> = GATES.iter().map(|step| step.name).collect();
-        let python = "tools github sandbox runner account linger branch files labels identity verify pull_request merge collection \
-                      protection own_pull_requests workflows settings timers health";
-        assert_eq!(names, python.split_whitespace().map(|name| name.replace('_', " ")).collect::<Vec<_>>());
+        let order = "tools github sandbox runner account linger branch files labels identity workflows pull_request merge settings \
+                     collection protection own_pull_requests verify timers health";
+        assert_eq!(names, order.split_whitespace().map(|name| name.replace('_', " ")).collect::<Vec<_>>());
         for (at, step) in GATES.iter().enumerate() {
             let Needs::These(needs) = step.needs else {
-                assert!(at >= 10, "{} waits for all, and comes early", step.name);
+                assert!(at >= 11, "{} waits for all, and comes early", step.name);
                 continue;
             };
             assert!(needs.iter().all(|need| names[..at].contains(need)), "{} needs a gate that comes later", step.name);

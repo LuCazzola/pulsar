@@ -6,14 +6,14 @@ use ::github::rights;
 use base::consent::{self, Shown};
 use base::ordered::Json;
 use base::programs::{command, end_of, must};
-use base::repository::{CONFIG, Clone};
+use base::repository::Clone;
 use base::text::{pattern, plain_line};
-use base::{Fault, Result, Table, local, routines, sync, tables};
+use base::{Fault, Result, Table, local, routines, sync, tables, trouble};
 use jiff::Zoned;
 use regex::Regex;
 use serde_json::{Value, json};
 
-use super::{Gate, Person, Setup, Stop, files};
+use super::{Gate, Person, Setup, Stop};
 use crate::doctor::{self, Found};
 use crate::project::{AZIMUTH, BRANCH};
 use crate::record::kept;
@@ -36,8 +36,8 @@ pub fn verify(setup: &mut Setup) -> Gate {
     let config = setup.config()?;
     let of = proof_of(setup, &config)?;
     let proof = setup.record.get("proof");
-    if proof["of"].as_str() != Some(&of) || !sync::is_verified(&config) {
-        return Err(Stop::missing("the checks and the login did not run in a session yet, or the settings changed since"));
+    if proof["of"].as_str() != Some(&of) {
+        return Err(Stop::missing("the checks and the login did not run in a session here yet, or the settings changed since"));
     }
     Ok(format!("checks and login passed in a session on {}, {} min", proof["on"].as_str().unwrap_or("?"), proof["minutes"]))
 }
@@ -53,56 +53,44 @@ fn limits_for(minutes: u64, ci_runs: bool) -> Value {
     })
 }
 
-/// Reached only when every gate before it passes: the one place that writes the date. Of a repository that has pulsar
-/// already it runs the accepted commit only, and not what the person has open.
-pub fn run_verify(setup: &mut Setup, person: &dyn Person) -> Result<(), Stop> {
-    let installed = setup.installed()?;
+/// The key of the note that says why the checks failed, for `pulsar status` and the page.
+const TROUBLE: &str = "setup";
+
+/// Reached only when the pull request is merged and its settings are accepted here. It runs the accepted commit only, and not
+/// what the person has open.
+pub fn run_verify(setup: &mut Setup, _: &dyn Person) -> Result<(), Stop> {
     let config = setup.config()?;
     let before = proof_of(setup, &config)?;
     let folder = tempfile::Builder::new().prefix("pulsar-setup-").tempdir();
     let folder = folder.map_err(|error| Fault::new(format!("no temporary folder could be made: {error}")))?;
-    let place = if installed {
-        keep_settings(setup, person)?;
-        settings(setup)?;
-        let copy = folder.path().join("copy");
-        let clone = setup.clone()?;
-        let accepted = consent::head_of(clone)?;
-        must(clone.git(&["worktree", "add", "-q", "--detach", &copy.display().to_string(), &accepted]), "git worktree add")?;
-        copy
-    } else {
-        files::checked_out(setup)?;
-        setup.project.root().to_path_buf()
-    };
-    setup.computer.warn("      the checks and the login run in real sessions now; this takes as long as the checks take");
+    let copy = folder.path().join("copy");
+    let clone = setup.clone()?;
+    let accepted = consent::head_of(clone)?;
+    must(clone.git(&["worktree", "add", "-q", "--detach", &copy.display().to_string(), &accepted]), "git worktree add")?;
+    setup.computer.tell(
+        "      You can go now. The checks of the merged commit run in real sessions, then the timers are made. If this terminal \
+         closes, run `pulsar setup` again.",
+    );
     let program = setup.computer.installed().display().to_string();
     let mut verify = command(&program, &["verify"], None);
-    verify.arg(&place);
-    // The person's yes to the plan covers what this setup wrote and nobody merged yet.
-    if !installed {
-        verify.args(["--plan", setup.record.get("accepted").as_str().unwrap_or("")]);
-    }
+    verify.arg(&copy);
     let done = end_of(verify, None);
-    if installed {
-        setup.clone()?.git(&["worktree", "prune"]);
-    }
+    setup.clone()?.git(&["worktree", "prune"]);
     let out = String::from_utf8_lossy(&done.out).into_owned();
     if !done.ok {
         let said: Vec<&str> = out.lines().chain(done.err.lines()).filter(|line| !line.trim().is_empty()).collect();
         let fails: Vec<&str> = said.iter().copied().filter(|line| line.starts_with("FAIL")).collect();
         let fails = if fails.is_empty() { &said[said.len().saturating_sub(6)..] } else { &fails[..fails.len().min(12)] };
         let fails: Vec<String> = fails.iter().map(|line| plain_line(line)).collect();
+        let first = fails.first().map_or("no reason was said", String::as_str);
+        let said = format!("The setup: the checks failed on the merged commit, so no agent starts. {first}. Run `pulsar setup` again");
+        trouble::note(setup.computer, &setup.project.repo, TROUBLE, &said, None)?;
         return Err(Stop::missing(format!("`pulsar verify` failed:\n{}", fails.join("\n"))));
     }
     static TOOK: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?m)^the checks take .*check_minutes = (\d+)"));
     let minutes: u64 = TOOK.captures(&out).and_then(|found| found[1].parse().ok()).unwrap_or(0);
     let today = Zoned::now().date().to_string();
-    if !installed {
-        let file = setup.project.root().join(CONFIG);
-        let text = base::files::text(&file)?.unwrap_or_default();
-        let text = local::edited(&text, "ci", "check_minutes", Some(&json!(minutes)));
-        let text = local::edited(&text, "sandbox", "verified", Some(&json!(today)));
-        base::files::write_whole(&file, &text)?;
-    }
+    trouble::note(setup.computer, &setup.project.repo, TROUBLE, "", None)?;
     let ci_runs = setup.answer("ci")["runs_checks"] == true;
     let proof = json!({"of": before, "on": today, "minutes": minutes});
     setup.record.save([("proof", kept(&proof)), ("limits", kept(&limits_for(minutes, ci_runs)))])?;

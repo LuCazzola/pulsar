@@ -172,7 +172,7 @@ fn look_where_installers_put() -> Result<()> {
 }
 
 /// The person at this terminal, as the gates need them.
-struct AtTerminal<'a>(&'a Computer);
+struct AtTerminal<'a>(&'a Computer, &'a Path);
 
 impl Person for AtTerminal<'_> {
     fn offer(&self, why: &str, command: &[String]) -> bool {
@@ -198,6 +198,12 @@ impl Person for AtTerminal<'_> {
 
     fn open_page(&self, address: &str) {
         terminal::open_here(address);
+    }
+
+    fn before_merge(&self) {
+        if let Err(fault) = Project::of(self.0, self.1).and_then(|project| offer_page(self.0, &project.repo, project.root())) {
+            self.0.warn(format!("note: the control page was not offered: {fault}"));
+        }
     }
 }
 
@@ -246,7 +252,7 @@ pub fn apply(computer: &Computer, folder: &Path, asked: Option<&Apply>) -> Resul
     }
     let persons = persons_umask();
     computer.keep_private();
-    let person = AtTerminal(computer);
+    let person = AtTerminal(computer, folder);
     if asked.is_none() {
         gates::prepare(&person);
     }
@@ -275,11 +281,11 @@ pub fn apply(computer: &Computer, folder: &Path, asked: Option<&Apply>) -> Resul
         project = Project::of(computer, folder)?;
     }
     project.refuse_other_version()?;
-    let (repo, root) = (project.repo.clone(), project.root().to_path_buf());
+    let repo = project.repo.clone();
     let states = gates::walk(&mut Setup::new(project, persons)?, Some(&person));
     if states.iter().all(|(_, state)| *state == State::Pass) {
         let code = finish(computer, &states);
-        last_steps(computer, &repo, &root)?;
+        last_steps(computer, &repo)?;
         return Ok(code);
     }
     Ok(finish(computer, &states))
@@ -320,8 +326,33 @@ fn says_the_person(computer: &Computer, project: &Project, number: &Number, plan
     }
 }
 
-/// After the last gate, in a terminal: the skills, then the control page. Neither holds the agents up.
-fn last_steps(computer: &Computer, repo: &str, root: &Path) -> Result<()> {
+fn page_on(computer: &Computer, repo: &str) -> bool {
+    connect::after_connect(computer)
+        .is_ok_and(|setup| setup.0.get("repos").and_then(Value::as_array).is_some_and(|all| all.iter().any(|one| one == repo)))
+}
+
+/// The one question about the control page, asked while the person is still there.
+fn offer_page(computer: &Computer, repo: &str, root: &Path) -> Result<()> {
+    if !page_on(computer, repo)
+        && crate::at_terminal()
+        && let Ok(me) = base::github::ask(root, "user")
+        && let Some(login) = me["login"].as_str()
+    {
+        let full = format!("{login}/pulsar-state");
+        let question = format!(
+            "\nThe control page shows what the agents do, and takes your answers, on your phone too.\nWhat it shows is in a \
+             PRIVATE repository on GitHub, {full}. Set it up now?"
+        );
+        if says_yes(&question) {
+            let program = computer.installed().display().to_string();
+            let _ = command(&program, &["page", "--repo", repo, "--create", &full], Some(root)).status();
+        }
+    }
+    Ok(())
+}
+
+/// After the last gate, in a terminal: the skills, and where the first milestone is written. Neither holds the agents up.
+fn last_steps(computer: &Computer, repo: &str) -> Result<()> {
     let agent = agent::named("")?;
     let commands = agent.skill_commands();
     if !commands.is_empty() && claude_code::plugin_folders(computer).is_empty() {
@@ -337,26 +368,7 @@ fn last_steps(computer: &Computer, repo: &str, root: &Path) -> Result<()> {
             format!("note  {} did not take pulsar's skills. Run: {}", agent.name(), all.join(" && "))
         });
     }
-    let page_on = || {
-        connect::after_connect(computer)
-            .is_ok_and(|setup| setup.0.get("repos").and_then(Value::as_array).is_some_and(|all| all.iter().any(|one| one == repo)))
-    };
-    if !page_on()
-        && crate::at_terminal()
-        && let Ok(me) = base::github::ask(root, "user")
-        && let Some(login) = me["login"].as_str()
-    {
-        let full = format!("{login}/pulsar-state");
-        let question = format!(
-            "\nThe control page shows what the agents do, and takes your answers, on your phone too.\nWhat it shows is in a \
-             PRIVATE repository on GitHub, {full}. Set it up now?"
-        );
-        if says_yes(&question) {
-            let program = computer.installed().display().to_string();
-            let _ = command(&program, &["page", "--repo", repo, "--create", &full], Some(root)).status();
-        }
-    }
-    let first = if page_on() { "on the page, at Work, then New. Or" } else { "`pulsar page` sets up the page for it. Or" };
+    let first = if page_on(computer, repo) { "on the page, at Work, then New. Or" } else { "`pulsar page` sets up the page for it. Or" };
     computer.tell(format!("\nThe agents work on milestones only. Write the first one: {first} in {}: `/pulsar:milestone`", agent.name()));
     Ok(())
 }

@@ -40,11 +40,13 @@ plan works too. Your part:
    the program shows the command, and runs it after your yes.
 2. Press "Create", then "Install", on GitHub: the agents get an identity of their own. Through a
    remote shell, you copy one address to your browser and one back.
-3. Merge the pull request that the setup opens. The setup waits for it, 12 hours at most, and goes
-   on by itself.
-4. Say yes to the control page, and sign in there.
+3. Say yes to the control page, and sign in there, when this computer has none yet.
+4. Merge the pull request that the setup opens. You can merge at once. The setup waits for it, 12
+   hours at most.
 
-When it stops, `pulsar setup` goes on where it was. No agent starts before every check has passed.
+After your merge you can go. The setup protects the branches, runs your checks in real sessions and
+makes the timers. Leave the terminal open. When it stops, `pulsar setup` goes on where it was. No agent
+starts before every check has passed on this computer.
 
 **What it changes**
 
