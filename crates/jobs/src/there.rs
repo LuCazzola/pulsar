@@ -22,6 +22,8 @@ use crate::store::{self, Gpu, Job};
 const LOOK: u64 = 90;
 const MOVE: u64 = 4 * 3600;
 const REMOVE: u64 = 600;
+/// What looks for the processes of a job after its stop. It has a text of its own: `far.sh` stays as version 0.3.22 has it.
+const LEFT: &str = include_str!("left.sh");
 /// The longest answer to a question, in bytes.
 const ANSWER: u64 = 2_000_000;
 /// Of the log of a job that runs, for one look, and of one that ended.
@@ -293,7 +295,7 @@ impl<'a> There<'a> {
         if (if is_test { Some(job.test.as_str()) } else { facts.tested.as_deref() }) != Some(digest) {
             return Ok(Err("was not tested since its file changed: the person runs `pulsar place test`".into()));
         }
-        if !is_test && !self.place().serves(&job.project) {
+        if !is_test && !job.real && !self.place().serves(&job.project) {
             return Ok(Err("is not for this project any more".into()));
         }
         Ok(Ok(Cleared { there: self, seen }))
@@ -391,6 +393,14 @@ impl<'a> There<'a> {
         let kb = (most / 1000).to_string();
         let question = Question { act: "out", values: &[&job.folder, &kb], data: None, most: most + TAR_BYTES, seconds: MOVE };
         self.ask_into(question, file)
+    }
+
+    /// How much of a job of the real test goes on at the place: its processes, or on a cluster what its queue has of it.
+    pub fn left(&self, job: &Job) -> Answer<u64> {
+        let mut out = Vec::new();
+        let question = Question { act: "left", values: &[&job.id], data: None, most: ANSWER, seconds: LOOK };
+        self.way.ask_with(LEFT, question, &mut out)?;
+        String::from_utf8_lossy(&out).trim().parse().or_else(|_| wrong_form())
     }
 
     pub fn remove(&self, job: &Job) -> Answer<()> {

@@ -12,7 +12,7 @@ const WEEK_HOURS: f64 = 7.0 * 24.0;
 
 /// The places that the agent's word allows, in the person's order. A cluster has a queue, so no session waits for one.
 pub fn candidates(computer: &Computer, job: &Job) -> Result<Vec<Place>> {
-    if !job.test.is_empty() {
+    if !job.test.is_empty() || job.real {
         return Ok(vec![Place::read(computer, &Nickname::new(&job.wanted)?)?]);
     }
     let (mut found, _) = place::every(computer);

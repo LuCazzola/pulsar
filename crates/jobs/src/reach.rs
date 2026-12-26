@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use base::programs::end_of;
 use base::text::{pattern, random};
 use base::{Computer, Fault, Result};
+use jiff::Timestamp;
 use regex::Regex;
 use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid};
 
@@ -39,6 +40,8 @@ const FIXED: &[&str] = &[
     "ServerAliveInterval=15",
     "ServerAliveCountMax=4",
 ];
+/// The longest that a line stays cut.
+const CUT_MOST: Duration = Duration::from_secs(600);
 /// What a login shell may say before the program does, in bytes.
 const NOISE: usize = 200_000;
 const PIECE: usize = 64 * 1024;
@@ -177,12 +180,44 @@ impl<'a> Way<'a> {
         act == "start" || (self.place.kind() != Kind::Here && fs::symlink_metadata(self.socket()).is_ok())
     }
 
+    fn cut_file(&self) -> PathBuf {
+        self.computer.state.join("cut").join(self.place.name().as_str())
+    }
+
+    /// Cut the line to this place for so long: close the shared connection, and open no new one, also not in another program
+    /// of pulsar on this computer. It mends by itself, so a program that dies meanwhile leaves no place without a line.
+    pub fn cut(&self, how_long: Duration) -> Result<()> {
+        let until = Timestamp::now() + how_long.min(CUT_MOST);
+        base::files::write_whole(&self.cut_file(), &until.to_string())?;
+        self.sign_out();
+        Ok(())
+    }
+
+    pub fn mend(&self) -> Result<()> {
+        base::files::remove(&self.cut_file())
+    }
+
+    pub fn is_cut(&self) -> bool {
+        let until = fs::read_to_string(self.cut_file()).ok().and_then(|until| until.parse::<Timestamp>().ok());
+        let now = Timestamp::now();
+        // One that is further off than a cut ever is, is none.
+        until.is_some_and(|until| now < until && until <= now + CUT_MOST)
+    }
+
     /// Ask the program of the place, and write its answer to `out`.
     pub fn ask(&self, question: Question, out: &mut dyn Write) -> Answer<()> {
+        self.ask_with(PROGRAM, question, out)
+    }
+
+    /// The same of another text of ours.
+    pub(crate) fn ask_with(&self, text: &str, question: Question, out: &mut dyn Write) -> Answer<()> {
+        if self.is_cut() {
+            return away("its line is cut for the real test of the place", false, "");
+        }
         self.socket_folder()?;
         let mark = random::<16>()?;
         let values = [&[mark.as_str(), self.place.kind().name(), question.act], question.values].concat();
-        let program = format!("set -- {}\n{PROGRAM}", join(&values));
+        let program = format!("set -- {}\n{text}", join(&values));
         let mut said = tempfile::tempfile()?; // no pipe: a shared connection that stays open would hold its end
         let mut command = self.command(program.len());
         command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(said.try_clone()?).process_group(0);
@@ -389,6 +424,30 @@ mod tests {
     use base::systemd::Systemd;
 
     use super::*;
+
+    /// A cut line mends by itself, so no program that died leaves a place without one. A note that is no moment, or one that
+    /// is too far off, cuts nothing.
+    #[test]
+    fn a_cut_line_mends_by_itself() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let at = folder.path();
+        let computer = Computer::at(at, at.join("state"), at.join("config"), Systemd { units: at.join("units"), live: false }, Vec::new());
+        let text = "kind = \"ssh\"\n[private]\nssh = \"zofia@big\"\nfolder = \"~/jobs\"\n[box]\nkind = \"bwrap\"\n";
+        let place = crate::place::tests::place("far", text).expect("a place");
+        let way = Way::through(&computer, &place, &["false"]);
+        way.cut(Duration::from_secs(60)).expect("cut");
+        assert!(way.is_cut());
+        let asked = way.ask(Question { act: "look", values: &[], data: None, most: 10, seconds: 1 }, &mut Vec::new());
+        assert!(matches!(asked, Err(Trouble::Away(away)) if !away.login && away.why.contains("cut")));
+        way.mend().expect("mended");
+        assert!(!way.is_cut());
+        way.cut(Duration::ZERO).expect("cut");
+        assert!(!way.is_cut(), "it is over");
+        for note in ["2999-01-01T00:00:00Z", "soon", ""] {
+            fs::write(way.cut_file(), note).expect("a note");
+            assert!(!way.is_cut(), "{note}");
+        }
+    }
 
     /// `start` puts a job here into its own group with `setsid`, after its program may have ended.
     #[test]

@@ -49,12 +49,12 @@ pub fn look(install: &Install, clone: &Clone, report: &mut Report) -> Table {
 
 /// Anybody can write a date into the settings, so the proof is this computer's own note of its test.
 fn verified(install: &Install, clone: &Clone, config: &Table) -> Found {
-    let Some(date) = tables::table(config, "sandbox").get("verified").filter(|_| is_verified(config)) else {
-        return Found::Wrong("no session tested the checks in its sandbox yet: finish `/pulsar:init`".into());
-    };
     let setup = files::note(&install.computer.state.join("setup").join(format!("{}.json", install.repo)));
     let proof = tables::table(&setup, "proof");
     if proof.is_empty() {
+        let Some(date) = tables::table(config, "sandbox").get("verified").filter(|_| is_verified(config)) else {
+            return Found::Wrong("no session tested the checks in its sandbox on this computer yet: run `pulsar setup`".into());
+        };
         let date = plain_line(date.as_str().unwrap_or("a date"));
         return Found::Note(format!("{date}, by the repository's word. This computer ran no test of it: `pulsar verify` does"));
     }

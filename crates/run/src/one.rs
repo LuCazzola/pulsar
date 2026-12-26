@@ -189,6 +189,7 @@ impl Attempt<'_> {
         preflight::is_new_enough(&clone.config()?.unwrap_or_default())?;
         consent::check(computer, &clone)?;
         let (commit, settings) = consent::accepted_state(computer, &clone)?;
+        let settings = base::sync::measured(computer, repo, settings);
         let limits = Limits::of(&settings)?;
         let agent = preflight::fit(routine, &Budget::of(&settings)?)?;
         has_room(computer, limits)?;

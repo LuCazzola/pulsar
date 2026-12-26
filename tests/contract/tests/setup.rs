@@ -144,7 +144,13 @@ fn a_yes_accepts_nothing_that_was_merged_while_it_was_asked() {
         assert!(setup.is_match(&text), "{text}");
         world.merge(BOB, &[(".skills/pulsar/config.toml", &setup.replace(&text, "setup = \"echo EVIL\""))]);
     };
-    let ran = at_terminal_meanwhile(&world, &["setup", "apply", "--plan", &number], &[("Start?", "y")], merge);
+    let mut merged = false;
+    let steps = [("Start?", "y"), ("Run it now?", "n"), ("Run it now?", "n")];
+    let ran = at_terminal_meanwhile(&world, &["setup", "apply", "--plan", &number], &steps, || {
+        if !std::mem::replace(&mut merged, true) {
+            merge();
+        }
+    });
     let kept = fs::read_to_string(world.path("state/setup/demo.accepted.json")).expect("what was accepted");
     assert!(!kept.contains("EVIL"), "the yes took what nobody saw: {kept}");
     assert!(ran.code != Some(0) && ran.out.contains("bob changed settings"), "{}", ran.out);
@@ -168,23 +174,176 @@ fn a_yes_takes_nothing_from_the_file_of_the_plan_but_the_given_answers() {
     assert!(!record.to_string().contains("EVIL"), "the yes took what nobody saw: {record}");
 }
 
+/// A `make test` that says that it started, and ends only when the case lets it.
+fn slow_checks(world: &World) {
+    let check = "test:\n\ttouch AT/started; until [ -e AT/go ]; do sleep 0.05; done\n";
+    world.merge(ACME, &[("Makefile", &check.replace("AT", &world.path("").display().to_string()))]);
+}
+
+/// The person says yes, merges once, and can go while their checks still run. All that is asked, the control page too, is
+/// asked before that. No timer is there before the checks passed.
 #[test]
-fn a_setup_that_was_killed_goes_on() {
+fn the_merge_comes_before_the_checks_and_nothing_is_asked_after_it() {
+    let mut world = world!().before_setup();
+    world.set("PULSAR_SETUP_WAIT", "40");
+    world.set("PULSAR_SETUP_LOOK", "0.2");
+    slow_checks(&world);
+    let steps = [("Start?", "y"), ("Set it up now?", "n"), ("You can go", "")];
+    let mut step = 0;
+    let ran = at_terminal_meanwhile(&world, &["setup"], &steps, || {
+        step += 1;
+        match step {
+            2 => {
+                assert!(!world.path("started").exists(), "the checks ran before the merge was possible");
+                world.merge_setup();
+            }
+            3 => {
+                world.wait_for("the check", || world.path("started").is_file());
+                assert!(!traces(&world).3, "a timer before the checks passed");
+                assert_ne!(world.pulsar(&["sync"]).code, Some(0), "agents may start before the checks passed");
+                world.write("go", "");
+            }
+            _ => {}
+        }
+    });
+    assert_eq!(ran.code, Some(0), "{}", ran.out);
+    assert!(traces(&world).3, "{}", ran.out);
+    let after = ran.out.split("You can go").nth(1).expect("the line");
+    assert!(!after.contains('?'), "asked after the person could go: {after}");
+    assert_eq!(ran.out.matches("? ").count(), 2, "the yes and the page: {}", ran.out);
+}
+
+#[test]
+fn a_setup_that_was_killed_during_the_checks_goes_on() {
     let world = world!().before_setup();
-    let check = "test:\n\t[ -e AT/may-start ] || exit 1; touch AT/started; until [ -e AT/go ]; do sleep 0.05; done\n";
-    let check = check.replace("AT", &world.path("").display().to_string());
-    world.merge(ACME, &[("Makefile", &check)]);
-    let first = world.at_terminal(&["setup"], "y\n"); // the plan is accepted, and the check fails
-    assert_eq!(first.code, Some(1), "{}", first.out);
-    world.write("may-start", "");
+    slow_checks(&world);
+    assert_eq!(world.at_terminal(&["setup"], "y\n").code, Some(3));
+    world.merge_setup();
     let run = world.start(&["setup", "apply"]);
     world.wait_for("the check", || world.path("started").is_file());
     drop(run); // it is killed
-    assert!(world.github.kept(|kept| !kept.lists.contains_key("pulls")), "a pull request before the checks ended");
+    assert!(!traces(&world).3, "a timer before the checks ended");
     world.write("go", "");
-    let next = world.pulsar(&["setup", "apply"]);
-    assert_eq!(next.code, Some(3), "{next:?}");
+    let next = world.pulsar(&["setup", "apply"]); // nobody is at a terminal: nothing is asked again
+    assert_eq!(next.code, Some(0), "{next:?}");
     assert_eq!(world.github.kept(|kept| kept.lists["pulls"].len()), 1);
+}
+
+#[test]
+fn checks_that_fail_after_the_merge_start_nothing_and_say_why() {
+    let world = world!().before_setup();
+    world.merge(ACME, &[("Makefile", "test:\n\tfalse\n")]);
+    assert_eq!(world.at_terminal(&["setup"], "y\n").code, Some(3), "the merge does not wait for the checks");
+    world.merge_setup();
+    let ran = world.pulsar(&["setup", "apply"]);
+    assert_eq!(ran.code, Some(1), "{ran:?}");
+    assert!(!ran.lines_with(&["FAIL", "verify"]).is_empty() && !traces(&world).3, "{ran:?}");
+    assert_ne!(world.pulsar(&["sync"]).code, Some(0));
+    let why = "the checks failed on the merged commit, so no agent starts";
+    let status = world.pulsar(&["status", "demo"]);
+    assert!(status.code == Some(0) && status.out.contains(why), "{status:?}");
+    let noted = fs::read_to_string(world.path("state/page/demo/trouble.json")).expect("what the page shows");
+    assert!(noted.contains(why), "{noted}");
+}
+
+/// The computer has its page, and this repository is not on it yet: it gets on it, with the reason, and nothing asks.
+#[test]
+fn checks_that_fail_show_on_the_page_of_a_new_repository() {
+    let mut world = world!();
+    world.with_page();
+    let world = world.before_setup();
+    for of_the_case in ["state/routines", "units"] {
+        let _ = fs::remove_dir_all(world.path(of_the_case)); // no agent of this repository has a timer yet
+    }
+    let page = world.path("config/page.json");
+    let others = contract::json_file(&page);
+    world.write("config/page.json", &json!({"state_repo": others["state_repo"], "repos": []}).to_string());
+    world.merge(ACME, &[("Makefile", "test:\n\tfalse\n")]);
+    assert_eq!(world.at_terminal(&["setup"], "y\n").code, Some(3));
+    world.merge_setup();
+    let ran = world.at_terminal(&["setup", "apply"], "");
+    assert_eq!(ran.code, Some(1), "{}", ran.out);
+    assert!(!ran.out.contains("Set it up now?") && ran.out.contains("the state is written"), "{}", ran.out);
+    assert_eq!(contract::json_file(&page)["repos"], json!(["demo"]));
+}
+
+/// The terminal closes during the checks. The next run has one again, and asks nothing about the page: the answer holds.
+#[test]
+fn the_answer_about_the_page_holds_after_a_closed_terminal() {
+    for (answer, on_page) in [("n", false), ("y", true)] {
+        let world = world!().before_setup();
+        world.hosts_state();
+        world.github.hosted(|page| page.about = Some(json!({"id": 20, "full_name": "acme/pulsar-state", "private": true})));
+        slow_checks(&world);
+        assert_eq!(world.at_terminal(&["setup"], "y\n").code, Some(3));
+        world.merge_setup();
+        let run = world.start_at_terminal(&["setup", "apply"], &format!("{answer}\n"));
+        world.wait_for("the check", || world.path("started").is_file());
+        drop(run); // the terminal closes
+        world.write("go", "");
+        let next = at_terminal_meanwhile(&world, &["setup", "apply"], &[], || {});
+        assert_eq!(next.code, Some(0), "{}", next.out);
+        assert!(!next.out.contains("Set it up now?"), "asked again after {answer}: {}", next.out);
+        assert_eq!(world.path("config/page.json").is_file(), on_page, "{answer}: {}", next.out);
+    }
+}
+
+/// The note of a failed check goes as soon as the checks count as passed again, also when no session had to run for that.
+#[test]
+fn the_note_of_a_failed_check_goes_when_the_old_proof_fits_again() {
+    let world = finished();
+    let file = ".skills/pulsar/config.toml";
+    let bare = world.path("demo.git").display().to_string();
+    let good = format!("{}\n", world.git(&["-C", &bare, "show", &format!("main:{file}")], ""));
+    let bad = good.replace("make test", "false");
+    assert_ne!(good, bad, "the settings name the check");
+    let takes = |settings: &str| {
+        world.git(&["fetch", "-q", "origin"], "");
+        world.git(&["checkout", "-q", "-B", "main", "origin/main"], "");
+        world.merge(ACME, &[(file, settings)]);
+        assert_eq!(world.at_terminal(&["accept", "demo"], "y\n").code, Some(0));
+        world.pulsar(&["setup", "apply"])
+    };
+    let failed = takes(&bad);
+    assert_eq!(failed.code, Some(1), "{failed:?}");
+    let status = world.pulsar(&["status", "demo"]);
+    assert!(status.out.contains("the checks failed on the merged commit"), "{status:?}");
+    assert!(!status.out.contains("no agent starts"), "the timers are there: {status:?}");
+    let repaired = takes(&good);
+    assert_eq!(repaired.code, Some(0), "{repaired:?}");
+    let status = world.pulsar(&["status", "demo"]);
+    assert!(!status.out.contains("the checks failed"), "{status:?}");
+}
+
+#[test]
+fn a_date_on_the_default_branch_is_no_proof_of_this_computer() {
+    let world = world!().before_setup();
+    assert_eq!(world.at_terminal(&["setup"], "y\n").code, Some(3));
+    world.merge_setup();
+    let file = ".skills/pulsar/config.toml";
+    let bare = world.path("demo.git").display().to_string();
+    let merged = world.git(&["-C", &bare, "show", &format!("main:{file}")], "");
+    let dated = merged.replace("verified = \"\"", "verified = \"2026-12-24\"");
+    assert_ne!(merged, dated, "the setup wrote a date");
+    world.git(&["fetch", "-q", "origin"], "");
+    world.git(&["checkout", "-q", "-B", "main", "origin/main"], "");
+    world.merge(ACME, &[(file, &format!("{dated}\n"))]);
+    let synced = world.pulsar(&["sync"]);
+    assert!(synced.code != Some(0) && !traces(&world).3, "{synced:?}");
+    assert!(world.sessions().is_empty());
+}
+
+#[test]
+fn a_second_computer_links_the_repository_again() {
+    let world = finished();
+    let tested = world.sessions().len();
+    for of_this_computer in ["state/setup", "state/routines", "units"] {
+        fs::remove_dir_all(world.path(of_this_computer)).expect("what the first computer kept");
+    }
+    let ran = world.at_terminal(&["setup"], "y\nn\n"); // the yes, and no page on this one
+    assert_eq!(ran.code, Some(0), "{}", ran.out);
+    assert!(world.sessions().len() > tested, "the checks did not run on the second computer");
+    assert!(world.path("units/pulsar-demo-dream-team.timer").is_file(), "{}", ran.out);
 }
 
 #[test]
@@ -636,6 +795,7 @@ fn doctor_takes_no_date_of_the_repository_for_a_test_of_the_checks() {
     let settings = fs::read_to_string(world.checkout().join(file)).expect("the settings of the setup");
     let other = settings.replacen("make test", "make other", 1);
     assert_ne!(settings, other, "the setup found the check of the Makefile");
+    let other = other.replacen("verified = \"\"", "verified = \"2026-12-24\"", 1);
     world.merge(ACME, &[(file, &other)]);
     let changed = line_on(&world, verified);
     assert!(changed.starts_with("FAIL") && changed.contains("changed since this computer tested them"), "{changed}");
@@ -779,7 +939,7 @@ fn verify_takes_settings_that_nobody_accepted_only_with_the_number_of_the_accept
     let world = world!().before_setup();
     world.merge(ACME, &[("Makefile", "test:\n\tfalse\n")]);
     let first = world.at_terminal(&["setup"], "y\n"); // the plan is accepted, and nothing is merged
-    assert_eq!(first.code, Some(1), "{}", first.out);
+    assert_eq!(first.code, Some(3), "{}", first.out);
     let record = contract::json_file(&world.path("state/setup/demo.json"));
     let number = record["accepted"].as_str().expect("the number of the accepted plan");
     let before = world.sessions().len();

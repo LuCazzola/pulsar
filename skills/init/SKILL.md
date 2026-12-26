@@ -22,15 +22,15 @@ curl -fsSL https://raw.githubusercontent.com/LuCazzola/pulsar/main/install.sh | 
 2. **Answers.** The plan is good as it is, unless you see that it is wrong. Read the repository: correct a check or a setup command that the README or the CI contradicts, and settle each item under "Read this". Ask the user only what the repository cannot tell, one question in a message. Write only what differs to a JSON file outside the repository, and run the plan again with `--answers <file>`. The names are those of `config.toml`, such as `{"checks": {"test": "make test"}, "sandbox": {"allow_read": ["~/.cache/x"]}}`, and `timezone`, `schedules`, `account`. A wrong name is refused with the right ones.
 3. **The yes.** Show the last plan as it is, in a code block. Say in one line which value you changed, and why. Do not ask for a yes in the chat. Run the command on the plan's last line, by itself: Claude Code then shows the plan to the user and asks. That answer is the one yes. When this session cannot show the question, the program prints the command for the user's own terminal.
 4. **The user's part.** The program prints one line for each gate: `pass`, `you` (only the user can do it), `wait`, or `FAIL`. Give the user all lines with `you` in one list, each command exactly as printed. In their own terminal, `pulsar setup` offers to run each of them.
-5. **Go on.** When the user says it is done, run `pulsar setup apply`. It measures every gate again and goes on where it stopped, with no new yes. The checks run in real sessions, and the program waits up to 12 hours for the merge: run it in the background. Give the user the address of the pull request.
-6. **The end.** After the merge, the program protects the branches, makes the timers and runs `pulsar doctor`. When all gates pass, name `pulsar page`, for the user's own terminal: it shows the agents' work and takes answers, on a phone too. Offer `/pulsar:milestone`. Say when the first agents start. `/pulsar:restless` starts them now.
+5. **Go on.** When the user says it is done, run `pulsar setup apply`. It measures every gate again and goes on where it stopped, with no new yes. The program waits up to 12 hours for the merge, and then the checks run in real sessions: run it in the background. Give the user the address of the pull request at once. They do not wait for the checks.
+6. **The end.** After the merge, the program protects the branches, runs the checks, makes the timers and runs `pulsar doctor`. A check that fails there starts no agent: correct it as under "When a gate does not pass". When all gates pass, name `pulsar page`, for the user's own terminal: it shows the agents' work and takes answers, on a phone too. Offer `/pulsar:milestone`. Say when the first agents start. `/pulsar:restless` starts them now.
 
 ## When a gate does not pass
 
 - `FAIL` is yours: read the reason, correct the cause, and run `pulsar setup apply` again. A check that fails in the sandbox needs a cache or a host opened (`allow_read`, `allow_write`, `allowed_domains`), or a tool pointed at a folder in the working copy. Change it through a new plan, so the user sees it.
 - Say who refused: GitHub (an HTTP error), pulsar's guard on this computer (a message that names it), or the program.
 
-**Never by hand:** the timers, `[sandbox] verified`, branch protection, tokens and keys, the program's own record. A gate that you cannot make pass stays open, and you say so.
+**Never by hand:** the timers, branch protection, tokens and keys, the program's own record. A gate that you cannot make pass stays open, and you say so.
 
 ## The agents' GitHub App
 

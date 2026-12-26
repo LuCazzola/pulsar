@@ -7,7 +7,7 @@ use ::github::app::{self, App};
 use base::consent;
 use base::programs::{FETCH, command, git_far, must};
 use base::repository::{CONFIG, Clone};
-use base::sync::is_verified;
+use base::sync::is_linked;
 use base::text::{last_line, mark_of};
 use base::{Fault, Result, tables};
 use repository::templates::SECTION;
@@ -39,7 +39,7 @@ pub fn branch(setup: &mut Setup) -> Gate {
     let now = setup.branch();
     if now != BRANCH {
         let committed = setup.on_branch(CONFIG).and_then(|text| tables::parse(&text).ok());
-        if committed.is_some_and(|config| is_verified(&config)) {
+        if committed.is_some_and(|config| is_linked(&config)) {
             return Ok(format!("`{BRANCH}` is committed"));
         }
         let now = if now.is_empty() { "no branch" } else { &now };
