@@ -14,6 +14,7 @@ use std::process::Command;
 use base::{Computer, files, sync};
 use page::connect::{Person, Wish, connect};
 use page::publish::{Outcome, place_of, publish};
+use page::secret::Secret;
 use page::show;
 use serde_json::{Value, json};
 
@@ -116,6 +117,7 @@ impl World {
         world.child(&json!({"do": "sync"}));
         world.write("config/page.json", r#"{"state_repo": "acme/pulsar-state", "repos": ["demo"]}"#);
         world.write("state/page/demo/available.json", r#"{"at": 99999999999, "found": {}}"#);
+        world.write("config/page.key", &Secret::new().expect("random numbers").code());
         world
     }
 
@@ -199,9 +201,15 @@ impl World {
         self.child(&json!({"do": "place"}))
     }
 
+    /// What the page reads with the person's secret.
     fn state(&self) -> Value {
-        let text = self.git("state.git", &["show", &format!("main:{}/state.json", self.place())]);
-        serde_json::from_str(&text).expect("JSON")
+        let place = self.place();
+        let mut git = self.command("git");
+        let done = git.args(["show", &format!("main:{place}/state.json")]).current_dir(self.at("state.git")).output().expect("git starts");
+        let code = fs::read_to_string(self.at("config/page.key")).expect("the secret");
+        let keys = Secret::from_code(&code).expect("a secret").keys();
+        let text = keys.open_state(&place, &done.stdout).expect("a sealed state of this computer");
+        serde_json::from_slice(&text).expect("JSON")
     }
 
     /// The troubles of the state that have these words.
@@ -252,7 +260,7 @@ fn in_a_process_of_its_own() {
             other => other.to_string(),
         },
         "connect" => {
-            let person = Person { hears: &|_| (), lets_make: &|_| false, names: &|_| String::new() };
+            let person = Person { hears: &|_| (), lets_make: &|_| false, names: &|_| String::new(), code: &|| None };
             let state_repo = text("state_repo");
             let wish = Wish { repo: "demo", address: None, name: "", state_repo: &state_repo };
             connect(&computer, &wish, &person).map_or_else(|fault| fault.to_string(), |done| done.full)

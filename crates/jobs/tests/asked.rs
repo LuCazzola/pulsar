@@ -418,3 +418,25 @@ fn the_results_lie_beside_the_session_and_go_with_it() {
     assert!(!session.path("answers/job-j00000001").exists() && session.path("answers/other.json").exists() && kept.exists());
     assert!(session.look(false, "stop", &job.id).is_err(), "a session that only looks stops none");
 }
+
+/// A loop writes into its notebook why its job waits, and reads what came of it. Both answers name no private word.
+#[test]
+fn a_job_says_why_it_waits_and_what_came_of_it() {
+    let session = Session::new();
+    let one = PLACE.replace("jobs = 100\ngpus", "jobs = 1\ngpus").replace("disk_gb = 1", "disk_gb = 0.0001");
+    connect(&session.computer, "near", &one);
+    let first = session.start(&session.good()).expect("a job");
+    assert_eq!(first.waits, None);
+    let mut busy = store::read(&session.computer, &first.id).expect("a record").expect("a job");
+    (busy.state, busy.place) = (State::Running, "near".into());
+    store::save(&session.computer, &busy).expect("a record");
+    let second = session.start(&session.good()).expect("a job in the queue");
+    assert_eq!(second.waits.as_deref(), Some("near runs 1 jobs, its limit"));
+    let done = ended(&session, "j00000009", "demo");
+    let results = done.folder(&session.computer).join("results/number");
+    for (text, number) in [("0.5\n".to_string(), "0.5\n"), ("1".repeat(201), "")] {
+        fs::write(&results, text).expect("a result");
+        let said: Value = serde_json::from_str(&session.look(false, "facts", "j00000009").expect("the facts")).expect("JSON");
+        assert_eq!((&said["state"], &said["number"]), (&json!("done"), &json!(number)));
+    }
+}

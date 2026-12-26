@@ -269,7 +269,7 @@ impl Session<'_> {
         self.unseen.in_a_call(words)?;
         if ["switch", "checkout", "worktree"].contains(&git_verb(words)) {
             self.unseen_target(words)?;
-            self.starts_on(words);
+            self.starts_on(words)?;
         }
         if words.iter().any(|word| base(word) == "git") {
             for word in words {
@@ -306,12 +306,15 @@ impl Session<'_> {
     }
 
     /// What the session goes to work on when it checks this out.
-    fn starts_on(&mut self, words: &[String]) {
+    fn starts_on(&mut self, words: &[String]) -> Result {
         let reviews = self.note.can == Role::Review;
         for word in &words[1..] {
             let issue = pattern!(r"/issue-([0-9]+)$").captures(word).map(|found| found[1].to_string());
             match issue {
-                Some(issue) if self.note.can.writes() || self.note.can == Role::Challenge => self.next.starts.push(issue),
+                Some(issue) if self.note.can.writes() || self.note.can == Role::Challenge => {
+                    self.has_opened(&issue)?;
+                    self.next.starts.push(issue);
+                }
                 issue if issue.is_some() || reviews && is_commit(word) => {
                     self.next.starts.push(word.strip_prefix("origin/").unwrap_or(word).into());
                 }
@@ -321,6 +324,7 @@ impl Session<'_> {
                 self.next.read.push(word.clone());
             }
         }
+        Ok(())
     }
 
     /// GitHub keeps the head of every pull request as `refs/pull/<n>/head`, those of forks too.
@@ -696,6 +700,9 @@ impl Session<'_> {
         let own = self.policy()?.standing(&crate::trust::Account::of(&found["user"])) == Some(crate::trust::Standing::Agents);
         let body = found["body"].as_str().unwrap_or("");
         let mut lacks = Vec::new();
+        // A chore that the runner collects says less: it is no task of its own.
+        let names: Vec<&str> = found["labels"].as_array().into_iter().flatten().filter_map(|one| one["name"].as_str()).collect();
+        let chore = names.contains(&"chore") && !names.iter().any(|name| ["Prio:CRITICAL", "Prio:HIGH"].contains(name));
         if own && !pattern!(r"(?im)^\W*Context\b").is_match(body) {
             lacks.push("the section \"Context\"");
         }
@@ -704,6 +711,18 @@ impl Session<'_> {
         }
         if own && found["milestone"].is_null() {
             lacks.push("a milestone");
+        }
+        // Each is a heading, or bold words at the start of a line. A word in a sentence is none.
+        if own && !chore {
+            if !pattern!(r"(?im)^(#+ *|\*\*)For the person\b").is_match(body) {
+                lacks.push("the outcome, \"**For the person:** ...\"");
+            }
+            if !pattern!(r"(?im)^(#+ *|\*\*)Why it matters\b").is_match(body) {
+                lacks.push("the reason, \"**Why it matters:** ...\"");
+            }
+            if !pattern!(r"(?im)^(#+ *|\*\*)Reach goal\b").is_match(body) {
+                lacks.push("the one \"**Reach goal:** ...\"");
+            }
         }
         if lacks.is_empty() {
             return Ok(());
@@ -769,6 +788,7 @@ impl Session<'_> {
             self.ready(number)?;
         }
         if takes {
+            self.has_opened(number.trim_matches(['\'', '"', '#']))?;
             self.task(number)?;
         }
         if reviews {

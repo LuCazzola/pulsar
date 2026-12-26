@@ -19,6 +19,7 @@ use serde_json::{Map, Value};
 use crate::launcher::HOME;
 use crate::names::Leaving;
 use crate::store::{self, Job};
+use crate::there::There;
 use crate::{choose, issue, view};
 
 /// Jobs of one repository that wait for a place.
@@ -201,6 +202,8 @@ pub struct Asker<'a> {
 pub struct Queued {
     pub id: String,
     pub text: String,
+    /// Why no place has room for it now, such as a share that is used up.
+    pub waits: Option<String>,
 }
 
 impl Asker<'_> {
@@ -275,8 +278,23 @@ fn queue(asker: &Asker, wanted: Wanted, clone: &Clone, github: &Runner, claim: i
         return Err(fault);
     }
     store::look_now(computer);
+    let full = no_room(computer, &job)?;
     let waits = format!(", and #{} waits for it. Your work on that issue ends here: record it", job.issue);
-    Ok(Queued { text: format!("{} is in the queue{}", job.id, if job.waited_for { "" } else { &waits }), id: job.id })
+    Ok(Queued { text: format!("{} is in the queue{}", job.id, if job.waited_for { "" } else { &waits }), id: job.id, waits: full })
+}
+
+/// Why the job waits: no place that could take it has room now. From what is known without a question to a place.
+fn no_room(computer: &Computer, job: &Job) -> Result<Option<String>> {
+    let mut said = Vec::new();
+    for place in choose::candidates(computer, job)? {
+        let there = There::new(computer, &place);
+        let Some(seen) = there.facts().seen else { return Ok(None) };
+        match choose::room(&there, job, &seen) {
+            Ok(_) => return Ok(None),
+            Err(why) => said.push(there.names(&[])?.clean(&format!("{} {why}", place.name()))),
+        }
+    }
+    Ok((!said.is_empty()).then(|| said.join("; ")))
 }
 
 /// Whether the commit is of the session's own pushed work, and has nothing but a folder where the results go.
@@ -324,6 +342,8 @@ pub enum OfJob {
     Log,
     Result,
     Stop,
+    /// What software reads of a job, as JSON.
+    Facts,
 }
 
 impl Act {
@@ -336,6 +356,7 @@ impl Act {
             Some("log") => OfJob::Log,
             Some("result") => OfJob::Result,
             Some("stop") => OfJob::Stop,
+            Some("facts") => OfJob::Facts,
             _ => return fail("a session asks for its places, and lists, shows, reads and stops its jobs"),
         };
         Ok(Act::Of(request["id"].as_str().unwrap_or("").into(), of_job))
@@ -366,11 +387,27 @@ fn answer(asker: &Asker, act: &Act, answers: &Path) -> Result<String> {
         OfJob::State => Ok(job.state.name().into()),
         OfJob::Log => view::log(computer, &job),
         OfJob::Result => hand_over(computer, &job, answers),
+        OfJob::Facts => Ok(facts(computer, &job)),
         OfJob::Stop => {
             asker.may_write()?;
             stop(computer, &job, &format!("the {} stopped it", asker.agent))
         }
     }
+}
+
+/// Of the file that a job of a loop prints its number into. More is no number.
+const NUMBER_BYTES: u64 = 200;
+
+/// The state of a job, what it ran and for which issue, and the file `number` of its results, which went through the cleaning
+/// of names like each result.
+fn facts(computer: &Computer, job: &Job) -> String {
+    let path = job.folder(computer).join("results/number");
+    let number = match fs::symlink_metadata(&path) {
+        Ok(about) if about.is_file() && about.len() <= NUMBER_BYTES => fs::read_to_string(&path).unwrap_or_default(),
+        _ => String::new(),
+    };
+    let (state, note) = (job.state.name(), plain_line(&job.note));
+    serde_json::json!({"state": state, "sha": job.sha, "issue": job.issue, "run": job.run, "number": number, "note": note}).to_string()
 }
 
 /// Ask the watcher to end a job.

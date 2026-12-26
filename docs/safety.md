@@ -236,29 +236,38 @@ What is not covered:
 - **Text that you quote or paste** in your own issue counts as yours.
 - **A person with write access** to the repo can edit your issues and milestones on GitHub.
 - **A list that an agent gets past the guard**, with a disguised command, can show a stranger's text. `pulsar issues` never lists such an issue as work.
-- **A picture from an agent** can hold any text. It goes to your own private repository only.
+- **A picture from an agent** can hold any text. It goes to your own private repository only, sealed.
 - **The reviewer is a model too.** A weakened check can get past it. The page's question about your merge names each deleted test file and a changed CI: look at those yourself. It does not see a test that only got weaker.
 
 ## If somebody steals the page's token
 
-GitHub names you as the sender, so the runner cannot tell the thief from you. The thief can:
+GitHub names you as the sender, so the runner cannot tell the thief from you. What the computers write is [sealed](control-page.md#the-sealed-page) with a secret that GitHub never gets. So the thief reads no title, question, cost, answer or picture of it. The thief does see:
 
-- Read the state: titles of issues and pull requests, questions, costs.
-- Change the state, so that your page shows something false for a short time. Your computer sees that it did not write it. It writes its own again within a minute, and tells you on the page for 3 days.
-- Show a computer that does not exist. The page does not know that it is false.
-- Read parts of your project. An interview for a milestone reads the whole repository, and its questions and its draft go to the page. The limits below make this slow. They do not stop it.
+- The names of the folders, which hold the names of your repositories and a number for each computer, the sizes and the times.
+- The requests that wait there, with their words. They are not sealed yet.
+
+The thief can:
+
+- Put an old state of yours back, or another file in its place. A device with the secret shows nothing of a changed, moved or plain file. An old state opens, because it was real: your page shows its time, and your computer writes its own again within a minute and tells you for 3 days.
+- Show a computer that does not exist. On a device with the secret, only by putting a state of yours back.
+- Stop `pulsar page` in a terminal with a new folder that only looks sealed, when none of your other computers has a state there. A computer without a secret then asks for a code. One with a secret says that your other computers seal with another one. Nothing is written. Delete the folder in the state repository.
+- Start an interview for a milestone and answer it blindly. It reads the whole repository, but its questions and its draft are sealed, so the token alone reads nothing of them.
 - Answer the agents and ask them in your name, and make, change and close milestones. The agents then work on what the thief wrote. Your computer keeps the old text of a milestone, and the numbers of its open tasks in a file that ends in `.issues`.
 - Start runs that use up your plan, up to your `[budget]`. Pause and resume the agents. A pause that the runner made itself stays.
 - Switch a constellation on or off, and plan or undo its stop. Change its schedule. Change the model, the effort, the method, and the time and task limits of each agent. Change its coding agent too, but only to one that is ready on this computer.
-- Rank milestones, change their due dates, move a task to another line, and turn down a question about a merge.
+- Rank milestones, change their due dates, move a task to another line, and turn down or put off a question about a merge.
 - Put large files into the state repository. Your computer downloads them before it removes them.
-- Stop jobs, and ask about them. The answers can tell what the log holds, some sentences at a time. No request starts a job, or names a place or a command.
+- Stop jobs, and ask about them. The answers are sealed, so the token alone does not read them. No request starts a job, or names a place or a command.
 - Send more than 1000 valid requests, and so push the oldest ones out of your computer's own list. Files that are no request push nothing out.
 - Remove a constellation from a computer, bring it back, change its agents, or make one from the agents that this computer has. No request makes an agent, changes what one may do, or writes a text that one reads: that is a file on your computer. A request can only choose among the methods there.
 
-The token opens no other repository, so the thief cannot fetch or change code with it. The sign-in checks that, but it cannot try every permission, such as Workflows. So give the token Contents alone. No request merges into your default branch. No request changes trust, the sandbox, protected files, accounts or tokens. So bad code must still pass the reviewer, the checks and your own merge.
+The token opens no other repository, so the thief cannot fetch or change code with it. The sign-in checks that, but two permissions have no call that tries them without a change: **Workflows** and **Environments**. The call that tries **Pages** was not tried against the real GitHub. `pulsar-state` has no Pages site: if GitHub answers 404 for that, a token with Pages passes the check. So give the token Contents alone. No request merges into your default branch. No request changes trust, the sandbox, protected files, accounts or tokens. So bad code must still pass the reviewer, the checks and your own merge.
 
-The thief can also change the words of a question about a merge, until your computer writes them again. So read the pull request on GitHub before you merge: GitHub shows what is really in it.
+The thief can also put back an old state with an old question about a merge, until your computer writes the state again. So read the pull request on GitHub before you merge: GitHub shows what is really in it.
+
+**With the secret too.** Somebody who holds an unlocked device of yours, or the token and the secret, reads all that the page shows. That includes parts of your project: the questions and the draft of an interview, and what an answer about a job tells of its log, some sentences at a time. The limits below make this slow. They do not stop it.
+
+**A device with no secret** is one that signed in with a computer of an older pulsar. It still shows a plain state. So until you scan a new code on it, the thief can show it an invented computer, or change the words of a question there.
 
 What limits an interview:
 
