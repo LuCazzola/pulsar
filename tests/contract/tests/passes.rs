@@ -730,6 +730,29 @@ fn a_coder_hears_when_it_takes_a_next_task_and_the_runner_notes_its_times() {
     assert!(prompt.contains(rule), "{prompt}");
 }
 
+/// The constellation says how strict the work is, this computer may say otherwise, and both the prompt and the guard hear it.
+#[test]
+fn a_session_hears_how_strict_the_work_is_and_its_guard_reads_it() {
+    let world = team(&["max"], &[("squad", "agents = [\"max\"]\nfinish_line = \"open\"\n")]);
+    let wrong = world.pulsar(&["set", "squad.security", "tight"]);
+    assert_ne!(wrong.code, Some(0), "{wrong:?}");
+    assert!(format!("{wrong:?}").contains("`listed` or `open`"), "{wrong:?}");
+    assert_eq!(world.pulsar(&["set", "squad.task_size", "small"]).code, Some(0));
+    world.plays("max", json!([held(&world, "Did it.")]));
+    let run = world.start(&["run", "demo-squad"]);
+    world.wait_for("the session", || world.sessions().len() == 1);
+    let mut runs = std::fs::read_dir(world.path("state/runs/demo-max")).expect("the runs of max");
+    let note = json_file(&runs.next().expect("a run").expect("its folder").path().join("session.json"));
+    world.write("go", "");
+    let ran = run.end();
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    assert_eq!(note["strict"], json!({"finish_line": "open", "task_size": "small"}), "{note}");
+    let sessions = world.sessions();
+    let prompt = sessions[0]["prompt"].as_str().expect("a prompt");
+    let said = "Finish line: open (from the constellation), Task size: small (from the constellation), Security: listed (from pulsar).";
+    assert!(prompt.contains(said), "{prompt}");
+}
+
 #[test]
 fn a_planner_hears_of_a_squad_on_another_computer() {
     let world = with_a_chore();

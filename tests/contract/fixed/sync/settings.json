@@ -31,6 +31,24 @@
   },
   {
     "from": "repository",
+    "repository": "closed",
+    "setting": "bug-squad.finish_line",
+    "value": "closed"
+  },
+  {
+    "from": "repository",
+    "repository": "large",
+    "setting": "bug-squad.task_size",
+    "value": "large"
+  },
+  {
+    "from": "repository",
+    "repository": "listed",
+    "setting": "bug-squad.security",
+    "value": "listed"
+  },
+  {
+    "from": "repository",
     "repository": "claude-code",
     "setting": "bug-squad.builder.harness",
     "value": "claude-code"
@@ -145,6 +163,24 @@
   },
   {
     "from": "repository",
+    "repository": "closed",
+    "setting": "code-gardeners.finish_line",
+    "value": "closed"
+  },
+  {
+    "from": "repository",
+    "repository": "large",
+    "setting": "code-gardeners.task_size",
+    "value": "large"
+  },
+  {
+    "from": "repository",
+    "repository": "listed",
+    "setting": "code-gardeners.security",
+    "value": "listed"
+  },
+  {
+    "from": "repository",
     "repository": "claude-code",
     "setting": "code-gardeners.gardener.harness",
     "value": "claude-code"
@@ -256,6 +292,24 @@
     "repository": [],
     "setting": "dev-squad.prefer",
     "value": []
+  },
+  {
+    "from": "repository",
+    "repository": "closed",
+    "setting": "dev-squad.finish_line",
+    "value": "closed"
+  },
+  {
+    "from": "repository",
+    "repository": "large",
+    "setting": "dev-squad.task_size",
+    "value": "large"
+  },
+  {
+    "from": "repository",
+    "repository": "listed",
+    "setting": "dev-squad.security",
+    "value": "listed"
   },
   {
     "from": "repository",
@@ -412,6 +466,24 @@
     "repository": [],
     "setting": "dream-team.prefer",
     "value": []
+  },
+  {
+    "from": "repository",
+    "repository": "closed",
+    "setting": "dream-team.finish_line",
+    "value": "closed"
+  },
+  {
+    "from": "repository",
+    "repository": "large",
+    "setting": "dream-team.task_size",
+    "value": "large"
+  },
+  {
+    "from": "repository",
+    "repository": "listed",
+    "setting": "dream-team.security",
+    "value": "listed"
   },
   {
     "from": "repository",
@@ -655,6 +727,24 @@
   },
   {
     "from": "repository",
+    "repository": "closed",
+    "setting": "research-lab.finish_line",
+    "value": "closed"
+  },
+  {
+    "from": "repository",
+    "repository": "large",
+    "setting": "research-lab.task_size",
+    "value": "large"
+  },
+  {
+    "from": "repository",
+    "repository": "listed",
+    "setting": "research-lab.security",
+    "value": "listed"
+  },
+  {
+    "from": "repository",
     "repository": "claude-code",
     "setting": "research-lab.planner.harness",
     "value": "claude-code"
@@ -815,6 +905,24 @@
   },
   {
     "from": "repository",
+    "repository": "closed",
+    "setting": "squad.finish_line",
+    "value": "closed"
+  },
+  {
+    "from": "repository",
+    "repository": "large",
+    "setting": "squad.task_size",
+    "value": "large"
+  },
+  {
+    "from": "repository",
+    "repository": "listed",
+    "setting": "squad.security",
+    "value": "listed"
+  },
+  {
+    "from": "repository",
     "repository": "claude-code",
     "setting": "squad.zoe.harness",
     "value": "claude-code"
@@ -932,6 +1040,24 @@
     "repository": [],
     "setting": "task-radar.prefer",
     "value": []
+  },
+  {
+    "from": "repository",
+    "repository": "closed",
+    "setting": "task-radar.finish_line",
+    "value": "closed"
+  },
+  {
+    "from": "repository",
+    "repository": "large",
+    "setting": "task-radar.task_size",
+    "value": "large"
+  },
+  {
+    "from": "repository",
+    "repository": "listed",
+    "setting": "task-radar.security",
+    "value": "listed"
   },
   {
     "from": "repository",

@@ -2,9 +2,11 @@
 //!
 //! With the policy it writes what the guards of the session read, beside the working copy, where the session cannot write. So
 //! no session has a policy without its guards, and a check has the same sandbox as a run.
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use base::lines::{Line, labels};
+use base::local;
 use base::places::{caches_here, hidden, in_a_cache, problems};
 use base::routines::{self, agent_in, full_name};
 use base::text::{pattern, slug};
@@ -177,6 +179,11 @@ impl Reach<'_> {
             "questions": self.questions, "mark": mark_of(routine, &lines), "marks": marks,
             "free_gb": limit("free_gb", FREE_GB), "run_gb": limit("run_gb", 0.0),
         });
+        // What the constellation sets of how strict the work is. The guard knows the usual values itself.
+        let strict: BTreeMap<_, _> = local::STRICT.iter().filter_map(|(key, _)| Some((*key, routine.0.get(*key)?.as_str()?))).collect();
+        if !strict.is_empty() {
+            note["strict"] = json!(strict);
+        }
         // The guard reads the times of a session from here. A routine that has none leaves them out.
         for key in ["started", "ends"] {
             if let Some(time) = routine.0.get(key) {

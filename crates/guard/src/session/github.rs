@@ -749,7 +749,8 @@ impl Session<'_> {
     fn set_by(milestone: &Value) -> Result<Chosen> {
         let word = |value: &Value| value.as_str().unwrap_or("").to_string();
         let by = &milestone["creator"];
-        strict::set_by(&word(&by["type"]), &word(&by["login"]), &word(&milestone["description"])).or_else(|fault| refuse(format!("the milestone's text has a line that cannot be read: {fault}")))
+        strict::set_by(&word(&by["type"]), &word(&by["login"]), &word(&milestone["description"]))
+            .or_else(|fault| refuse(format!("the milestone's text has a line that cannot be read: {fault}")))
     }
 
     /// With a closed finish line, a task of the agents joins a planned milestone only when it proves a line of it.

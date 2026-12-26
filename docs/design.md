@@ -192,6 +192,17 @@ Milestones go by the owner's ranking: a line `Rank: 2` at the end of the milesto
 | `research` | have its own branch pushed, start jobs, write issues. No pull request | scientist |
 | `challenge` | write its points on a result, once for each question. Its token writes nothing | reviewer-2 |
 
+**How strict the work is** has three values. A constellation's file has them as `finish_line`, `task_size` and `security`, and `pulsar set` changes them on one computer. A milestone may set others under `## How to work`, such as `- Finish line: open. Why.`. The first value of each is the usual one. The prompt names all three, with who set each.
+
+| Name | Values | Held by |
+|---|---|---|
+| Finish line | `closed`, `open` | the runner |
+| Task size | `large`, `small` | the planner, by its prompt. No program can judge it |
+| Security | `listed`, `open` | the runner |
+
+- **A closed finish line.** A task of the agents joins a milestone only with a line `Proves: <the first words of a "Done when" line>` that the milestone's text on GitHub has. A new issue and a moved one are asked the same. `Issueless` and a task of a person are not.
+- **Listed security work.** A task with "Attack cases" enters the queue only with a numbered list under them. A verdict that sends it back has a line `Fails: <n>`, `Fails: check <words>` or `Fails: the last release refused <what>`, or nothing is posted. A failed CI run needs no such line.
+
 - **A milestone** stays open when it is finished, because work can come back to it. Only you close it, on the page or on GitHub.
 - **`Issueless`** holds every open issue that no other open milestone claims. When you close or delete a milestone, the runner moves its open issues there. It has no date, comes last, and is always there: the runner makes it again.
 - **A ticket is not a task.** A ticket records something noticed. A task has acceptance checks. The planner makes the one into the other.

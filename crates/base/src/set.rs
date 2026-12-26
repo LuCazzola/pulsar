@@ -3,7 +3,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::computer::in_session_of_an_agent;
-use crate::local::{self, AGENT_KEYS, CONSTELLATION_KEYS};
+use crate::local::{self, AGENT_KEYS, CONSTELLATION_KEYS, STRICT};
 use crate::routines::{self, Routine, agent_in};
 use crate::text::{json as shown, slug};
 use crate::{Computer, Result, Table, claude_code, fail, files, sync, tables};
@@ -42,7 +42,8 @@ pub fn all(computer: &Computer, repo: &str) -> Result<Vec<Setting>> {
         let Some(constellation) = routine.constellation() else { continue };
         let (name, before) = (slug(constellation), routine.local());
         for key in CONSTELLATION_KEYS {
-            let usual = if key == "enabled" { true.into() } else { Value::Null };
+            let strict = STRICT.iter().find(|(strict, _)| *strict == key).map(|(_, values)| Value::from(values[0]));
+            let usual = if key == "enabled" { true.into() } else { strict.unwrap_or_default() };
             let value = routine.0.get(key).cloned().unwrap_or(usual);
             let from = if before.contains_key(key) { "constellation" } else { "repository" };
             out.push(Setting { setting: format!("{name}.{key}"), repository: before.get(key).unwrap_or(&value).clone(), value, from });
