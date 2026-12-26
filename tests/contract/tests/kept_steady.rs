@@ -144,10 +144,6 @@ fn two_repositories(page: &Page) -> String {
     page.place.replace("/demo", "/other")
 }
 
-fn state_at(page: &Page, place: &str) -> Value {
-    serde_json::from_str(&page.git(&["show", &format!("main:{place}/state.json")], "")).expect("its state")
-}
-
 #[test]
 fn a_request_for_one_repository_reaches_that_one_alone() {
     let mut world = world!();
@@ -158,7 +154,7 @@ fn a_request_for_one_repository_reaches_that_one_alone() {
     let id = pause["id"].as_str().expect("its id");
     page.push(&owner(), &[(format!("{other}/requests/{id}.json"), pause.to_string())]);
     page.look();
-    let (theirs, ours) = (state_at(&page, &other), page.state());
+    let (theirs, ours) = (page.state_at(&other), page.state());
     assert_eq!((&theirs["paused"], &ours["paused"]), (&json!(true), &json!(false)), "{:#}", theirs["troubles"]);
     assert_eq!(theirs["results"].as_array().map(Vec::len), Some(1), "{theirs:#}");
     assert_eq!(ours["results"], json!([]));
@@ -176,7 +172,7 @@ fn taking_one_repository_off_leaves_the_other_and_a_missing_part_is_told() {
     routine["agents"] = json!(["nobody"]);
     page.world.write("state/routines/other-nightly.json", &routine.to_string());
     page.look();
-    let told = state_at(&page, &other)["troubles"].to_string();
+    let told = page.state_at(&other)["troubles"].to_string();
     assert!(told.contains("A part of this page is missing: no routine named"), "{told}");
     std::fs::remove_file(page.home("routines/other-nightly.json")).expect("it is there");
     let ran = page.pulsar(&["page", "--repo", "demo", "--off"]);

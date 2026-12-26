@@ -35,8 +35,18 @@ pub fn look(install: &Install, plugin: Option<&Path>, report: &mut Report) {
                       workflow` in a terminal";
         report.check("the gh login can push a workflow file", may, repair);
     }
-    for (name, fault) in jobs::place::every(computer).1 {
+    let (places, bad) = jobs::place::every(computer);
+    for (name, fault) in bad {
         report.wrong(format!("the place {}", plain_line(&name)), fault.to_string());
+    }
+    for place in &places {
+        let name = place.name();
+        let unallowed = place.unallowed().map(|project| (project.to_string(), format!("{project} has no share of it")));
+        let lacks = place.lacks().join("`, `");
+        let lacking = (!lacks.is_empty()).then(|| ("<owner/name>".to_string(), format!("it has no limit `{lacks}`, so it takes no job")));
+        for (project, what) in lacking.into_iter().chain(unallowed) {
+            report.note(format!("the place {name}"), format!("{what}: run `pulsar place allow {name} {project}`"));
+        }
     }
     let timer = computer.timer.state();
     report.check("timers outlive the login", timer.ready(), timer.reason());

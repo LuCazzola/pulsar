@@ -102,6 +102,8 @@ pub struct Part {
     pub errors_too: bool,
     /// Its output goes through a pipe to a program that does not only read or print, so what it prints can run there.
     pub goes_on: bool,
+    /// It begins the definition of a function with the name of a program of [`PRINTS`].
+    pub redefines: bool,
 }
 
 impl Part {
@@ -1064,6 +1066,7 @@ impl Reader {
                 }
                 self.now.words.extend(words);
                 if !self.list && self.has_ended() {
+                    self.now.redefines |= is_a_printer(&self.head()[1]);
                     self.end_part(false)?;
                     self.begun = true;
                 }
@@ -1431,6 +1434,10 @@ fn read_at(text: &str, level: usize) -> Result<Script, Unsure> {
                     to.odd.clear();
                     to.odd_name = None; // `(?|@(a))`
                 }
+                // `name() …`: the name is the last word of the part that ends here.
+                if *c == b'(' && !to.list && text[at + 1..].trim_start_matches([' ', '\t']).starts_with(')') {
+                    to.now.redefines |= to.now.words.last().is_some_and(|name| is_a_printer(name));
+                }
                 to.end_part(false)?;
                 to.arm |= next_arm;
                 match c {
@@ -1588,6 +1595,17 @@ pub fn base(word: &str) -> &str {
 }
 
 pub const SHELLS: [&str; 8] = ["sh", "bash", "rbash", "dash", "zsh", "ksh", "ash", "fish"];
+
+/// Whether a word names a program that the rules take for one that only reads or prints.
+fn is_a_printer(word: &str) -> bool {
+    PRINTS.contains(&base(word))
+}
+
+/// Whether a command gives such a name another meaning: `alias echo=env`.
+pub fn aliases_a_printer(words: &[String]) -> bool {
+    let Some(at) = names(words).0.into_iter().find(|at| base(&words[*at]) == "alias") else { return false };
+    words[at + 1..].iter().any(|word| word.split_once('=').is_some_and(|(name, _)| is_a_printer(name)))
+}
 
 /// Whether a word names a shell. `$SHELL` and `$BASH` do: their values are known.
 pub fn is_shell(word: &str) -> bool {

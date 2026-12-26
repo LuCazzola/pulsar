@@ -180,7 +180,7 @@ fn leaves_the_file(first: &[&str], failing: &[&str], said: &str) {
     let before = file();
     world.merge(ACME, &[(".skills/pulsar/config.toml", &CONFIG.replace("verified = ", "tried = "))]);
     let ran = world.pulsar(failing);
-    let why = "sandbox is not verified in .skills/pulsar/config.toml; finish /pulsar:init first";
+    let why = "the checks did not pass on this computer yet: run `pulsar setup` in the repository";
     assert_eq!((ran.code, ran.err.trim_end()), (Some(1), format!("pulsar: {said}: {why}").as_str()), "{ran:?}");
     assert_eq!(file(), before, "{failing:?} left its change");
 }

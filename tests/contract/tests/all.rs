@@ -64,6 +64,10 @@ mod merge_rules;
 mod page_forged;
 #[path = "../found/page_words.rs"]
 mod page_words;
+#[path = "../found/place_limits.rs"]
+mod place_limits;
+#[path = "../found/printers.rs"]
+mod printers;
 #[path = "../found/reading.rs"]
 mod reading;
 #[path = "../found/record.rs"]
