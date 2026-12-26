@@ -549,6 +549,17 @@ describe('the control page', {concurrency: 6, timeout: 120e3}, () => {
     await page.wait(`!document.body.innerText.includes('the usage limit is reached')`, 30);
     assert.deepEqual(page.errors, []);
   });
+  it('the first screen says what holds the first goal back, and one tap leads to it', async t => {
+    const goal = {cause: 'you', text: 'Fast waits for your answer on #12.', since: '2026-12-24T07:00:00Z', url: 'https://github.com/me/app/issues/12', old: false};
+    const github = new GitHub(state({goal})), page = await signed(t, {github});
+    await page.says('Fast waits for your answer on #12. Since 24 December');
+    assert.deepEqual(await page.js(`[...document.querySelectorAll('.goal a')].map(a => a.href)`), [goal.url]);
+    github.change({goal: {...goal, old: true, url: 'https://evil.example/'}});
+    await page.says('GitHub does not answer, so this is old.');
+    assert.equal(await page.js(`document.querySelectorAll('.goal a').length`), 0);
+    assert.deepEqual(page.errors, []);
+  });
+
   it('an answer leaves as one request, with the id of its question', async t => {
     const second = {...question, id: 'issue-13', title: 'And this?', head: 'b'.repeat(40)}, page = await signed(t, {github: new GitHub(state({asks: [question, second]}))});
     await page.press('Question 2 of 2');

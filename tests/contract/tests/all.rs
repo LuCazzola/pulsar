@@ -8,6 +8,7 @@ mod commands;
 mod coverage;
 mod desk_path;
 mod github;
+mod goal;
 mod held;
 mod isolation;
 mod kept_lines;
