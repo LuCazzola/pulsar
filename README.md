@@ -205,8 +205,15 @@ before the first night, or a smaller model.
 ## Update
 
 Run `pulsar update` in a terminal on each computer. It takes the newest plugin, then the program. The page names
-the computers that are behind. From 0.3 to 0.4, run the command of [Install](#install) again: your settings,
-keys, timers and run history stay.
+the computers that are behind.
+
+`pulsar update` of 0.3 does not reach 0.4.0. A computer with 0.3.22 runs `install.sh` once, by the command of
+[Install](#install). Your settings, keys, timers and run history stay.
+
+`pulsar update --back` goes back to the version that was installed before, when its program is still there and
+starts. It changes only which program runs: your settings, keys, timers and run history stay. It prints the command
+that returns to the newer one. You need that command after 0.3.22, which has no `--back`. A repository that
+`/pulsar:init` moved to the newer version starts no session with the older one.
 
 Then run `/pulsar:init` in the repo. It shows what changed, and replaces only what you accept. Your team goes
 on as it was. It also writes the version that the project needs: a computer with an older program starts no

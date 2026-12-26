@@ -213,3 +213,15 @@ fn a_skill_needs_no_other_file_of_the_plugin() {
         }
     }
 }
+
+/// A person who updated looks here for the way back.
+#[test]
+fn the_readme_and_the_changelog_name_the_way_back() {
+    for path in ["README.md", "CHANGELOG.md"] {
+        let text = fs::read_to_string(root().join(path)).expect("a text");
+        // The newest entry of the changelog, not an older one.
+        let newest = text.split("\n## ").take(2).collect::<String>();
+        let part = if path == "CHANGELOG.md" { &newest } else { &text };
+        assert!(part.contains("`pulsar update --back`"), "{path} does not name `pulsar update --back`");
+    }
+}

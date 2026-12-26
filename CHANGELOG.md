@@ -8,8 +8,48 @@ Pulsar is one program, written in Rust. It needs no Python and no `openssl`.
 
 **Do this after the update**
 
-1. On each computer, run the install command of the README again. While a run or a talk of 0.3 works there, it changes nothing, and names the command that ends it. `pulsar update` of 0.3 cannot bring 0.4.0. Your settings, keys, timers and run history stay.
+1. A computer with 0.3.22 runs `install.sh` once, by the install command of the README. `pulsar update` of 0.3 cannot bring 0.4.0. While a run or a talk of 0.3 works there, it changes nothing, and names the command that ends it. Your settings, keys, timers and run history stay.
 2. A repository that still has its agents in it, from before 0.3.19: update to 0.3.22 first. 0.4.0 cannot move your team to your computer, and `pulsar setup clean` stops.
+
+**New**
+
+- `pulsar update --back` goes back to the version that was installed before, when its program is still there and starts. Your settings, keys, timers and run history stay. To return, run the command that it prints.
+
+**Fixed: security faults of 0.3.22**
+
+Merges:
+
+- A rule in `[merge]` that cannot be read or fits nothing, such as `"/src/"`, counted as no rule, and the agents merged. Now no run starts with it.
+- GitHub's list of files alone decided who merges, and it can show a newer commit than the one that merges. Now the approved commit is compared too.
+- A merge by somebody else could switch off `[ci] runs_checks` with no question to you.
+
+Sessions and setups:
+
+- `[sandbox] deny_read` on a folder above your home, such as `/home`, did not hide your home from the setup command.
+- Keys in variables reached sessions and setups, such as `DOCKER_AUTH_CONFIG`, `GITHUBTOKEN` or an address with a login in it.
+- A setup or a session could leave a huge file, and pulsar took all of it into memory, with no limit.
+- A setup could make git read the objects of another folder of your computer.
+- `pulsar verify` gave your `GIT_ASKPASS`, `SSH_ASKPASS`, `GIT_SSH_COMMAND` and desktop bus to the setup command and to the session of its checks.
+- A session of an agent could start `pulsar install` and `pulsar update` from a copy of the program.
+
+Guards:
+
+- An agent could read a stranger's issue with a trailing `/` or `%69ssues` in the path.
+- An agent could reach another repository with `{owner}/other`, `GH_REPO` or `GH_HOST`.
+- An agent could read raw comments, also those of strangers, with `gh issue view --comments=true`.
+- A label, a branch name or an `@name` in a text from a file or from the input was not checked.
+- A reviewer could check out a commit behind `timeout`, `sudo`, `flock` and such, without claiming its pull request.
+- `env -iS'…'`, `git subtree push` and `git filter-branch --tree-filter` passed unseen.
+- A command that `echo` sent to `bash "$f"` passed unread.
+
+What you see and what reaches you:
+
+- The question before your yes read `[a](b)` in a command as a link, and left out its end.
+- A line break in a setting of the repository made a line of its own in the plan of a setup.
+- The plan of a setup kept its number when what the setup command may open changed.
+- A team file of a colleague could hide text on your screen that a model still reads.
+- Somebody with the page's token could write control sequences to your terminal.
+- A far computer that runs a job could fill your disk through its error output.
 
 **Changed**
 
@@ -28,7 +68,13 @@ Stricter:
 - A wrong value in `[budget]` or `[limits]`, such as `daily_usd = "5"`, holds sessions back and is named. So does a damaged line of the cost ledger.
 - `verify` names each refused folder of `[sandbox]` and starts no session. It shows the last 20 lines of a failed check. Its session cannot push for real.
 - An account whose `settings.json` cannot be read starts no session.
-- `doctor` fails, and no longer passes, what GitHub gives no answer on. It finds a changed program without `--plugin`.
+- `verify` needs a remote on GitHub.
+- The setup refuses a `[protect] paths` rule that no run takes, such as `src/**`.
+- A commit that puts a file that only you merge back to its text on the default branch waits for you too.
+- `hook setup-consent` refuses input that it cannot read and that names the start of a setup.
+- When GitHub gives no answer, `doctor` now fails three items that it passed: who is trusted, who controls pulsar, and whether the owner's workflow knows the app.
+- `doctor` finds a changed program without `--plugin`.
+- The setup replaces no plain file that stands in the place of the installed program. It stops, and names `pulsar install`.
 - `page` takes no token of a phone when GitHub cannot say what it may do.
 - A damaged `seen.json` stops the requests of the page. A request with a time more than 15 minutes ahead is refused.
 - A damaged note of a run or of a planned stop ends `status` and `stop`, and names the file.
@@ -46,7 +92,14 @@ Other behaviour:
 - `sync` writes a damaged routine file again.
 - `team save` writes nothing when an agent lacks `model` or `effort`.
 - `setup plan` changes nothing on this computer. It ends with the reason when `config.toml` on the default branch is not valid TOML.
-- The setup looks for a program on `PATH` only. After an install into `~/.local/bin`, a new terminal can be needed.
+- When GitHub does not say who can push to a protected default branch, `doctor` notes that it does not know whether one person can change it alone. 0.3.22 left the line out.
+- `doctor` notes a file in the state repository that is not pulsar's, and names it. 0.3.22 passed it.
+- At a terminal, the setup looks for programs in `~/.local/bin` too, also when your `PATH` lacks it.
+- `PULSAR_PREFLIGHT=off` no longer switches off the preflight of `run`.
+- When a pause for an alarm cannot be written, the run still says who changed the default branch.
+- A damaged `questions.json` no longer ends the planner's run.
+- The page says when the index of its pictures is damaged.
+- `page --off` changes nothing where the page was not set up.
 - `publish` writes one repository, and does no request of the page.
 - The page's loop says when it cannot build the state of one repository, and writes the others.
 - The default branch watch reads more than the newest 100 changes.
