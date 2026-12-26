@@ -406,7 +406,7 @@ fn a_planner_finds_each_open_issue_in_an_open_milestone() {
     assert_eq!(places()[3], None, "an agent that does not plan moves no issue");
     world.github.answer("GET /repos/acme/demo/milestones", 500, json!({}));
     let ran = world.pulsar(&["run", "demo-ann"]);
-    assert_eq!((ran.code, world.sessions().len()), (Some(0), 3), "a GitHub that gives no answer held the planner: {ran:?}");
+    assert_eq!((ran.code, world.sessions().len()), (Some(1), 2), "a planner started with no note of the milestones: {ran:?}");
 }
 
 /// What happens on GitHub while the only session of a run works, which `while_it_works` brings about.
@@ -575,4 +575,45 @@ fn a_branch_that_another_milestone_still_collects_on_does_not_go_on() {
     assert_eq!(ran.code, Some(0), "{ran:?}");
     assert!(format!("{ran:?}").contains("the milestone \\\"Second\\\" still has open tasks there"), "{ran:?}");
     assert_eq!(tip(TARGET), target, "half of a goal went on");
+}
+
+/// What must be known to check a session afterwards is known before it starts. Else a choice that it writes would count.
+#[test]
+fn no_session_starts_while_the_milestones_cannot_be_noted() {
+    let world = team(&["max"], &[("squad", "agents = [\"max\"]\n")]);
+    world.github.keep();
+    let goal = |choice: &str| {
+        json!({"id": 101, "number": 1, "title": "Export", "description": format!("Text.\n\n{choice}"), "due_on": null, "state": "open",
+               "open_issues": 1, "html_url": "https://github.com/acme/demo/milestone/1", "creator": owner()})
+    };
+    world.github.kept(|kept| kept.lists.insert("milestones".into(), vec![goal("Rank: 1")]));
+    // A session that would choose a branch, as soon as one starts.
+    world.plays("max", json!([held(&world, "Did it."), idle()]));
+    let held_back = |why: &str| {
+        let ran = world.pulsar(&["run", "demo-squad"]);
+        assert!(world.sessions().is_empty(), "{why}: a session started: {ran:?}");
+        let record = world.runs("demo-max").pop().expect("a record");
+        assert_eq!(record["outcome"], "preflight-failed", "{why}: {record}");
+        assert!(record["summary"].as_str().is_some_and(|text| text.contains("could not note the milestones")), "{why}: {record}");
+    };
+    world.github.answer("GET /repos/acme/demo/milestones", 502, json!({}));
+    held_back("GitHub gives no list");
+
+    world.github.answer_as_before("GET /repos/acme/demo/milestones");
+    let note = world.path("state/goals/milestones/101.seen");
+    std::fs::create_dir_all(&note).expect("a folder in the place of the note");
+    held_back("the note cannot be written");
+
+    // The next run tries again. What its session writes counts for nothing.
+    std::fs::remove_dir(&note).expect("the folder goes");
+    let going = world.start(&["run", "demo-squad"]);
+    world.wait_for("the session", || world.sessions().len() == 1);
+    world.github.kept(|kept| kept.lists.insert("milestones".into(), vec![goal("Branch: agents/pulsar/evil\nRank: 1")]));
+    world.write("go", "");
+    let ran = going.end();
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    let ran = world.pulsar(&["run", "demo-squad"]);
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    let prompt = world.sessions().pop().expect("a session")["prompt"].as_str().expect("a prompt").to_string();
+    assert!(!prompt.contains("agents/pulsar/evil"), "{prompt}");
 }

@@ -4,7 +4,7 @@ use std::path::Path;
 
 use base::repository::Clone;
 use base::text::{cut, plain_line};
-use base::{Computer, Result, Routine, files, trouble};
+use base::{Computer, Fault, Result, Routine, files, trouble};
 use github::data::Milestone;
 use github::milestones::{file_of, fill_the_bucket, left_by_the_person, ranking, words_in};
 use github::way::{self, Collection, Watching};
@@ -18,28 +18,25 @@ const NOTE_DAYS: i64 = 3;
 const TITLE: usize = 60;
 const ALL: &str = "/milestones?state=all";
 
-/// The milestones as they were before the session. None when GitHub did not say.
-pub(crate) struct Goals(Option<Vec<Milestone>>, Option<Watching>);
+/// The milestones as they were before the session, or why GitHub did not say.
+pub(crate) struct Goals(Result<Vec<Milestone>>, Option<Watching>);
 
 impl Goals {
-    /// `plans`: before a planner, each open issue with no open milestone goes to `Issueless`. No fault here holds the session.
+    /// `plans`: before a planner, each open issue with no open milestone goes to `Issueless`. A fault here holds the session only in [`Goals::watch`].
     pub fn before(computer: &Computer, clone: &Clone, plans: bool) -> Goals {
         let gh = Gh::at(&clone.folder);
         if plans && let Err(fault) = fill_the_bucket(&gh) {
             computer.warn(format!("not each issue without a milestone is in `Issueless`, the next planner's run tries again: {fault}"));
         }
-        let all: Result<Vec<Milestone>> = gh.all(ALL);
-        let all = all.map_err(|fault| computer.warn(format!("nobody will hear of a milestone that this session changes: {fault}"))).ok();
-        Goals(all, None)
+        Goals(gh.all(ALL), None)
     }
 
-    /// Note the choices of branches, just before a session that can change them.
-    pub fn watch(&mut self, computer: &Computer, routine: &Routine) {
-        let Some(all) = &self.0 else { return };
-        match Watching::start(computer, routine.repo(), all) {
-            Ok(watching) => self.1 = Some(watching),
-            Err(fault) => computer.warn(format!("a choice of a branch could not be noted before the session: {fault}")),
-        }
+    /// Note the choices of branches, just before a session that can change them. No session may start without that note:
+    /// a choice that it writes would count.
+    pub fn watch(&mut self, computer: &Computer, routine: &Routine) -> Result<()> {
+        let all = self.0.as_ref().map_err(Fault::clone)?;
+        self.1 = Some(Watching::start(computer, routine.repo(), all)?);
+        Ok(())
     }
 
     /// The owner's order, "" when it is not known or there is none.
@@ -81,7 +78,7 @@ impl Goals {
 
     /// A line for each milestone that changed since. The old text goes into `folder`. One that the agents' app made is closed.
     pub fn changed(self, computer: &Computer, clone: &Clone, routine: &Routine, folder: &Path) -> Vec<String> {
-        let Some(before) = &self.0 else { return Vec::new() };
+        let Ok(before) = &self.0 else { return Vec::new() };
         let gh = Gh::at(&clone.folder);
         let agent = routine.agent().unwrap_or(routine.id());
         let after: Vec<Milestone> = match gh.all(ALL) {

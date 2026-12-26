@@ -302,16 +302,22 @@ impl Attempt<'_> {
         let ledger = Ledger::of(computer, repo);
         let by = self.start.of.as_ref().map_or("", |(by, _)| by);
         let spending = ledger.begin(routine.agent().unwrap_or(routine.id()), by, session.limit)?;
-        // The last thing that can hold the session back: from here on, the locks are given back below.
-        if role == Role::Plan
-            && let Err(why) = desk.plan()
-        {
-            let how = if matches!(why, NotTaken::Taken(_)) { How::Busy } else { How::PreflightFailed };
+        // The last things that can hold the session back: from here on, the locks are given back below.
+        let planned = if role == Role::Plan { desk.plan() } else { Ok(()) };
+        let held = match planned {
+            Err(why @ NotTaken::Taken(_)) => Some((How::Busy, why.to_string())),
+            Err(why) => Some((How::PreflightFailed, why.to_string())),
+            Ok(()) => goals.watch(computer, routine).err().map(|fault| {
+                let why = format!("no session starts: pulsar could not note the milestones first, the next run tries again: {fault}");
+                (How::PreflightFailed, why)
+            }),
+        };
+        if let Some(held) = held {
             self.is_over(desk, place.goes_on()); // the note of a cut session stays, and so do its locks
             ledger.end(spending, Some(0.0))?;
-            return Ok((how, why.to_string()));
+            return Ok(held);
         }
-        goals.watch(computer, routine); // nothing returns from here to `changed`
+        // Nothing returns from here to `changed`.
         let end = while_it_works(&mut login, RENEWAL, || app.token(Api::here(), url, role), &mut desk, || fit.run(computer, &session));
         drop(login);
         let usd = end.as_ref().ok().and_then(End::cost_usd);
