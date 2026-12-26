@@ -106,7 +106,7 @@ impl Request {
 
     /// Whether each session may ask it, whatever its role is: it only reads, or holds a lock.
     pub fn is_for_all(&self) -> bool {
-        matches!(self, Request::Take { .. } | Request::Held {} | Request::Goes {} | Request::Log { .. })
+        matches!(self, Request::Take { .. } | Request::Held {} | Request::Log { .. })
     }
 }
 

@@ -61,7 +61,7 @@ The program reads and writes the files of 0.3, so an update keeps everything. It
 |---|---|---|
 | `crates/base` | the files of this computer, settings, team, routines, timers, the cache clone, what this computer accepted | no other crate of ours |
 | `crates/desk` | what the runner does on GitHub with its own token: what a session asks for, the locks of several computers, and the watch over the default branch | `crates/base`, `crates/github`, `crates/guard` and `crates/jobs` |
-| `crates/github` | issues, pull requests, runs, records, notebooks and milestones, whose word counts, the pull request of the collected work, and the app: how it is made, its checks and its tokens | `crates/base` and `crates/guard` |
+| `crates/github` | issues, pull requests, runs, records, notebooks and milestones, whose word counts, the pull request of the collected work, the loop on one number, and the app: how it is made, its checks and its tokens | `crates/base` and `crates/guard` |
 | `crates/guard` | the guards of a session: what a tool call may do, and who is trusted | no other crate of ours |
 | `crates/page` | the control page's side of this computer: its state and the private repository of it, what an agent shows, checked twice, and the token, the seal and the QR code that sign a phone in. The page itself, `web/`, is in the program | `crates/base`, `crates/desk`, `crates/github`, `crates/guard`, `crates/jobs` and `crates/session` |
 | `crates/repository` | what pulsar puts into a repository and takes out of it: its files against their templates, and the clean-up of an older pulsar | `crates/base` |
