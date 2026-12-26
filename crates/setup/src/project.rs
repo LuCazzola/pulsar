@@ -134,7 +134,7 @@ impl<'a> Project<'a> {
     }
 
     /// Settings that this program cannot hold, or a layout from before 0.2, are no base for a setup.
-    pub fn refuse_other_version(&self) -> Result<()> {
+    pub fn refuse_what_it_cannot_hold(&self) -> Result<()> {
         if self.root().join(".pulsar").is_dir() {
             return fail("this repository has an old `.pulsar/` folder. `/pulsar:init` moves it: this is an update, not a setup");
         }

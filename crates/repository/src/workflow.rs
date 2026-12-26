@@ -33,7 +33,7 @@ pub fn bring(computer: &Computer, repo: &str, url: &str) -> Result<Brought> {
     match state_of(clone.text(target)?.as_deref(), WORKFLOW) {
         State::Same => return Ok(Brought::Same),
         State::Update => {}
-        State::New => return Ok(Brought::Left(format!("it has no {target}: `pulsar setup` in it brings one"))),
+        State::New => return Ok(Brought::Left(format!("it has no {target}, so none is added: `pulsar doctor` says whether it needs one"))),
         _ => {
             return Ok(Brought::Left(format!("{target} was changed by a person, so it stays. `pulsar compare --diff {target}` shows how")));
         }
@@ -68,7 +68,8 @@ pub fn bring(computer: &Computer, repo: &str, url: &str) -> Result<Brought> {
     let open = known.iter().find(|pull| pull["state"] == "open");
     let closed =
         known.iter().find(|pull| pull["state"] == "closed" && pull["merged_at"].is_null() && pull["head"]["sha"] == there.as_str());
-    if let (None, Some(closed)) = (open, closed) {
+    // A newer template than the one that was closed is a new question.
+    if let (None, Some(closed), false) = (open, closed, pushed) {
         return Ok(Brought::Left(format!("you closed {} without a merge, so yours stays", address(closed))));
     }
     if pushed {

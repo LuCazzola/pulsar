@@ -212,7 +212,7 @@ fn a_plan_tells_of_the_settings_on_a_branch_that_is_here_already() {
 
 /// Settings that this program cannot hold get no plan. The number in the line `version` says nothing.
 #[test]
-fn no_plan_is_made_for_another_version() {
+fn no_plan_is_made_for_settings_that_are_not_known() {
     let refused = |world: &World, reason: &str| {
         let ran = world.pulsar(&["setup", "plan"]);
         assert!(ran.code == Some(1) && ran.out.is_empty() && ran.err.contains(reason), "no {reason:?}: {ran:?}");
