@@ -646,7 +646,7 @@ fn the_pull_request_opens_only_when_a_goal_asks_and_an_open_one_stays() {
     let open = json!([place.closed[0], pull(20, owner(), MAIN, "main", &head)]);
     place.answers.insert(format!("GET {REPO}/pulls"), open);
     let word = format!("POST repos/acme/demo/statuses/{head}");
-    assert_eq!(place.rust().calls(), [word.clone()], "one from before stays open");
+    assert_eq!(place.rust().calls(), std::slice::from_ref(&word), "one from before stays open");
 
     place.answers.insert(format!("GET {REPO}/pulls"), json!(place.closed));
     place.answers.insert(format!("GET {REPO}/issues"), task("closed"));
