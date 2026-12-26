@@ -214,7 +214,11 @@ pub(super) fn runs(words: &[String], at: usize) -> bool {
 
 /// The place of azimuth's script, wherever it stands: also behind an option of Python that takes the next word.
 pub(super) fn script_at(words: &[String]) -> Option<usize> {
-    words.iter().position(|word| ["set_state.py", "edit_ticket.py"].contains(&base(word)))
+    words.iter().position(|word| is_script(word))
+}
+
+pub(super) fn is_script(word: &str) -> bool {
+    ["set_state.py", "edit_ticket.py"].contains(&base(word))
 }
 
 /// What a session may call by name. `gh api` has rules of its own.

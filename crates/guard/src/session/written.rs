@@ -4,7 +4,7 @@
 //! another state, repository or option than the rules take it for. So it passes only where it is a text, whatever it says, and
 //! where the shell keeps it one word.
 use super::api::Api;
-use super::github::{noun_and_verb, runs, script_at};
+use super::github::{is_script, noun_and_verb, runs, script_at};
 use crate::running::{LEADS, PRINTS, is_assignment};
 use crate::shell::{base, is_shell, names};
 use crate::{Result, pattern, refuse};
@@ -45,7 +45,7 @@ impl Unseen {
         if runs_a_text_with_a_call(words) {
             return refuse(ALONE);
         }
-        let script = script_at(words);
+        let first = script_at(words);
         for (at, word) in words.iter().enumerate() {
             // A wrapper that no list knows can stand in front, so each `gh` counts that no other program only reads.
             let gh = base(word) == "gh" && !is_assignment(word) && !only_reads(words, at);
@@ -55,7 +55,8 @@ impl Unseen {
             }
             // `env` hands its words to the shell, and so to each `gh` in the text of the shell.
             let shell = is_shell(word) && starts(words, at) && words[..at].iter().any(|word| base(word) == "env");
-            let script = script == Some(at);
+            // Each script that runs counts: one that is only read can stand in front of it.
+            let script = first == Some(at) || is_script(word) && !only_reads(words, at);
             let run = gh || shell || script && !only_reads(words, at);
             if run && self.hidden.iter().any(|place| *place < at && !self.is_a_value(words, *place)) {
                 return refuse(HOW);
