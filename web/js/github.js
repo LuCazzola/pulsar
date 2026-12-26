@@ -1,5 +1,6 @@
 // The one way out: GitHub's API, for the one small repository where the page and the computer meet.
 import {newest} from './logic.js';
+import {isSealed, keys, nameOf, open} from './sealed.js';
 
 export const API = 'https://api.github.com';
 export const STATE_REPO = 'pulsar-state';
@@ -22,7 +23,7 @@ export async function release() {
   } catch { return ''; }
 }
 
-// `kind`: offline, token (wrong or ended), wide (it opens another private repository too), missing (no such repository for this token), readonly, limit, github (anything else).
+// `kind`: plain (a state that is not sealed, on a device that has the secret), sealed (changed or moved), nosecret (sealed, and this device has no secret), offline, token (wrong or ended), wide (it opens another private repository too), missing (no such repository for this token), readonly, limit, github (anything else).
 export class Problem extends Error {
   constructor(kind, wait = 0) { super(kind); this.kind = kind; this.wait = wait; }
 }
@@ -30,8 +31,17 @@ export class Problem extends Error {
 const base64 = text => btoa(Array.from(new TextEncoder().encode(text), b => String.fromCharCode(b)).join(''));
 const pause = ms => new Promise(done => setTimeout(done, ms));
 
-// `first`: this token is new here, so what it opens is looked at.
-export async function connect(token, first) {
+// The computer that a state names, for the words about one that the page does not show. Only a plain name comes through.
+const nameIn = bytes => {
+  try {
+    const name = JSON.parse(new TextDecoder().decode(bytes)).computers.find(c => c.serves === true).name;
+    return /^[\p{L}\p{N}_][\p{L}\p{N}_ .-]{0,39}$/u.test(name) ? name : '';
+  } catch { return ''; }
+};
+
+// `first`: this token is new here, so what it opens is looked at. `secret`: the code of the secret, "" or none from a computer with an older pulsar.
+export async function connect(token, first, secret) {
+  const opens = secret ? await keys(secret) : null;
   async function call(path, {method = 'GET', etag, raw, body, last} = {}) {
     let r;
     try {
@@ -64,6 +74,7 @@ export async function connect(token, first) {
 
   return {
     me,
+    sealed: !!opens,
     // The projects, each with its places: one folder of the state repository for each computer that works on it, `<owner>.<id of the computer>/<name>`.
     // A computer with pulsar 0.2 writes to `<owner>/<name>`.
     async projects() {
@@ -85,13 +96,22 @@ export async function connect(token, first) {
       if (r.status === 304) return null;
       if (r.status === 404 || r.status === 403) throw new Problem('missing');
       if (!r.ok) throw new Problem('github');
-      return {etag: r.headers.get('etag'), raw: await json(r)};
+      let bytes = new Uint8Array(await r.arrayBuffer());
+      if (isSealed(bytes)) {
+        if (!opens) throw new Problem('nosecret');
+        bytes = await open(opens, 'state', place, '', bytes);
+        if (!bytes) throw new Problem('sealed');
+      } else if (opens) throw Object.assign(new Problem('plain'), {computer: nameIn(bytes)});
+      try { return {etag: r.headers.get('etag'), raw: JSON.parse(new TextDecoder().decode(bytes))}; } catch { throw new Problem('github'); }
     },
     // A picture or a video. Its name has passed `read` in logic.js.
     async media(place, name) {
-      const r = await call(file(`${place}/media/${name}`) + '?ref=main', {raw: true});
+      const r = await call(file(`${place}/media/${opens ? await nameOf(opens, name) : name}`) + '?ref=main', {raw: true});
       if (!r.ok) throw new Problem('missing');
-      const bytes = await r.arrayBuffer(), is = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), b => b.toString(16).padStart(2, '0')).join('');
+      let bytes = new Uint8Array(await r.arrayBuffer());
+      if (opens) bytes = await open(opens, 'media', place, name, bytes);
+      if (!bytes) throw new Problem('missing');  // changed, moved or plain
+      const is = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), b => b.toString(16).padStart(2, '0')).join('');
       if (is !== name.split('.')[0]) throw new Problem('missing');  // somebody put another picture under this name
       return new Blob([bytes]);
     },
