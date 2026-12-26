@@ -1602,27 +1602,14 @@ fn is_a_printer(word: &str) -> bool {
 }
 
 /// Whether a name is one of them, or can be: one that is not written out can be any name.
-fn can_be_a_printer(name: &str) -> bool {
+pub(crate) fn can_be_a_printer(name: &str) -> bool {
     is_a_printer(name) || name.contains(['$', '`'])
 }
 
-/// Whether a command gives such a name another meaning: `alias echo=env`, `hash -p /usr/bin/env cat` or `BASH_ALIASES[echo]=env`.
+/// Whether a command gives such a name another meaning: `alias echo=env` or `hash -p /usr/bin/env cat`. Bash's table of
+/// aliases has its own rule in the session.
 pub fn renames_a_printer(words: &[String]) -> bool {
     let (programs, _) = names(words);
-    let in_the_table = |(at, word): (usize, &String)| {
-        // The word is an argument where its program reads or prints: `grep 'BASH_ALIASES[cat]=' notes`. A `$x` in front can be
-        // empty, or a builtin that assigns.
-        let before = &programs[..programs.partition_point(|program| *program < at)];
-        let printed = before.last().is_some_and(|program| is_a_printer(&words[*program]));
-        if printed && !before.iter().any(|program| words[*program].starts_with('$')) {
-            return false;
-        }
-        let key = word.strip_prefix("BASH_ALIASES[").filter(|_| is_assignment(word)).and_then(|rest| rest.split_once(']'));
-        key.is_some_and(|(key, _)| can_be_a_printer(key))
-    };
-    if words.iter().enumerate().any(in_the_table) {
-        return true;
-    }
     programs.iter().any(|&at| {
         let args = &words[at + 1..];
         match base(&words[at]) {

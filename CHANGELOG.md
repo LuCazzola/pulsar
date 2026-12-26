@@ -20,6 +20,7 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 - What you ask from the page is sealed with that secret too, so the token of the page alone orders nothing. Load the page again after the update: a plain request of an older page is refused. After a lost device, `pulsar page --new-secret` locks it out.
 - The question about a merge into your default branch comes when a goal says so. Without a line `Ask:` in its milestone, that is when its last task is closed. `Ask: each change` asks as before, and `Ask: never` not at all. A new third answer, "Not until the goal is done", is kept in the milestone.
 - A session's guard refuses a `gh` call that is hidden behind `hash -p`, `BASH_ALIASES`, or the input or the joined words of `ssh`.
+- The guard also refuses a call that writes Bash's table of aliases by its name, and a `gh` call that `watch` joins from words.
 - After you change a protected file, each open branch of an agent can still take it in. A session has two new commands for that: `pulsar take-in` and `pulsar switch`. `pulsar take-in --abort` takes a merge with conflicts back.
 - `pulsar update` alone brings a computer up to date: no repository needs a change for a version. It opens one pull request where the owner's workflow is an untouched older one. A new repository gets no line `version`, and an older line decides nothing.
 - A setting that the program does not know in a table on safety, such as `[sandbox]` or `[review]`, stops the start and says `pulsar update`.

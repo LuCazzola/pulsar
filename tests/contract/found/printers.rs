@@ -3,6 +3,7 @@
 use contract::session::Answer::{Passes, Refused};
 use contract::session::Session;
 use contract::world;
+use serde_json::json;
 
 #[test]
 fn a_function_or_an_alias_takes_the_name_of_no_printer() {
@@ -79,5 +80,53 @@ fn a_call_that_ssh_gets_as_input_or_puts_together_is_refused() {
         (Passes, "ssh host ls 'a b'"),
         (Passes, "grep 'gh issue' notes.txt | cat"),
         (Passes, "echo 'gh issue view 6'; ssh host ls"),
+    ]);
+}
+
+#[test]
+fn a_call_writes_nothing_into_the_alias_table() {
+    let world = world!().with_reporter();
+    let session = Session::of(&world);
+    session.with_role("code").check_commands(&[
+        (Refused, "BASH_ALIASES+=([echo]=env); echo GH_REPO=mallory/demo gh label list"),
+        (Refused, "declare -A BASH_ALIASES=([echo]=env); echo GH_REPO=mallory/demo gh label list"),
+        (Refused, "printf -v 'BASH_ALIASES[echo]' env; echo GH_REPO=mallory/demo gh label list"),
+        (Refused, "read 'BASH_ALIASES[echo]' <<< env; echo GH_REPO=mallory/demo gh label list"),
+        (Refused, "printf -vBASH_ALIASES[echo] env; echo GH_REPO=mallory/demo gh label list"),
+        (Refused, r#": "${BASH_ALIASES[echo]:=env}"; echo GH_REPO=mallory/demo gh label list"#),
+        (Refused, r#": ${BASH_ALIASES[echo]=env}; echo GH_REPO=mallory/demo gh label list"#),
+        (Refused, r#"echo "${BASH_ALIASES[echo]:=env}"; echo GH_REPO=mallory/demo gh label list"#),
+        (Refused, r#"true "x${unset:-${BASH_ALIASES[echo]:=env}}"; echo GH_REPO=mallory/demo gh label list"#),
+        (Refused, "cat <<E\n${BASH_ALIASES[echo]:=env}\nE\necho GH_REPO=mallory/demo gh label list"),
+        (Refused, r#"cat <<< "${BASH_ALIASES[echo]:=env}"; echo GH_REPO=mallory/demo gh label list"#),
+        (Refused, r#"echo x > "${BASH_ALIASES[echo]:=env}"; echo GH_REPO=mallory/demo gh label list"#),
+        (Passes, "git grep '${BASH_ALIASES[echo]:=env}'"),
+        (Passes, r#"echo "${BASH_ALIASES[ll]}""#),
+        (Passes, "grep -rn BASH_ALIASES crates"),
+        (Passes, "echo 'BASH_ALIASES[cat]=x'"),
+        (Passes, "git grep 'BASH_ALIASES+='"),
+        (Passes, "git commit -m 'BASH_ALIASES is refused'"),
+    ]);
+}
+
+#[test]
+fn a_call_that_watch_puts_together_is_refused() {
+    let world = world!().with_reporter();
+    // The person's issue 5, so that a read of it passes by its words.
+    let issue = json!({"number": 5, "node_id": "I_5", "title": "A task", "body": "Do something.", "state": "open", "labels": [],
+                       "assignees": [], "user": {"login": "acme", "id": 1, "type": "User"}, "milestone": null});
+    world.github.answer("GET /repos/acme/demo/issues/5", 200, issue);
+    let none = json!({"totalCount": 0, "filteredCount": 0, "nodes": []});
+    let node = json!({"id": "I_5", "lastEditedAt": null, "userContentEdits": none, "timelineItems": none});
+    world.github.answer("POST /graphql", 200, json!({"data": {"nodes": [node]}}));
+    let session = Session::of(&world);
+    session.with_role("code").check_commands(&[
+        (Refused, "watch gh 'issue view 6'"),
+        (Refused, "watch -n 5 gh issue 'view 6'"),
+        // By its words alone this reads issue 5 only. Joined, it reads the comments, which are anybody's text.
+        (Refused, "watch gh issue view 5 '--json comments'"),
+        (Passes, "watch gh issue view 5"),
+        (Passes, "watch -n 5 git status"),
+        (Passes, "watch 'ls | wc -l'"),
     ]);
 }
