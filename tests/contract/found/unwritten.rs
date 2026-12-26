@@ -61,6 +61,28 @@ fn a_word_that_decides_is_written_out() {
         (rust_only, "echo x | xargs gh label list"),
         (rust_only, "find . -name x -exec gh api repos/acme/demo/milestones/{} \\;"),
         (rust_only, "bash -c 'gh api repos/acme/demo/commits -q .x$more'"),
+        // The review of #250: an option of Python with a value of its own.
+        (rust_only, "python3 -W ignore .skills/azimuth/tools/set_state.py 5 \"$s\""),
+        (rust_only, "python3 -X dev .skills/azimuth/tools/edit_ticket.py 5 --state \"$s\""),
+        // A wrapper between `find` and `gh`.
+        (rust_only, "find -files0-from l -exec env gh api repos/acme/demo/issues/5/labels -f {} \\;"),
+        (rust_only, "find -files0-from l -exec timeout 5 gh api repos/acme/demo/commits {} +"),
+        // A `?` that a file name can make a part of the number.
+        (rust_only, "gh api repos/acme/demo/issues/5?"),
+        (rust_only, "gh api repos/acme/demo/pulls/9?"),
+        // Words in front of `gh` that set where it goes.
+        (rust_only, "env \"$x\" gh label list"),
+        (rust_only, "env $x gh label list"),
+        (rust_only, "env -S \"$x\" gh label list"),
+        (rust_only, "env \"$x\" bash -c 'gh label list'"),
+        (rust_only, "$x gh label list"),
+        (rust_only, "find . -name x -exec env \"$x\" gh label list \\;"),
+        (rust_only, "GH_REPO=\"$r\" bash -c 'gh label list'"),
+        (rust_only, "GH_REPO+=\"$r\" gh label list"),
+        (rust_only, "GH_REPO+=mallory/demo gh label list"),
+        (rust_only, "export \"$x\"; gh label list"),
+        (rust_only, "command export GH_REPO=\"$r\"; gh label list"),
+        (rust_only, "f() { local -x GH_REPO=\"$r\"; gh label list; }; f"),
         // What sessions do every day.
         (Passes, "gh issue close 5 --comment \"$text\""),
         (Passes, "gh issue comment 5 --body \"$text\""),
@@ -75,6 +97,14 @@ fn a_word_that_decides_is_written_out() {
         (Passes, "python3 .skills/azimuth/tools/set_state.py 5 blocked --blocked-by 6 --comment \"$text\""),
         (Passes, "gh label list > \"$out\""),
         (Passes, "grep -r gh \"$dir\""),
+        (Passes, "gh api repos/acme/demo/contents/a?ref=main"),
+        (Passes, "timeout \"$t\" bash -c 'gh label list'"),
+        (Passes, "GH_PAGER=\"$p\" gh label list"),
+        (Passes, "x=$y gh label list"),
+        (Passes, "env A=\"$b\" gh label list"),
+        (Passes, "export PATH=\"$PATH:x\"; gh label list"),
+        (Passes, "f() { local n=\"$1\"; gh label list; }; f"),
+        (Passes, "echo \"GH_REPO=$GH_REPO\""),
         // The author of an issue is checked first, so its number stays in the command.
         (Refused, "gh api \"repos/{owner}/{repo}/issues/$n\""),
     ]);

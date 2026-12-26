@@ -191,11 +191,13 @@ What is not covered:
   - `bash -n $x` passes, because it checks a script and runs nothing. It runs its input when `x` is `+n`. So does `xargs bash -n`, when its input begins with `+n`.
   - A command that a variable or a setting names for a program to start, such as `PAGER='…' git log`, `git -c core.pager=…` or `PROMPT_COMMAND=… bash -i`.
   - A variable for the number of a milestone, in quotes, on a read: `gh api "repos/{owner}/{repo}/milestones/$n"`. Its value can be a longer path, such as `../issues/6`, and show a stranger's text.
-  - `GH_REPO` or `GH_HOST` that a builtin of the shell sets, as in `read GH_REPO`.
+  - `GH_REPO` or `GH_HOST` that another builtin of the shell sets, as in `read GH_REPO`, `printf -v GH_REPO`, `for GH_REPO in …` or `set -a` with a file. The guard judges `export`, `declare`, `typeset`, `local`, `readonly` and a value in front of a command.
+  - `GH_REPO` or `GH_HOST` written out in front of a shell, as in `GH_REPO=o/r bash -c 'gh label list'`. The rule for a written name looks at the command with the `gh`.
+  - Words that `find` or `xargs` put in front of a shell, as in `xargs -I{} env {} bash -c '…'`. The text does not show them.
   - A body that a pipe or a program makes, such as `jq … | gh api … --input -`. The guard reads a body that the call writes out, or that a file holds. So a label or an `@name` in such a body passes for a new issue or a comment. On an issue that there is, `--input` is refused.
   - A text that is a variable, such as `--body "$text"`: the guard does not see an `@name` in it.
 
-  Each other word of a `gh` call, and of azimuth's two scripts, is written out, or the call is refused. A word there is another state, repository or option than the rules take it for.
+  Each other word of a `gh` call, and of azimuth's two scripts, is written out, or the call is refused. So is a word in front of `gh`, or between `env` and a shell, unless it gives a value to a name that is written out. A word there is another state, repository or option than the rules take it for.
 
   Such a command still cannot put code on GitHub. It can change issues, labels and milestones.
 - **A second name of a file**, made with `ln`, leads a file tool to a protected or hidden file. The runner still pushes no branch that changes a protected file.

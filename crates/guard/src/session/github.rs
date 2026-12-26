@@ -212,6 +212,11 @@ pub(super) fn runs(words: &[String], at: usize) -> bool {
     words[..at].iter().all(leads) || names(words).0.contains(&at)
 }
 
+/// The place of azimuth's script, wherever it stands: also behind an option of Python that takes the next word.
+pub(super) fn script_at(words: &[String]) -> Option<usize> {
+    words.iter().position(|word| ["set_state.py", "edit_ticket.py"].contains(&base(word)))
+}
+
 /// What a session may call by name. `gh api` has rules of its own.
 fn is_known(noun: &str, verb: &str) -> bool {
     let verbs: &[&str] = match noun {
@@ -761,7 +766,7 @@ impl Session<'_> {
     /// Azimuth's scripts that move an issue: `set_state.py <n> <state>`, `edit_ticket.py <n> --state <state>`.
     fn states(&mut self, words: &[String]) -> Result {
         const VALUES: [&str; 8] = ["--comment", "--verified", "--tier", "--issue", "--where", "--repro", "--cause", "--blocked-by"];
-        let Some(at) = words.iter().position(|word| ["set_state.py", "edit_ticket.py"].contains(&base(word))) else { return Ok(()) };
+        let Some(at) = script_at(words) else { return Ok(()) };
         let rest = &words[at + 1..];
         if rest.iter().any(|word| word == "--unblock") {
             return refuse(HOW_TO_UNBLOCK);

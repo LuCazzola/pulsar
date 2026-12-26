@@ -4,9 +4,10 @@
 //! another state, repository or option than the rules take it for. So it passes only where it is a text, whatever it says, and
 //! where the shell keeps it one word.
 use super::api::Api;
-use super::github::{noun_and_verb, runs};
+use super::github::{noun_and_verb, runs, script_at};
+use crate::running::LEADS;
 use crate::running::is_assignment;
-use crate::shell::base;
+use crate::shell::{base, is_shell};
 use crate::{Result, pattern, refuse};
 
 const HOW: &str = "a call to GitHub is judged by its words, so write out each word of the call, with no variable and no `*` or `?` \
@@ -14,11 +15,14 @@ const HOW: &str = "a call to GitHub is judged by its words, so write out each wo
     body=\"$text\"`, a `--jq`, and on a read the number behind a path, as `\"repos/{owner}/{repo}/milestones/$n\"`. A text from a \
     file goes in with `-F body=@<file>`";
 
-const SCRIPTS: [&str; 2] = ["set_state.py", "edit_ticket.py"];
 /// The options of the scripts whose value is a text.
 const SCRIPT_TEXTS: [&str; 5] = ["--comment", "--verified", "--where", "--repro", "--cause"];
 /// What runs the words behind it for each file that `find` has, and puts the file's name in for `{}`.
 const FOUND: [&str; 4] = ["-exec", "-execdir", "-ok", "-okdir"];
+/// The builtins that give a variable to the commands behind them.
+const SETTING: [&str; 5] = ["export", "declare", "typeset", "readonly", "local"];
+/// The variables with which `gh` names another repository.
+const ELSEWHERE: [&str; 2] = ["GH_REPO", "GH_HOST"];
 
 /// The places of the words of one command that are not written out.
 #[derive(Debug, Default)]
@@ -31,21 +35,16 @@ pub struct Unseen {
 impl Unseen {
     /// Refuse a call in these words that has a word which decides and is not written out.
     pub fn in_a_call(&self, words: &[String]) -> Result {
-        let sets = words.iter().all(|word| is_assignment(word))
-            || words.first().is_some_and(|word| ["export", "declare", "typeset", "readonly"].contains(&word.as_str()));
+        self.in_the_setting(words)?;
+        let script = script_at(words);
         for (at, word) in words.iter().enumerate() {
-            let found = at > 0 && FOUND.contains(&words[at - 1].as_str());
-            let gh = base(word) == "gh" && (found || runs(words, at));
-            let interpreter = words[..at].iter().rev().find(|word| !word.starts_with('-'));
-            let script = SCRIPTS.contains(&base(word))
-                && (found || runs(words, at) || interpreter.is_some_and(|word| base(word).starts_with("python")));
-            // `GH_REPO=$r` names the repository, also in a command of its own.
-            let names_it = (word.starts_with("GH_REPO=") || word.starts_with("GH_HOST="))
-                && self.hidden.contains(&at)
-                && (sets || words[at..].iter().any(|word| base(word) == "gh"));
-            if names_it {
+            let gh = base(word) == "gh" && starts(words, at);
+            // `env` hands its words to the shell, and so to each `gh` in the text of the shell.
+            let shell = is_shell(word) && starts(words, at) && words[..at].iter().any(|word| base(word) == "env");
+            if (gh || shell) && self.hidden.iter().any(|place| *place < at && !self.is_a_value(words, *place)) {
                 return refuse(HOW);
             }
+            let script = script == Some(at);
             if !gh && !script {
                 continue;
             }
@@ -64,6 +63,46 @@ impl Unseen {
         }
         Ok(())
     }
+
+    /// Refuse a variable that can name another repository for a later `gh`: its name or its value is not written out. It holds
+    /// also in a command of its own, and in front of a shell, whose text has the `gh`.
+    fn in_the_setting(&self, words: &[String]) -> Result {
+        let only = words.iter().all(|word| is_assignment(word));
+        let leads = |word: &String| LEADS.contains(&word.as_str()) || word.starts_with('-') || is_assignment(word);
+        let builtin = words.iter().position(|word| !leads(word)).filter(|at| SETTING.contains(&words[*at].as_str()));
+        for (at, word) in words.iter().enumerate() {
+            let hidden = self.hidden.contains(&at);
+            let name = assigned(word);
+            // `GH_REPO+=x` sets an empty variable, and the older rule reads `GH_REPO=` only.
+            let named = name.is_some_and(|name| ELSEWHERE.contains(&name))
+                && (hidden || word.contains("+="))
+                && (only || builtin.is_some() || starts(words, at));
+            // `export "$x"`: the value of `x` has the name.
+            let unnamed = hidden && builtin.is_some_and(|builtin| at > builtin) && name.is_none() && !word.starts_with('-');
+            if named || unnamed {
+                return refuse(HOW);
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether the unwritten word at `place`, in front of a program, is the value of a variable that is written by its name. The
+    /// shell keeps it one word in front of the command, and behind `env` only when quotes hold it.
+    fn is_a_value(&self, words: &[String], place: usize) -> bool {
+        let leading = words[..place].iter().all(|word| is_assignment(word) || LEADS.contains(&word.as_str()));
+        is_assignment(&words[place]) && (leading || !self.several.contains(&place))
+    }
+}
+
+/// The name in `NAME=value` or `NAME+=value`.
+fn assigned(word: &str) -> Option<&str> {
+    is_assignment(word).then(|| word.split(['=', '+', '[']).next()).flatten()
+}
+
+/// Whether the word at `at` can start a program: of the command, or of what `find` runs for each file.
+fn starts(words: &[String], at: usize) -> bool {
+    let found = words[..at].iter().rposition(|word| FOUND.contains(&word.as_str()));
+    runs(words, at) || found.is_some_and(|found| runs(&words[found + 1..], at - found - 1))
 }
 
 /// The places behind `at` where one of these options has its value, in the next word or in its own. The word in front of the
@@ -87,10 +126,11 @@ fn values_of(words: &[String], at: usize, options: &[&str]) -> Vec<usize> {
     found
 }
 
-/// A path with a query, such as `repos/o/r/contents/a?ref=main`, written without quotes. For the shell the `?` is a pattern
-/// of file names, and whatever file it finds differs from the word in that one sign: it is a path still, and no option.
+/// A path with a query, such as `repos/o/r/contents/a?ref=main`, written without quotes. For the shell the `?` is a pattern of
+/// one sign, so a file can put another sign there. With `name=value` behind it, that sign makes no other number: `issues/5?`
+/// finds a file `issues/56`, and `issues/5?page=1` at most `issues/56page=1`, which is no issue.
 fn is_a_query(word: &str) -> bool {
-    pattern!(r"^repos/[^?*\[$`]+\?[^?*\[$`]*$").is_match(word)
+    pattern!(r"^repos/[^?*\[$`]+\?[A-Za-z_]+=[^?*\[$`/]*$").is_match(word)
 }
 
 /// The places of the words of the `gh` at `at` that can be unwritten.
