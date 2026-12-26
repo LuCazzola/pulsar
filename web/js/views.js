@@ -7,7 +7,7 @@ import {acts, back, bar, dim, empty, field, head, link, live, number, on, out, p
 import {there} from './vault.js';
 import {endless, icon, mark, moon, star, thinking, trace} from './sky.js';
 import {SOURCE, STATE_REPO, TOKENS} from './github.js';
-import {ago, ahead, arranged, behind, cap, cut, date, DAYS, daysLeft, dayname, goodDate, headline, isOld, local, moment, morning, moved, named, place, plan, pull, proper, ranks, relined, runs, same, schedule, second, short, since, SOON, timer, word} from './logic.js';
+import {ago, ahead, arranged, behind, cap, cut, date, DAYS, daysLeft, dayname, goodDate, headline, isOld, local, moment, morning, moved, named, place, plan, pull, proper, ranks, relined, runs, same, schedule, second, short, since, SOON, timer, waitsUntil, word} from './logic.js';
 
 const WEEK = 7 * 864e5;
 // Whether a computer is paused, or will be: a request that is on its way counts, and the words say that it is not there yet.
@@ -26,6 +26,7 @@ export function sky(app, view, act) {
     h('p', {class: 'pcs'}, view.computers.map((m, i) => [i > 0 && ', ', h('span', null, runs(m))])),
     h('h1', null, title.split(/(\d+)/).map((t, i) => i % 2 ? h('b', null, t) : t), title === headline(0) && moon()),
     view.paused ? dim(stops(view) ? 'Nothing starts until you resume.' : 'The agents go on when your computer has your request.') : stops(view) && dim('Your computer pauses when it has your request.'),
+    view.computers.filter(m => waitsUntil(m.waits_until)).map(m => h('p', {class: 'old', key: `limit ${m.at}`}, `${view.computers.length > 1 ? `${m.name} waits` : 'The agents wait'} until ${waitsUntil(m.waits_until)}: the usage limit is reached.`)),
     app.trouble && h('p', {class: 'old'}, `${app.trouble === 'missing' ? 'The token cannot see this project now' : word(TITLES, app.trouble) ?? TITLES.github}. You see what was known ${ago(view.written)}.`),
     old && !app.trouble && h('p', {class: 'old'}, `Last seen ${ago(view.written)}. ${view.computer ? `The computer ${view.computer}` : 'Your computer'} may be off.`),
     app.route.tab === 'now' && view.constellations.length > 0 && trace(view.constellations, app.width, act.star)));

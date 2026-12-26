@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use base::{Computer, Result, State, fail};
+use jiff::Timestamp;
 
 use crate::claude_code::ClaudeCode;
 use crate::{Environment, WorkingCopy};
@@ -105,7 +106,7 @@ pub enum End {
     NotStarted {
         why: String,
         /// The usage limit of the subscription is reached: waiting helps.
-        spent: bool,
+        spent: Option<Spent>,
         code: Option<i32>,
     },
     /// It reached its limit of time and was stopped.
@@ -124,6 +125,13 @@ impl End {
     }
 }
 
+/// The usage limit of the subscription, as the coding agent told it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Spent {
+    /// When it ends, when the message says so. It is data from outside: `base::limit` keeps only one that can be true.
+    pub until: Option<Timestamp>,
+}
+
 #[derive(Debug)]
 pub struct Answer {
     /// The last message.
@@ -131,7 +139,7 @@ pub struct Answer {
     pub failed: bool,
     /// Why a session that reports no fault did not end its work.
     pub cut: Option<&'static str>,
-    pub spent: bool,
+    pub spent: Option<Spent>,
     /// The conversation, to go on with it.
     pub conversation: String,
     /// None when the coding agent does not tell it.

@@ -286,13 +286,13 @@ fn what_claude_code_says_at_its_end_is_told_apart() {
     };
     let limit = "You have hit your weekly limit";
     let spent = answer(&format!("echo '{{\"result\": \"{limit}\", \"is_error\": true}}'; exit 1"));
-    assert!(spent.failed && spent.spent && spent.code == Some(1) && spent.cost_usd.is_none(), "{spent:?}");
+    assert!(spent.failed && spent.spent.is_some() && spent.code == Some(1) && spent.cost_usd.is_none(), "{spent:?}");
     let talks = answer(&format!("echo '{{\"result\": \"the page says: {limit}\"}}'"));
-    assert!(!talks.failed && !talks.spent, "a session that only talks of a limit: {talks:?}");
+    assert!(!talks.failed && talks.spent.is_none(), "a session that only talks of a limit: {talks:?}");
     let cut = answer("echo 'Background tasks still running' >&2; echo '{\"result\": \"x\"}'");
     assert!(cut.cut.is_some() && !cut.failed && cut.conversation.starts_with("1111"), "{cut:?}");
     match end(&format!("echo '{limit}' >&2; exit 1")) {
-        End::NotStarted { why, spent, code } => assert_eq!((why.as_str(), spent, code), (limit, true, Some(1))),
+        End::NotStarted { why, spent, code } => assert_eq!((why.as_str(), spent.is_some(), code), (limit, true, Some(1))),
         other => panic!("{other:?}"),
     }
     assert_eq!(fs::read_to_string(place.path("record/stderr.log")).expect("it is kept").trim(), limit);

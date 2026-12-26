@@ -7,7 +7,7 @@ use base::repository::{COLLECT, Clone};
 use base::routines::{self, agent_in};
 use base::runs::{self, Alone, Around, How, Told};
 use base::text::plain_line;
-use base::{Computer, Fault, Result, Routine, consent, files, pause, places, tables};
+use base::{Computer, Fault, Result, Routine, consent, files, limit, pause, places, tables};
 use desk::{Desk, Hands, Locks, NotTaken, Project};
 use github::api::Api;
 use github::app::Role;
@@ -31,6 +31,7 @@ use crate::again::{Work, cut_one, is_cut, noted};
 use crate::beside::{RENEWAL, while_it_works};
 use crate::disk::{Limits, Measuring, has_room};
 use crate::goals::Goals;
+use crate::passes::{self, Over};
 use crate::prompt::Prompt;
 use crate::spend::{Budget, Ledger};
 use crate::{preflight, waiting};
@@ -67,8 +68,9 @@ impl Start<'_> {
     }
 }
 
-/// Run one session to its end. Its record is written, but for one that a pause or another start of the same agent held back.
-pub fn session(computer: &Computer, start: &Start) -> Result<Alone> {
+/// Run one session to its end. Its record is written, but for one that a pause or another start of the same agent held back. The
+/// second answer says why no session started, when the time or the usage limit held it back only after its setup.
+pub(crate) fn session(computer: &Computer, start: &Start) -> Result<(Alone, Option<Over>)> {
     let (id, started) = (start.routine.id(), Zoned::now());
     let (by, tag) = match &start.of {
         Some((by, tag)) => (Some(by.to_string()), tag.clone()),
@@ -88,23 +90,23 @@ pub fn session(computer: &Computer, start: &Start) -> Result<Alone> {
         limit: false,
     };
     if start.is_paused(computer) {
-        return Ok(held(How::Paused));
+        return Ok((held(How::Paused), None));
     }
-    let Some(_alone) = files::lock(computer, &format!("{id}.lock"), false)? else { return Ok(held(How::Busy)) };
+    let Some(_alone) = files::lock(computer, &format!("{id}.lock"), false)? else { return Ok((held(How::Busy), None)) };
     let folder = runs::new_folder(computer, id, &started)?;
     let folder = folder.canonicalize().map_err(|error| Fault::at(&folder, error))?;
     // A run that was killed left its login, and no other session of this agent runs now.
     for old in runs::of(computer, id) {
         let _ = fs::remove_dir_all(old.join(reach::LOGIN));
     }
-    let attempt = Attempt { computer, start, routine: with_target(computer, start.routine), tag: &tag, folder: &folder };
+    let mut attempt = Attempt { computer, start, routine: with_target(computer, start.routine), tag: &tag, folder: &folder, over: None };
     let mut record = held(How::PreflightFailed);
     let (how, summary) = attempt.run(&mut record).unwrap_or_else(|fault| (How::PreflightFailed, fault.to_string()));
     let _ = fs::remove_dir_all(folder.join(reach::CACHE));
     (record.how, record.ended, record.summary) = (how, runs::time(&Zoned::now()), summary.chars().take(SUMMARY).collect());
     runs::write_alone(&folder, &record)?;
     keep_the_last(computer, id);
-    Ok(record)
+    Ok((record, attempt.over))
 }
 
 /// Take what the session showed for the control page, before a large folder of its working copy goes. A fault there is no fault of
@@ -176,12 +178,14 @@ struct Attempt<'a> {
     /// Of this run, with its record. A new working copy is in it, and beside that all that belongs to the session and that it
     /// cannot write. A session that goes on stays in the folder of the run that was cut.
     folder: &'a Path,
+    /// Why the session was held back right before its start.
+    over: Option<Over>,
 }
 
 impl Attempt<'_> {
     /// How the session ended, and in words what came of it. `record` gets all else that is known of it. A fault says why no
     /// session started. A cut session that could go on then waits for the next run.
-    fn run(&self, record: &mut Alone) -> Result<(How, String)> {
+    fn run(&mut self, record: &mut Alone) -> Result<(How, String)> {
         let (computer, routine) = (self.computer, &self.routine);
         let (repo, url) = (routine.repo(), routine.text("url"));
         // The sync of the run can be hours ago, and the branch can move at any moment. All that follows is of one accepted commit.
@@ -295,6 +299,12 @@ impl Attempt<'_> {
         if self.start.is_paused(computer) {
             return Ok((How::Paused, "a pause came before the session started".into()));
         }
+        if let Some(over) = passes::held_back(computer, routine, self.start.deadline)? {
+            let why = over.to_string();
+            self.over = Some(over);
+            self.is_over(desk, place.goes_on()); // the note of a cut session stays, and so do its locks
+            return Ok((How::PreflightFailed, why));
+        }
         let ledger = Ledger::of(computer, repo);
         let by = self.start.of.as_ref().map_or("", |(by, _)| by);
         let spending = ledger.begin(routine.agent().unwrap_or(routine.id()), by, session.limit)?;
@@ -311,12 +321,23 @@ impl Attempt<'_> {
         drop(login);
         let usd = end.as_ref().ok().and_then(End::cost_usd);
         // A conversation that did not start again is lost, unless the usage limit held it: that one comes back with time.
-        let lost = place.goes_on() && matches!(end, Ok(End::NotStarted { spent: false, .. }));
+        let lost = place.goes_on() && matches!(end, Ok(End::NotStarted { spent: None, .. }));
+        let limit = match &end {
+            Ok(End::NotStarted { spent, .. }) => *spent,
+            Ok(End::Ended(answer)) => answer.spent,
+            _ => None,
+        };
+        // Before the next session of this account can ask.
+        if let Some(until) = limit.and_then(|spent| spent.until)
+            && let Err(fault) = limit::note(computer, &session.account, until)
+        {
+            computer.warn(format!("until when the account waits is not noted, so the next session asks it again: {fault}"));
+        }
         let (how, summary) = match end {
             // Nobody knows how far it came, so it is no start that was refused.
             Err(fault) => (How::Error, fault.to_string()),
             Ok(End::NotStarted { why, spent, .. }) => {
-                record.limit = spent;
+                record.limit = spent.is_some();
                 (How::Error, why)
             }
             Ok(End::TimedOut) if time < own => {
@@ -377,7 +398,7 @@ impl Attempt<'_> {
             None => (How::Success, report),
         };
         record.told = Some(Told { exit_code: answer.code, session_id: answer.conversation, cost_usd: answer.cost_usd });
-        record.limit = answer.spent;
+        record.limit = answer.spent.is_some();
         (how, summary)
     }
 }
