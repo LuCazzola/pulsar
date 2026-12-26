@@ -72,6 +72,7 @@ The program reads and writes the files of 0.3, so an update keeps everything. It
 | `crates/pulsar` | the program: its commands, and what a person reads | every other crate of ours |
 
 - **More decisions on one crate** are at the top of its `lib.rs`.
+- **The size is counted, and nothing unused is added.** `cargo run -q --example count -p pulsar` gives the lines of code, tests and comments of each crate. `cargo test` fails for a `pub` item or a dependency that nothing uses (`crates/pulsar/tests/size.rs`). It works on names, so it misses some: the head of `tests/size/unused.rs` names them.
 - **`base` decides, `pulsar` shows.** A command that changes something is a function in `base`, so that a run can call it too. `sync` is one.
 - **A `Computer` holds the places.** One value is made at the start from the environment, and each function gets it. Nothing else reads where the files are, so a test makes a computer in a temporary folder.
 - **A fault is a text for the person.** Each function that can fail gives a `Fault`, and the program ends with it. A file with a wrong form gives one that names the file.
