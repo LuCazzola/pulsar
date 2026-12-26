@@ -15,7 +15,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::Value;
 
 use crate::call::{Act, Asked, Call, Files, Subagent};
-use crate::note::{Note, Role, beside};
+use crate::note::{Label, Note, Role, beside};
 use crate::notebook::{self, Entry};
 use crate::paths::{Places, Real, plain_file, tidy};
 use crate::shell::{self, Part, base};
@@ -287,7 +287,10 @@ impl Session<'_> {
             account: Account::of(&found["user"]),
             person: people.map(|user| user["login"].as_str().unwrap_or("somebody")).next().unwrap_or("").into(),
             at: self.now,
-            mark: names("labels", "name").into_iter().find(|label| self.note.marks.contains(label)).unwrap_or_default(),
+            mark: {
+                let labels: Vec<Label> = names("labels", "name").iter().map(|name| Label::of(name)).collect();
+                self.note.marks.iter().find(|mark| labels.contains(&Label::of(mark))).cloned().unwrap_or_default()
+            },
             proposal: false,
         };
         if let Some(standing) = policy.standing(&known.account) {
@@ -497,7 +500,7 @@ impl Session<'_> {
         }
         let mark = self.memory.authors.get(&number).map(|author| &author.mark);
         if let (Some(mark), Some(own)) = (mark, &self.note.mark)
-            && mark != own
+            && Label::of(mark) != Label::of(own)
         {
             let has = if mark.is_empty() { "no label of your line".into() } else { format!("the label `{mark}`") };
             return refuse(format!("#{number} has {has}, so another line of agents takes it. Take a task that `pulsar issues` lists"));
@@ -546,7 +549,7 @@ impl Session<'_> {
             let found = self.get(&format!("/issues/{task}"))?;
             let aside = self.note.labels_of(&["blocked", "ready-for-human"]);
             let labels = found["labels"].as_array().into_iter().flatten().filter_map(|one| one["name"].as_str());
-            if found["state"] != "closed" && !labels.into_iter().any(|label| aside.contains(label)) {
+            if found["state"] != "closed" && !labels.into_iter().any(|label| aside.contains(&Label::of(label))) {
                 return refuse(format!(
                     "#{task} has no pull request yet, so #{number} waits: open it with `pulsar pull`, then take the next task"
                 ));

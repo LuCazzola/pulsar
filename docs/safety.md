@@ -228,7 +228,7 @@ What is not covered:
   - What comes to a program of the list as its input with no text in the call, as `cat f | ssh host` or `echo "$x" | su`.
   - A text of such a program that names `gh` only by a variable or a quoting that the program undoes, other than quotes, `\` and `\_`.
   - A name of azimuth's script that a pattern or a variable makes, with no `azimuth/tools/` written in front, as after `cd`, or a folder that is a pattern.
-  - A body that a pipe or a program makes, such as `jq … | gh api … --input -`. The guard reads a body that the call writes out, or that a file holds. So a label or an `@name` in such a body passes for a new issue or a comment. On an issue that there is, `--input` is refused.
+  - A body that a pipe or a program makes, such as `jq … | gh api … --input -`. The guard reads a body that the call writes out, or that a file holds. So a label or an `@name` in such a body passes for a new issue or a comment. On an issue that there is, `--input` is refused. A task in the queue, or one that the call queues, gets no new text from a pipe.
   - A text that is a variable, such as `--body "$text"`: the guard does not see an `@name` in it.
   - A link or a copy with the name of a program that only reads or prints, as `ln -s /usr/bin/env cat`. `hash -p`, an alias, a function and `BASH_ALIASES[echo]=` with such a name are refused. The whole table, as `BASH_ALIASES+=([echo]=env)`, is not. A key that `printf -v` or `read` assigns, as `printf -v 'BASH_ALIASES[echo]' env`, is not either.
   - A call that `watch` puts together again from several words, as `watch gh 'issue view 6'`.
