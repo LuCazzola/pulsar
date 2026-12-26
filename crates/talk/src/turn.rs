@@ -143,7 +143,7 @@ impl Talks {
     /// The planner of this repository: its model answers, and its account pays.
     fn planner(&self) -> Routine {
         let mut plans = routines::of(&self.computer, &self.repo);
-        plans.retain(|one| one.agent().is_some() && one.text("can") == "plan");
+        plans.retain(|one| one.agent().is_some() && one.text("can") == "plan" && one.copy().is_none());
         let usual = plans.iter().position(|one| one.agent() == Some("planner")).unwrap_or(0);
         if plans.is_empty() { routine(json!({"repo": self.repo, "agent": "planner"})) } else { plans.swap_remove(usual) }
     }

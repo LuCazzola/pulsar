@@ -68,6 +68,9 @@ enum Command {
         constellation: String,
         #[arg(long)]
         hours: Option<f64>,
+        /// Start one more copy beside the one that runs, with a letter of its own
+        #[arg(long)]
+        another: bool,
         #[arg(long, default_value = "")]
         repo: String,
         /// What this run is for, in words for its agents
@@ -390,10 +393,10 @@ fn run(computer: &Arc<Computer>, command: Command) -> Result<ExitCode> {
         Command::Doctor { path, plugin } => doctor::doctor(computer, &path, plugin.as_deref())?.ends(),
         Command::Sync { path } => sync::in_checkout(computer, &path)?.ends(),
         Command::Run { id } => passes::run(computer, &id)?.ends(),
-        Command::Restless { constellation, hours, repo, goal, prefer, until, cycle } => {
+        Command::Restless { constellation, hours, another, repo, goal, prefer, until, cycle } => {
             let repo = routines::named_or_here(computer, &repo)?;
             let going_on = (!until.is_empty()).then_some(GoingOn { until, passes: cycle });
-            restless::restless(computer, &Asked { repo, constellation, hours, goal, prefer, going_on })?.ends()
+            restless::restless(computer, &Asked { repo, constellation, hours, goal, prefer, going_on, another })?.ends()
         }
         Command::Review { pr, repo } => review::review(computer, &routines::named_or_here(computer, &repo)?, pr)?.ends(),
         Command::List => show::list(computer)?.ends(),

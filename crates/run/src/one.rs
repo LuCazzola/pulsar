@@ -7,7 +7,7 @@ use base::repository::{COLLECT, Clone};
 use base::routines::{self, agent_in};
 use base::runs::{self, Alone, Around, How, Told};
 use base::text::plain_line;
-use base::{Computer, Fault, Result, Routine, consent, files, limit, pause, places, tables};
+use base::{Computer, Fault, Result, Routine, consent, copies, files, limit, pause, places, tables};
 use desk::{Desk, Hands, Locks, NotTaken, Project};
 use github::api::Api;
 use github::app::Role;
@@ -359,8 +359,9 @@ impl Attempt<'_> {
             return Ok((How::PreflightFailed, why));
         }
         let ledger = Ledger::of(computer, repo);
-        let by = self.start.of.as_ref().map_or("", |(by, _)| by);
-        let spending = ledger.begin(routine.agent().unwrap_or(routine.id()), by, session.limit)?;
+        // All copies of a constellation spend as one, and a copy's agent costs what its original costs.
+        let by = self.start.of.as_ref().map_or_else(String::new, |(by, _)| copies::family(computer, by));
+        let spending = ledger.begin(routine.original(), &by, session.limit)?;
         // The last things that can hold the session back: from here on, the locks are given back below.
         let planned = if role == Role::Plan { desk.plan() } else { Ok(()) };
         let held = match planned {

@@ -13,6 +13,7 @@ pub mod claude_code;
 pub mod computer;
 pub mod consent;
 pub mod constellations;
+pub mod copies;
 pub mod fault;
 pub mod files;
 pub mod github;

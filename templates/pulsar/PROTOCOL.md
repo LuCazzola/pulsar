@@ -61,7 +61,7 @@ When `.skills/azimuth/azimuth.toml` exists, `.skills/azimuth/RULES.md` and `.ski
 
 **The checks.** `python3 .skills/azimuth/tools/check.py --full`. Without azimuth: every command under `[checks]` in `.skills/pulsar/config.toml`. Run them in the foreground. A run that the shell stopped for its time is no result. Change no code for it, and do not run it again. End with `blocked: the shell stopped the checks after <n> minutes; [ci] check_minutes in .skills/pulsar/config.toml is <its value>`.
 
-**Pull request.** One issue for each, opened only after the checks pass. Fill in the repository's template from what you ran. The body has:
+**Pull request.** Bring the target branch in first, and settle each conflict: others merge while you work. One issue for each, opened only after the checks pass. Fill in the repository's template from what you ran. The body has:
 
 - `Fixes #<n>: <what fixed it>` as its first line.
 - `For the person: <one plain sentence>`.

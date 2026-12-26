@@ -41,6 +41,17 @@ impl Routine {
         self.0.get("agent").and_then(Value::as_str)
     }
 
+    /// The letter of a copy that runs beside its original.
+    pub fn copy(&self) -> Option<&str> {
+        Some(self.text("copy")).filter(|letter| !letter.is_empty())
+    }
+
+    /// The name by which the team's files and this computer's settings know it: a copy's is that of its original.
+    pub fn original(&self) -> &str {
+        let of = Some(self.text("of")).filter(|name| !name.is_empty());
+        of.or_else(|| self.agent().or(self.constellation())).unwrap_or_else(|| self.id())
+    }
+
     pub fn enabled(&self) -> bool {
         self.0.get("enabled").and_then(Value::as_bool).unwrap_or(true)
     }
@@ -214,7 +225,7 @@ pub fn of(computer: &Computer, repo: &str) -> Vec<Routine> {
 /// The one planner of a repository, which hears what the person asked: the agent `planner`, else the first that may plan.
 pub fn planner_of(computer: &Computer, repo: &str) -> Option<Routine> {
     let mut plans = of(computer, repo);
-    plans.retain(|routine| routine.agent().is_some() && routine.text("can") == "plan");
+    plans.retain(|routine| routine.agent().is_some() && routine.text("can") == "plan" && routine.copy().is_none());
     let named = plans.iter().position(|routine| routine.agent() == Some("planner"));
     plans.into_iter().nth(named.unwrap_or(0))
 }
@@ -305,7 +316,7 @@ pub fn in_constellation(computer: &Computer, step: &Routine, constellation: &str
             return step.clone();
         }
     };
-    let name = slug(step.agent().unwrap_or(""));
+    let name = slug(if step.agent().is_some() { step.original() } else { "" });
     let mut now = step.0.clone();
     now.extend(step.local().clone());
     if step.0.contains_key("named_method") {

@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use base::computer::variable;
 use base::runs::{self, After, Note, Outcome, Way};
 use base::text::slug;
-use base::{Computer, Fault, Result, Routine, fail, limit, pause, routines};
+use base::{Computer, Fault, Result, Routine, copies, fail, limit, pause, routines};
 use github::milestones::Preference;
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
@@ -33,6 +33,8 @@ pub struct Asked {
     /// Milestones for this run alone. Without them those of the constellation hold.
     pub prefer: Vec<String>,
     pub going_on: Option<GoingOn>,
+    /// Start one more copy beside a run of this constellation that goes on.
+    pub another: bool,
 }
 
 /// Where the program before an update stopped in the same run.
@@ -46,32 +48,45 @@ pub struct GoingOn {
 /// Returns whether it ran.
 pub fn restless(computer: &Computer, asked: &Asked) -> Result<bool> {
     let given = Given::of(asked)?;
-    let routine = routines::load(computer, &format!("{}-{}", asked.repo, slug(&asked.constellation)))?;
+    let mut routine = routines::load(computer, &format!("{}-{}", asked.repo, slug(&asked.constellation)))?;
     if routine.constellation().is_none() {
         return fail(format!("'{}' is not a constellation of '{}'", asked.constellation, asked.repo));
     }
-    let id = routine.id().to_string();
+    if asked.another && routine.copy().is_some() {
+        let original = routine.original();
+        return fail(format!("{} is a copy itself: start one more of the original, `pulsar restless {original} --another`", asked.constellation));
+    }
     if asked.going_on.is_none() && !preflight::may_start(computer, &routine)? {
         return Ok(false);
     }
-    // It holds the constellation to its end, so the timer's own pass is skipped meanwhile.
-    let running = match Running::begin(computer, &id, false)? {
+    // It holds the constellation to its end, so the timer's own pass is skipped meanwhile. An updated program takes over
+    // the run that it was, so it waits for the lock.
+    let running = match Running::begin(computer, routine.id(), asked.going_on.is_some())? {
         Some(running) => running,
+        None if asked.another => {
+            let begun = copies::begin(computer, &routine)?;
+            routine = begun.routine;
+            computer.tell(format!("{} starts beside {}", routine.constellation().unwrap_or_default(), asked.constellation));
+            Running::holding(computer, routine.id(), begun.lock)
+        }
         None => {
-            computer.tell("a pass of this constellation is running: the restless run starts when it ends");
-            Running::begin(computer, &id, true)?.ok_or_else(|| Fault::new(format!("the lock of {id} was not given")))?
+            let name = routine.original();
+            return fail(format!("{name} runs already: `pulsar restless {name} --another` starts one more beside it"));
         }
     };
+    let id = routine.id().to_string();
     if asked.going_on.is_none() {
         stop::forget(computer, &id)?; // the updated program goes on with what the person wished for this run
     }
     let run = Run { computer, asked, deadline: given.deadline()?, waits: waits() };
-    let ended = run.to_its_end(routine);
+    let ended = run.to_its_end(routine.clone());
     let stop = match &ended {
         Ok(end) => (!end.recorded).then(|| (format!("the restless run ended: {}", end.why), Outcome::Success)),
         Err(fault) => Some((fault.first_line().to_string(), Outcome::Error)),
     };
     running.end(&asked.repo, stop)?;
+    copies::end(computer, &routine)?; // its letter is free again, and its history stays
+    preflight::show_on_the_page(computer, &asked.repo);
     computer.tell(format!("restless stopped: {}", ended?.why));
     Ok(true)
 }
@@ -296,7 +311,7 @@ mod tests {
             let until = runs::time(&(&Zoned::now() + SignedDuration::from_mins(minutes)));
             let going_on = Some(GoingOn { until, passes: 4 });
             let asked =
-                Asked { repo: "demo".into(), constellation: "squad".into(), hours: None, goal: String::new(), prefer: vec![], going_on };
+                Asked { repo: "demo".into(), constellation: "squad".into(), hours: None, goal: String::new(), prefer: vec![], going_on, another: false };
             let before = runs::of(&computer, "demo-squad").len();
             assert_eq!(restless(&computer, &asked), Ok(true));
             let all: Vec<_> = runs::of(&computer, "demo-squad").iter().skip(before).map(|run| runs::record(run)).collect();
@@ -321,7 +336,7 @@ mod tests {
     fn a_time_that_is_none_starts_nothing() {
         let given = |hours: Option<f64>, until: Option<&str>| {
             let going_on = until.map(|until| GoingOn { until: until.into(), passes: 1 });
-            let asked = Asked { repo: "demo".into(), constellation: "squad".into(), hours, goal: String::new(), prefer: vec![], going_on };
+            let asked = Asked { repo: "demo".into(), constellation: "squad".into(), hours, goal: String::new(), prefer: vec![], going_on, another: false };
             Given::of(&asked).and_then(Given::deadline)
         };
         for hours in [None, Some(0.0), Some(-1.0), Some(f64::NAN), Some(f64::INFINITY), Some(1e15)] {

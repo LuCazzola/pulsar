@@ -7,7 +7,7 @@ use base::lines::Line;
 use base::repository::Clone;
 use base::runs::{self, After, Alone, AtWork, Ended, How, Note, Outcome, Way};
 use base::text::plain_line;
-use base::{Computer, Fault, Result, Routine, consent, files, limit, pause, routines, sync, trouble};
+use base::{Computer, Fault, Result, Routine, consent, copies, files, limit, pause, routines, sync, tables, trouble};
 use desk::watch::{self, Look, NoAlarm};
 use github::milestones::Preference;
 use jiff::{SignedDuration, Timestamp, Zoned};
@@ -52,7 +52,12 @@ impl Running<'_> {
     /// None when the constellation runs already, and `wait` is off.
     pub(crate) fn begin<'a>(computer: &'a Computer, id: &str, wait: bool) -> Result<Option<Running<'a>>> {
         let lock = files::lock(computer, &format!("{id}.lock"), wait)?;
-        Ok(lock.map(|lock| Running { computer, id: id.into(), _lock: lock }))
+        Ok(lock.map(|lock| Running::holding(computer, id, lock)))
+    }
+
+    /// The run of the constellation whose lock the caller holds.
+    pub(crate) fn holding<'a>(computer: &'a Computer, id: &str, lock: File) -> Running<'a> {
+        Running { computer, id: id.into(), _lock: lock }
     }
 
     /// The end of a run that no pass recorded, with its reason. The page shows it once the constellation is free, so that it
@@ -377,7 +382,7 @@ impl Pass<'_> {
                     log.passed.failed = true;
                     return Ok(false);
                 }
-                let step = routines::in_constellation(computer, step, routine.constellation().unwrap_or_default());
+                let step = routines::in_constellation(computer, step, routine.original());
                 let agent = step.agent().unwrap_or_default();
                 self.note(Some((&step, false)))?;
                 let of = Some((routine.id(), self.tag(round)));
@@ -428,7 +433,8 @@ impl Pass<'_> {
             return Ok(Some(Over::Stopped));
         }
         let ledger = Ledger::of(self.computer, self.routine.repo());
-        let allowed = budget.allows(&ledger, Some((self.routine.id(), &self.started)));
+        let family = copies::family(self.computer, self.routine.id());
+        let allowed = budget.allows(&ledger, Some((&family, &self.family_started()?)));
         if let Err(why) = allowed {
             return Ok(Some(Over::Budget(why.to_string())));
         }
@@ -437,6 +443,20 @@ impl Pass<'_> {
         let paused = pause::on(self.computer, step.repo());
         let over = held_back(self.computer, step, self.deadline)?;
         Ok(over.map(|over| if paused && matches!(over, Over::Limited(_)) { Over::Paused } else { over }))
+    }
+
+    /// When the oldest run of this constellation that goes on now started: `[budget] run_usd` holds for all copies together.
+    fn family_started(&self) -> Result<Zoned> {
+        let mut oldest = self.started.clone();
+        for id in copies::running(self.computer, self.routine) {
+            let Ok(routine) = routines::load(self.computer, &id) else { continue };
+            let note = runs::active(self.computer, &routine)?;
+            let started = note.and_then(|note| tables::text(&note, "started").parse::<jiff::civil::DateTime>().ok());
+            if let Some(started) = started.and_then(|started| started.to_zoned(jiff::tz::TimeZone::system()).ok()) {
+                oldest = oldest.min(started);
+            }
+        }
+        Ok(oldest)
     }
 
     fn is_late(&self) -> bool {
