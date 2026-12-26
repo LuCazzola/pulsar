@@ -4,8 +4,11 @@ X = sys.argv[1]; keys = json.load(open(X + '/keys.json')); gold = json.load(open
 rows = {}
 for k, t in keys.items():
     p = f'{X}/log/{k}.jsonl'
-    if k[0] != 'k' or not os.path.exists(p): continue
+    if k[0] == 'z' or not os.path.exists(p): continue
     log = [json.loads(l) for l in open(p)]
+    # `seen`: the shell shows about 2,000 characters of a result over 30,000, and puts the rest into a file.
+    if 'seen' in sys.argv:
+        for r in log: r['got'] = 2000 if r['got'] > 30000 else r['got']
     if log[-1]['cmd'] != 'answer': print('no answer yet:', k, len(log)); continue
     right, said = set(gold[t['task']]['files']), set(log[-1]['args'])
     n = len(log)

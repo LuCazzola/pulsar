@@ -4,7 +4,7 @@
     look.py <key> find [part of a path]                            lists files
     look.py <key> read <file> [from-to]
     look.py <key> answer <file...>
-    look.py <key> start          the question, the commands, and for the way "page" the map
+    look.py <key> start          the question, the commands, and for the way "page" also `map 1` and `map 2`
 way "where":  look.py <key> where <words...> | outline <file> | uses <name>
 """
 import json, math, os, re, sys, time
@@ -127,6 +127,7 @@ def run(root, way, cmd, a):
         ls = text(root, inside(root, a[0])).split('\n')
         lo, hi = map(int, a[1].split('-')) if len(a) > 1 else (1, len(ls))
         return '\n'.join(f'{i}\t{l}' for i, l in enumerate(ls[lo - 1:hi], lo))
+    if way == 'page' and cmd == 'map': return half(root, a[0])
     if way == 'where' and cmd == 'where': return where(root, ' '.join(a))
     if way == 'where' and cmd == 'outline': return outline(root, inside(root, a[0]))
     if way == 'where' and cmd == 'uses': return uses(root, a[0])
@@ -151,7 +152,13 @@ MORE = """  L where <words...>                               the 20 files that f
 
 def start(t, root):
     out = START.format(q=open(f'{HOME}/q/{t["task"]}.md').read(), calls=CALLS, more=MORE if t['way'] == 'where' else '')
-    return out + ('\nMAP: each file with its subject\n' + page(root) if t['way'] == 'page' else '')
+    # The shell shows no result over 30,000 characters, so the map comes in two parts.
+    return out + ('\nFIRST run `L map 1` and `L map 2`: together they are a map of the repository, one line for each file.\n' if t['way'] == 'page' else '')
+
+def half(root, part):
+    ls = page(root).split('\n')
+    cut = next(i for i in range(len(ls) // 2, len(ls)) if not ls[i].startswith('  '))
+    return '\n'.join(ls[:cut] if part == '1' else ls[cut:])
 
 def main():
     key, cmd, a = sys.argv[1], sys.argv[2], sys.argv[3:]
