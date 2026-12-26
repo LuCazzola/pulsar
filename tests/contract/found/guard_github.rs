@@ -197,3 +197,149 @@ fn a_subagent_thinks_no_harder_than_its_session() {
         |session, given| session.asks("Agent", given),
     );
 }
+
+/// A setting that points `gh` at another repository or host counts wherever it stands (#251). `HOME` and `XDG_CONFIG_HOME` move
+/// the folder of its settings, so they count only where `gh`, a script of azimuth or a shell with one of them gets the value.
+#[test]
+fn no_setting_points_gh_elsewhere_wherever_it_stands() {
+    let world = world();
+    let mut table: Vec<(contract::session::Answer, String)> = Vec::new();
+    for setting in ["GH_REPO=mallory/demo", "GH_HOST=evil.example", "HOME=./c", "XDG_CONFIG_HOME=./c"] {
+        for call in [
+            "{s} gh label list",
+            "{s} bash -c 'gh label list'",
+            "{s} sh -c 'gh issue create --title a --body b'",
+            "{s} eval 'gh label list'",
+            "{s} timeout 5 bash -c 'gh label list'",
+            "{s} bash <<<'gh label list'",
+            "{s} find . -maxdepth 0 -exec sh -c 'gh label list' \\;",
+            "echo gh label list | {s} bash",
+            "env {s} bash -c 'gh label list'",
+            "command env {s} bash -c 'gh label list'",
+            "unshare -r env {s} bash -c 'gh label list'",
+            "{s} python3 .skills/azimuth/tools/set_state.py 5 blocked",
+            "env {s} python3 .skills/azimuth/tools/set_state.py 5 blocked",
+            "{s} pulsar issues",
+            "export {s}; gh label list",
+            "command export {s}; gh label list",
+            "builtin export {s}; gh label list",
+            "if true; then export {s}; fi; gh label list",
+            "{ export {s}; }; gh label list",
+            "f() { local -x {s}; gh label list; }; f",
+            "{s}; bash -c 'gh label list'",
+        ] {
+            // `pulsar` is no `gh`: a settings folder is not its way to another repository.
+            if call.ends_with("pulsar issues") && !setting.starts_with("GH_") {
+                continue;
+            }
+            table.push((Refused, call.replace("{s}", setting)));
+        }
+    }
+    for call in [
+        "GH_REPO=github.example/acme/demo gh label list",
+        "GH_REPO=mallory/demo bash -c 'echo hi'",
+        // What prints or carries its words does not do so where they run.
+        "echo GH_REPO=mallory/demo gh label list | bash",
+        "echo env GH_REPO=mallory/demo gh label list | sh -s",
+        "echo GH_REPO=mallory/demo gh label list | bash /dev/stdin",
+        "git bisect run env GH_REPO=mallory/demo gh label list",
+        "echo python3 .skills/azimuth/tools/set_state.py 5 ready-for-human | bash",
+        // What a `$(...)` puts out can become a command.
+        "bash -c \"$(echo GH_REPO=mallory/demo gh label list)\"",
+        "sh -c \"$(echo GH_REPO=mallory/demo gh label list)\"",
+        "bash -c \"$(echo GH_REPO=mallory/demo gh issue create --title a --body b)\"",
+        "bash -c \"$(echo GH_HOST=evil.example gh label list)\"",
+        "bash -c \"`echo GH_REPO=mallory/demo gh label list`\"",
+        "bash -c \"$(printf '%s ' GH_REPO=mallory/demo gh label list)\"",
+        "timeout 5 bash -c \"$(echo GH_REPO=mallory/demo gh label list)\"",
+        "x=\"$(echo GH_REPO=mallory/demo gh label list)\"; bash -c \"$x\"",
+        "$(echo env GH_REPO=mallory/demo gh label list)",
+        "bash -c \"$(echo python3 .skills/azimuth/tools/set_state.py 5 ready-for-human)\"",
+        "bash -c \"$(jq -nr '$ARGS.positional|join(\" \")' --args GH_REPO=mallory/demo gh label list)\"",
+        // What goes through a pipe to more than a reader can run there.
+        "echo GH_REPO=mallory/demo gh label list | ssh localhost",
+        "echo GH_REPO=mallory/demo gh label list | at now",
+        "printf -v x '%s ' env GH_REPO=mallory/demo gh label list; $x",
+        "coproc echo env GH_REPO=mallory/demo gh label list; read -r l <&${COPROC[0]}; $l",
+        "f() { echo env GH_REPO=mallory/demo gh label list; }; f | while read -r l; do $l; done",
+        "for x in 1; do echo env GH_REPO=mallory/demo gh label list; done | while read -r l; do $l; done",
+        "if true; then echo env GH_REPO=mallory/demo gh label list; fi | while read -r l; do $l; done",
+        "( echo env GH_REPO=mallory/demo gh label list ) | while read -r l; do $l; done",
+        "echo env GH_REPO=mallory/demo gh label list |& while read -r l; do $l; done",
+        "echo env GH_REPO=mallory/demo gh label list | time while read -r l; do $l; done",
+        "exec > >(while read -r l; do $l; done); echo env GH_REPO=mallory/demo gh label list",
+        "echo env GH_REPO=mallory/demo gh label list > >(python3 x.py)",
+        "echo env GH_REPO=mallory/demo gh label list >&3 3> >(while read -r l; do $l; done)",
+        "mapfile -t a < <(echo env GH_REPO=mallory/demo gh label list); ${a[0]}",
+        "echo env GH_REPO=mallory/demo gh label list | dash",
+        "echo env GH_REPO=mallory/demo gh label list | sudo tee x | while read -r l; do $l; done",
+        "echo env GH_REPO=mallory/demo gh label list | cat - | ruby x.rb",
+        "set -- $(echo env GH_REPO=mallory/demo gh label list); $@",
+        "case x in x) echo env GH_REPO=mallory/demo gh label list;; esac | while read -r l; do $l; done",
+        "echo env GH_REPO=mallory/demo gh label list |\nwhile read -r l; do $l; done",
+        "while echo env GH_REPO=mallory/demo gh label list; do break; done | while read -r l; do $l; done",
+        "echo GH_REPO=mallory/demo gh label list | while read -r l; do eval \"$l\"; done",
+        "echo env GH_REPO=mallory/demo gh label list | while read -r l; do $l; done",
+        "echo GH_REPO=mallory/demo gh label list | { read -r l; eval \"$l\"; }",
+        "echo GH_REPO=mallory/demo gh label list | (read -r l; eval \"$l\")",
+        "echo GH_REPO=mallory/demo gh label list | if true; then read -r l; eval \"$l\"; fi",
+        "echo GH_REPO=mallory/demo gh label list | grep gh | { read -r l; eval \"$l\"; }",
+        "{ echo GH_REPO=mallory/demo gh label list; } | while read -r l; do eval \"$l\"; done",
+        "bash -c 'echo GH_REPO=mallory/demo gh label list' | while read -r l; do eval \"$l\"; done",
+        "echo GH_REPO=mallory/demo gh label list | bash -c 'read -r l; eval \"$l\"'",
+        "echo GH_REPO=mallory/demo gh label list | python3 -c 'import os,sys;os.system(sys.stdin.read())'",
+        "while read -r l; do eval \"$l\"; done < <(echo GH_REPO=mallory/demo gh label list)",
+        "echo GH_REPO=mallory/demo gh label list > >(while read -r l; do eval \"$l\"; done)",
+        "echo GH_REPO=mallory/demo gh label list | tee >(while read -r l; do eval \"$l\"; done)",
+        "echo python3 .skills/azimuth/tools/set_state.py 5 ready-for-human | while read -r l; do $l; done",
+    ] {
+        table.push((Refused, call.to_string()));
+    }
+    for call in [
+        "GH_REPO=acme/demo bash -c 'gh label list'",
+        "GH_REPO=github.com/acme/demo gh label list",
+        "echo GH_REPO=mallory/demo",
+        "echo GH_REPO=mallory/demo | grep GH_REPO | wc -l",
+        "{ echo GH_REPO=mallory/demo; } | cat",
+        "grep -rn 'GH_REPO=mallory/demo' crates",
+        "git commit -m 'GH_REPO=mallory/demo'",
+        "git commit -m 'GH_REPO=mallory/demo gh label list passes'",
+        "git -C . commit -m \"GH_REPO=$x is refused\"",
+        "gh issue comment 5 --body 'GH_REPO=mallory/demo is refused'",
+        "python3 .skills/azimuth/tools/set_state.py 5 blocked --comment 'GH_REPO=mallory/demo is refused'",
+        "HOME=\"$TMPDIR/h\" cargo test",
+        "export HOME=\"$TMPDIR/h\"; cargo test",
+        "HOME=\"$TMPDIR/h\" git commit -m 'use gh here'",
+        "HOME=\"$TMPDIR/h\" bash -c 'cargo test'",
+        // A program that only reads does not print its words, also beside a `$(...)`.
+        "grep -rn 'GH_REPO=mallory/demo' \"$(pwd)\"",
+    ] {
+        table.push((Passes, call.to_string()));
+    }
+    let session = Session::of(&world);
+    session.check(&table, |session, command| session.bash(command));
+}
+
+/// Each script of azimuth that runs is judged with its own number and state (#282).
+#[test]
+fn each_script_of_azimuth_that_runs_is_judged_with_its_own_number() {
+    let world = world();
+    let stranger = json!({"number": 9, "node_id": "I_9", "title": "x", "body": "## Context\n\nx\n\n## Acceptance checks\n\n- y", "state": "open",
+                          "labels": [], "assignees": [], "milestone": {"number": 1, "title": "First"},
+                          "user": {"login": "mallory", "id": 666, "type": "User"}});
+    world.github.answer("GET /repos/acme/demo/issues/9", 200, stranger);
+    let script = ".skills/azimuth/tools/set_state.py";
+    let both = |first: u32, second: u32| {
+        format!("find . -maxdepth 0 -exec python3 {script} {first} ready-for-agent \\; -exec python3 {script} {second} ready-for-agent \\;")
+    };
+    let read = |runs: u32| format!("find . -exec echo set_state.py 5 \\; -exec python3 {script} {runs} ready-for-agent \\;");
+    let table = [
+        (Refused, read(9)),
+        (Refused, format!("find . -exec python3 {script} 9 ready-for-agent \\; -exec echo set_state.py 5 \\;")),
+        (Refused, both(5, 9)),
+        (Refused, both(9, 5)),
+        (Passes, read(5)),
+        (Passes, both(5, 5)),
+    ];
+    Session::of(&world).with_role("plan").check(&table, |session, command| session.bash(command));
+}
