@@ -506,6 +506,7 @@ fn the_page_shows_each_copy_under_its_constellation_and_a_stop_hits_only_the_run
     assert!(!all.iter().any(|one| one["id"] == "squad-b"), "a copy has no card of its own: {all:#?}");
     let squad = all.iter().find(|one| one["id"] == "squad").expect("the constellation");
     let copy = &squad["copies"][0];
+    assert!(!state["crew"].to_string().contains("zoe-b"), "an agent of a copy is none that a person picks: {}", state["crew"]);
     assert_eq!((&squad["id"], &squad["most"], &copy["id"], &copy["letter"]), (&json!("squad"), &json!(4), &json!("squad-b"), &json!("b")));
     assert_eq!((&squad["running"]["prefer"], &copy["running"]["prefer"]), (&json!(""), &json!("A fast start")));
     let run = copy["running"]["run"].clone();

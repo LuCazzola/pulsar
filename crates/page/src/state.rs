@@ -107,7 +107,7 @@ pub fn build(computer: &Computer, repo: &str, full: &str, known: &Known, depth: 
         "available": available(computer, repo)?,
         "asks": known.asks.iter().map(ask).collect::<Vec<_>>(),
         "constellations": constellations,
-        "crew": routines.iter().filter_map(crew).collect::<Vec<_>>(),
+        "crew": routines.iter().filter(|routine| routine.copy().is_none()).filter_map(crew).collect::<Vec<_>>(),
         "removed": removed,
         "milestones": known.milestones, "tasks": known.tasks, "merged": known.merged,
         "runs": fit(json!(runs_of(computer, &history)?)),
