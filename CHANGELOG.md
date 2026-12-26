@@ -13,6 +13,8 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 
 **Changed**
 
+- A session that was cut goes on also after it checked out a branch of an agent with other versions of protected files, and after your change of a protected program or workflow. After your change of a text, the new session gets the branch, commits and notes of the cut one.
+- A `git clone`, `fetch` or push of the runner whose connection was cut is tried again, three times at most.
 - A loop on one number counts no run that changed a measuring file and put it back, and no try with an empty folder in `May change`. An empty folder that a run made is deleted. A session that was cut after the push of a try goes on with `pulsar loop` alone.
 - The end of a job's log goes to no issue, also in a private repository, unless the file of the place says `public_log = true`. A text for the control page names no path and no machine of this computer.
 - What your computers write into `pulsar-state` is encrypted with a secret that GitHub never gets. On each computer, run `pulsar page`, then scan the new code on each device. A second computer asks for the code that `pulsar page --code` shows on the first.
