@@ -23,7 +23,7 @@ fn traces(world: &World) -> (String, usize, String, bool) {
 }
 
 /// A repository whose setup ended on this computer.
-fn finished() -> World {
+pub fn finished() -> World {
     let world = world!().before_setup();
     let ran = world.at_terminal(&["setup"], "y\n");
     assert_eq!(ran.code, Some(3), "{}", ran.out);
@@ -34,8 +34,12 @@ fn finished() -> World {
 }
 
 /// The number of a new plan.
-fn plan(world: &World) -> String {
-    let ran = world.pulsar(&["setup", "plan"]);
+pub fn plan(world: &World) -> String {
+    number_of(&world.pulsar(&["setup", "plan"]))
+}
+
+/// The number that `setup plan` said.
+pub fn number_of(ran: &Ran) -> String {
     let number = Regex::new(r"--plan (\w+)").expect("a pattern").captures(&ran.out).map(|found| found[1].to_string());
     number.unwrap_or_else(|| panic!("no plan: {ran:?}"))
 }

@@ -178,3 +178,33 @@ fn the_plugin_of_another_marketplace_brings_nothing() {
         assert_eq!((done.status.success(), here.told().is_some()), (taken, taken), "{address}: {}", text(&done));
     }
 }
+
+#[test]
+fn the_state_and_the_keys_become_the_persons_alone() {
+    let here = Here::new();
+    fs::create_dir_all(here.path("home")).expect("a home");
+    // As an older version made them, and with a umask that takes no right away.
+    for name in ["state", "config"] {
+        fs::create_dir(here.path(name)).expect("a folder");
+        fs::set_permissions(here.path(name), fs::Permissions::from_mode(0o755)).expect("an open folder");
+    }
+    let mut command = here.command(Path::new("/bin/sh"));
+    let done = command.args(["-c", "umask 000; exec \"$0\" install", MINE]).output().expect("sh starts");
+    assert!(done.status.success(), "{}", text(&done));
+    for name in ["state", "config"] {
+        assert_eq!(here.path(name).metadata().expect("a folder").permissions().mode() & 0o777, 0o700, "{name}");
+    }
+    let mut folders = vec![here.path("state")];
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(folder).expect("a folder").map(|entry| entry.expect("an entry")) {
+            let about = entry.path().symlink_metadata().expect("about it");
+            if !about.is_symlink() {
+                assert_eq!(about.permissions().mode() & 0o022, 0, "others write {}", entry.path().display());
+            }
+            if about.is_dir() {
+                folders.push(entry.path());
+            }
+        }
+    }
+    assert!(here.start(&here.path("state/bin/pulsar"), "list").status.success());
+}

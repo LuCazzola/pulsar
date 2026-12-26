@@ -10,6 +10,7 @@ mod desk_path;
 mod github;
 mod held;
 mod isolation;
+mod kept_setup;
 mod page;
 mod passes;
 mod places;
@@ -65,6 +66,8 @@ mod requests;
 mod role_guard;
 #[path = "../found/run.rs"]
 mod run;
+#[path = "../found/runner_file.rs"]
+mod runner_file;
 #[path = "../found/runner_killed.rs"]
 mod runner_killed;
 #[path = "../found/scheduler.rs"]

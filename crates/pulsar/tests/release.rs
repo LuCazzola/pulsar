@@ -1,6 +1,7 @@
 //! A release as a computer gets it: `release/installer.sh`, `pulsar update` and the way back. A small server of this test
 //! stands in for the release page.
 use std::fs;
+use std::io::Write;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -385,4 +386,63 @@ fn another_program_under_the_installed_version_is_told() {
         assert_eq!(text(&done).contains("another program than the one installed"), told, "{}", text(&done));
         assert_eq!(&fs::read(here.installed()).expect("it"), program);
     }
+}
+
+/// Nothing is in the home folder, and the folder of the downloads is gone.
+fn untouched(here: &Here, what: &str) {
+    for folder in ["home", "tmp"] {
+        assert_eq!(fs::read_dir(here.path(folder)).expect("a folder").count(), 0, "{what}: something was written in {folder}");
+    }
+}
+
+#[test]
+fn without_a_release_file_or_a_needed_program_the_installer_writes_nothing_and_says_why() {
+    let here = Here::new();
+    let mine = fs::read(MINE).expect("the program");
+    let version = env!("CARGO_PKG_VERSION");
+    here.site.put(&download(version), &mine, false);
+
+    // The site has no file at the address of the digests.
+    let done = here.installer();
+    let said = text(&done);
+    assert!(!done.status.success() && said.contains("/digests did not come") && said.contains("Nothing was installed"), "{said}");
+    assert_eq!(here.site.asked(), ["/digests".to_string()]);
+    untouched(&here, "no release file");
+
+    here.site.put("/digests", release(version, &mine).as_bytes(), false);
+    for program in ["curl", "sha256sum", "git"] {
+        let (link, aside) = (here.path("box").join(program), here.path("aside"));
+        fs::rename(&link, &aside).expect("the link");
+        let done = here.installer();
+        let said = text(&done);
+        assert!(!done.status.success() && said.contains(&format!("{program} is missing: install it")), "{program}: {said}");
+        assert_eq!(here.site.asked(), Vec::<String>::new(), "{program}");
+        untouched(&here, program);
+        fs::rename(aside, link).expect("the link");
+    }
+
+    let done = here.installer();
+    assert!(done.status.success(), "{}", text(&done));
+    assert!(here.link().exists());
+}
+
+#[test]
+fn half_of_the_installer_runs_nothing() {
+    let here = Here::new();
+    let script = fs::read_to_string(INSTALLER).expect("the installer");
+    let run = |script: &str| {
+        let mut command = here.command(&here.path("box/sh"), &here.path("box").display().to_string());
+        let mut shell = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().expect("sh starts");
+        shell.stdin.take().expect("its input").write_all(script.as_bytes()).expect("it reads");
+        shell.wait_with_output().expect("it ends")
+    };
+    let (half, _) = script.split_once("\nmain \"$@\"").expect("the last line");
+    let done = run(half);
+    assert_eq!(text(&done), "");
+    assert_eq!(here.site.asked(), Vec::<String>::new());
+    untouched(&here, "half");
+    // With its last line the same text runs: here it asks for the digests, which this site does not have.
+    let done = run(&script);
+    assert!(text(&done).contains("did not come"), "{}", text(&done));
+    assert_eq!(here.site.asked(), ["/digests".to_string()]);
 }

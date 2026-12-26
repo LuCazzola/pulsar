@@ -336,3 +336,23 @@ fn the_checks_name_what_is_wrong_and_pass_nothing_that_is_not_known() {
     github.answer(there, 200, few);
     look(&github, "a permission is missing", "the app has the permissions", true, "it needs contents: Read and write. ");
 }
+
+#[test]
+fn the_app_asks_for_its_own_permissions_alone_is_private_and_has_no_webhook() {
+    let (folder, github) = (tempfile::tempdir().expect("a folder"), GitHub::start());
+    let (app, _) = attempt(folder.path(), &github, Duration::from_secs(1), |page, _| {
+        let value = page.form.split_once("name=\"manifest\" value=\"").expect("the manifest").1.split('"').next().expect("its end");
+        let text = value.replace("&quot;", "\"").replace("&#x27;", "'").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&");
+        let sent: Value = serde_json::from_str(&text).expect("a manifest");
+        // No `workflows` and no `administration`: with one of them an agent could change what guards it.
+        let may = json!({"contents": "write", "issues": "write", "pull_requests": "write", "statuses": "write", "checks": "read", "actions": "read"});
+        assert_eq!(sent["default_permissions"], may);
+        assert_eq!(
+            (&sent["public"], &sent["hook_attributes"]["active"], &sent["default_events"]),
+            (&json!(false), &json!(false), &json!([]))
+        );
+        assert_eq!(sent["redirect_url"], format!("http://{}/made", page.host));
+    });
+    // Nobody pressed the button: no app, and nothing on the disk.
+    assert!(app.is_none() && !folder.path().join("config").exists());
+}

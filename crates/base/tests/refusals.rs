@@ -115,3 +115,84 @@ fn a_control_name_that_nobody_accepted_here_is_not_in_the_settings() {
     let control = config.get("trust").and_then(|trust| trust.get("control")).map(ToString::to_string);
     assert_eq!(control.as_deref(), Some("[\"ann\"]"));
 }
+
+/// A settings change that somebody else made counts as the person's only when GitHub's record of pushes names each step from
+/// the accepted commit to the newest one, and the person's account at each.
+#[test]
+fn a_gap_in_githubs_record_of_pushes_is_not_the_persons() {
+    // `gh` is taken from the PATH of this program, so the test starts itself again with a stand-in there.
+    if let Some(folder) = std::env::var_os("PULSAR_TEST_RECORD") {
+        return record_is_read(Path::new(&folder));
+    }
+    let folder = tempfile::tempdir().expect("a folder");
+    let program = folder.path().join("gh");
+    let script = "#!/bin/sh\ncase \"$*\" in\n*activity*) printf 'HTTP/2.0 200 OK\\r\\n\\r\\n'; cat \"$PULSAR_TEST_RECORD/record\" ;;\n\
+                  *) echo '{\"id\": 1, \"login\": \"ann\"}' ;;\nesac\n";
+    fs::write(folder.path().join("text"), script).expect("a file");
+    fs::set_permissions(folder.path().join("text"), fs::Permissions::from_mode(0o755)).expect("it can start");
+    assert!(Command::new("cp").arg(folder.path().join("text")).arg(&program).status().expect("cp starts").success());
+    let done = Command::new(std::env::current_exe().expect("this program"))
+        .args(["--exact", "a_gap_in_githubs_record_of_pushes_is_not_the_persons"])
+        .env("PULSAR_TEST_RECORD", folder.path())
+        .env("PATH", format!("{}:/usr/bin:/bin", folder.path().display()))
+        .output()
+        .expect("it starts");
+    let out = String::from_utf8_lossy(&done.stdout);
+    assert!(done.status.success() && out.contains("1 passed"), "{out}");
+}
+
+fn record_is_read(folder: &Path) {
+    let repository = folder.join("demo");
+    fs::create_dir_all(repository.join(".skills/pulsar")).expect("a folder");
+    let git = |args: &[&str]| {
+        let ran = Command::new("git")
+            .args(["-c", "user.name=acme", "-c", "user.email=acme@example.com", "-C"])
+            .arg(&repository)
+            .args(args)
+            .output()
+            .expect("git starts");
+        assert!(ran.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&ran.stderr));
+        String::from_utf8_lossy(&ran.stdout).trim().to_string()
+    };
+    git(&["init", "-q", "-b", "main"]);
+    let [a, b, c, d] = ["ann", "bea", "cem", "mallory"].map(|name| {
+        fs::write(repository.join(CONFIG), format!("[trust]\ncontrol = [\"{name}\"]\n")).expect("settings");
+        git(&["add", CONFIG]);
+        git(&["commit", "-q", "-m", "settings"]);
+        git(&["rev-parse", "HEAD"])
+    });
+    git(&["update-ref", "refs/remotes/origin/main", &d]);
+
+    let timer = Systemd { units: folder.join("units"), live: false };
+    let computer = Computer::at(folder, folder.join("state"), folder.join("config"), timer, vec![]);
+    fs::create_dir_all(computer.state.join("setup")).expect("a folder");
+    let accepted = computer.state.join("setup/demo.accepted.json");
+    let kept = format!("{{\"commit\": \"{a}\", \"settings\": {{\"trust.control\": [\"ann\"]}}}}");
+    let clone = Clone { repo: "demo".into(), folder: repository.clone(), default: "main".into() };
+    let entry = |before: &str, after: &str, id: u64| {
+        format!("{{\"before\": \"{before}\", \"after\": \"{after}\", \"actor\": {{\"id\": {id}, \"login\": \"ann\"}}}}")
+    };
+    let check = |record: String| {
+        fs::write(&accepted, &kept).expect("what was accepted");
+        fs::write(folder.join("record"), record).expect("GitHub's record");
+        base::consent::check(&computer, &clone)
+    };
+    let list = |entries: &[&String]| format!("[{}]", entries.iter().map(|entry| entry.as_str()).collect::<Vec<_>>().join(","));
+    let (first, middle, last) = (entry(&a, &b, 1), entry(&b, &c, 1), entry(&c, &d, 1));
+    let (wrong, other) = (entry(&"0".repeat(40), &c, 1), entry(&b, &c, 2));
+    let short = |commit: &str| commit[..10].to_string();
+    for (what, record, reason) in [
+        ("a missing middle entry", list(&[&last, &first]), format!("has a gap at commit {}", short(&c))),
+        ("an empty record", list(&[]), format!("does not show commit {} yet", short(&d))),
+        ("a wrong `before`", list(&[&last, &wrong, &first]), "it is not known by whom".into()),
+        ("a record that ends early", list(&[&last, &middle]), "does not go back to commit".into()),
+        ("the same login with another id", list(&[&last, &other, &first]), "ann changed settings".into()),
+        ("an object in place of a list", format!("{{\"entries\": {}}}", list(&[&last, &middle, &first])), "is no list".into()),
+    ] {
+        let fault = check(record).expect_err(what).to_string();
+        assert!(fault.contains(&reason) && fault.contains("nothing starts"), "{what}: {fault}");
+        assert_eq!(fs::read_to_string(&accepted).expect("what was accepted"), kept, "{what}: it was accepted");
+    }
+    check(list(&[&last, &middle, &first])).expect("each step is the person's");
+    assert!(fs::read_to_string(&accepted).expect("what was accepted").contains(&d), "the newest commit is accepted now");
+}
