@@ -1601,10 +1601,33 @@ fn is_a_printer(word: &str) -> bool {
     PRINTS.contains(&base(word))
 }
 
-/// Whether a command gives such a name another meaning: `alias echo=env`.
-pub fn aliases_a_printer(words: &[String]) -> bool {
-    let Some(at) = names(words).0.into_iter().find(|at| base(&words[*at]) == "alias") else { return false };
-    words[at + 1..].iter().any(|word| word.split_once('=').is_some_and(|(name, _)| is_a_printer(name)))
+/// Whether a command gives such a name another meaning: `alias echo=env`, `hash -p /usr/bin/env cat` or `BASH_ALIASES[echo]=env`.
+pub fn renames_a_printer(words: &[String]) -> bool {
+    // A key that is not written out can be any name.
+    let in_the_table = |word: &String| {
+        let key = word.strip_prefix("BASH_ALIASES[").filter(|_| is_assignment(word)).and_then(|rest| rest.split_once(']'));
+        key.is_some_and(|(key, _)| is_a_printer(key) || key.contains(['$', '`']))
+    };
+    if words.iter().any(in_the_table) {
+        return true;
+    }
+    names(words).0.into_iter().any(|at| {
+        let args = &words[at + 1..];
+        match base(&words[at]) {
+            "alias" => args.iter().any(|word| word.split_once('=').is_some_and(|(name, _)| is_a_printer(name))),
+            "hash" => hashes_a_printer(args),
+            _ => false,
+        }
+    })
+}
+
+/// `hash -p <path> <name>` runs the program at the path for the name.
+fn hashes_a_printer(args: &[String]) -> bool {
+    let option = args.iter().position(|word| word.starts_with('-') && word.contains('p'));
+    let Some(option) = option else { return false };
+    // The path is joined to the option, or is the next word.
+    let path = usize::from(args[option].ends_with('p'));
+    args.iter().skip(option + 1 + path).any(|name| is_a_printer(name))
 }
 
 /// Whether a word names a shell. `$SHELL` and `$BASH` do: their values are known.

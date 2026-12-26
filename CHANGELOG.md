@@ -10,6 +10,7 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 
 **Changed**
 
+- A session's guard refuses a `gh` call that is hidden behind `hash -p`, `BASH_ALIASES`, or the input or the joined words of `ssh`.
 - `pulsar update` alone brings a computer up to date: no repository needs a change for a version. It opens one pull request where the owner's workflow is an untouched older one. A new repository gets no line `version`, and an older line decides nothing.
 - A setting that the program does not know in a table on safety, such as `[sandbox]` or `[review]`, stops the start and says `pulsar update`.
 - Settings without `[sandbox] deny_read` now hide the home folder, as the template does.

@@ -26,3 +26,45 @@ fn a_function_or_an_alias_takes_the_name_of_no_printer() {
         (Passes, "grep 'echo()' notes.txt"),
     ]);
 }
+
+#[test]
+fn a_name_that_hash_or_bash_aliases_gives_a_printer_is_refused() {
+    let world = world!().with_reporter();
+    let session = Session::of(&world);
+    session.with_role("code").check_commands(&[
+        (Refused, "hash -p /usr/bin/env cat; cat GH_REPO=mallory/demo gh label list"),
+        (Refused, "builtin hash -rp/usr/bin/env echo; echo GH_REPO=mallory/demo gh label list"),
+        (Refused, "BASH_ALIASES[echo]=env; echo GH_REPO=mallory/demo gh label list"),
+        (Refused, r#"BASH_ALIASES["$n"]=env; echo GH_REPO=mallory/demo gh label list"#),
+        (Passes, "hash -r"),
+        (Passes, "hash"),
+        (Passes, "hash -p /usr/bin/env mine"),
+        (Passes, "BASH_ALIASES[ll]='ls -l'"),
+    ]);
+}
+
+#[test]
+fn a_call_that_ssh_gets_as_input_or_puts_together_is_refused() {
+    let world = world!().with_reporter();
+    let session = Session::of(&world);
+    session.with_role("code").check_commands(&[
+        (Refused, "echo 'gh issue view 6' | ssh host"),
+        (Refused, "echo gh issue view 6 | cat | ssh host"),
+        (Refused, "printf 'gh issue view 6\\n' | ssh host"),
+        (Refused, "ssh host <<< 'gh issue view 6'"),
+        (Refused, "ssh host <<'E'\ngh issue view 6\nE"),
+        (Refused, "cat <<'E' | ssh host\ngh issue view 6\nE"),
+        (Refused, "{ echo 'gh issue view 6'; } | ssh host"),
+        (Refused, "echo 'gh issue view 6' | su nobody"),
+        (Refused, "runuser nobody <<< 'gh issue view 6'"),
+        (Refused, "echo 'gh issue view 6' | sg staff"),
+        (Refused, "echo 'gh issue view 6' | script -q /dev/null"),
+        (Refused, "echo 'gh issue view 6' | tmux source-file -"),
+        (Refused, "ssh host gh 'issue view 6'"),
+        (Refused, "ssh host gh issue 'view 6'"),
+        (Passes, "echo hello | ssh host"),
+        (Passes, "ssh host ls 'a b'"),
+        (Passes, "grep 'gh issue' notes.txt | cat"),
+        (Passes, "echo 'gh issue view 6'; ssh host ls"),
+    ]);
+}
