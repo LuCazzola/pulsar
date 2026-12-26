@@ -371,8 +371,7 @@ pub(crate) fn merge_one(now: &Now, number: u64) -> Result<Merging> {
     let _ = now.delete(&pull.head.branch, sha); // else the runner does it after the pass
     pull.merge_commit_sha = said["sha"].as_str().map(str::to_string);
     // The merge stands whatever happens now: the runner closes after the pass what is still open.
-    let closed = close(now, &[pull], true)
-        .unwrap_or_else(|fault| vec![format!("its task was not closed now: {}", fault.first_line())]);
+    let closed = close(now, &[pull], true).unwrap_or_else(|fault| vec![format!("its task was not closed now: {}", fault.first_line())]);
     let line = [format!("#{number} merged: the reviewer had approved it")].into_iter().chain(closed).collect::<Vec<_>>();
     Ok(Merging::Merged(line.join("; ")))
 }
