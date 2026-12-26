@@ -112,7 +112,8 @@ pub struct Private {
     pub hide: Vec<String>,
 }
 
-/// 0 is no limit.
+/// Of `cpus` and `memory_gb` a 0 is no limit, and of `gpus` and `gpu_hours_week` it says "none". Without `jobs`,
+/// `hours`, `gpus`, `gpu_hours_week` and `disk_gb` no job of an agent is taken.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct Limits {

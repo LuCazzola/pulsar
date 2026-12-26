@@ -50,7 +50,7 @@ A repository takes nothing from a place before it has a **share**. `--project` o
 pulsar place allow gpu-1 owner/name
 ```
 
-It asks for each limit that the file lacks, then for the share: jobs at the same time, and GPU hours in 7 days. Enter takes the value in brackets. It writes the file anew, so of your comments only those at its head stay. A repository that used its share waits, and another one goes on. The limits of the place hold for all of them together, on each computer for itself.
+It asks for each limit that the file lacks, then for the share: jobs at the same time, and GPU hours in 7 days. Enter takes the value in brackets. It writes the file anew, so of your comments only those at its head stay. A repository that used its share waits, and another one goes on. A job that asks for more GPU hours than the share or the place gives in 7 days is refused at once. The limits of the place hold for all of them together, on each computer for itself.
 
 While the record of a job is damaged, no place takes a job. `pulsar place list` names the record. Look what runs at the place, then remove the folder of that record.
 

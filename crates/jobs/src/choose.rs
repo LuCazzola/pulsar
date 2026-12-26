@@ -66,6 +66,17 @@ pub fn too_small(there: &There, job: &Job, seen: &Seen) -> Result<Option<String>
             return Ok(Some(format!("allows {limit} {what} for a job")));
         }
     }
+    // Used hours come back after 7 days, but more than a whole week gives never comes. So such a job does not wait.
+    if job.test.is_empty() && job.gpus > 0 {
+        let asked = there.allowed_seconds(job) as f64 / 3600.0 * job.gpus as f64;
+        let never = |who: &str, week: f64| format!("{who} {week} GPU hours in 7 days, and the job asks for {asked}");
+        if asked > limits.gpu_hours_week {
+            return Ok(Some(never("gives", limits.gpu_hours_week)));
+        }
+        if let Some(share) = place.share(&job.project).filter(|share| !job.real && asked > share.gpu_hours_week) {
+            return Ok(Some(never("gives this repository", share.gpu_hours_week)));
+        }
+    }
     if place.kind() != Kind::Slurm && seen.gpus.iter().filter(|gpu| gpu.gb >= job.gpu_gb).count() < job.gpus {
         let largest = seen.gpus.iter().map(|gpu| gpu.gb).reduce(f64::max);
         return Ok(Some(format!("has {} GPUs{}", seen.gpus.len(), largest.map_or_else(String::new, |gb| format!(" of {gb} GB")))));
@@ -202,5 +213,33 @@ mod tests {
         assert!(why("acme/other", 2, 6.0).contains("of its 20 GPU hours"), "the place holds them all");
         keep(job("j00000003", "acme/other", 0, 2.0));
         assert!(why("acme/other", 0, 2.0).contains("runs 3 jobs, its limit"));
+    }
+
+    /// Used hours come back after 7 days. More than a whole week gives never comes, so such a job does not wait.
+    #[test]
+    fn more_gpu_hours_than_a_week_gives_is_refused_and_does_not_wait() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let at = folder.path();
+        let computer = Computer::at(at, at.join("state"), at.join("config"), Systemd { units: at.join("units"), live: false }, Vec::new());
+        let text = "kind = \"slurm\"\n[private]\nssh = \"zofia@cluster\"\nfolder = \"~/jobs\"\n[box]\nkind = \"bwrap\"\n\
+                    [shares.\"acme/demo\"]\njobs = 2\ngpu_hours_week = 4\n[shares.\"acme/other\"]\njobs = 1\ngpu_hours_week = 100\n\
+                    [limits]\njobs = 3\nhours = 10\ngpus = 8\ngpu_hours_week = 20\ndisk_gb = 1\n";
+        let held = place("big", text).expect("a place");
+        let there = There::through(Way::through(&computer, &held, &["false"]));
+        let seen: Seen =
+            serde_json::from_value(serde_json::json!({"at": "", "home": "/h", "real": ["/h", "/h/jobs"], "user": "u", "uid": 1, "gid": 1,
+            "free_kb": 100_000_000, "has": ["tar", "timeout", "du", "sha256sum", "sbatch", "squeue", "scancel"], "hosts": [], "gpus": []}))
+            .expect("what a place says");
+        there.note(|facts| (facts.tested, facts.seen) = (Some(held.digest().into()), Some(seen.clone()))).expect("noted");
+        let why = |project: &str, gpus, hours, real| {
+            let job = Job { project: project.into(), gpus, hours, real, ..Job::default() };
+            too_small(&there, &job, &seen).expect("a pattern").unwrap_or_default()
+        };
+        assert_eq!(why("acme/demo", 1, 2.0, false), "");
+        let share = why("acme/demo", 1, 4.0, false); // 6 GPU hours with the half on top
+        assert!(share.contains("gives this repository 4 GPU hours in 7 days"), "{share}");
+        assert_eq!(why("acme/demo", 1, 4.0, true), "", "a job of the person takes of no share");
+        let whole = why("acme/other", 3, 8.0, false);
+        assert!(whole.contains("gives 20 GPU hours in 7 days"), "{whole}");
     }
 }

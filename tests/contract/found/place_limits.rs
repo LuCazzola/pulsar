@@ -108,6 +108,11 @@ fn a_repository_gets_nothing_of_a_place_before_the_persons_command() {
 
     let ran = world.at_terminal(&["place", "allow", "far", "not a repository"], "");
     assert!(ran.code == Some(1) && file(&world) == old, "{ran:?}");
+    // A terminal that closes gives no answer. Each question has its own Ctrl-D, so a wrong program does not wait.
+    for typed in ["\u{4}\u{4}", "1\n\u{4}"] {
+        let ran = world.at_terminal(&allow, typed);
+        assert!(ran.code == Some(1) && file(&world) == old, "{typed:?}: {ran:?}");
+    }
     let ran = world.at_terminal(&allow, "1\n5\n");
     assert_eq!(ran.code, Some(0), "{ran:?}");
     let listed = world.pulsar(&["place", "list"]);

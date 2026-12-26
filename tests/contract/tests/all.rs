@@ -53,8 +53,6 @@ mod install_in_a_run;
 mod job_answer;
 #[path = "../attacks/jobs.rs"]
 mod jobs;
-#[path = "../found/limits.rs"]
-mod limits;
 #[path = "../attacks/locks.rs"]
 mod locks;
 #[path = "../found/logins.rs"]
@@ -65,6 +63,8 @@ mod merge_rules;
 mod page_forged;
 #[path = "../found/page_words.rs"]
 mod page_words;
+#[path = "../found/place_limits.rs"]
+mod place_limits;
 #[path = "../found/reading.rs"]
 mod reading;
 #[path = "../found/record.rs"]

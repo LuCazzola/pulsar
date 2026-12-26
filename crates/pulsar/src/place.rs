@@ -237,9 +237,11 @@ fn careful(computer: &Computer, place: &Place, mut settings: New, projects: &[St
     place::write(computer, place.name(), &settings)
 }
 
-/// A number that the person types, or the offered one for no answer.
+/// A number that the person types, or the offered one for Enter. A terminal that closes gives no answer.
 fn number(question: &str, offered: f64, above_zero: bool) -> Result<f64> {
-    let typed = crate::terminal::ask(&format!("{question} [{offered}]: ")).unwrap_or_default();
+    let Some(typed) = crate::terminal::ask(&format!("{question} [{offered}]: ")) else {
+        return fail("no answer: nothing changed");
+    };
     if typed.is_empty() {
         return Ok(offered);
     }
