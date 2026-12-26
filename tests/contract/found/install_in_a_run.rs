@@ -149,7 +149,9 @@ fn an_install_refuses_while_a_talk_of_the_old_program_works() {
     succeeds(&world, &["install"]);
     install_the_old(&world);
     talk("thinking");
-    drop(page); // no loop is there: the next one starts the turn anew
+    // No loop is there: the next one starts the turn anew. A close alone frees nothing while a child of another case still
+    // holds a copy of the open file.
+    page.unlock().expect("the loop of the page is gone");
     succeeds(&world, &["install"]);
 }
 
