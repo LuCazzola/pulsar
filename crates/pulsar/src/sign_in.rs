@@ -1,0 +1,181 @@
+//! The sign-in of a phone to the control page. The person makes a token for the state repository alone on GitHub, pastes it here
+//! once, and scans it as a QR code. This computer keeps its last day only.
+use base::text::slug;
+use base::{Computer, Result};
+use github::gh::quoted;
+use jiff::Zoned;
+use page::qr;
+use page::seal::Link;
+use page::token::{DAYS, GitHub, TOKENS, Token, Unfit};
+
+use crate::terminal::{Screen, ask, line, open_here, says_yes};
+
+const TRIES: usize = 5;
+
+pub struct SignIn<'a> {
+    /// The state repository, `<login>/<name>`.
+    pub full: &'a str,
+    /// Where the page is.
+    pub address: &'a str,
+    /// The last day of the last sign-in, or "".
+    pub known: &'a str,
+    /// Whether the page showed a project before. One sign-in opens all projects and computers of a person.
+    pub was_used: bool,
+}
+
+impl SignIn<'_> {
+    /// Take the person from no token to a phone that is signed in. Returns the last day of the token, None without a new one.
+    pub fn run(&self, computer: &Computer) -> Result<Option<String>> {
+        let today = Zoned::now().date().to_string();
+        let is_good = self.known > today.as_str();
+        if is_good && !says_yes(&format!("\nA sign-in is good until {}. Make one more, for another device?", self.known)) {
+            return Ok(None);
+        }
+        let again = "\nIs your phone, or another device, signed in to the page already? Then it shows this project too, and you are done.";
+        if !is_good && self.was_used && says_yes(again) {
+            return Ok(None);
+        }
+        let device = nickname();
+        let (login, name) = self.full.split_once('/').unwrap_or((self.full, ""));
+        let form = form(login, name, &device);
+        computer.tell(format!(
+            "\nSign the device in.\n1. On GitHub's form, at \"Repository access\", choose \"Only select repositories\", then {name}. The \
+             rest is filled in.\n2. Tap \"Generate token\", copy the token, and paste it here.\n{form}"
+        ));
+        open_here(&form);
+        let tell = |words: &str| computer.tell(words);
+        let github = GitHub::at(&github::api::address(), &tell);
+        for _ in 0..TRIES {
+            let pasted = line("Paste the token (it does not show; Enter alone: later): ", false)?;
+            if pasted.is_empty() {
+                break;
+            }
+            let phone = match Token::read(&pasted).and_then(|token| github.check(token, self.full)) {
+                Ok(phone) => phone,
+                Err(Unfit::Wrong(why)) => {
+                    computer.tell(format!("FAIL  {why}\n      Delete a token that is wrong: {TOKENS}"));
+                    continue;
+                }
+                Err(Unfit::Unchecked(fault)) => return Err(fault),
+            };
+            let ends = phone.ends().to_string();
+            computer.tell(format!("pass  the token opens {} and nothing else that pulsar can see. It ends on {ends}", self.full));
+            show(&Link::new(self.address, &phone)?)?;
+            computer.tell(format!(
+                "This computer did not keep the token. To end this sign-in, delete pulsar-page-{device} on GitHub:\n{TOKENS}"
+            ));
+            return Ok(Some(ends));
+        }
+        computer.tell("No phone is signed in. Go on at any time with: pulsar page");
+        Ok(None)
+    }
+}
+
+/// The person's word for the device. The token gets it as its name on GitHub, which takes each name once.
+fn nickname() -> String {
+    let usual = format!("phone-{}", Zoned::now().strftime("%m-%d"));
+    let question = format!("\nA nickname for the device, such as phone or laptop. The token gets it as its name. [{usual}] ");
+    let said: String = slug(&ask(&question).unwrap_or_default()).chars().take(28).collect();
+    let said = said.trim_end_matches('-');
+    if said.is_empty() { usual } else { said.into() }
+}
+
+/// GitHub's form, with all filled in that a link can fill. The choice of the repository is not in it.
+fn form(login: &str, name: &str, device: &str) -> String {
+    let about = format!("For pulsar's control page. Choose only the repository {name}.");
+    let fields = [
+        ("name", format!("pulsar-page-{device}")),
+        ("description", about),
+        ("target_name", login.into()),
+        ("expires_in", DAYS.to_string()),
+        ("contents", "write".into()),
+    ];
+    let fields: Vec<String> = fields.iter().map(|(key, value)| format!("{key}={}", quoted(value))).collect();
+    format!("{TOKENS}/new?{}", fields.join("&"))
+}
+
+/// The code on the second screen, until the person is in.
+fn show(link: &Link) -> Result<()> {
+    let code = qr::encode(link.address.as_bytes())?;
+    let drawn = qr::lines(&code);
+    let typed: Vec<&str> = link.code.as_bytes().chunks(4).filter_map(|part| std::str::from_utf8(part).ok()).collect();
+    let said = format!(
+        "Then type these {} characters there: {}\nKeep them on this screen until you are in. Nobody else may see them.\n",
+        link.code.len(),
+        typed.join("-")
+    );
+    let (wide, high) = (code.len() + 8, drawn.len() + 5);
+    let screen = Screen::open();
+    let mut as_address = false;
+    loop {
+        let (columns, lines) = screen.size();
+        let fits = columns >= wide && lines >= high;
+        let question = if as_address {
+            screen.show(&format!(
+                "The page opens in your browser. If it does not, open this address there. Send it to nobody.\n\n{}\n\n{said}",
+                link.address
+            ));
+            "Enter: done. "
+        } else if fits {
+            screen.show(&format!("{}\nScan it with your phone's camera. {said}", drawn.join("\n")));
+            "Enter: done. No phone? Type here: the page opens on this computer. "
+        } else {
+            screen.show(&format!("This window is too small for the code. Make it {wide} columns wide and {high} lines high.\n"));
+            "Then press Enter: "
+        };
+        match line(question, true)?.to_lowercase().as_str() {
+            "here" => {
+                as_address = true;
+                open_here(&link.address);
+            }
+            "link" => as_address = true, // it is only shown, for another computer
+            _ if as_address || fits => return Ok(()),
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    use super::*;
+
+    #[test]
+    fn a_nickname_fits_in_the_name_of_the_token() {
+        // `nickname` reads this program's input, so the test starts itself again with another one.
+        if let Ok(wanted) = std::env::var("PULSAR_TEST_NICKNAME") {
+            let name = nickname();
+            assert!(if wanted.is_empty() { name.starts_with("phone-") } else { name == wanted }, "{name}");
+            return;
+        }
+        let long = "x".repeat(27);
+        for (typed, wanted) in
+            [("My Laptop!".to_string(), "my-laptop"), (format!("{long} yz"), &long), ("../é&a=b".into(), "a-b"), (" ".into(), "")]
+        {
+            let mut child = Command::new(std::env::current_exe().expect("this program"))
+                .args(["--exact", "sign_in::tests::a_nickname_fits_in_the_name_of_the_token"])
+                .env("PULSAR_TEST_NICKNAME", wanted)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .expect("it starts");
+            child.stdin.take().expect("a pipe").write_all(format!("{typed}\n").as_bytes()).expect("the person types");
+            let done = child.wait_with_output().expect("it ends");
+            let out = String::from_utf8_lossy(&done.stdout);
+            assert!(done.status.success() && out.contains("1 passed"), "{typed:?}: {out}");
+        }
+    }
+
+    #[test]
+    fn the_form_on_github_is_filled_in() {
+        let form = form("acme", "pulsar-state", "my-phone");
+        assert!(
+            form.starts_with(
+                "https://github.com/settings/personal-access-tokens/new?name=pulsar-page-my-phone&description=For%20pulsar%27s"
+            )
+        );
+        assert!(form.ends_with("&target_name=acme&expires_in=90&contents=write"), "{form}");
+    }
+}

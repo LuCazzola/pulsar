@@ -1,0 +1,443 @@
+//! The copies of the program on this computer: `pulsar install` and `pulsar update`.
+//!
+//! An install puts the program into `<state>/bin/versions/<version>-<hash>/bin/pulsar`, and then moves one link,
+//! `<state>/bin/pulsar`, onto it. That move is a single step, so a timer, a hook or a session that names the link gets the old
+//! program or the new one. The versions are inside `<state>/bin/` because a session's sandbox lets it read that folder.
+//!
+//! An update takes what the plugin brings: a program, or the [`release`] that names one to download. The note
+//! `<state>/bin/before` names the version that was installed before, for the way back. It can be the program in Python.
+use std::collections::HashSet;
+use std::fs::{self, File, OpenOptions};
+use std::io::Write;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt, symlink};
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::SystemTime;
+
+use crate::computer::variable;
+use crate::programs::end_of;
+use crate::release::{self, Fetch, Release};
+use crate::text::{last_line, sha256};
+use crate::version::Version;
+use crate::{Computer, Fault, Result, claude_code, fail, files, old_runs};
+
+/// A slow computer needs less, and a program that hangs does not hold the install for ever.
+const START_SECONDS: u64 = 60;
+/// Versions that stay on the disk: a process that just started may still read an older one.
+const KEEP: usize = 3;
+/// This very program, also when an update has replaced its file since it started.
+const MYSELF: &str = "/proc/self/exe";
+
+/// A program that started and said its version.
+struct Program {
+    path: PathBuf,
+    version: Version,
+}
+
+impl Program {
+    fn at(path: &Path) -> Result<Program> {
+        let mut ask = Command::new(path);
+        ask.arg("--version");
+        let said = end_of(ask, Some(START_SECONDS));
+        let version = said.text().strip_prefix("pulsar ").and_then(Version::of);
+        match version.filter(|_| said.ok) {
+            Some(version) => Ok(Program { path: path.into(), version }),
+            None if said.err.is_empty() => Err(Fault::at(path, "does not start, or does not say its version")),
+            None => Err(Fault::at(path, format!("does not start: {}", last_line(&said.err)))),
+        }
+    }
+
+    /// Let it install itself, in the place of this process.
+    fn installs_itself(&self) -> Fault {
+        Fault::at(&self.path, Command::new(&self.path).arg("install").exec())
+    }
+}
+
+/// `pulsar install`: this program becomes the installed one, and a terminal finds it. The installed program itself takes the
+/// newest one that a plugin brought.
+pub fn install(computer: &Computer) -> Result<()> {
+    let installed = computer.installed();
+    let me = std::env::current_exe().map_err(|error| Fault::at(Path::new(MYSELF), error))?;
+    if versions(computer).canonicalize().is_ok_and(|versions| me.starts_with(versions)) {
+        if let Some(newest) = newest_in_plugins(computer)?.filter(|newest| newest.version > Version::mine()) {
+            return Err(newest.installs_itself());
+        }
+        let newer = newest_release(computer, &Version::mine())?.is_some_and(|release| release.version > Version::mine());
+        let why = if newer { "`pulsar update` downloads the newer one of the plugin" } else { "no plugin here has a newer one" };
+        computer.tell(format!("{} stays, version {}: {why}", installed.display(), Version::mine()));
+    } else {
+        let program = fs::read(MYSELF).map_err(|error| Fault::at(&me, error))?;
+        put(computer, &program).map_err(|fault| Fault::new(format!("nothing is installed: {fault}")))?;
+        computer.tell(format!("installed {}, version {}, from {}", installed.display(), Version::mine(), me.display()));
+    }
+    link_for_terminal(computer)
+}
+
+/// `pulsar update`: the coding agent updates its plugin, and what that plugin brings becomes the installed program.
+pub fn update(computer: &Computer, fetch: Fetch) -> Result<()> {
+    let mine = Version::mine();
+    if claude_code::plugin_folders(computer).is_empty() {
+        return fail(
+            "no coding agent on this computer has the pulsar plugin, so there is nothing to update from: \
+             README.md has the command that installs pulsar",
+        );
+    }
+    for mut command in claude_code::update_commands(computer) {
+        let words: Vec<_> = std::iter::once(command.get_program()).chain(command.get_args()).map(|word| word.to_string_lossy()).collect();
+        computer.tell(format!("$ {}", words.join(" ")));
+        let why = match command.status() {
+            Ok(status) if status.success() => continue,
+            Ok(status) => status.to_string(),
+            Err(error) => error.to_string(),
+        };
+        return fail(format!("{} did not update the plugin ({why}), so the program stays {mine}", claude_code::NAME));
+    }
+    // The plugin's own program can run this, beside an installed one that is newer.
+    let here = installed_version(computer).map_or(mine.clone(), |installed| installed.max(mine));
+    let newest = newest_in_plugins(computer)?;
+    if let Some(release) = newest_release(computer, &here)?
+        && newest.as_ref().is_none_or(|program| release.version >= program.version)
+    {
+        return take(computer, &release, &here, fetch);
+    }
+    match newest {
+        Some(newest) if newest.version >= here => Err(newest.installs_itself()),
+        _ => {
+            computer.tell(format!("the program here is {here}, newer than the plugin's: it stays"));
+            Ok(())
+        }
+    }
+}
+
+/// Download the program of a release and install it. An older one never takes the place of a newer one.
+fn take(computer: &Computer, release: &Release, here: &Version, fetch: Fetch) -> Result<()> {
+    let version = &release.version;
+    if version < here {
+        computer.tell(format!("the program here is {here}, newer than the plugin's: it stays"));
+    } else if fs::read(computer.installed()).is_ok_and(|there| release.is(&there)) {
+        computer.tell(format!("{} is the program of the release {version} already", computer.installed().display()));
+    } else {
+        // A repair of a file that was changed here is no news. Another program under the version that was installed is.
+        let again = installed_version(computer).as_ref() == Some(version) && whole(computer).is_ok();
+        let done = release.program(fetch).and_then(|program| install_bytes(computer, &program, Some(version)));
+        match done.map_err(|fault| Fault::new(format!("nothing is installed, and what was there stays: {fault}")))? {
+            Put::Newer(newer) => computer.tell(format!("the program here is {newer}, newer than the plugin's: it stays")),
+            Put::Installed => {
+                if again {
+                    computer.tell(format!(
+                        "the release {version} names another program than the one installed under that version: it was published \
+                         again, and it takes its place"
+                    ));
+                }
+                computer.tell(format!(
+                    "installed {}, version {version}. `pulsar update --back` returns to the one before",
+                    computer.installed().display()
+                ));
+            }
+        }
+    }
+    link_for_terminal(computer)
+}
+
+/// The newest release that a plugin names. A file that cannot be read is a fault when it should be newer than `here`.
+fn newest_release(computer: &Computer, here: &Version) -> Result<Option<Release>> {
+    let mut newest: Option<Release> = None;
+    for folder in claude_code::plugin_folders(computer) {
+        let file = folder.join(release::FILE);
+        if !file.exists() {
+            continue;
+        }
+        match Release::read(&file) {
+            Ok(release) if newest.as_ref().is_none_or(|newest| release.version > newest.version) => newest = Some(release),
+            Ok(_) => {}
+            Err(fault) => {
+                if folder.file_name().and_then(|name| Version::of(name.to_str()?)).is_none_or(|version| version > *here) {
+                    return Err(fault);
+                }
+            }
+        }
+    }
+    Ok(newest)
+}
+
+/// The newest program that a plugin brought. An old one that does not start, or that cannot say its version as those in
+/// Python, is passed over. One that should be the newest is a fault: an update that did nothing would look like one that worked.
+fn newest_in_plugins(computer: &Computer) -> Result<Option<Program>> {
+    let (mut newest, mut faults) = (None::<Program>, Vec::new());
+    for path in claude_code::plugin_copies(computer) {
+        match Program::at(&path) {
+            Ok(program) if newest.as_ref().is_none_or(|newest| program.version > newest.version) => newest = Some(program),
+            Ok(_) => {}
+            Err(fault) => faults.push((claude_code::version_of_copy(&path), fault)),
+        }
+    }
+    let best = newest.as_ref().map_or_else(Version::mine, |newest| newest.version.clone().max(Version::mine()));
+    match faults.into_iter().find(|(version, _)| version.as_ref().is_none_or(|version| *version > best)) {
+        Some((_, fault)) => fail(format!("the program of the new plugin is not installed, and what was there stays: {fault}")),
+        None => Ok(newest),
+    }
+}
+
+fn versions(computer: &Computer) -> PathBuf {
+    computer.state.join("bin/versions")
+}
+
+/// The version of the installed program, None without one.
+pub fn installed_version(computer: &Computer) -> Option<Version> {
+    Version::of(&version_of(&installed_folder(computer)?))
+}
+
+/// Make this program the installed one, in one step. One that does not start changes nothing.
+pub fn put(computer: &Computer, program: &[u8]) -> Result<()> {
+    install_bytes(computer, program, None).map(drop)
+}
+
+/// What became of a program that was to be installed.
+enum Put {
+    Installed,
+    /// This newer one is installed, so nothing changed.
+    Newer(Version),
+}
+
+/// The same, and with `expected` a program that says another version changes nothing, and neither does one that is older
+/// than the installed one.
+fn install_bytes(computer: &Computer, program: &[u8], expected: Option<&Version>) -> Result<Put> {
+    let (link, versions) = (computer.installed(), versions(computer));
+    let _alone = files::lock(computer, "install.lock", true)?;
+    // Under the lock: another update may have installed a newer one while this one was downloaded.
+    if let Some(newer) = expected.and_then(|expected| installed_version(computer).filter(|installed| installed > expected)) {
+        return Ok(Put::Newer(newer));
+    }
+    if link.is_symlink() && holds(&link, program) {
+        return Ok(Put::Installed);
+    }
+    // Kept until the link has moved.
+    let _no_run = old_is_installed(computer).then(|| old_runs::hold_off(computer)).transpose()?;
+    let part = versions.join(".part");
+    let made = place(&versions, &part, program, expected);
+    let _ = fs::remove_dir_all(&part); // it is there only after a fault, or beside a place that was good already
+    let place = made?;
+    let name = PathBuf::from(place.file_name().unwrap_or_default());
+    // The same version again, such as the repair of a changed file, is no step to go back from: the note keeps its name.
+    let before = installed_folder(computer).filter(|before| version_of(before) != version_of(&name)).or_else(|| before_folder(computer));
+    if let Some(before) = &before {
+        files::write_whole(&note_before(computer), &format!("{}\n", before.display()))?;
+    }
+    point_to(computer, &name)?;
+    let kept: Vec<PathBuf> = std::iter::once(place).chain(before.map(|before| versions.join(before))).collect();
+    forget_old(&versions, &kept);
+    Ok(Put::Installed)
+}
+
+/// Move the link onto the program of one folder of the versions, in one step.
+fn point_to(computer: &Computer, name: &Path) -> Result<()> {
+    let (link, versions) = (computer.installed(), versions(computer));
+    let to = Path::new("versions").join(name).join("bin/pulsar");
+    let new = versions.join(".link");
+    files::remove(&new)?; // an install that was stopped left it
+    symlink(to, &new).and_then(|()| fs::rename(&new, &link)).map_err(|error| Fault::at(&link, error))?;
+    let _ = File::open(versions.join(name)).and_then(|folder| folder.set_modified(SystemTime::now())); // the order of use
+    Ok(())
+}
+
+/// The version in the name of a folder, `<version>-<hash>` or `<version>-<hash>.<count>`.
+fn version_of(folder: &Path) -> String {
+    folder.to_string_lossy().rsplit_once('-').map_or_else(String::new, |(version, _)| version.to_string())
+}
+
+/// Whether the program still has the hash that the name of its folder has from its install.
+fn as_installed(folder: &Path, program: &[u8]) -> bool {
+    let name = folder.file_name().unwrap_or_default().to_string_lossy();
+    name.rsplit_once('-').and_then(|(_, end)| end.split('.').next()) == Some(&mark(program))
+}
+
+/// The folder of the installed program, by its name in the versions. None without one.
+fn installed_folder(computer: &Computer) -> Option<PathBuf> {
+    let program = computer.installed().canonicalize().ok()?;
+    let inside = program.strip_prefix(versions(computer).canonicalize().ok()?).ok()?;
+    inside.iter().next().map(PathBuf::from)
+}
+
+/// Whether the folder of a version has the program in Python.
+fn is_python(folder: &Path) -> bool {
+    folder.join("pulsar_core").is_dir()
+}
+
+fn old_is_installed(computer: &Computer) -> bool {
+    installed_folder(computer).is_some_and(|folder| is_python(&versions(computer).join(folder)))
+}
+
+fn note_before(computer: &Computer) -> PathBuf {
+    computer.state.join("bin/before")
+}
+
+/// The folder that the note names, when it is still there. It is one name, never a way to another place.
+fn before_folder(computer: &Computer) -> Option<PathBuf> {
+    let text = fs::read_to_string(note_before(computer)).ok()?;
+    let name = Path::new(text.trim());
+    let one = name.file_name() == Some(name.as_os_str());
+    (one && versions(computer).join(name).join("bin/pulsar").is_file()).then(|| name.into())
+}
+
+/// `pulsar update --back`: the version that was installed before takes its place again, once it has started.
+pub fn back(computer: &Computer) -> Result<()> {
+    let _alone = files::lock(computer, "install.lock", true)?;
+    let versions = versions(computer);
+    let now = installed_folder(computer);
+    let before = before_folder(computer).filter(|before| Some(before) != now.as_ref());
+    let (Some(now), Some(before)) = (now, before) else {
+        return fail("there is no version before this one on this computer, so nothing changes");
+    };
+    let folder = versions.join(&before);
+    let program = folder.join("bin/pulsar");
+    // The name of a folder in Python has the hash of all its files, `pulsar_core/` too, and not that of this one file. So
+    // only its start is asked for.
+    let python = is_python(&folder);
+    if !python && !as_installed(&folder, &fs::read(&program).map_err(|error| Fault::at(&program, error))?) {
+        return Err(Fault::at(&program, "was changed after its install, so nothing changes"));
+    }
+    // `--help`, not `--version`: the program in Python knows no other.
+    let mut ask = Command::new(&program);
+    ask.arg("--help").env_remove("PULSAR_SESSION").env_remove("PULSAR_STARTED_AGAIN"); // with these Python starts as another one
+    let said = end_of(ask, Some(START_SECONDS));
+    if !said.ok {
+        return Err(Fault::at(&program, format!("does not start, so nothing changes: {}", last_line(&said.err))));
+    }
+    let _no_run = (old_is_installed(computer) && !python).then(|| old_runs::hold_off(computer)).transpose()?;
+    files::write_whole(&note_before(computer), &format!("{}\n", now.display()))?;
+    point_to(computer, &before)?;
+    computer.tell(format!(
+        "{} is version {} again, in place of {}. To take {} again: {} update --back",
+        computer.installed().display(),
+        version_of(&before),
+        version_of(&now),
+        version_of(&now),
+        versions.join(&now).join("bin/pulsar").display()
+    ));
+    Ok(())
+}
+
+/// The installed program, when its file is still the one that was installed: the name of its folder has the hash of then.
+pub fn whole(computer: &Computer) -> Result<PathBuf> {
+    let link = computer.installed();
+    let file = link
+        .canonicalize()
+        .map_err(|_| Fault::at(&link, "is not there. Run `pulsar update`, or `pulsar install` with a downloaded program"))?;
+    let program = fs::read(&file).map_err(|error| Fault::at(&file, error))?;
+    if file.ancestors().nth(2).is_some_and(|folder| as_installed(folder, &program)) {
+        return Ok(link);
+    }
+    Err(Fault::at(
+        &file,
+        "is not as this program installs it: somebody changed it, or it is the program in Python. Run `pulsar update`, or \
+         `pulsar install` with a downloaded program. A local change is lost then",
+    ))
+}
+
+/// A fault when the installed program is another one than `plugin`.
+pub fn is_the_plugins(computer: &Computer, plugin: &Path) -> Result<()> {
+    let theirs = fs::read(plugin).map_err(|error| Fault::at(plugin, error))?;
+    if holds(&computer.installed(), &theirs) {
+        return Ok(());
+    }
+    fail("the installed program differs from the plugin's: `pulsar install` from the plugin replaces it, and a local change is lost")
+}
+
+/// The start of the hash of a program, which is in the name of its folder.
+fn mark(program: &[u8]) -> String {
+    sha256(program)[..12].to_string()
+}
+
+/// Whether the file is this program, byte for byte.
+fn holds(file: &Path, program: &[u8]) -> bool {
+    fs::read(file).is_ok_and(|there| there == program)
+}
+
+/// The folder of a version, with this program in it. It is made beside its place, and gets its name when it is whole.
+fn place(versions: &Path, part: &Path, program: &[u8], expected: Option<&Version>) -> Result<PathBuf> {
+    if part.exists() {
+        fs::remove_dir_all(part).map_err(|error| Fault::at(part, error))?; // an install that was stopped left it
+    }
+    let file = part.join("bin/pulsar");
+    let written = fs::create_dir_all(part.join("bin")).and_then(|()| {
+        let mut to = OpenOptions::new().write(true).create_new(true).mode(0o755).open(&file)?;
+        to.write_all(program)?;
+        to.set_permissions(fs::Permissions::from_mode(0o755))?; // whatever the umask is
+        to.sync_all() // the computer may stop between the copy and the move
+    });
+    written.map_err(|error| Fault::at(&file, error))?;
+    let version = Program::at(&file)?.version;
+    if let Some(expected) = expected.filter(|expected| **expected != version) {
+        return fail(format!("the downloaded program says version {version}, and the release names {expected}"));
+    }
+    let hash = mark(program);
+    // A place whose file was changed after its install stays, and is not used: a session may run it.
+    for count in 1.. {
+        let place = versions.join(if count == 1 { format!("{version}-{hash}") } else { format!("{version}-{hash}.{count}") });
+        if holds(&place.join("bin/pulsar"), program) {
+            return Ok(place);
+        }
+        if !place.exists() {
+            fs::rename(part, &place).map_err(|error| Fault::at(&place, error))?;
+            return Ok(place);
+        }
+    }
+    unreachable!("the count has no end")
+}
+
+/// Take old versions away: not the last ones, none of `kept`, and none that a process runs, such as a session of many hours.
+/// The first of `kept` is the new one, and it counts as one of the last.
+fn forget_old(versions: &Path, kept: &[PathBuf]) {
+    let running: HashSet<PathBuf> = fs::read_dir("/proc")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|process| fs::read_link(process.path().join("exe")).ok())
+        .collect();
+    let runs = |folder: &Path| folder.join("bin/pulsar").canonicalize().is_ok_and(|program| running.contains(&program));
+    let named = |path: &Path| path.file_name().is_some_and(|name| !name.as_encoded_bytes().starts_with(b"."));
+    let there = fs::read_dir(versions).into_iter().flatten().flatten().map(|entry| entry.path());
+    let mut old: Vec<PathBuf> = there.filter(|path| kept.first() != Some(path) && path.is_dir() && named(path)).collect();
+    old.sort_by_key(|path| std::cmp::Reverse(path.metadata().and_then(|about| about.modified()).ok()));
+    for folder in old.iter().skip(KEEP - 1).filter(|folder| !kept.contains(folder) && !runs(folder)) {
+        let _ = fs::remove_dir_all(folder); // the next install tries again
+    }
+}
+
+/// The folder of the person's PATH that has the link for a terminal.
+fn folder_for_terminal(computer: &Computer) -> PathBuf {
+    variable("PULSAR_LINK_DIR").map_or_else(|| computer.home.join(".local/bin"), PathBuf::from)
+}
+
+/// The link through which a terminal finds the installed program. None when it is not there, or leads elsewhere.
+pub fn in_terminal(computer: &Computer) -> Option<PathBuf> {
+    let link = folder_for_terminal(computer).join("pulsar");
+    (link.is_symlink() && claude_code::same(&link, &computer.installed())).then_some(link)
+}
+
+/// Only a session of a coding agent has the plugin's folder on its PATH. A terminal finds the command through a link in a
+/// folder of the person's PATH.
+fn link_for_terminal(computer: &Computer) -> Result<()> {
+    let installed = computer.installed();
+    let folder = folder_for_terminal(computer);
+    let link = folder.join("pulsar");
+    if link.is_symlink() && claude_code::same(&link, &installed) {
+        computer.tell(format!("the command `pulsar` in a terminal is {}", link.display()));
+    } else if link.is_symlink() || link.exists() {
+        computer.tell(format!("{} is another file, so it stays. In a terminal, run {}", link.display(), installed.display()));
+    } else {
+        fs::create_dir_all(&folder).and_then(|()| symlink(&installed, &link)).map_err(|error| Fault::at(&link, error))?;
+        computer.tell(format!("the command `pulsar` in a terminal is {}", link.display()));
+    }
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    if !std::env::split_paths(&path).any(|on_path| computer.full(&on_path.to_string_lossy()) == folder) {
+        let shell = if variable("SHELL").is_some_and(|shell| shell.ends_with("zsh")) { "~/.zshrc" } else { "~/.bashrc" };
+        computer.tell(format!(
+            "{0} is not on the PATH, so a terminal does not find `pulsar`. This line repairs it:\n\
+             echo 'export PATH=\"{0}:$PATH\"' >> {shell} && . {shell}",
+            folder.display()
+        ));
+    }
+    Ok(())
+}

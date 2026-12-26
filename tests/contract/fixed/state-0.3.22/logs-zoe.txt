@@ -1,0 +1,5 @@
+20261222-093000  success      session 5a1f6c1e-0000-4000-8000-000000000001
+    #12: the parser reads an empty file.
+    Left: nothing.
+
+run records: <case>/state/runs/demo-zoe

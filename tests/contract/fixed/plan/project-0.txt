@@ -1,0 +1,49 @@
+Pulsar setup for acme/demo, OWN
+
+Scheduled agents will work on this repository. Their work waits on `agents/pulsar/main` until you take it.
+
+What the agents get
+- check test: npm run test   (from: package.json)
+- check lint: npm run lint   (from: package.json)
+- check types: npm run typecheck   (from: package.json)
+- setup of a fresh copy: npm install   (from: package.json)
+    It runs before each session, in a sandbox of its own: it writes in the copy, and sees no login
+- network: only github.com, api.github.com, registry.npmjs.org
+- hidden files: ~; open to read: ~/.gitconfig
+- writes outside their copy: none
+- files only you change: pulsar's own, CODEOWNERS
+- people they listen to: you
+- your agents, and what each may do: builder code, gardener code, planner plan, reviewer review, reviewer-2 challenge, scientist research
+- your own pull requests: no review; a small workflow passes them
+- starts, <zone>: code-gardeners Sun *-*-* 05:00:00; dream-team *-*-* 01:00:00; task-radar Mon..Fri *-*-* 13:00:00
+- by hand only: bug-squad, dev-squad, research-lab
+- Claude account: <case>/home/.claude   (from: this session's account)
+- GitHub identity: their own GitHub App
+
+On this computer
+- install the runner <version> in <case>/state/bin/pulsar. The SHA-256 of its files: OWN
+- run the checks once in the sandbox, on your Claude Code plan; then make 3 timers
+- let the timers run while you are logged out (linger)
+- add pulsar's skills to Claude Code
+
+In the repository, on the new branch `pulsar-init`
+- add .skills/pulsar/config.toml, .skills/pulsar/RULES.md, .github/workflows/pulsar-owner.yml
+- add a section to CLAUDE.md; everything else in it stays
+
+On GitHub
+- labels: create the labels ci, ready-for-agent, in-progress, in-review, changes-requested, blocked, ready-for-human, and the milestone Issueless
+- push: push `pulsar-init`, and after your merge make the branch `agents/pulsar/main`
+- pr: open a pull request from `pulsar-init` into `main`
+- protect: set branch protection, after your merge. You then change `main` only through pull requests, administrators too
+    now  main: no protection
+    then main: {"required_status_checks": {"strict": false, "checks": [{"context": "pulsar/review", "app_id": -1}]}, "enforce_admins": true, "required_pull_request_reviews": {"required_approving_review_count": 0}, "restrictions": null}
+    now  agents/pulsar/main: no protection
+    then agents/pulsar/main: {"required_status_checks": {"strict": false, "checks": [{"context": "pulsar/review", "app_id": "<the agents' app>"}]}, "enforce_admins": false, "required_pull_request_reviews": {"required_approving_review_count": 0}, "restrictions": null}
+- policy: let GitHub start .github/workflows/pulsar-owner.yml on `pull_request_target`. GitHub blocks that event in a public repository,
+    and without it your own pull requests cannot merge. The workflow runs no code of a pull request
+
+Your part after the yes
+- merge the pull request
+The setup waits for your merge and goes on by itself
+
+To start: pulsar setup apply --OWN

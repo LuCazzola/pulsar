@@ -1,0 +1,484 @@
+//! One session of an agent, from the fresh copy of the repository to its record.
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use base::repository::{COLLECT, Clone};
+use base::routines::{self, agent_in};
+use base::runs::{self, Alone, Around, How, Told};
+use base::text::plain_line;
+use base::{Computer, Fault, Result, Routine, consent, files, pause, places, tables};
+use desk::{Desk, Hands, Locks, NotTaken, Project};
+use github::api::Api;
+use github::app::Role;
+use github::login::{self, Login};
+use github::milestones::Preference;
+use github::reviews::MergeRules;
+use guard::role::PROTECTED;
+use jiff::{SignedDuration, Zoned};
+use page::store::Store;
+use serde_json::Value;
+use session::agent::{Answer, End, Fit};
+use session::briefing::{Briefing, project_words};
+use session::checks::command_minutes;
+use session::copy::REPORT;
+use session::cut::{self, Cut};
+use session::reach::{self, Reach};
+use session::setup::Setup;
+use session::{Environment, Session, WorkingCopy};
+
+use crate::again::{Work, cut_one, is_cut, noted};
+use crate::beside::{RENEWAL, while_it_works};
+use crate::disk::{Limits, Measuring, has_room};
+use crate::goals::Goals;
+use crate::prompt::Prompt;
+use crate::spend::{Budget, Ledger};
+use crate::{preflight, waiting};
+
+/// How long a session may work without a setting, in minutes, and how much later it is stopped.
+const USUAL: u64 = 120;
+const GRACE: u64 = 5;
+/// The least that one shell command gets, in minutes.
+const COMMAND: u64 = 10;
+/// Between two looks at the size of a run.
+const MEASURE: Duration = Duration::from_secs(120);
+/// How many runs of an agent keep their working copy.
+const KEPT: usize = 3;
+/// The most of a report that its record has, in signs, and the most bytes that are read of it.
+const SUMMARY: usize = 500;
+const LONGEST: u64 = 5_000_000;
+
+/// A start of one agent.
+pub struct Start<'a> {
+    pub routine: &'a Routine,
+    /// The id of the constellation whose run starts it, and in words which session of that run it is. None by hand.
+    pub of: Option<(&'a str, String)>,
+    pub preference: &'a Preference,
+    /// The end of the run. A session works no longer, whatever its agent may.
+    pub deadline: Option<&'a Zoned>,
+    /// The pull request whose review the person asked for. Their own pause does not hold this session. One of pulsar itself does.
+    pub asked_for: Option<u64>,
+}
+
+impl Start<'_> {
+    pub(crate) fn is_paused(&self, computer: &Computer) -> bool {
+        let repo = self.routine.repo();
+        pause::on(computer, repo) && !(self.asked_for.is_some() && pause::why(computer, repo).is_ok_and(|why| why.is_empty()))
+    }
+}
+
+/// Run one session to its end. Its record is written, but for one that a pause or another start of the same agent held back.
+pub fn session(computer: &Computer, start: &Start) -> Result<Alone> {
+    let (id, started) = (start.routine.id(), Zoned::now());
+    let (by, tag) = match &start.of {
+        Some((by, tag)) => (Some(by.to_string()), tag.clone()),
+        None => (None, started.strftime("by hand %Y-%m-%d %H:%M").to_string()),
+    };
+    let time = runs::time(&started);
+    let held = |how: How| Alone {
+        id: id.into(),
+        started: time.clone(),
+        ended: time.clone(),
+        how,
+        tag: tag.clone(),
+        by: by.clone(),
+        summary: String::new(),
+        told: None,
+        around: Around::default(),
+        limit: false,
+    };
+    if start.is_paused(computer) {
+        return Ok(held(How::Paused));
+    }
+    let Some(_alone) = files::lock(computer, &format!("{id}.lock"), false)? else { return Ok(held(How::Busy)) };
+    let folder = runs::new_folder(computer, id, &started)?;
+    let folder = folder.canonicalize().map_err(|error| Fault::at(&folder, error))?;
+    // A run that was killed left its login, and no other session of this agent runs now.
+    for old in runs::of(computer, id) {
+        let _ = fs::remove_dir_all(old.join(reach::LOGIN));
+    }
+    let attempt = Attempt { computer, start, routine: with_target(computer, start.routine), tag: &tag, folder: &folder };
+    let mut around = Around::default();
+    let end = attempt.run(&mut around).unwrap_or_else(|fault| Closing::of(How::PreflightFailed, fault.to_string()));
+    let _ = fs::remove_dir_all(folder.join(reach::CACHE));
+    let (ended, summary) = (runs::time(&Zoned::now()), start_of(&end.summary));
+    let record = Alone { ended, summary, told: end.told, around, limit: end.limit, ..held(end.how) };
+    runs::write_alone(&folder, &record)?;
+    keep_the_last(computer, id);
+    Ok(record)
+}
+
+/// Take what the session showed for the control page, before a large folder of its working copy goes. A fault there is no fault of
+/// the session.
+fn keep_what_it_showed(computer: &Computer, start: &Start, work: &WorkingCopy) {
+    let repo = start.routine.repo();
+    if !page::setup::Setup::read(computer).is_ok_and(|page| page.is_some_and(|page| page.shows(repo))) {
+        return;
+    }
+    // The id of a constellation is the repository and its name.
+    let by = start.of.as_ref().and_then(|(id, _)| id.strip_prefix(repo)?.strip_prefix('-')).unwrap_or("");
+    match Store::of(computer, repo).collect(work.folder(), by) {
+        Ok(taken) => {
+            if taken.count > 0 {
+                computer.tell(format!("{}: {} for the control page", start.routine.id(), taken.count));
+            }
+            taken.refused.iter().take(5).for_each(|why| computer.warn(format!("not shown on the control page: {}", plain_line(why))));
+        }
+        Err(fault) => computer.warn(format!("what the session showed is lost: {}", fault.first_line())),
+    }
+}
+
+/// The issues that the session worked on, as its guard noted them beside the working copy.
+fn tasks_of(around: &Path) -> Vec<u64> {
+    let noted: Vec<String> = tables::get(&files::note(&around.join("guard.json")), "tasks");
+    noted.iter().filter_map(|number| number.parse().ok()).collect()
+}
+
+/// The working copy of an older run goes, and its record stays. So does the copy in which a cut session goes on.
+fn keep_the_last(computer: &Computer, id: &str) {
+    let all = runs::of(computer, id);
+    let real = |folder: &Path| folder.canonicalize().ok();
+    let waits = Cut::kept(computer, id).ok().flatten().and_then(|cut| real(cut.folder()));
+    for work in all[..all.len().saturating_sub(KEPT)].iter().map(|old| old.join("work")) {
+        if waits.is_none() || real(&work) != waits {
+            let _ = fs::remove_dir_all(work);
+        }
+    }
+}
+
+fn start_of(text: &str) -> String {
+    text.chars().take(SUMMARY).collect()
+}
+
+/// An agent that no constellation started works for the branch of one that it belongs to.
+fn with_target(computer: &Computer, routine: &Routine) -> Routine {
+    let mut routine = routine.clone();
+    if routine.text("target").is_empty() {
+        let target = usual_target(computer, &routine, "");
+        routine.0.insert("target".into(), target.into());
+    }
+    routine
+}
+
+/// The branch of one of its constellations: `wanted` when one works for that, else the usual one, else the first by name.
+pub(crate) fn usual_target(computer: &Computer, routine: &Routine, wanted: &str) -> String {
+    let is_in = |one: &Routine| one.names("agents").iter().any(|member| Some(agent_in(member)) == routine.agent());
+    let all = routines::of(computer, routine.repo());
+    let mut targets: Vec<&str> =
+        all.iter().filter(|one| one.constellation().is_some() && is_in(one)).map(|one| one.text("target")).collect();
+    targets.retain(|target| !target.is_empty());
+    targets.sort_unstable();
+    let there = |name: &str| targets.iter().find(|target| **target == name);
+    there(wanted).or_else(|| there(COLLECT)).or(targets.first()).map(ToString::to_string).unwrap_or_default()
+}
+
+/// How a session ended, for its record.
+struct Closing {
+    how: How,
+    summary: String,
+    told: Option<Told>,
+    limit: bool,
+}
+
+impl Closing {
+    fn of(how: How, summary: String) -> Closing {
+        Closing { how, summary, told: None, limit: false }
+    }
+}
+
+struct Attempt<'a> {
+    computer: &'a Computer,
+    start: &'a Start<'a>,
+    /// That of the start, with its target.
+    routine: Routine,
+    tag: &'a str,
+    /// Of this run, with its record. A new working copy is in it, and beside that all that belongs to the session and that it
+    /// cannot write. A session that goes on stays in the folder of the run that was cut.
+    folder: &'a Path,
+}
+
+impl Attempt<'_> {
+    /// A fault says why no session started. A cut session that could go on then waits for the next run.
+    fn run(&self, notes: &mut Around) -> Result<Closing> {
+        let (computer, routine) = (self.computer, &self.routine);
+        let (repo, url) = (routine.repo(), routine.text("url"));
+        // The sync of the run can be hours ago, and the branch can move at any moment. All that follows is of one accepted commit.
+        let clone = Clone::open(computer, repo, url)?;
+        preflight::is_new_enough(&clone.config()?.unwrap_or_default())?;
+        consent::check(computer, &clone)?;
+        let (commit, settings) = consent::accepted_state(computer, &clone)?;
+        let limits = Limits::of(&settings)?;
+        let agent = preflight::fit(routine, &Budget::of(&settings)?)?;
+        has_room(computer, limits)?;
+        let protected = reach::protected(&settings, &PROTECTED)?;
+        MergeRules::of(&settings)?; // a list that keeps nothing for the person starts no session
+        let (app, bot) = preflight::app(computer, repo, url)?; // before the setup, which can take long
+
+        // A cut session brings its locks along, and the desk goes on with them.
+        let mut locks = Locks::of(computer, repo, routine.id())?;
+        let (goes_on, why_not) = cut_one(computer, routine, &clone, &protected, &mut locks)?;
+        (notes.resumed, notes.not_resumed) = (goes_on.is_some(), why_not);
+        let place = match goes_on {
+            Some(goes_on) => Work::Again(goes_on),
+            None => Work::new(WorkingCopy::fresh(&clone, url, &commit, &self.folder.join("work"))?)?,
+        };
+        let (work, around) = (place.copy(), place.around()?);
+        let briefing = Briefing::write(computer, &clone, routine, &commit, around)?;
+        let mut env = Environment::here().for_session(routine);
+        let role = Role::named(env.role())?;
+        if place.goes_on() {
+            work.without_report()?;
+        } else {
+            let setup = Setup { repo, settings: &settings, protected: &protected, log: &self.folder.join("setup.log") };
+            if let Err(fault) = setup.run(computer, work, &env) {
+                return Ok(Closing::of(How::SetupFailed, fault.to_string()));
+            }
+        }
+
+        if role == Role::Plan {
+            waiting::make_labels(computer, repo, &clone)?;
+        }
+        // Only the planner hears what the person asked. A session that goes on hears it too: it can be newer than its start.
+        let is_planner = routines::planner_of(computer, repo).is_some_and(|planner| planner.id() == routine.id());
+        let questions = if is_planner { page::open_questions(computer, repo) } else { Vec::new() };
+        let program = computer.running()?;
+        let me = base::github::me(&clone.folder);
+        let hands = Box::new(|| Hands::open(computer, repo, url));
+        let project = Project { computer, routine, settings: &settings, protected: &protected, bot, me, hands };
+        let bot = &project.bot;
+        let mut desk = Desk::open(&project, work.folder(), locks)?;
+        if let Some(pull) = self.start.asked_for {
+            desk = desk.asked_for(pull);
+        }
+        let policy = Reach {
+            agent: agent.as_ref(),
+            settings: &settings,
+            protected: &protected,
+            program: &program,
+            routine,
+            tag: self.tag,
+            me,
+            questions: &questions,
+        }
+        .grant(computer, work)?;
+        login::act_as_the_app(work.folder(), url)?;
+        if !place.goes_on() {
+            cut::note_start(work, &protected)?; // what this one may not change, when it is cut
+        }
+        self.name_the_session(&mut env, around, &program, &bot.email)?;
+
+        let given = routine.0.get("max_minutes").and_then(Value::as_u64).filter(|minutes| *minutes > 0).unwrap_or(USUAL);
+        let minutes = given.min(60 * 24 * 7);
+        let goals = Goals::before(computer, &clone, role == Role::Plan);
+        let (now, own) = (Zoned::now(), Duration::from_secs(minutes * 60));
+        let left = self.start.deadline.map(|deadline| Duration::try_from(deadline.duration_since(&now)).unwrap_or_default());
+        let time = left.map_or(own, |left| left.min(own));
+        let ends = SignedDuration::try_from(time).and_then(|time| now.checked_add(time));
+        let command_minutes = command_minutes(&settings, COMMAND);
+        let prompt = Prompt {
+            goes_on: place.goes_on(),
+            routine,
+            briefing: &briefing,
+            extra: &self.start.preference.words,
+            project: &project_words(&clone, &commit, agent.as_ref())?,
+            identity: &bot.login,
+            tag: self.tag,
+            program: &program,
+            settings: &settings,
+            questions: &questions,
+            command_minutes,
+            ends: &ends.map_err(|error| Fault::new(format!("this computer's clock: {error}")))?,
+            ranking: &if self.start.preference.instead { String::new() } else { goals.ranking() },
+        };
+        let fit = Fit::of(agent.as_ref())?;
+        let _measuring = Measuring::of(around, limits, MEASURE)?;
+        // The token comes last, so a start that is refused above has none.
+        let mut login = Login::write(app.token(Api::here(), url, role)?, &bot.login, &around.join(reach::LOGIN))?;
+        let session = Session {
+            prompt: prompt.text(computer),
+            work,
+            env,
+            account: agent.account(computer, repo)?,
+            login: around.join(reach::LOGIN),
+            conversation: place.conversation(),
+            name: format!("pulsar/{}", routine.id()),
+            model: routine.text("model").into(),
+            effort: routine.text("effort").into(),
+            policy,
+            limit: time + Duration::from_secs(GRACE * 60),
+            command_minutes,
+            record: self.folder.into(),
+        };
+        if self.start.is_paused(computer) {
+            return Ok(Closing::of(How::Paused, "a pause came before the session started".into()));
+        }
+        let ledger = Ledger::of(computer, repo);
+        let by = self.start.of.as_ref().map_or("", |(by, _)| by);
+        let spending = ledger.begin(routine.agent().unwrap_or(routine.id()), by, session.limit)?;
+        // The last thing that can hold the session back: from here on, the locks are given back below.
+        if role == Role::Plan
+            && let Err(why) = desk.plan()
+        {
+            let how = if matches!(why, NotTaken::Taken(_)) { How::Busy } else { How::PreflightFailed };
+            self.is_over(desk, place.goes_on()); // the note of a cut session stays, and so do its locks
+            ledger.end(spending, Some(0.0))?;
+            return Ok(Closing::of(how, why.to_string()));
+        }
+        let end = while_it_works(&mut login, RENEWAL, || app.token(Api::here(), url, role), &mut desk, || fit.run(computer, &session));
+        drop(login);
+        let usd = match &end {
+            Ok(End::NotStarted { .. }) => Some(0.0),
+            Ok(End::Ended(answer)) => answer.cost_usd,
+            Ok(End::TimedOut) | Err(_) => None,
+        };
+        // A conversation that did not start again is lost, unless the usage limit held it: that one comes back with time.
+        let lost = place.goes_on() && matches!(end, Ok(End::NotStarted { spent: false, .. }));
+        let closing = match end {
+            // Nobody knows how far it came, so it is no start that was refused.
+            Err(fault) => Closing::of(How::Error, fault.to_string()),
+            Ok(End::NotStarted { why, spent, .. }) => Closing { limit: spent, ..Closing::of(How::Error, why) },
+            Ok(End::TimedOut) if time < own => Closing::of(
+                How::Timeout,
+                format!("stopped {GRACE} min after the time of its run was over, which came before its own limit"),
+            ),
+            Ok(End::TimedOut) => Closing::of(How::Timeout, late(routine, minutes, prompt.settings)),
+            Ok(End::Ended(answer)) => self.closed(work, answer),
+        };
+        // One answer for the note and for the locks: the next session needs both, or neither.
+        let cut = is_cut(closing.how, lost).then(|| noted(desk.locks.mine()));
+        self.is_over(desk, cut.is_some());
+        if let Err(fault) = ledger.end(spending, usd) {
+            computer.warn(format!("the cost of the session is not noted, so it counts as one that told none: {fault}"));
+        }
+        notes.watch = goals.changed(computer, &clone, routine, self.folder);
+        notes.tasks = tasks_of(around);
+        keep_what_it_showed(computer, self.start, work);
+        match place.end(computer, routine, cut) {
+            Ok(dropped) => notes.dropped = dropped,
+            Err(fault) => computer.warn(format!("what the session left is not put in order: {fault}")),
+        }
+        Ok(closing)
+    }
+
+    fn is_over(&self, desk: Desk, was_cut: bool) {
+        if let Err(fault) = desk.end(was_cut) {
+            self.computer.warn(format!("{}: what the session held is not all given back: {fault}", self.routine.id()));
+        }
+    }
+
+    /// Its caches, and the names on its commits: on GitHub a commit leads back to the run and to its records here.
+    fn name_the_session(&self, env: &mut Environment, around: &Path, program: &Path, email: &str) -> Result<()> {
+        places::caches_in(&around.join(reach::CACHE)).into_iter().for_each(|(name, value)| env.set(name, value));
+        env.set("PULSAR_SESSION", around.join(reach::NOTE));
+        let name = format!("pulsar-{} ({})", self.routine.agent().unwrap_or(self.routine.id()), self.tag);
+        for who in ["AUTHOR", "COMMITTER"] {
+            env.set(&format!("GIT_{who}_NAME"), &name);
+            env.set(&format!("GIT_{who}_EMAIL"), email);
+        }
+        let own = program.parent().map(PathBuf::from);
+        let path = std::env::join_paths(own.into_iter().chain(std::env::split_paths(env.path())));
+        env.set("PATH", path.map_err(|error| Fault::new(format!("the PATH of the session: {error}")))?);
+        Ok(())
+    }
+
+    /// The report is the file that the session wrote: a hook that speaks last would replace the last message.
+    fn closed(&self, work: &WorkingCopy, answer: Answer) -> Closing {
+        let written = work.read(REPORT, LONGEST).map(|bytes| String::from_utf8_lossy(&bytes).trim().to_string());
+        let report = written.filter(|text| !text.is_empty()).unwrap_or(answer.text);
+        if let Err(fault) = files::write_whole(&self.folder.join("report.md"), &format!("{report}\n")) {
+            self.computer.warn(format!("the report is not kept whole: {fault}")); // its start is in the record
+        }
+        let blocked = report.to_lowercase().starts_with("blocked:");
+        let (how, summary) = match answer.cut {
+            Some(why) => (How::Cut, format!("cut: {why}; the next run goes on with it")),
+            None if answer.failed => (How::Error, report),
+            None if blocked => (How::Blocked, report),
+            None => (How::Success, report),
+        };
+        let told = Told { exit_code: answer.code, session_id: answer.conversation, cost_usd: answer.cost_usd };
+        Closing { how, summary, told: Some(told), limit: answer.spent }
+    }
+}
+
+fn late(routine: &Routine, minutes: u64, settings: &base::Table) -> String {
+    let checks = tables::table(settings, "ci").get("check_minutes").and_then(Value::as_f64).filter(|minutes| *minutes > 0.0);
+    let agent = routine.agent().unwrap_or(routine.id());
+    let why = checks.map_or_else(
+        || "when the checks are slow, `pulsar verify` measures them for `[ci] check_minutes`".to_string(),
+        |checks| {
+            format!(
+                "the full checks take about {checks} min: give the agent more `max_minutes`, or fewer `max_tasks`: `pulsar set \
+                 {agent}.max_minutes <n>`"
+            )
+        },
+    );
+    format!("stopped at its limit of {minutes} min; {why}")
+}
+
+#[cfg(test)]
+mod tests {
+    use base::systemd::Systemd;
+    use serde_json::json;
+
+    use super::*;
+
+    fn computer(at: &Path) -> Computer {
+        Computer::at(at, at.join("state"), at.join("config"), Systemd { units: at.join("units"), live: false }, vec![])
+    }
+
+    #[test]
+    fn only_the_last_working_copies_stay_and_each_record_does() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let here = computer(folder.path());
+        for day in 1..=5 {
+            let run = runs::folder(&here, "demo-max").join(format!("2026122{day}-070000"));
+            fs::create_dir_all(run.join("work/src")).expect("a folder");
+            fs::write(run.join("meta.json"), "{}").expect("a record");
+        }
+        keep_the_last(&here, "demo-max");
+        let left = runs::of(&here, "demo-max");
+        assert_eq!(left.iter().map(|run| run.join("work").exists()).collect::<Vec<_>>(), [false, false, true, true, true]);
+        assert!(left.iter().all(|run| run.join("meta.json").exists()));
+    }
+
+    /// Each start that is refused has a record too, so the copy of a cut session gets older than the last three.
+    #[test]
+    fn the_copy_of_a_cut_session_stays_until_it_goes_on() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let here = computer(folder.path());
+        let run = |day: u32| runs::folder(&here, "demo-max").join(format!("2026122{day}-070000/work"));
+        (1..=5).for_each(|day| fs::create_dir_all(run(day)).expect("a folder"));
+        let cut = Cut::first(&WorkingCopy::at(&run(1)).expect("a copy"), "11111111-1111-4111-8111-111111111111", base::Table::new(), "");
+        cut.keep(&here, "demo-max").expect("a note");
+        keep_the_last(&here, "demo-max");
+        let left = || (1..=5).map(|day| run(day).exists()).collect::<Vec<_>>();
+        assert_eq!(left(), [true, false, true, true, true]);
+        files::remove(&Cut::file(&here, "demo-max")).expect("it went on");
+        keep_the_last(&here, "demo-max");
+        assert_eq!(left(), [false, false, true, true, true]);
+    }
+
+    #[test]
+    fn an_agent_alone_works_for_a_branch_of_its_constellations() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let here = computer(folder.path());
+        let routine = |about: Value| Routine(about.as_object().cloned().expect("a table"));
+        let max = routine(json!({"id": "demo-max", "repo": "demo", "url": "https://github.com/acme/demo", "agent": "max"}));
+        let squad = |name: &str, agent: &str, target: &str| {
+            let about = json!({"id": format!("demo-{name}"), "repo": "demo", "url": "https://github.com/acme/demo", "constellation": name,
+                               "agents": [agent], "target": target});
+            files::write_whole(&routines::path_of(&here, &format!("demo-{name}")), &about.to_string()).expect("a routine");
+        };
+        assert_eq!(with_target(&here, &max).text("target"), "");
+        squad("a", "zoe", "agents/pulsar/other");
+        squad("b", "max:lion", "agents/pulsar/night");
+        assert_eq!(with_target(&here, &max).text("target"), "agents/pulsar/night");
+        squad("c", "max", COLLECT);
+        assert_eq!(with_target(&here, &max).text("target"), COLLECT);
+        let given = routine(json!({"id": "demo-max", "repo": "demo", "agent": "max", "target": "agents/pulsar/mine"}));
+        assert_eq!(with_target(&here, &given).text("target"), "agents/pulsar/mine");
+        // A review works for the branch that the pull request goes into, when a constellation of the reviewer does.
+        assert_eq!(usual_target(&here, &max, "agents/pulsar/night"), "agents/pulsar/night");
+        assert_eq!(usual_target(&here, &max, "main"), COLLECT);
+    }
+}

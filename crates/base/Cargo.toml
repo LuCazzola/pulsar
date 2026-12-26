@@ -1,0 +1,25 @@
+[package]
+name = "base"
+description = "What each part of pulsar stands on: the files of this computer, the settings, the team, the routines and their timers."
+version = "0.4.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+jiff = { version = "0.2", default-features = false, features = ["std", "tz-system"] }
+regex = "1"
+ring = "0.17"
+rustix = { version = "1", features = ["event", "fs", "process"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "1"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lib]
+doctest = false
+
+[lints]
+workspace = true

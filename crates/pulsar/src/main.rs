@@ -1,0 +1,522 @@
+//! The program `pulsar`: its commands. What they do is in the crates below, and what they show is in `show.rs`.
+mod accept;
+mod agents;
+mod app;
+mod doctor;
+mod guards;
+mod hook;
+mod job;
+mod login_test;
+mod on_github;
+mod page;
+mod paint;
+mod place;
+mod setup;
+mod show;
+mod sign_in;
+mod team;
+mod terminal;
+mod update;
+mod verify;
+
+use std::io::{IsTerminal, Write};
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::sync::Arc;
+
+use base::constellations::{self, Action};
+use base::runs::After;
+use base::set::{self, Change};
+use base::{Computer, Result, fail, install, pause, routines, sync};
+use clap::{Parser, Subcommand};
+use github::download;
+use run::restless::{Asked, GoingOn};
+use run::{passes, preflight, restless, review, stop};
+use serde_json::json;
+
+/// Local routines for coding agents.
+#[derive(Parser)]
+#[command(name = "pulsar", version, infer_long_args = true)]
+struct Args {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Make this program the one that the timers and a terminal start
+    Install,
+    /// The newest pulsar on this computer: the plugin, then the program
+    Update {
+        /// Return to the version that was installed before this one
+        #[arg(long)]
+        back: bool,
+    },
+    /// Make a repository's timers match your team and the settings on its default branch
+    Sync {
+        #[arg(default_value = ".")]
+        path: PathBuf,
+    },
+    /// Run a constellation now, or one agent alone: what its timer starts
+    Run { id: String },
+    /// Run a constellation pass after pass, until its time is over or nothing is left to do
+    Restless {
+        constellation: String,
+        #[arg(long)]
+        hours: Option<f64>,
+        #[arg(long, default_value = "")]
+        repo: String,
+        /// What this run is for, in words for its agents
+        #[arg(long, default_value = "", allow_hyphen_values = true)]
+        goal: String,
+        /// A milestone to move first in this run; repeat for more. A preference, not a rule. Or *fast, *even or *any: what to go
+        /// for in place of the ranking
+        #[arg(long, value_name = "MILESTONE", allow_hyphen_values = true)]
+        prefer: Vec<String>,
+        /// The program itself sets these two when it goes on as an updated one
+        #[arg(long, hide = true, default_value = "")]
+        until: String,
+        #[arg(long, hide = true, default_value_t = 0)]
+        cycle: u32,
+    },
+    /// Start the reviewer on one pull request, and on nothing else
+    Review {
+        pr: u64,
+        #[arg(default_value = "")]
+        repo: String,
+    },
+    /// Show the routines, their time and their last result
+    List,
+    /// Show the run history of a routine
+    Logs {
+        id: String,
+        /// How many runs, the last ones
+        #[arg(short, default_value_t = 5)]
+        n: usize,
+    },
+    /// The settings in use, and those that wait in an open pull request
+    Status {
+        #[arg(default_value = "")]
+        repo: String,
+    },
+    /// Stop every run for a repository
+    Pause {
+        #[arg(default_value = "")]
+        repo: String,
+    },
+    /// Allow the runs again
+    Resume {
+        #[arg(default_value = "")]
+        repo: String,
+    },
+    /// End a run after its present session
+    Stop {
+        constellation: String,
+        /// Let the agents of this round finish first; a restless run then starts no new one
+        #[arg(long, conflicts_with = "undo")]
+        round: bool,
+        /// The run goes on, as long as it has not ended
+        #[arg(long)]
+        undo: bool,
+        #[arg(long, default_value = "")]
+        repo: String,
+    },
+    /// Change a setting on this machine only
+    Set {
+        /// <constellation>.<key>, <constellation>.<agent>.<key> (there only), <agent>.<key>, or questions (on, off)
+        #[arg(default_value = "", value_name = "<name>.<key>")]
+        setting: String,
+        value: Option<String>,
+        /// Back to the usual value
+        #[arg(long)]
+        unset: bool,
+        /// Answer with one JSON object, for another program
+        #[arg(long)]
+        json: bool,
+        #[arg(long, default_value = "")]
+        repo: String,
+    },
+    /// Look at the settings that somebody changed in the repository, and let this computer use them
+    Accept {
+        #[arg(default_value = "")]
+        repo: String,
+    },
+    /// The account of a repository's sessions
+    Account {
+        /// Its configuration folder
+        folder: Option<PathBuf>,
+        #[arg(long, default_value = "")]
+        repo: String,
+        /// The coding agent, when it is not the usual one
+        #[arg(long, default_value = "")]
+        harness: String,
+    },
+    /// The coding agents and timers that are installed and configured on this computer
+    Available {
+        /// For another program: what the control page reads
+        #[arg(long)]
+        json: bool,
+        /// With --json: also what is installed, its version, and what was not checked
+        #[arg(long)]
+        details: bool,
+        #[arg(long, default_value = "")]
+        repo: String,
+    },
+    /// The agents' own GitHub identity: make their app with two buttons on GitHub, then check it
+    App {
+        #[arg(default_value = "")]
+        repo: String,
+        /// A new key of the app that exists already: the .pem file from the app's page
+        #[arg(long)]
+        key: Option<PathBuf>,
+    },
+    /// What is wrong with an agent's file, before it is used
+    Agent { file: PathBuf },
+    /// Your own agents, constellations and methods in one file, for a colleague
+    Team {
+        #[command(subcommand)]
+        action: Team,
+    },
+    /// Run the checks of a checkout as an agent would: in a copy, with the setup and the sandbox of a run
+    Verify {
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Test only the GitHub login inside a session
+        #[arg(long)]
+        login: bool,
+        /// What `pulsar setup` adds: the number of the plan whose yes it carries out
+        #[arg(long, default_value = "", hide = true)]
+        plan: String,
+    },
+    /// Check the install of a repository, item by item: `pass`, `FAIL` with the repair, or `note`
+    Doctor {
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// The program of the plugin, which the installed one must be
+        #[arg(long)]
+        plugin: Option<PathBuf>,
+    },
+    /// Compare what a repository has of pulsar with this version. Changes nothing unless asked
+    Compare(update::Compare),
+    /// Show a person a picture, a video or a chart with a task (for an agent session)
+    Show(page::Show),
+    /// Set up the control page for a repository, and sign your phone in
+    Page(page::Setup),
+    /// One look of the control page's loop: what its timer starts
+    #[command(hide = true)]
+    PageLook,
+    /// Write what the control page shows, now
+    Publish {
+        #[arg(default_value = "")]
+        repo: String,
+    },
+    /// Link a repository. With no step: show the plan, ask for one yes, and do it to the end
+    Setup {
+        #[command(subcommand)]
+        step: Option<Setup>,
+        #[arg(long, global = true, default_value = ".")]
+        path: PathBuf,
+    },
+    /// The hooks of the plugin
+    #[command(hide = true)]
+    Hook {
+        #[command(subcommand)]
+        hook: hook::Hook,
+    },
+    /// Add or remove a constellation on this machine only, from the agents that are here
+    Constellation {
+        #[command(subcommand)]
+        action: Constellation,
+    },
+    /// For a person: connect a computer or a cluster where agents may run jobs
+    Place {
+        #[command(subcommand)]
+        action: place::Action,
+    },
+    /// Where this project's jobs can run, and how to start one (for an agent session)
+    Places,
+    /// A long command in a closed box, at a place that the person connected
+    Job {
+        #[command(subcommand)]
+        action: job::Action,
+    },
+    /// One pass over all jobs: what their timer starts
+    #[command(hide = true)]
+    JobLook,
+    #[command(flatten)]
+    OnGithub(on_github::Command),
+    /// Checks each tool call of a session against its role; the coding agent runs it
+    RoleGuard { work: PathBuf },
+    /// Keeps a session's tools off its GitHub login; the coding agent runs it
+    LoginGuard { work: PathBuf },
+    /// Checks each command of a session; the coding agent runs it
+    SessionGuard { work: PathBuf },
+    /// Holds a talk's session to the files of its own folder; the coding agent runs it
+    TalkGuard { work: PathBuf },
+}
+
+#[derive(Subcommand)]
+enum Team {
+    /// Write them to a file
+    Save {
+        file: String,
+        #[arg(long, default_value = "")]
+        repo: String,
+    },
+    /// Read the team in a file, and use it after your yes
+    Take { file: String },
+}
+
+#[derive(Subcommand)]
+enum Setup {
+    /// Show the exact changes, and the number of the plan. Nothing starts
+    Plan(setup::Plan),
+    /// Do the plan that was shown, after your yes; without a number, go on where it stopped
+    Apply(setup::Apply),
+    /// Measure every gate; changes nothing in the repository or on GitHub
+    Status,
+    /// Open a pull request that takes the files of an older pulsar out of the repository
+    Clean,
+}
+
+#[derive(Subcommand)]
+enum Constellation {
+    /// A new one
+    Add {
+        name: String,
+        /// In the order in which they run
+        #[arg(required = true)]
+        agents: Vec<String>,
+        #[arg(long, default_value = "")]
+        description: String,
+        /// A calendar expression, such as "Mon..Fri *-*-* 22:00:00"; without it, it starts by hand only
+        #[arg(long, default_value = "")]
+        schedule: String,
+        #[arg(long, default_value = "")]
+        repo: String,
+    },
+    /// Other agents, or another order; without a name, the usual ones again
+    Agents {
+        name: String,
+        agents: Vec<String>,
+        #[arg(long, default_value = "")]
+        repo: String,
+    },
+    /// Leave one out; its history stays
+    Remove {
+        name: String,
+        #[arg(long, default_value = "")]
+        repo: String,
+    },
+    /// Bring back one that was removed
+    Back {
+        name: String,
+        #[arg(long, default_value = "")]
+        repo: String,
+    },
+}
+
+fn main() -> ExitCode {
+    let command = match Args::parse().command {
+        Command::RoleGuard { work } => return guards::answer(guards::Which::Role, &work),
+        Command::LoginGuard { work } => return guards::answer(guards::Which::Login, &work),
+        Command::SessionGuard { work } => return guards::answer(guards::Which::Session, &work),
+        Command::TalkGuard { work } => return guards::answer(guards::Which::Talk, &work),
+        Command::Hook { hook } => return hook::run(&hook), // before all that can fail
+        command => command,
+    };
+    let looks = paint::start(at_terminal() && !gives_data(&command));
+    let done = Computer::here().map(Arc::new).and_then(|computer| {
+        if looks {
+            computer.dress(paint::text);
+        }
+        run(&computer, command)
+    });
+    match done {
+        Ok(code) => code,
+        Err(fault) => {
+            let fault = format!("pulsar: {fault}");
+            let _ = writeln!(std::io::stderr(), "{}", if std::io::stderr().is_terminal() { paint::text(&fault) } else { fault });
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Whether a person sits at this program, and not a coding agent.
+fn at_terminal() -> bool {
+    std::io::stdin().is_terminal() && base::computer::variable("CLAUDECODE").is_none()
+}
+
+/// Whether the output is data and not words: each `--json`, and a comparison, whose lines are those of files.
+fn gives_data(command: &Command) -> bool {
+    match command {
+        Command::Set { json, .. } | Command::Available { json, .. } => *json,
+        Command::Compare(_) => true,
+        _ => false,
+    }
+}
+
+fn run(computer: &Arc<Computer>, command: Command) -> Result<ExitCode> {
+    // The files of a checkout get the rights that the person's shell gives them.
+    if !matches!(command, Command::Compare(_)) {
+        computer.keep_private();
+    }
+    match command {
+        // What a session downloaded or copied must not become the program of the timers and the hooks.
+        Command::Install | Command::Update { .. } if base::computer::in_session_of_an_agent() => {
+            return fail("`pulsar install` and `pulsar update` are the owner's; an agent session does not run them");
+        }
+        Command::Install => install::install(computer)?,
+        Command::Update { back: true } => install::back(computer)?,
+        Command::Update { back: false } => install::update(computer, &download::file)?,
+        Command::Team { action: Team::Save { file, repo } } => team::save(computer, &file, &repo)?,
+        Command::Team { action: Team::Take { file } } => team::take(computer, &file)?,
+        Command::Compare(compare) => update::compare(computer, &compare)?,
+        Command::Show(asked) => page::show(computer, &asked)?,
+        Command::Setup { step: Some(Setup::Plan(asked)), path } => setup::plan(computer, &path, asked.answers.as_deref())?,
+        Command::Page(asked) => page::page(computer, &asked)?,
+        Command::PageLook => requests::page_look(computer)?,
+        Command::Publish { repo } => {
+            if !page::publish(computer, &routines::named_or_here(computer, &repo)?) {
+                return Ok(ExitCode::FAILURE);
+            }
+        }
+        Command::Setup { step: Some(Setup::Clean), path } => update::clean(computer, &path)?,
+        Command::Setup { step: Some(Setup::Status), path } => return setup::status(computer, &path),
+        Command::Setup { step: Some(Setup::Apply(asked)), path } => return setup::apply(computer, &path, Some(&asked)),
+        Command::Setup { step: None, path } => return setup::apply(computer, &path, None),
+        Command::Verify { path, login, plan } => {
+            if !verify::verify(computer, &path, login, &plan)? {
+                return Ok(ExitCode::FAILURE);
+            }
+        }
+        Command::Doctor { path, plugin } => {
+            if !doctor::doctor(computer, &path, plugin.as_deref())? {
+                return Ok(ExitCode::FAILURE);
+            }
+        }
+        Command::Sync { path } => sync::in_checkout(computer, &path)?,
+        Command::Run { id } => {
+            if !passes::run(computer, &id)? {
+                return Ok(ExitCode::FAILURE);
+            }
+        }
+        Command::Restless { constellation, hours, repo, goal, prefer, until, cycle } => {
+            let repo = routines::named_or_here(computer, &repo)?;
+            let going_on = (!until.is_empty()).then_some(GoingOn { until, passes: cycle });
+            if !restless::restless(computer, &Asked { repo, constellation, hours, goal, prefer, going_on })? {
+                return Ok(ExitCode::FAILURE);
+            }
+        }
+        Command::Review { pr, repo } => {
+            if !review::review(computer, &routines::named_or_here(computer, &repo)?, pr)? {
+                return Ok(ExitCode::FAILURE);
+            }
+        }
+        Command::List => show::list(computer)?,
+        Command::Logs { id, n } => show::logs(computer, &id, n)?,
+        Command::Status { repo } => show::status(computer, &routines::named_or_here(computer, &repo)?)?,
+        Command::Pause { repo } => {
+            let repo = pause::known(computer, &repo)?;
+            pause::put(computer, &repo)?;
+            computer.tell(format!("{repo}: paused"));
+            if let Some(jobs) = jobs::view::going_on(computer, &repo) {
+                computer.tell(jobs);
+            }
+        }
+        Command::Resume { repo } => {
+            let repo = pause::known(computer, &repo)?;
+            pause::lift(computer, &repo, at_terminal())?;
+            computer.tell(format!("{repo}: resumed"));
+        }
+        Command::Stop { constellation, round, undo, repo } => {
+            let repo = routines::named_or_here(computer, &repo)?;
+            let routine = routines::load(computer, &format!("{repo}-{}", base::text::slug(&constellation)))?;
+            if routine.constellation().is_none() {
+                return fail(format!("'{constellation}' is not a constellation of '{repo}'"));
+            }
+            let after = if round { After::Round } else { After::Session };
+            computer.tell(if undo { stop::undo(computer, &routine)? } else { stop::plan(computer, &routine, after)? });
+            preflight::show_on_the_page(computer, &repo);
+        }
+        Command::Set { setting, value, unset, json, repo } => {
+            let change = Change { repo: &repo, setting: &setting, value: value.as_deref(), unset };
+            if json {
+                return Ok(answer(computer, &change));
+            }
+            set::set(computer, &change, &agents::Asked(computer))?;
+        }
+        Command::Accept { repo } => accept::accept(computer, &repo)?,
+        Command::Account { folder, repo, harness } => {
+            if !agents::account(computer, folder.as_deref(), &repo, &harness)? {
+                return Ok(ExitCode::FAILURE);
+            }
+        }
+        Command::Available { json, details, repo } => agents::available(computer, &repo, json, details)?,
+        Command::App { repo, key } => {
+            if !app::app(computer, &repo, key.as_deref())? {
+                return Ok(ExitCode::FAILURE);
+            }
+        }
+        Command::Agent { file } => {
+            let problems = constellations::agent_problems(&file)?;
+            if !problems.is_empty() {
+                computer.tell(problems.iter().map(|problem| format!("- {problem}")).collect::<Vec<_>>().join("\n"));
+                return Ok(ExitCode::FAILURE);
+            }
+            computer.tell("the agent's file is complete");
+        }
+        Command::Constellation { action } => constellation(computer, &action)?,
+        Command::Place { action } => place::place(computer, action)?,
+        Command::Places => job::places(computer)?,
+        Command::Job { action } => {
+            if !job::job(computer, action)? {
+                return Ok(ExitCode::FAILURE);
+            }
+        }
+        Command::JobLook => jobs::watcher::watch(computer)?,
+        Command::OnGithub(command) => on_github::run(computer, command)?,
+        Command::Hook { .. }
+        | Command::RoleGuard { .. }
+        | Command::LoginGuard { .. }
+        | Command::SessionGuard { .. }
+        | Command::TalkGuard { .. } => {
+            unreachable!("main answers for a guard and a hook")
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// `pulsar set --json`: one JSON object on standard output, also for a fault.
+fn answer(computer: &Computer, change: &Change) -> ExitCode {
+    computer.talk_aside();
+    let (answer, code) = match set::set(computer, change, &agents::Asked(computer)) {
+        Ok(mut answer) => {
+            answer["ok"] = json!(true);
+            (answer, ExitCode::SUCCESS)
+        }
+        Err(fault) => (json!({"ok": false, "error": fault.to_string()}), ExitCode::FAILURE),
+    };
+    let _ = writeln!(std::io::stdout(), "{}", base::text::json(&answer));
+    code
+}
+
+fn constellation(computer: &Computer, action: &Constellation) -> Result<()> {
+    let (repo, name, change, done) = match action {
+        Constellation::Add { name, agents, description, schedule, repo } => {
+            (repo, name, Action::Add { agents, description, schedule }, "is there, on this machine only".to_string())
+        }
+        Constellation::Agents { name, agents, repo } => {
+            let who = if agents.is_empty() { "its usual agents".to_string() } else { agents.join(", ") };
+            (repo, name, Action::Agents(agents), format!("runs {who}, from its next pass"))
+        }
+        Constellation::Remove { name, repo } => (repo, name, Action::Remove, "is removed on this machine".to_string()),
+        Constellation::Back { name, repo } => (repo, name, Action::Back, "is back".to_string()),
+    };
+    if name.is_empty() {
+        return fail("name the constellation");
+    }
+    constellations::change(computer, &routines::named_or_here(computer, repo)?, name, &change)?;
+    computer.tell(format!("{name} {done}"));
+    Ok(())
+}

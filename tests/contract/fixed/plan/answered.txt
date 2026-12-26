@@ -1,0 +1,49 @@
+Pulsar setup for acme/demo, OWN
+
+Scheduled agents will work on this repository. Their work waits on `agents/pulsar/main` until you take it.
+
+What the agents get
+- check unit: make test
+- check build: make
+- setup of a fresh copy: make deps
+    It runs before each session, in a sandbox of its own: it writes in the copy, and sees no login
+- network: only github.com, api.github.com, pypi.org
+- hidden files: ~; open to read: ~/data
+- writes outside their copy: none
+- files only you change: pulsar's own, docs/
+- people they listen to: you, bob:2
+- people who start and set them from the page: you, eve
+- your agents, and what each may do: builder code, gardener code, planner plan, reviewer review, reviewer-2 challenge, scientist research
+- your own pull requests: the reviewer decides them too; a pause stops them
+- starts, Asia/Tokyo: code-gardeners Sun *-*-* 05:00:00; dev-squad *-*-* 04:00:00; dream-team *-*-* 01:00:00; task-radar Mon..Fri *-*-* 13:00:00
+- by hand only: bug-squad, research-lab
+- Claude account: <case>/home/.claude   (from: this session's account)
+- GitHub identity: their own GitHub App
+
+On this computer
+- install the runner <version> in <case>/state/bin/pulsar. The SHA-256 of its files: OWN
+- run the checks once in the sandbox, on your Claude Code plan; then make 4 timers
+- let the timers run while you are logged out (linger)
+- add pulsar's skills to Claude Code
+
+In the repository, on the new branch `pulsar-init`
+- add .skills/pulsar/config.toml, .skills/pulsar/RULES.md, .github/workflows/pulsar-owner.yml
+- add a section to CLAUDE.md; everything else in it stays
+
+On GitHub
+- labels: create the labels ci, ready-for-agent, in-progress, in-review, changes-requested, blocked, ready-for-human, and the milestone Issueless
+- push: push `pulsar-init`, and after your merge make the branch `agents/pulsar/main`
+- pr: open a pull request from `pulsar-init` into `main`
+- protect: set branch protection, after your merge. You then change `main` only through pull requests, administrators too
+    More than one person can push here, so another person approves each pull request into `main`,
+    and a new commit takes the approval back. Who pushed the last commit cannot approve it. `"second_person": false` in the answers leaves this out
+    now  main: no protection
+    then main: {"required_status_checks": {"strict": false, "checks": [{"context": "pulsar/review", "app_id": -1}]}, "enforce_admins": true, "required_pull_request_reviews": {"required_approving_review_count": 1, "dismiss_stale_reviews": true, "require_last_push_approval": true}, "restrictions": null}
+    now  agents/pulsar/main: no protection
+    then agents/pulsar/main: {"required_status_checks": {"strict": false, "checks": [{"context": "pulsar/review", "app_id": "<the agents' app>"}]}, "enforce_admins": false, "required_pull_request_reviews": {"required_approving_review_count": 0}, "restrictions": null}
+
+Your part after the yes
+- merge the pull request
+The setup waits for your merge and goes on by itself
+
+To start: pulsar setup apply --OWN

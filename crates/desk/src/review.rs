@@ -1,0 +1,293 @@
+//! What a session decides about the work of others: a verdict, a merge, and the points against a result.
+use base::text::pattern;
+use base::{Fault, Result, fail};
+use github::data::{Comment, Issue, Pull, Run};
+use github::labels::Labels;
+use github::records::signed;
+use github::reviews::{Checks, REVIEW, approval, checks_of, is_approved};
+use github::trust::Whose;
+use github::writing::calls_nobody;
+use github::{Asks, Session, reading};
+use guard::note::{Note, Role, beside};
+use guard::notebook::{self, Entry};
+use guard::session::runner as memory;
+use guard::trust::Standing;
+use guard::writing::is_header;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::commits::{Commits, protected};
+use crate::desk::no;
+use crate::project::{Now, issue_of};
+use crate::{Desk, Name};
+
+/// A second try after a cut line comes soon.
+const AGAIN_SECONDS: i64 = 3600;
+
+/// How the merge of one pull request went.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Merging {
+    Merged(String),
+    /// It is approved, and why it does not merge now.
+    Waits(String),
+    /// It is not approved, or a person merges it.
+    Left,
+}
+
+impl Desk<'_> {
+    /// The pull request that a reviewer names, when it is one that the reviewer decides.
+    fn reviewed(&mut self, now: &Now, number: u64, doing: &str) -> Result<Pull> {
+        let pull: Pull = now.hands.github().get(&format!("/pulls/{number}"))?;
+        if pull.number != number || pull.state != "open" {
+            return fail(format!("#{number} is not open"));
+        }
+        now.is_decided_here(&pull, doing)?;
+        self.lock(now, Name::Pull(number))?;
+        Ok(pull)
+    }
+
+    /// The reviewer's decision, whole: the comment, the status on the commit that was read, and then the merge, or the issue back
+    /// to its author.
+    pub(crate) fn verdict(&mut self, now: &Now, number: u64, named: Option<&str>, approve: bool, body: &str) -> Result<String> {
+        self.is_for(&[Role::Review])?;
+        let read = memory::decided(self.work, "verdict", number, approve).map_err(no)?;
+        let doing = "posting its status";
+        let pull = self.reviewed(now, number, doing)?;
+        let (sha, github) = (&pull.head.sha, now.hands.github());
+        // Nothing of the working copy counts here, because the code under review runs there too.
+        if !read.contains(sha) || named.is_some_and(|named| !sha.starts_with(&named.to_lowercase())) {
+            return fail(format!(
+                "#{number} is at {}, and you did not check that commit out in this session. Run `git fetch origin && git checkout --detach \
+                 {sha}`, read that, then decide",
+                sha.chars().take(10).collect::<String>()
+            ));
+        }
+        if body.trim().is_empty() {
+            return fail("say in the text what you checked, or what must change");
+        }
+        calls_nobody(body)?;
+        // A status is the commit's, so it counts for each pull request with this head.
+        for other in now.ours(&format!("/commits/{sha}/pulls"))? {
+            if other.state != "closed" && other.head.sha == *sha {
+                now.is_decided_here(&other, doing)?;
+            }
+        }
+        let of_an_agent = now.policy.whose(&pull) == Whose::Agent;
+        if approve {
+            if let Some(why) = why_unchecked(now, sha)? {
+                return fail(format!("{why} of #{number}: do not approve it now. Send it back when a check failed, else look again later"));
+            }
+            if of_an_agent {
+                let changed = Commits::with(now.hands.tray()?, &now.clone)?.changed(sha, &pull.base.branch)?;
+                let touched = protected(&changed, self.project.protected);
+                if !touched.is_empty() {
+                    let some = touched.into_iter().take(5).collect::<Vec<_>>().join(", ");
+                    return fail(format!("#{number} changes protected files ({some}), which no agent does: send it back"));
+                }
+            }
+        }
+        self.say(now, number, body)?;
+        let (state, words) =
+            if approve { ("success", approval(number, &pull.base.branch)) } else { ("failure", "The reviewer sent it back".to_string()) };
+        github.post(&format!("/statuses/{sha}"), &json!({"state": state, "context": REVIEW, "description": words}))?;
+        if approve {
+            if self.project.is_paused() {
+                return Ok(format!("#{number} is approved. Pulsar is paused, so nothing merges now"));
+            }
+            return Ok(match merge_one(now, number) {
+                Ok(Merging::Merged(line) | Merging::Waits(line)) => line,
+                Ok(Merging::Left) => format!("#{number} is approved, and waits for the human to merge it"),
+                // The approval is there, and the runner tries the merge again after the pass.
+                Err(fault) => format!("#{number} is approved, and did not merge now: {}", fault.first_line()),
+            });
+        }
+        if let Some(issue) = issue_of(&pull.head.branch)?.filter(|_| of_an_agent) {
+            self.move_issue(now, issue, "changes-requested")?;
+        }
+        Ok(format!("#{number} is sent back"))
+    }
+
+    /// Merge what the reviewer approved, at the approved commit.
+    pub(crate) fn merge(&mut self, now: &Now, number: u64) -> Result<String> {
+        self.is_for(&[Role::Review])?;
+        memory::decided(self.work, "merge", number, false).map_err(no)?;
+        let there: Pull = now.hands.github().get(&format!("/pulls/{number}"))?;
+        if there.merged == Some(true) {
+            return Ok(format!("#{number} is merged already"));
+        }
+        self.reviewed(now, number, "merging it")?;
+        match merge_one(now, number)? {
+            Merging::Merged(line) => Ok(line),
+            Merging::Waits(line) => fail(line),
+            Merging::Left => fail(format!(
+                "#{number} is not merged: its last commit has no approval of the reviewer (`pulsar verdict` gives it), or the human merges it"
+            )),
+        }
+    }
+
+    /// What an agent found against a result, once for each question, and the way back to the one who answers it.
+    pub(crate) fn challenge(&mut self, now: &Now, number: u64, body: &str) -> Result<String> {
+        self.is_for(&[Role::Challenge])?;
+        memory::decided(self.work, "challenge", number, false).map_err(no)?;
+        let points = body.trim();
+        if points.is_empty() {
+            return fail("say what you did to break its result");
+        }
+        let weak = weak_points(points);
+        if !weak.is_empty() {
+            return fail(format!("each point needs a number or a run, or it is an opinion: {}", weak.join("; ")));
+        }
+        calls_nobody(points)?;
+        let github = now.hands.github();
+        memory::trusted_issue(self.work, github, number, false).map_err(no)?;
+        let (note, issue) = (Note::of(self.work).map_err(no)?, github.get::<Issue>(&format!("/issues/{number}"))?);
+        let labels = issue.label_names();
+        let waits = labels.contains(&&*Labels::noted(&note.labels).name("in-review"));
+        if !waits || note.mark.as_deref().is_some_and(|mark| !mark.is_empty() && !labels.contains(&mark)) {
+            return fail(format!("#{number} is no result that waits for you: `pulsar issues` lists those in `in-review`"));
+        }
+        let text = format!("### Points against the result\n\n{points}");
+        let comments: Vec<Value> = github.all(&format!("/issues/{number}/comments"))?;
+        if notebook::entries(&comments, &now.policy.trust).contains(&Entry::Points) && !self.said(now, number, &text)? {
+            return fail(format!("#{number} has its points already, and they are written once for each question"));
+        }
+        self.lock(now, Name::Issue(number))?;
+        self.say(now, number, &text)?;
+        self.move_issue(now, number, "changes-requested")?;
+        Ok(format!("your points are on #{number}, and its author answers them"))
+    }
+
+    /// A record on a pull request, which a session's own token cannot write there.
+    pub(crate) fn comment(&mut self, now: &Now, number: u64, body: &str) -> Result<String> {
+        if !is_header(body) {
+            return fail("a comment starts with the header line: `pulsar record` writes it");
+        }
+        calls_nobody(body)?;
+        let github = now.hands.github();
+        now.is_no_strangers(&github.get(&format!("/pulls/{number}"))?, "a comment")?;
+        if !self.said(now, number, body.split_once('\n').map_or("", |(_, text)| text))? {
+            github.post(&format!("/issues/{number}/comments"), &json!({"body": body}))?;
+        }
+        Ok(format!("commented on #{number}"))
+    }
+
+    /// The end of the log of each job that failed in a run. The log lies on another host, which no session reaches.
+    pub(crate) fn log(&mut self, now: &Now, run: u64) -> Result<String> {
+        #[derive(Deserialize)]
+        struct Job {
+            id: u64,
+            name: String,
+            conclusion: Option<String>,
+        }
+        let github = now.hands.github();
+        let about: Run = github.get(&format!("/actions/runs/{run}"))?;
+        if !reading::is_own(&about, &now.policy) {
+            return fail("this run is of a fork or another repository, so its log is anybody's text: leave it");
+        }
+        let mut jobs: Vec<Job> = github.all_under(&format!("/actions/runs/{run}/jobs"), "jobs")?;
+        jobs.retain(|job| matches!(job.conclusion.as_deref(), Some("failure" | "timed_out")));
+        let mut out = Vec::new();
+        for job in jobs.iter().take(5) {
+            let text = github.log(job.id)?;
+            let text = pattern(r"\x1b\[[0-9;]*[A-Za-z]").replace_all(&text, "");
+            let time = pattern(r"^\S+Z ");
+            let lines: Vec<String> = text.lines().map(|line| time.replace(line, "").chars().take(400).collect()).collect();
+            out.push(format!("=== {}: {}", job.name, job.conclusion.as_deref().unwrap_or("")));
+            out.extend(lines[lines.len().saturating_sub(150)..].iter().cloned());
+        }
+        if out.is_empty() {
+            let state = about.conclusion.or(about.status).unwrap_or_else(|| "not known".into());
+            return Ok(format!("no job of this run failed: it is {state}"));
+        }
+        Ok(out.join("\n"))
+    }
+
+    // --- what they share ---
+
+    /// Whether the agents said this just now: a second try after a cut line writes nothing twice.
+    fn said(&self, now: &Now, number: u64, text: &str) -> Result<bool> {
+        let since = jiff::Timestamp::now().as_second() - AGAIN_SECONDS;
+        let comments: Vec<Comment> = now.hands.github().all(&format!("/issues/{number}/comments"))?;
+        Ok(comments.iter().any(|comment| {
+            now.policy.standing(comment.user.as_ref()) == Some(Standing::Agents)
+                && comment.when().parse::<jiff::Timestamp>().is_ok_and(|when| when.as_second() > since)
+                && comment.text().split_once('\n').is_some_and(|(_, said)| said.trim() == text.trim())
+        }))
+    }
+
+    /// Comment under the header of the session, once.
+    fn say(&self, now: &Now, number: u64, text: &str) -> Result<()> {
+        if self.said(now, number, text)? {
+            return Ok(());
+        }
+        let session = Session::of(beside(self.work, "session.json"))?;
+        now.hands.github().post(&format!("/issues/{number}/comments"), &json!({"body": signed(&session, text)?})).map(drop)
+    }
+
+    /// Give an issue one work state.
+    fn move_issue(&self, now: &Now, number: u64, state: &str) -> Result<()> {
+        let (note, github) = (Note::of(self.work).map_err(no)?, now.hands.github());
+        let issue: Issue = github.get(&format!("/issues/{number}"))?;
+        let labels = Labels::noted(&note.labels).moved(&issue.label_names(), state);
+        github.patch(&format!("/issues/{number}"), &json!({"labels": labels})).map(drop)
+    }
+}
+
+/// Why the checks of a commit let nothing merge, None when they do.
+fn why_unchecked(now: &Now, sha: &str) -> Result<Option<&'static str>> {
+    // Any word there counts as yes, as the page and Python read it: `"true"` in quotes may not end the wait for a check.
+    let needed = base::tables::says(base::tables::table(now.project.settings, "ci").get("runs_checks"));
+    Ok(match checks_of(now.hands.github(), sha)? {
+        Checks::Failure => Some("a check failed"),
+        Checks::Pending => Some("a check still runs"),
+        Checks::None if needed => Some("no check ran, and `[ci] runs_checks` is true, for the last commit"),
+        Checks::None | Checks::Success => None,
+    })
+}
+
+/// Merge one pull request that the reviewer approved. Only an agent's, into the target of its constellation, and only at the
+/// commit that was approved: a push in between stops it.
+pub(crate) fn merge_one(now: &Now, number: u64) -> Result<Merging> {
+    let (github, target) = (now.hands.github(), now.target()?);
+    if now.merges.branches.iter().any(|branch| branch == target.branch()) {
+        return Ok(Merging::Left);
+    }
+    let pull: Pull = github.get(&format!("/pulls/{number}"))?;
+    let sha = &pull.head.sha;
+    let is_ours = now.policy.whose(&pull) == Whose::Agent && pull.base.branch == target.branch();
+    if pull.number != number || !is_ours || pull.draft || pull.state != "open" {
+        return Ok(Merging::Left);
+    }
+    if !is_approved(github, &now.policy, sha, number, target.branch())? {
+        return Ok(Merging::Left);
+    }
+    if let Some(why) = why_unchecked(now, sha)? {
+        return Ok(Merging::Waits(format!("#{number} is approved and waits: {why}")));
+    }
+    if pull.changed_files.is_none() {
+        return Err(Fault::new(format!("GitHub did not say how many files #{number} changes")));
+    }
+    // GitHub lists the files of the branch as it is at that moment. The second look reads the very commit that merges.
+    let kept = now.merges.are_the_owners(github, &pull)?
+        || now.merges.keeps_files() && now.merges.keeps(&Commits::with(now.hands.tray()?, &now.clone)?.brings(sha, target.branch())?);
+    if kept {
+        return Ok(Merging::Left); // the page and `pulsar waiting` say that it waits for the owner
+    }
+    if pull.mergeable == Some(false) {
+        let into = target.branch();
+        return Ok(Merging::Waits(format!("#{number} is approved and does not merge cleanly into {into}: the reviewer sends it back")));
+    }
+    github.put(&format!("/pulls/{number}/merge"), &json!({"merge_method": "squash", "sha": sha}))?;
+    let _ = now.delete(&pull.head.branch, sha); // else the runner does it after the pass
+    Ok(Merging::Merged(format!("#{number} merged: the reviewer had approved it")))
+}
+
+/// The points that have neither a number nor a run in them.
+fn weak_points(text: &str) -> Vec<String> {
+    let points = pattern(r"(?m)^\s*(?:[-*]|[0-9]+[.)])\s+(.+)");
+    let weak = points
+        .captures_iter(text)
+        .map(|found| found[1].to_string())
+        .filter(|point| !point.contains(|sign: char| sign == '`' || sign.is_ascii_digit()));
+    weak.map(|point| point.chars().take(80).collect()).take(3).collect()
+}

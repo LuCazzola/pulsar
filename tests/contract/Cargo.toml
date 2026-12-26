@@ -1,0 +1,33 @@
+[package]
+name = "contract"
+description = "Tests pulsar from outside: it starts the program that PULSAR_BIN names, and looks at what it does."
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+autotests = false
+
+[dependencies]
+regex = "1"
+ring = "0.17"
+rustix = { version = "1", features = ["fs", "param", "pty"] }
+serde_json = "1"
+tempfile = "3"
+
+# What stands in for `claude`, `gh`, `systemctl` and the like in the PATH of a case.
+[[bin]]
+name = "stand-in"
+path = "src/stand_in/main.rs"
+test = false
+
+[lib]
+test = false
+doctest = false
+
+# One program holds all cases, so they run at the same time. `tests/all.rs` names each file of them.
+[[test]]
+name = "all"
+path = "tests/all.rs"
+
+[lints]
+workspace = true

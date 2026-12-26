@@ -1,0 +1,2 @@
+<job>  done     test of far  far  0.0 of 0.1 h
+<job>  done     train  #5  far  0.0 of 0.1 h

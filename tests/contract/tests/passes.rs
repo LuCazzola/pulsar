@@ -1,0 +1,453 @@
+//! The order of a run: its agents, its rounds, its lines, a restless run, and the ways to end one.
+use contract::github::{bot, owner};
+use contract::stage::{Pull, TARGET, config, does};
+use contract::{Stage, World, json_file, world};
+use serde_json::{Value, json};
+
+/// Agents that may write code, in a repository whose timers are there.
+fn team(agents: &[&str], constellations: &[(&str, &str)]) -> World {
+    let world = world!();
+    for name in agents {
+        world.agent(name, "code");
+    }
+    for (name, table) in constellations {
+        world.constellation(name, table);
+    }
+    world.sync();
+    world
+}
+
+fn did() -> Value {
+    json!({"report": "Did it."})
+}
+
+fn idle() -> Value {
+    json!({"report": "nothing to do"})
+}
+
+/// A session that lasts until the case writes the file `go`.
+fn held(world: &World, report: &str) -> Value {
+    let command = format!("until [ -e '{}' ]; do sleep 0.05; done", world.path("go").display());
+    json!({"report": report, "calls": [{"tool": "Bash", "input": {"command": command}}]})
+}
+
+#[test]
+fn agents_run_in_their_order_and_a_loop_goes_on_while_there_is_work() {
+    let table = |rounds: u32| format!("agents = [\"zoe\", \"max\", \"ann\"]\nloop = [\"max\", \"ann\"]\nmax_rounds = {rounds}\n");
+    let world = team(&["zoe", "max", "ann"], &[("long", &table(4)), ("short", &table(2))]);
+    world.plays("zoe", json!([did()]));
+    world.plays("ann", json!([idle()]));
+    // In the first run `max` finds work twice, so the third round is the last. In the second it always finds some.
+    world.plays("max", json!([did(), did(), idle(), did()]));
+    let ran = world.pulsar(&["run", "demo-long"]);
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    assert_eq!(world.worked(), ["zoe", "max", "ann", "max", "ann", "max", "ann"], "{ran:?}");
+    let ran = world.pulsar(&["run", "demo-short"]);
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    assert_eq!(world.worked()[7..], ["zoe", "max", "ann", "max", "ann"], "{ran:?}");
+}
+
+#[test]
+fn only_a_line_with_a_ready_task_runs() {
+    let lines = "first = [\"zoe\"]\n[branches.build]\nagents = [\"max\"]\n[branches.research]\nmark = \"explore\"\nagents = [\"ann\"]\n";
+    let world = team(&["zoe", "max", "ann"], &[("squad", lines)]);
+    for name in ["zoe", "max", "ann"] {
+        world.plays(name, json!([idle()]));
+    }
+    let task = |labels: &[&str], login: &str, id: u32| {
+        let labels: Vec<Value> = labels.iter().map(|name| json!({"name": name})).collect();
+        json!({"number": 5, "title": "A task", "state": "open", "body": "", "labels": labels, "assignees": [], "assignee": null,
+               "user": {"login": login, "id": id, "type": "User"}, "html_url": "https://github.com/acme/demo/issues/5", "node_id": "I_5"})
+    };
+    let mut before = 0;
+    for (tasks, wanted) in [
+        (json!([]), &["zoe"][..]),
+        (json!([task(&["ready-for-agent"], "acme", 1)]), &["zoe", "max"]),
+        (json!([task(&["ready-for-agent", "explore"], "acme", 1)]), &["zoe", "ann"]),
+        (json!([task(&["blocked"], "acme", 1)]), &["zoe"]),
+        (json!([task(&["ready-for-agent"], "mallory", 66)]), &["zoe"]),
+    ] {
+        world.github.answer("GET /repos/acme/demo/issues", 200, tasks.clone());
+        let ran = world.pulsar(&["run", "demo-squad"]);
+        assert_eq!(ran.code, Some(0), "{ran:?}");
+        assert_eq!(world.worked()[before..], *wanted, "with {tasks}: {ran:?}");
+        before += wanted.len();
+    }
+}
+
+/// What starts the line without a label besides a free task, and a task that is not free.
+#[test]
+fn a_line_leaves_the_task_of_another_computer_and_takes_a_pull_request_that_waits() {
+    let lines = "first = [\"zoe\"]\n[branches.build]\nagents = [\"max\"]\n[branches.research]\nmark = \"explore\"\nagents = [\"ann\"]\n";
+    let world = team(&["zoe", "max", "ann"], &[("squad", lines)]);
+    for name in ["zoe", "max", "ann"] {
+        world.plays(name, json!([idle()]));
+    }
+    let runs = |wanted: &[&str], why: &str| {
+        let before = world.sessions().len();
+        let ran = world.pulsar(&["run", "demo-squad"]);
+        assert_eq!(ran.code, Some(0), "{ran:?}");
+        assert_eq!(world.worked()[before..], *wanted, "{why}: {ran:?}");
+    };
+    let task = json!([{"number": 5, "title": "A task", "state": "open", "body": "", "labels": [{"name": "in-progress"}], "assignees": [],
+                       "user": {"login": "acme", "id": 1, "type": "User"}, "node_id": "I_5"}]);
+    world.github.answer("GET /repos/acme/demo/issues", 200, task);
+    let hub = world.path("demo.git").display().to_string();
+    world.lock_elsewhere("issue-5");
+    runs(&["zoe"], "another computer works on the task");
+    world.write("state/page/computer.json", &json!({"id": "0123456789abcdef", "name": "attic"}).to_string());
+    runs(&["zoe", "max"], "an agent of this computer has the task, and goes on with it");
+    world.git(&["-C", &hub, "update-ref", "-d", "refs/pulsar/locks/issue-5"], "");
+    runs(&["zoe", "max"], "nobody works on the task");
+
+    world.github.answer("GET /repos/acme/demo/issues", 200, json!([]));
+    let sha = "a".repeat(40);
+    let pull = |login: &str, id: u32| {
+        json!([{"number": 31, "title": "A change", "state": "open", "body": "", "user": {"login": login, "id": id, "type": "Bot"},
+                "head": {"ref": "agents/pulsar/max/issue-5", "sha": sha, "repo": {"id": 10, "full_name": "acme/demo"}},
+                "base": {"ref": "agents/pulsar/main", "repo": {"id": 10, "full_name": "acme/demo"}}, "labels": [], "node_id": "PR_1"}])
+    };
+    world.github.answer("GET /repos/acme/demo/pulls", 200, pull("mallory[bot]", 66));
+    runs(&["zoe"], "a stranger's pull request");
+    world.github.answer("GET /repos/acme/demo/pulls", 200, pull("pulsar-acme-demo[bot]", 4242));
+    runs(&["zoe", "max"], "nobody reviewed the pull request");
+    let approved = json!([{"state": "success", "context": "pulsar/review", "creator": contract::github::bot()}]);
+    world.github.answer(&format!("GET /repos/acme/demo/commits/{sha}/statuses"), 200, approved);
+    runs(&["zoe"], "the reviewer approved it");
+    let failed = json!({"total_count": 1, "check_runs": [{"status": "completed", "conclusion": "failure"}]});
+    world.github.answer(&format!("GET /repos/acme/demo/commits/{sha}/check-runs"), 200, failed);
+    runs(&["zoe", "max"], "a check of it failed");
+    world.github.answer("GET /repos/acme/demo/issues", 500, json!({}));
+    runs(&["zoe", "max", "ann"], "without an answer of GitHub each line looks for itself");
+}
+
+#[test]
+fn a_restless_run_waits_after_a_failed_session_and_ends_when_all_are_idle() {
+    let mut world = team(&["zoe"], &[("squad", "agents = [\"zoe\"]\n")]);
+    world.set("PULSAR_BACKOFF", "2");
+    world.plays("zoe", json!([{"error": true}, did(), idle(), did()]));
+    let ran = world.pulsar(&["restless", "squad", "--hours", "1"]);
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    let at: Vec<f64> = world.sessions().iter().map(|session| session["at"].as_f64().expect("its time")).collect();
+    assert_eq!(at.len(), 3, "it goes on after a failure and after work, and ends with nothing to do: {ran:?}");
+    assert!(at[1] - at[0] >= 2.0, "it did not wait after the failure: {at:?}");
+    let outcomes: Vec<Value> = world.runs("demo-squad").iter().map(|run| run["outcome"].clone()).collect();
+    assert_eq!(outcomes, ["error", "success", "success"]);
+}
+
+#[test]
+fn a_stop_ends_a_restless_run_and_its_undo_lets_it_go_on() {
+    let world = team(&["zoe", "max"], &[("squad", "agents = [\"zoe\", \"max\"]\n")]);
+    world.plays("zoe", json!([held(&world, "Did it."), held(&world, "nothing to do")]));
+    world.plays("max", json!([idle()]));
+    assert_ne!(world.pulsar(&["stop", "squad"]).code, Some(0), "nothing runs, so there is nothing to stop");
+
+    let run = world.start(&["restless", "squad", "--hours", "1"]);
+    world.wait_for("the first session", || world.sessions().len() == 1);
+    let stopped = world.pulsar(&["stop", "squad"]);
+    assert_eq!(stopped.code, Some(0), "{stopped:?}");
+    world.write("go", "");
+    let ran = run.end();
+    assert_eq!((ran.code, world.worked()), (Some(0), vec!["zoe".to_string()]), "the present session was not the last: {ran:?}");
+    assert_eq!(world.runs("demo-zoe")[0]["outcome"], "success", "the present session came to its own end");
+
+    std::fs::remove_file(world.path("go")).expect("it was there");
+    let run = world.start(&["restless", "squad", "--hours", "1"]);
+    world.wait_for("the second session", || world.sessions().len() == 2);
+    assert_eq!(world.pulsar(&["stop", "squad"]).code, Some(0));
+    let undone = world.pulsar(&["stop", "squad", "--undo"]);
+    assert_eq!(undone.code, Some(0), "{undone:?}");
+    world.write("go", "");
+    let ran = run.end();
+    assert_eq!((ran.code, world.worked().len()), (Some(0), 3), "the run did not go on after the undo: {ran:?}");
+}
+
+/// An update of pulsar during a run of many hours.
+#[test]
+fn a_restless_run_goes_on_as_the_program_that_replaced_it() {
+    let world = team(&["zoe"], &[("squad", "agents = [\"zoe\"]\n")]);
+    world.plays("zoe", json!([held(&world, "Did it."), did(), idle()]));
+    let installed = world.pulsar(&["install"]);
+    assert_eq!(installed.code, Some(0), "{installed:?}");
+    let run = world.start_installed(&["restless", "squad", "--hours", "1", "--goal", "-- a fast start", "--prefer", "Export"]);
+    world.wait_for("the first session", || world.sessions().len() == 1);
+    let until = json_file(&world.path("state/active/demo-squad.json"))["until"].clone();
+    world.replace_installed();
+    world.write("go", "");
+    let ran = run.end();
+    assert_eq!((ran.code, world.sessions().len()), (Some(0), 3), "{ran:?}");
+    let started = std::fs::read_to_string(world.path("new")).expect("the new program never started");
+    // The hooks of a session start it too.
+    assert_eq!(started.lines().filter(|words| words.starts_with("[\"restless\"")).count(), 1, "{started}");
+    let runs: Vec<Value> = world.runs("demo-squad").iter().map(|run| run["run"].clone()).collect();
+    let same = |number: u32| json!({"mode": "restless", "run": number, "until": until, "goal": "-- a fast start"});
+    assert_eq!(runs, [same(1), same(2), same(3)], "it lost its deadline, its goal or its count");
+    for session in world.sessions() {
+        let prompt = session["prompt"].as_str().expect("a prompt");
+        assert!(prompt.contains("-- a fast start") && prompt.contains("Export"), "{prompt}");
+    }
+}
+
+/// The planner puts a task on a line with its label, so the label is there before the planner works.
+#[test]
+fn a_planner_finds_the_labels_of_the_lines() {
+    let world = world!();
+    world.agent("ann", "plan");
+    world.agent("max", "code");
+    let line = |name: &str, mark: &str| format!("[branches.{name}]\nmark = \"{mark}\"\nagents = [\"max\"]\n");
+    let table = format!("first = [\"ann\"]\n[branches.build]\nagents = [\"max\"]\n{}{}", line("ask", "explore"), line("fix", "repair"));
+    world.constellation("squad", &table);
+    world.sync();
+    world.plays("ann", json!([idle()]));
+    world.github.keep();
+    world.github.kept(|kept| kept.lists.insert("labels".into(), vec![json!({"name": "explore"})]));
+    let ran = world.pulsar(&["run", "demo-squad"]);
+    assert_eq!((ran.code, world.worked()), (Some(0), vec!["ann".to_string()]), "{ran:?}");
+    let labels = world.github.kept(|kept| kept.lists["labels"].clone());
+    let names: Vec<&str> = labels.iter().filter_map(|label| label["name"].as_str()).collect();
+    assert_eq!(names, ["explore", "repair"]);
+    let sessions = world.sessions();
+    let prompt = sessions[0]["prompt"].as_str().expect("a prompt");
+    assert!(prompt.contains("You choose the line of each task") && prompt.contains("`repair`"), "{prompt}");
+}
+
+#[test]
+fn a_constellation_that_runs_is_not_started_twice() {
+    let world = team(&["zoe"], &[("squad", "agents = [\"zoe\"]\n")]);
+    world.plays("zoe", json!([held(&world, "Did it.")]));
+    let run = world.start(&["run", "demo-squad"]);
+    world.wait_for("the session", || world.sessions().len() == 1);
+    let second = world.pulsar(&["run", "demo-squad"]);
+    assert_eq!((second.code, world.sessions().len()), (Some(0), 1), "a timer that comes during a run is no fault: {second:?}");
+    world.write("go", "");
+    let ran = run.end();
+    assert_eq!((ran.code, world.sessions().len(), world.runs("demo-squad").len()), (Some(0), 1, 1), "{ran:?}");
+}
+
+/// The person asks for one review: it comes also in their own pause. A fork's code never runs here.
+#[test]
+fn review_starts_the_reviewer_on_one_pull_request_and_on_no_fork() {
+    let world = world!();
+    world.agent("critic", "review");
+    world.constellation("squad", "agents = [\"critic\"]\n");
+    let pull = |number: u32, from: u32| {
+        json!({"number": number, "title": "A change", "state": "open", "body": "", "user": {"login": "acme", "id": 1, "type": "User"},
+               "head": {"ref": "mine", "sha": "a".repeat(40), "repo": {"id": from, "full_name": "acme/demo"}},
+               "base": {"ref": "main", "repo": {"id": 10, "full_name": "acme/demo"}}, "labels": [], "node_id": "PR_1"})
+    };
+    world.github.answer("GET /repos/acme/demo/pulls/31", 200, pull(31, 10));
+    world.github.answer("GET /repos/acme/demo/pulls/32", 200, pull(32, 11));
+    world.sync();
+    assert_eq!(world.pulsar(&["pause", "demo"]).code, Some(0));
+    // Pulsar itself stopped the repository.
+    std::fs::rename(world.path("state/paused/demo"), world.path("their-pause")).expect("the pause of the person");
+    world.write("state/paused/demo", "a guarantee is broken\n");
+    let refused = world.pulsar(&["review", "31"]);
+    assert!(refused.code != Some(0) && world.sessions().is_empty(), "{refused:?}");
+    std::fs::rename(world.path("their-pause"), world.path("state/paused/demo")).expect("the pause of the person");
+    let refused = world.pulsar(&["review", "32"]);
+    assert!(refused.code != Some(0) && world.sessions().is_empty(), "{refused:?}");
+    let ran = world.pulsar(&["review", "31"]);
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    let sessions = world.sessions();
+    let [session] = &sessions[..] else { panic!("one session: {ran:?}") };
+    assert_eq!(session["env"]["PULSAR_CAN"], "review");
+    assert!(session["prompt"].as_str().is_some_and(|prompt| prompt.contains("#31")), "{}", session["prompt"]);
+}
+
+/// The run ends in 5 minutes, and the agent may work for 120.
+#[test]
+fn a_session_ends_with_the_time_of_its_run() {
+    let world = team(&["zoe"], &[("squad", "agents = [\"zoe\"]\n")]);
+    world.write("config/demo/agents/zoe.md", "---\nname: zoe\ncan: code\nmodel: opus\nmax_minutes: 120\n---\nDo the work.\n");
+    world.plays("zoe", json!([idle()]));
+    let in_minutes = |minutes: u32| {
+        let said = world.command("date".as_ref()).args(["-d", &format!("+{minutes} minutes"), "+%H:%M"]).output().expect("date starts");
+        String::from_utf8_lossy(&said.stdout).trim().to_string()
+    };
+    let stopped_at = |args: &[&str], minutes: u32| {
+        let before = in_minutes(minutes);
+        let ran = world.pulsar(args);
+        assert_eq!(ran.code, Some(0), "{ran:?}");
+        let prompt = world.sessions().pop().expect("a session")["prompt"].as_str().expect("a prompt").to_string();
+        let told = [before, in_minutes(minutes)].iter().any(|at| prompt.contains(&format!("This session is stopped at {at}")));
+        assert!(told, "{minutes} minutes: {prompt}");
+    };
+    stopped_at(&["run", "demo-squad"], 120);
+    stopped_at(&["restless", "squad", "--hours", "0.08333333"], 5);
+}
+
+/// A session can change a milestone, and GitHub does not say who did. So the person hears of each change that is not their own.
+#[test]
+fn a_milestone_that_changed_during_a_session_is_told_and_one_of_the_app_is_closed() {
+    let world = team(&["zoe"], &[("squad", "agents = [\"zoe\"]\n")]);
+    world.plays("zoe", json!([held(&world, "Did it.")]));
+    world.github.keep();
+    let goal = |number: u32, title: &str, creator: Value| {
+        json!({"id": 100 + number, "number": number, "title": title, "description": format!("The text of {title}."), "due_on": null,
+               "state": "open", "open_issues": 0, "html_url": "https://github.com/acme/demo/milestone/1", "creator": creator})
+    };
+    let person = contract::github::owner;
+    let goals = [(1, "Export"), (2, "Import"), (3, "Search"), (4, "Print")].map(|(number, title)| goal(number, title, person()));
+    world.github.kept(|kept| kept.lists.insert("milestones".into(), goals.to_vec()));
+    let run = world.start(&["run", "demo-squad"]);
+    world.wait_for("the session", || world.sessions().len() == 1);
+    let words = "# Search\nShort: Search the list\nPlain: A user can search the list.\n\nA user can search.\n\n## Done when\n- it finds a word\n\n\
+                 ## In scope\n- words\n";
+    world.write("search.md", words);
+    let owner = world.pulsar(&["milestone", "edit", "3", &world.path("search.md").display().to_string()]);
+    assert_eq!(owner.code, Some(0), "{owner:?}");
+    world.github.kept(|kept| {
+        let all = kept.lists.get_mut("milestones").expect("the milestones");
+        all[0]["description"] = json!("Other words.");
+        all[1]["state"] = json!("closed");
+        all.push(goal(5, "Fly", contract::github::bot()));
+        all.push(goal(6, "Walk", person()));
+    });
+    world.write("go", "");
+    let ran = run.end();
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+
+    let record = world.runs("demo-zoe").pop().expect("a record");
+    let told: Vec<&str> = record["watch"].as_array().expect("what changed").iter().filter_map(Value::as_str).collect();
+    let [export, import, fly] = told[..] else { panic!("three changes: {told:#?}") };
+    assert!(export.contains("\"Export\" changed") && import.contains("\"Import\" was closed") && fly.contains("\"Fly\""), "{told:#?}");
+    let kept = export.split(" It is in ").nth(1).expect("where the old text is");
+    assert_eq!(std::fs::read_to_string(kept).expect("the old text"), "# Export\n\nDue: none\n\nThe text of Export.\n");
+    let states = world.github.kept(|kept| kept.lists["milestones"].iter().map(|one| one["state"].clone()).collect::<Vec<_>>());
+    assert_eq!(states, ["open", "closed", "open", "open", "closed", "open"], "only the one of the app is closed");
+    let trouble = json_file(&world.path("state/page/demo/trouble.json"));
+    assert!(trouble["milestone-1"]["text"].as_str().is_some_and(|text| text.contains("Export")), "{trouble}");
+    let squad = world.runs("demo-squad").pop().expect("a record");
+    assert!(squad["summary"].as_str().is_some_and(|text| text.contains("watch: The milestone \"Export\"")), "{squad}");
+}
+
+/// No open issue is lost: before a planner looks, each one is in an open milestone.
+#[test]
+fn a_planner_finds_each_open_issue_in_an_open_milestone() {
+    let world = world!();
+    world.agent("ann", "plan");
+    world.agent("max", "code");
+    world.constellation("squad", "agents = [\"ann\", \"max\"]\n");
+    world.sync();
+    world.plays("ann", json!([held(&world, "nothing to do")]));
+    world.plays("max", json!([idle()]));
+    world.github.keep();
+    let goal = |number: u32, state: &str| json!({"id": number, "number": number, "title": format!("Goal {number}"), "state": state, "open_issues": 1});
+    let issue = |number: u32, goal: Value| json!({"number": number, "title": "A task", "state": "open", "labels": [], "node_id": "I", "milestone": goal});
+    let issues = [issue(5, Value::Null), issue(6, json!({"number": 1})), issue(7, json!({"number": 2}))];
+    world.github.kept(|kept| {
+        kept.lists.insert("milestones".into(), vec![goal(1, "closed"), goal(2, "open")]);
+        kept.lists.insert("issues".into(), issues.to_vec());
+    });
+    let places =
+        || world.github.kept(|kept| kept.lists["issues"].iter().map(|one| one["milestone"]["number"].as_u64()).collect::<Vec<_>>());
+    let run = world.start(&["run", "demo-ann"]);
+    world.wait_for("the planner", || world.sessions().len() == 1);
+    assert_eq!(places(), [Some(3), Some(3), Some(2)], "the planner started before the issues were in their place");
+    let made = world.github.kept(|kept| kept.lists["milestones"][2]["title"].clone());
+    assert_eq!(made, "Issueless");
+    world.write("go", "");
+    assert_eq!(run.end().code, Some(0));
+    world.github.kept(|kept| kept.lists.get_mut("issues").expect("the issues").push(issue(8, Value::Null)));
+    assert_eq!(world.pulsar(&["run", "demo-max"]).code, Some(0));
+    assert_eq!(places()[3], None, "an agent that does not plan moves no issue");
+    world.github.answer("GET /repos/acme/demo/milestones", 500, json!({}));
+    let ran = world.pulsar(&["run", "demo-ann"]);
+    assert_eq!((ran.code, world.sessions().len()), (Some(0), 3), "a GitHub that gives no answer held the planner: {ran:?}");
+}
+
+/// What happens on GitHub while the only session of a run works, which `while_it_works` brings about.
+pub(crate) fn during_a_run(stage: &Stage, while_it_works: impl FnOnce()) -> contract::Ran {
+    let world = &stage.world;
+    world.plays("gardener", json!([held(world, "nothing to do")]));
+    let _ = std::fs::remove_file(world.path("go"));
+    let before = world.sessions().len();
+    let run = world.start(&["run", "demo-short"]);
+    world.wait_for("the session", || world.sessions().len() > before);
+    while_it_works();
+    world.write("go", "");
+    run.end()
+}
+
+/// A project whose builder has one approved pull request that GitHub could not merge then, and one that ended.
+pub(crate) fn with_approved_work() -> (Stage, Pull, String) {
+    let stage = Stage::new(world!(&config()));
+    stage.world.constellation("short", "agents = [\"gardener\"]\n");
+    stage.world.sync();
+    stage.commit(TARGET, TARGET, "src/before.py", "x = 0\n");
+    let good = stage.work(9);
+    stage.pulls(&[&Pull { mergeable: false, ..good.clone() }]);
+    let says = stage.file(".pulsar-run/say.md", "I ran the checks: 41 tests pass.");
+    stage.session("reviewer", vec![stage.reads(&good.sha), says, does("pulsar verdict 9 --approve --text .pulsar-run/say.md")]);
+    assert!(stage.sent("PUT", "/pulls/9/merge").is_empty());
+
+    let ended = "agents/pulsar/builder/issue-8".to_string();
+    stage.commit(&ended, TARGET, "src/8.py", "x = 8\n");
+    stage.pulls(&[&good]);
+    let github = &stage.world.github;
+    let pull = |number: u64, user: Value, state: &str, branch: &str, base: &str| {
+        json!({"number": number, "node_id": format!("P_{number}"), "title": "x", "user": user, "state": state, "draft": false, "labels": [],
+               "html_url": format!("https://github.com/acme/demo/pull/{number}"), "head": {"ref": branch, "sha": stage.tip(branch), "repo": {"id": 10}},
+               "base": {"ref": base, "repo": {"id": 10}}})
+    };
+    let all = [pull(9, bot(), "open", &good.branch, TARGET), pull(8, bot(), "closed", &ended, TARGET)];
+    github.answer("GET /repos/acme/demo/pulls", 200, json!(all));
+    github.answer("POST /repos/acme/demo/pulls", 201, pull(20, owner(), "open", TARGET, "main"));
+    (stage, good, ended)
+}
+
+/// No model takes part in it, so it also comes after a pass that found nothing to do.
+#[test]
+fn after_a_pass_approved_work_is_merged_and_waits_for_the_owner_but_not_in_a_pause() {
+    let (stage, good, ended) = with_approved_work();
+    let done = || (stage.sent("PUT", "/pulls/9/merge").len(), stage.sent("POST", "/pulls").len(), stage.tip(&ended).is_empty());
+    let ran = during_a_run(&stage, || assert_eq!(stage.world.pulsar(&["pause", "demo"]).code, Some(0)));
+    assert_eq!(done(), (0, 0, false), "in a pause: {ran:?}");
+
+    assert_eq!(stage.world.pulsar(&["resume", "demo"]).code, Some(0));
+    let main = stage.tip("main");
+    let ran = during_a_run(&stage, || ());
+    assert_eq!((ran.code, done()), (Some(0), (1, 1, true)), "{ran:?}");
+    assert_eq!(stage.sent("PUT", "/pulls/9/merge")[0]["sha"], good.sha.as_str(), "the commit that the reviewer read");
+    let sent = &stage.sent("POST", "/pulls")[0];
+    assert_eq!((&sent["head"], &sent["base"]), (&json!(TARGET), &json!("main")));
+    assert_eq!(stage.tip("main"), main, "only the owner changes the default branch");
+}
+
+/// No session follows that would look, so the run itself looks once more.
+#[test]
+fn a_run_looks_at_the_default_branch_after_its_last_session() {
+    let (stage, _, ended) = with_approved_work();
+    let main = stage.tip("main");
+    let entry = |id: u32, who: Value| json!({"id": id, "activity_type": "push", "actor": who, "ref": "refs/heads/main", "before": main, "after": main, "timestamp": "2026-12-22T01:00:00Z"});
+    let changed = |all: Value| stage.world.github.answer("GET /repos/acme/demo/activity", 200, all);
+    changed(json!([entry(1, owner())]));
+    let ran = during_a_run(&stage, || changed(json!([entry(2, bot()), entry(1, owner())])));
+    assert_ne!(ran.code, Some(0), "the app changed the default branch: {ran:?}");
+    assert_eq!(stage.world.runs("demo-short").last().map(|run| &run["outcome"]), Some(&json!("error")), "{ran:?}");
+    assert!(stage.sent("PUT", "/pulls/9/merge").is_empty() && !stage.tip(&ended).is_empty(), "work went on after the alarm");
+    let sessions = stage.world.sessions().len();
+    let again = stage.world.pulsar(&["run", "demo-short"]);
+    assert_eq!(stage.world.sessions().len(), sessions, "a session started after the alarm: {again:?}");
+}
+
+#[test]
+fn one_planner_works_at_a_time_on_all_computers() {
+    let stage = Stage::new(world!(&config()));
+    let hub = stage.world.path("demo.git").display().to_string();
+    let git = |args: &[&str]| stage.world.git(&[&["-C", &hub], args].concat(), "");
+    let empty = git(&["hash-object", "-t", "tree", "-w", "--stdin"]);
+    let lock = git(&["commit-tree", "-m", &json!({"owner": "0123456789abcdef/max", "computer": "attic", "sign": "a"}).to_string(), &empty]);
+    git(&["update-ref", "refs/pulsar/locks/plan-round", &lock]);
+    stage.world.plays("planner", json!([idle()]));
+    let ran = stage.world.pulsar(&["run", "demo-planner"]);
+    assert!(stage.world.sessions().is_empty(), "another computer plans now: {ran:?}");
+    assert_eq!(stage.world.runs("demo-planner").last().map(|run| &run["outcome"]), Some(&json!("busy")), "{ran:?}");
+    assert_eq!(stage.locks(), [format!("refs/pulsar/locks/plan-round {lock}")], "the lock of the other one is as it was");
+
+    git(&["update-ref", "-d", "refs/pulsar/locks/plan-round"]);
+    let said = stage.session("planner", vec![does("git ls-remote origin")]);
+    assert!(said[0].contains("refs/pulsar/locks/plan-round"), "{}", said[0]);
+    assert!(stage.locks().is_empty(), "the round is over: {:?}", stage.locks());
+}

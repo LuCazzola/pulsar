@@ -1,0 +1,581 @@
+//! The person's file of a place, `~/.config/pulsar/places/<nickname>.toml`, read strictly: with one doubt the place is not
+//! used. Nothing of a repository is read here, so no merge names, adds or widens a place.
+use std::collections::BTreeMap;
+use std::fmt;
+use std::fs::{self, DirBuilder};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
+
+use base::text::{ascii_json, pattern, printable, sha256};
+use base::{Computer, Fault, Result, Table, fail, files, tables};
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+/// `places/order.toml` says which place comes first, so no place has this nickname.
+const ORDER: &str = "order";
+/// What comes back from a job always has a limit: this many GB when the file names none.
+const RESULT_GB: f64 = 2.0;
+
+fn is_nickname(text: &str) -> bool {
+    static FORM: LazyLock<Regex> = LazyLock::new(|| pattern("^[a-z][a-z0-9-]{0,30}$"));
+    FORM.is_match(text)
+}
+
+/// The only name of a place that agents see. It is also the name of its files, so it leads to no other folder.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Nickname(String);
+
+impl Nickname {
+    pub fn new(text: &str) -> Result<Nickname> {
+        if is_nickname(text) && text != ORDER {
+            return Ok(Nickname(text.into()));
+        }
+        fail(format!("`{text}` is no nickname: use lower-case letters, digits and -, 31 at most, and not `{ORDER}`"))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for Nickname {
+    fn fmt(&self, to: &mut fmt::Formatter) -> fmt::Result {
+        to.pad(&self.0)
+    }
+}
+
+/// How a place is reached.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Here,
+    Ssh,
+    Slurm,
+}
+
+impl Kind {
+    const ALL: [Kind; 3] = [Kind::Here, Kind::Ssh, Kind::Slurm];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Kind::Here => "here",
+            Kind::Ssh => "ssh",
+            Kind::Slurm => "slurm",
+        }
+    }
+
+    /// What may make the box at such a place.
+    fn engines(self) -> &'static [Engine] {
+        match self {
+            Kind::Here | Kind::Ssh => &[Engine::Bwrap, Engine::Docker, Engine::Podman],
+            Kind::Slurm => &[Engine::Apptainer, Engine::Bwrap],
+        }
+    }
+}
+
+/// What makes the closed box of a job.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Engine {
+    Bwrap,
+    Docker,
+    Podman,
+    Apptainer,
+}
+
+impl Engine {
+    pub fn name(self) -> &'static str {
+        match self {
+            Engine::Bwrap => "bwrap",
+            Engine::Docker => "docker",
+            Engine::Podman => "podman",
+            Engine::Apptainer => "apptainer",
+        }
+    }
+}
+
+/// No agent reads this.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Private {
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub ssh: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub folder: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub account: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub partition: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub qos: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub hide: Vec<String>,
+}
+
+/// 0 is no limit.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct Limits {
+    pub jobs: f64,
+    pub hours: f64,
+    pub gpus: f64,
+    pub cpus: f64,
+    pub memory_gb: f64,
+    pub gpu_hours_week: f64,
+    pub disk_gb: f64,
+    result_gb: f64,
+}
+
+impl Limits {
+    /// Those that the person set, in words.
+    pub fn named(&self) -> Vec<String> {
+        let all = [
+            ("jobs", self.jobs),
+            ("hours", self.hours),
+            ("gpus", self.gpus),
+            ("cpus", self.cpus),
+            ("memory gb", self.memory_gb),
+            ("gpu hours week", self.gpu_hours_week),
+            ("disk gb", self.disk_gb),
+            ("result gb", self.result_gb),
+        ];
+        all.iter().filter(|(_, value)| *value > 0.0).map(|(name, value)| format!("{name} {value}")).collect()
+    }
+}
+
+/// A place whose file has no fault. Only [`Place::read`] and [`add`] give one.
+#[derive(Debug, Clone)]
+pub struct Place {
+    name: Nickname,
+    kind: Kind,
+    projects: Vec<String>,
+    about: String,
+    public_log: bool,
+    private: Private,
+    engine: Engine,
+    network: bool,
+    programs: Vec<String>,
+    images: BTreeMap<String, String>,
+    data: BTreeMap<String, String>,
+    limits: Limits,
+    digest: String,
+}
+
+impl Place {
+    /// The place of this name, or what is wrong in its file.
+    pub fn read(computer: &Computer, name: &Nickname) -> Result<Place> {
+        let file = file_of(computer, name);
+        Place::checked(name, &settings_in(&file)?)
+    }
+
+    fn checked(name: &Nickname, found: &Table) -> Result<Place> {
+        shaped(found, "", WHOLE)?;
+        for (table, shape) in TABLES {
+            shaped(tables::table(found, table), &format!("{table}."), shape)?;
+        }
+        let of_box = tables::table(found, "box");
+        let Some(kind) = Kind::ALL.into_iter().find(|kind| kind.name() == tables::text(found, "kind")) else {
+            return fail(format!("`kind` must be one of {}", Kind::ALL.map(Kind::name).join(", ")));
+        };
+        let private: Private = tables::get(found, "private");
+        if (kind == Kind::Here) != private.ssh.is_empty() {
+            return fail("`private.ssh` names the computer: a place of kind `here` has none, each other one needs it");
+        }
+        for (key, value) in [("ssh", &private.ssh), ("account", &private.account), ("partition", &private.partition), ("qos", &private.qos)]
+        {
+            if tables::table(found, "private").contains_key(key) && !is_word(value) {
+                return fail(format!("`private.{key}` must be one word of letters, digits and . _ @ : -"));
+            }
+        }
+        if kind != Kind::Here && private.folder.is_empty() {
+            return fail("`private.folder` is missing: the folder there that pulsar uses for its jobs, and nothing else");
+        }
+        if !private.folder.is_empty() {
+            one_path(&private.folder, "private.folder")?;
+        }
+        let Some(engine) = kind.engines().iter().copied().find(|engine| engine.name() == tables::text(of_box, "kind")) else {
+            let names: Vec<&str> = kind.engines().iter().map(|one| one.name()).collect();
+            return fail(format!("`box.kind` must be one of {}: no job runs without a box", names.join(", ")));
+        };
+        let images: BTreeMap<String, String> = tables::get(of_box, "images");
+        if (engine == Engine::Bwrap) != images.is_empty() {
+            return fail("`box.images`: a box of kind `bwrap` has none, each other one needs at least one");
+        }
+        if let Some((image, _)) = images.iter().find(|(_, pin)| !is_pinned(engine, pin)) {
+            let how = match engine {
+                Engine::Apptainer => "<path of the .sif file>@sha256:<hash of the file>",
+                _ => "<name>@sha256:<digest>, or the id of the image, sha256:<id>",
+            };
+            return fail(format!("`box.images.{image}` is not pinned. Write {how}"));
+        }
+        let programs: Vec<String> = tables::get(of_box, "programs");
+        if !programs.is_empty() && engine != Engine::Bwrap {
+            return fail("`box.programs` is for a box of kind `bwrap`: with an image, the programs are in it");
+        }
+        programs.iter().try_for_each(|path| one_path(path, "box.programs"))?;
+        let data: BTreeMap<String, String> = tables::get(found, "data");
+        data.values().try_for_each(|path| one_path(path, "data"))?;
+        let part = |key: &str| found.get(key).cloned().unwrap_or_else(|| json!({}));
+        let measured = ascii_json(&json!([kind.name(), part("private"), part("box"), part("data")]));
+        Ok(Place {
+            name: name.clone(),
+            kind,
+            projects: tables::get(found, "projects"),
+            about: tables::text(found, "about").into(),
+            public_log: tables::get(found, "public_log"),
+            private,
+            engine,
+            network: tables::get(of_box, "network"),
+            programs,
+            images,
+            data,
+            limits: tables::get(found, "limits"),
+            digest: sha256(measured.as_bytes()),
+        })
+    }
+
+    pub fn name(&self) -> &Nickname {
+        &self.name
+    }
+
+    pub fn kind(&self) -> Kind {
+        self.kind
+    }
+
+    /// The repositories whose agents may use it, as `owner/name`.
+    pub fn projects(&self) -> &[String] {
+        &self.projects
+    }
+
+    /// The person's line for the agents, as it is written. It can hold a private word.
+    pub fn about(&self) -> &str {
+        &self.about
+    }
+
+    /// Whether the end of a log may stand on the issue of a public repository.
+    pub fn public_log(&self) -> bool {
+        self.public_log
+    }
+
+    pub fn private(&self) -> &Private {
+        &self.private
+    }
+
+    pub fn engine(&self) -> Engine {
+        self.engine
+    }
+
+    /// Whether a job there has the network.
+    pub fn network(&self) -> bool {
+        self.network
+    }
+
+    /// Folders with programs that a job sees, beside those of the system.
+    pub fn programs(&self) -> &[String] {
+        &self.programs
+    }
+
+    /// Short name to pinned image.
+    pub fn images(&self) -> &BTreeMap<String, String> {
+        &self.images
+    }
+
+    /// Short name to folder.
+    pub fn data(&self) -> &BTreeMap<String, String> {
+        &self.data
+    }
+
+    pub fn limits(&self) -> &Limits {
+        &self.limits
+    }
+
+    /// What may come back from one job, in bytes.
+    pub fn result_bytes(&self) -> u64 {
+        let gb = if self.limits.result_gb > 0.0 { self.limits.result_gb } else { RESULT_GB };
+        (gb * 1e9) as u64
+    }
+
+    /// What `pulsar place test` measured: another way in, box or folder needs another test.
+    pub fn digest(&self) -> &str {
+        &self.digest
+    }
+
+    pub fn serves(&self, project: &str) -> bool {
+        self.projects.iter().any(|one| one.to_lowercase() == project.to_lowercase())
+    }
+}
+
+/// The form of one setting.
+#[derive(Clone, Copy)]
+enum Form {
+    Text,
+    Texts,
+    /// Short name to text.
+    Named,
+    YesNo,
+    Number,
+    /// A table with a shape of its own.
+    Table,
+}
+
+type Shape = &'static [(&'static str, Form)];
+
+const WHOLE: Shape = &[
+    ("kind", Form::Text),
+    ("projects", Form::Texts),
+    ("about", Form::Text),
+    ("public_log", Form::YesNo),
+    ("private", Form::Table),
+    ("box", Form::Table),
+    ("data", Form::Named),
+    ("limits", Form::Table),
+];
+const PRIVATE: Shape = &[
+    ("ssh", Form::Text),
+    ("folder", Form::Text),
+    ("account", Form::Text),
+    ("partition", Form::Text),
+    ("qos", Form::Text),
+    ("hide", Form::Texts),
+];
+const BOX: Shape = &[("kind", Form::Text), ("network", Form::YesNo), ("programs", Form::Texts), ("images", Form::Named)];
+const LIMITS: Shape = &[
+    ("jobs", Form::Number),
+    ("hours", Form::Number),
+    ("gpus", Form::Number),
+    ("cpus", Form::Number),
+    ("memory_gb", Form::Number),
+    ("gpu_hours_week", Form::Number),
+    ("disk_gb", Form::Number),
+    ("result_gb", Form::Number),
+];
+const TABLES: [(&str, Shape); 3] = [("private", PRIVATE), ("box", BOX), ("limits", LIMITS)];
+
+/// A fault for a setting that pulsar does not know, or that has another form. It never shows the value.
+fn shaped(found: &Table, at: &str, shape: Shape) -> Result<()> {
+    let text = |value: &Value| value.as_str().is_some_and(printable);
+    let some_text = |value: &Value| text(value) && value.as_str() != Some("");
+    for (key, value) in found {
+        let Some((_, form)) = shape.iter().find(|(name, _)| name == key) else {
+            let known: Vec<&str> = shape.iter().map(|(name, _)| *name).collect();
+            return fail(format!("`{at}{key}` is no setting of a place. Known here: {}", known.join(", ")));
+        };
+        let (good, wanted) = match form {
+            Form::Text => (text(value), "text"),
+            Form::Texts => (value.as_array().is_some_and(|all| all.iter().all(some_text)), "a list of texts"),
+            Form::Named => (
+                value.as_object().is_some_and(|all| all.iter().all(|(name, one)| is_nickname(name) && some_text(one))),
+                "a table of texts, each with a short name in lower case",
+            ),
+            Form::YesNo => (value.is_boolean(), "true or false"),
+            Form::Number => (value.as_f64().is_some_and(|number| number >= 0.0), "a number, 0 or more"),
+            Form::Table => (value.is_object(), "a table"),
+        };
+        if !good {
+            return fail(format!("`{at}{key}` must be {wanted}"));
+        }
+    }
+    Ok(())
+}
+
+/// A value for a scheduler or for ssh: never an option, a space or a sign that a shell reads.
+fn is_word(text: &str) -> bool {
+    static FORM: LazyLock<Regex> = LazyLock::new(|| pattern(r"^[A-Za-z0-9_][A-Za-z0-9_.@:-]*$"));
+    FORM.is_match(text)
+}
+
+/// Whether nobody can change later what is in this image. A name begins with no `-`, which would be an option.
+fn is_pinned(engine: Engine, pin: &str) -> bool {
+    static DIGEST: LazyLock<Regex> = LazyLock::new(|| pattern("^(?:[A-Za-z0-9_.:/-]+@)?sha256:[0-9a-f]{64}$"));
+    static FILE: LazyLock<Regex> = LazyLock::new(|| pattern("^~?(?:/[A-Za-z0-9_.+-]+)+@sha256:[0-9a-f]{64}$"));
+    let form = if engine == Engine::Apptainer { &FILE } else { &DIGEST };
+    form.is_match(pin) && !pin.contains("..") && !pin.starts_with('-')
+}
+
+/// A path that needs no quotes in any program: with `:` or `,` a box would read it as more than one.
+fn one_path(path: &str, what: &str) -> Result<()> {
+    static FORM: LazyLock<Regex> = LazyLock::new(|| pattern("^~?(?:/[A-Za-z0-9_.+-]+)+$"));
+    if FORM.is_match(path) && !path.split('/').any(|part| part == "..") {
+        return Ok(());
+    }
+    fail(format!("{what}: `{path}` must start with / or ~/, and hold only letters, digits and . _ + - /"))
+}
+
+fn folder(computer: &Computer) -> PathBuf {
+    computer.config.join("places")
+}
+
+pub fn file_of(computer: &Computer, name: &Nickname) -> PathBuf {
+    folder(computer).join(format!("{name}.toml"))
+}
+
+/// The settings in a file that only this person can read or change.
+fn settings_in(path: &Path) -> Result<Table> {
+    let me = rustix::process::getuid().as_raw();
+    for (at, is_folder) in [(path.parent().unwrap_or(path), true), (path, false)] {
+        let Ok(found) = fs::symlink_metadata(at) else { return fail(format!("{} is not there", at.display())) };
+        let right = if is_folder { found.is_dir() } else { found.is_file() };
+        if !right || found.uid() != me || found.mode() & 0o077 != 0 {
+            let mode = if is_folder { "700" } else { "600" };
+            return fail(format!("{0} must be yours alone and no link. Run: chmod {mode} {0}", at.display()));
+        }
+    }
+    let text = files::text(path)?.ok_or_else(|| Fault::at(path, "is not there"))?;
+    // Only the reason: the parser would also show the line, and that can hold a private word.
+    tables::parse(&text).map_err(|error| Fault::new(format!("{} is no good TOML: {}", path.display(), error.message())))
+}
+
+/// The nicknames that have a file here, and what is wrong with each other name.
+pub fn names(computer: &Computer) -> (Vec<Nickname>, Vec<(String, Fault)>) {
+    let (mut good, mut bad) = (Vec::new(), Vec::new());
+    for path in files::with_ending(&folder(computer), "toml") {
+        let name = path.file_stem().unwrap_or_default().to_string_lossy();
+        match Nickname::new(&name) {
+            _ if name == ORDER => {}
+            Ok(name) => good.push(name),
+            Err(fault) => bad.push((name.into_owned(), fault)),
+        }
+    }
+    (good, bad)
+}
+
+/// The places in the person's order, and what is wrong with each other file.
+pub fn every(computer: &Computer) -> (Vec<Place>, Vec<(String, Fault)>) {
+    let (names, mut bad) = names(computer);
+    let mut good = Vec::new();
+    for name in names {
+        match Place::read(computer, &name) {
+            Ok(place) => good.push(place),
+            Err(fault) => bad.push((name.0, fault)),
+        }
+    }
+    let order = order(computer).unwrap_or_else(|fault| {
+        bad.push((ORDER.into(), fault));
+        Vec::new()
+    });
+    good.sort_by_key(|place| (order.iter().position(|name| name == place.name.as_str()).unwrap_or(order.len()), place.name.clone()));
+    (good, bad)
+}
+
+fn order(computer: &Computer) -> Result<Vec<String>> {
+    let file = folder(computer).join(format!("{ORDER}.toml"));
+    if fs::symlink_metadata(&file).is_err() {
+        return Ok(Vec::new());
+    }
+    let found = settings_in(&file)?;
+    shaped(&found, "", &[("order", Form::Texts), ("projects", Form::Table)])?;
+    Ok(tables::get(&found, "order"))
+}
+
+/// What the person says of a new place. It counts only once [`Place::read`] took the file.
+#[derive(Serialize)]
+pub struct New {
+    pub kind: &'static str,
+    pub projects: Vec<String>,
+    pub about: String,
+    pub private: Private,
+    pub r#box: NewBox,
+    pub data: BTreeMap<String, String>,
+    pub limits: NewLimits,
+}
+
+#[derive(Serialize)]
+pub struct NewBox {
+    pub kind: &'static str,
+    pub network: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub programs: Vec<String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub images: BTreeMap<String, String>,
+}
+
+#[derive(Serialize)]
+pub struct NewLimits {
+    pub jobs: u32,
+    pub hours: f64,
+    pub result_gb: f64,
+}
+
+/// A fault when a place of this name is there.
+pub fn is_free(computer: &Computer, name: &Nickname) -> Result<()> {
+    let file = file_of(computer, name);
+    match fs::symlink_metadata(&file) {
+        Ok(_) => fail(format!("{} is there already: change it, then run `pulsar place test {name}`", file.display())),
+        Err(_) => Ok(()),
+    }
+}
+
+/// Write the file of a new place, and read it as each later start does. One with a fault does not stay.
+pub fn add(computer: &Computer, name: &Nickname, new: &New) -> Result<Place> {
+    is_free(computer, name)?;
+    let settings = toml::to_string(new).map_err(|error| Fault::new(format!("no file can hold these settings: {error}")))?;
+    let (file, folder) = (file_of(computer, name), folder(computer));
+    DirBuilder::new().recursive(true).mode(0o700).create(&folder).map_err(|error| Fault::at(&folder, error))?;
+    files::write_whole(
+        &file,
+        &format!(
+            "# A place where agents may run jobs. Agents read `about` and the names of images, data and limits, and nothing of [private].\n\
+             # After a change of [private], [box] or [data], run `pulsar place test {name}` again: no job goes there before.\n{settings}"
+        ),
+    )?;
+    Place::read(computer, name).inspect_err(|_| {
+        let _ = fs::remove_file(&file); // the fault that is told is the first one
+    })
+}
+
+/// A path of the place, with the home folder that the place itself named.
+pub fn at_home(path: &str, home: &str) -> String {
+    path.strip_prefix('~').map_or_else(|| path.into(), |rest| format!("{home}{rest}"))
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    /// A place from the text of its file.
+    pub(crate) fn place(name: &str, text: &str) -> Result<Place> {
+        Place::checked(&Nickname::new(name)?, &tables::parse(text).map_err(|error| Fault::new(error.to_string()))?)
+    }
+
+    const GOOD: &str = "kind = \"ssh\"\nprojects = [\"acme/demo\"]\n[private]\nssh = \"zofia@big\"\nfolder = \"~/jobs\"\nhide = [\"café\"]\n\
+                        [box]\nkind = \"bwrap\"\nnetwork = false\n[data]\ncorpus = \"/data/corpus\"\n[limits]\njobs = 1\nhours = 0.5\n";
+
+    #[test]
+    fn a_place_with_any_doubt_is_not_used() {
+        let good = place("far", GOOD).expect("no fault");
+        assert!(good.serves("Acme/Demo") && !good.serves("acme/other") && good.result_bytes() == 2_000_000_000);
+        // As `Place.digest` of 0.3.22 has it: a place that Python tested is then tested here too.
+        assert_eq!(good.digest(), "09e8da3cde83a03771a5b85a578c4af76bd014ae151720846611eb03abf3cfa2");
+        let sif = format!("kind = \"apptainer\"\nimages = {{a = \"/a.sif@sha256:{}\"}}", "0".repeat(64));
+        for (word, old, new) in [
+            ("no setting", "ssh =", "pasword ="),
+            ("no setting", "hours =", "hour ="),
+            ("a number", "hours = 0.5", "hours = true"),
+            ("a number", "hours = 0.5", "hours = nan"),
+            ("a number", "hours = 0.5", "hours = -1"),
+            ("true or false", "network = false", "network = \"no\""),
+            ("one of here, ssh, slurm", "kind = \"ssh\"", "kind = \"cloud\""),
+            ("names the computer", "kind = \"ssh\"", "kind = \"here\""),
+            ("without a box", "kind = \"bwrap\"", "kind = \"none\""),
+            ("without a box", "kind = \"bwrap\"", &sif),
+            ("not pinned", "kind = \"bwrap\"", "kind = \"docker\"\nimages = {torch = \"torch:latest\"}"),
+            ("at least one", "kind = \"bwrap\"", "kind = \"docker\""),
+            ("one word", "zofia@big", "-oProxyCommand=touch /tmp/x"),
+            ("one word", "hide =", "account = \"a --wrap=x\"\nhide ="),
+            ("must start with", "/data/corpus", "/a:/etc"),
+            ("must start with", "/data/corpus", "/a/../etc"),
+            ("must start with", "~/jobs", "/"),
+            ("is missing", "folder = \"~/jobs\"\n", ""),
+            ("a list of texts", "[\"café\"]", "\"secretword\""),
+            ("a list of texts", "café", "a\\u001bb"),
+        ] {
+            let text = GOOD.replacen(old, new, 1);
+            assert_ne!(text, GOOD, "{old} is not in the file");
+            let fault = place("far", &text).expect_err(new).to_string();
+            assert!(fault.contains(word) && !fault.contains("secretword"), "{new}: {fault}");
+        }
+        for name in ["order", "../far", "Far", "", "a b", "far\n"] {
+            assert!(Nickname::new(name).is_err(), "{name:?}");
+        }
+    }
+}

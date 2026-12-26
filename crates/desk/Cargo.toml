@@ -1,0 +1,28 @@
+[package]
+name = "desk"
+description = "What the runner does on GitHub with its own token, and what it looks at there: the locks of several computers, and who changed the default branch."
+version = "0.4.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+base = { path = "../base", version = "0.4.0" }
+github = { path = "../github", version = "0.4.0" }
+guard = { path = "../guard", version = "0.4.0" }
+jiff = { version = "0.2", default-features = false, features = ["std", "tz-system"] }
+jobs = { path = "../jobs", version = "0.4.0" }
+regex = "1"
+rustix = { version = "1", features = ["time"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+
+[dev-dependencies]
+contract = { path = "../../tests/contract", version = "0.0.0" }
+
+[lib]
+doctest = false
+
+[lints]
+workspace = true

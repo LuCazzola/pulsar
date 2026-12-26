@@ -1,0 +1,23 @@
+[package]
+name = "guard"
+description = "What an agent's session may do, and who is trusted. It decides from what it is given, and reaches no network."
+version = "0.4.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+# No crate here can reach a network, and none of ours: `base` starts `gh`. GitHub's answers come in through a trait.
+[dependencies]
+regex = "1"
+rustix = { version = "1", features = ["fs"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lib]
+doctest = false
+
+[lints]
+workspace = true

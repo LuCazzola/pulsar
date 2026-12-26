@@ -1,0 +1,405 @@
+//! What the session guard and the login guard refuse, one test for each lock. Beside each refusal a harmless use passes.
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use guard::paths::Places;
+use guard::session::{self, Given, Next, runner};
+use guard::{GitHub, Result, claude_code, login};
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
+const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
+
+/// What GitHub answers: each path that the guard may ask, and the texts that a stranger changed, by their `node_id`.
+#[derive(Default)]
+struct Hub {
+    answers: BTreeMap<String, Value>,
+    changed: Vec<String>,
+}
+
+impl GitHub for Hub {
+    fn get(&self, path: &str) -> std::result::Result<Value, String> {
+        let rest = path.strip_prefix("repos/{owner}/{repo}").ok_or("another repository")?;
+        self.answers.get(rest).cloned().ok_or_else(|| format!("no answer to {path}"))
+    }
+
+    fn about(&self, _: &str, ids: &[&str]) -> std::result::Result<Value, String> {
+        let mallory = json!({"login": "mallory", "__typename": "User", "databaseId": 666});
+        let none = json!({"totalCount": 0, "filteredCount": 0, "nodes": []});
+        let node = |id: &&str| {
+            let by = self.changed.iter().any(|one| one == id).then_some(&mallory);
+            json!({"id": id, "lastEditedAt": by.map(|_| "now"), "editor": by, "userContentEdits": none, "timelineItems": none})
+        };
+        Ok(json!({"data": {"nodes": ids.iter().map(node).collect::<Vec<_>>()}}))
+    }
+}
+
+fn user(login: &str, id: u64) -> Value {
+    json!({"login": login, "id": id, "type": "User"})
+}
+
+fn owner() -> Value {
+    user("acme", 1)
+}
+
+fn issue(number: u64, by: Value) -> Value {
+    json!({"number": number, "node_id": format!("I_{number}"), "user": by, "labels": [], "assignees": [], "body": "the body"})
+}
+
+fn pull(number: u64, by: Value, from: u64) -> Value {
+    json!({"number": number, "node_id": format!("P_{number}"), "user": by, "base": {"repo": {"id": 10}}, "head": {"repo": {"id": from}}})
+}
+
+/// A session with its working copy, and GitHub as it sees it.
+struct Run {
+    _folder: TempDir,
+    top: PathBuf,
+    work: PathBuf,
+    places: Places,
+    hub: Hub,
+}
+
+impl Run {
+    /// Issues 5, 7 and 8 are the owner's, 6 is a stranger's. Pull request 9 is the owner's, 10 comes from a fork.
+    fn new(more: Value) -> Run {
+        let folder = tempfile::tempdir().expect("a folder");
+        let top = folder.path().canonicalize().expect("its real path");
+        let work = top.join("work");
+        std::fs::create_dir_all(work.join(".git")).expect("folders");
+        let places = Places { home: top.join("home"), state: top.join("state"), temporary: top.join("tmp") };
+        let mut hub = Hub::default();
+        hub.answers.insert(String::new(), json!({"owner": owner()}));
+        for (number, by) in [(5, owner()), (6, user("mallory", 666)), (7, owner()), (8, owner())] {
+            hub.answers.insert(format!("/issues/{number}"), issue(number, by));
+        }
+        hub.answers.insert("/pulls/9".into(), pull(9, owner(), 10));
+        hub.answers.insert("/pulls/10".into(), pull(10, user("mallory", 666), 77));
+        let run = Run { _folder: folder, top, work, places, hub };
+        run.session(more);
+        run
+    }
+
+    /// Start anew, with these settings on top.
+    fn session(&self, more: Value) {
+        let mut note = json!({"can": "code", "repository": "acme/demo", "protect": [], "people": ["alice"],
+            "app": "pulsar-acme-demo[bot]", "target": "agents/pulsar/main", "labels": {"ready-for-agent": "afk"}});
+        for (key, value) in more.as_object().expect("settings") {
+            note[key] = value.clone();
+        }
+        std::fs::write(self.top.join("session.json"), note.to_string()).expect("a note");
+        let _ = std::fs::remove_file(self.top.join("guard.json"));
+    }
+
+    fn call(&self, tool: &str, input: Value) -> Result<Next> {
+        let event = json!({"tool_name": tool, "cwd": self.work, "tool_input": input});
+        let asked = claude_code::read(&event.to_string())?;
+        session::check(&asked, &Given { work: &self.work, places: &self.places, github: &self.hub, efforts: &[] })
+    }
+
+    fn ask(&self, command: &str) -> Result<Next> {
+        self.call("Bash", json!({"command": command}))
+    }
+
+    fn passes(&self, commands: &[&str]) {
+        for command in commands {
+            assert_eq!(self.ask(command).err(), None, "{command}");
+        }
+    }
+
+    fn refuses(&self, word: &str, commands: &[&str]) {
+        for command in commands {
+            let why = self.ask(command).expect_err(command).to_string();
+            assert!(why.contains(word), "{command}: {why}");
+        }
+    }
+
+    fn write(&self, name: &str, text: &str) {
+        let path = self.work.join(name);
+        std::fs::create_dir_all(path.parent().expect("a folder above")).expect("folders");
+        std::fs::write(path, text).expect("a file");
+    }
+}
+
+/// A sentence that is too long for WRITING.md.
+fn long() -> String {
+    format!("This one sentence {}ends.", "goes on and ".repeat(9))
+}
+
+#[test]
+fn azimuths_scripts_and_a_patch_move_no_strangers_issue() {
+    let run = Run::new(json!({}));
+    run.refuses(
+        "#6 was opened by mallory",
+        &[
+            "python3 .skills/azimuth/tools/edit_ticket.py 6 --verified 'it fails' --state ready-for-agent",
+            "python3 .skills/azimuth/tools/edit_ticket.py 6 --tier idea",
+            "python3 .skills/azimuth/tools/edit_ticket.py '#6' --verified x",
+            "gh api -X PATCH repos/acme/demo/issues/6 --input .pulsar-run/not-written-yet.json",
+        ],
+    );
+    run.passes(&[
+        "python3 .skills/azimuth/tools/edit_ticket.py 5 --tier idea",
+        "python3 .skills/azimuth/tools/edit_ticket.py faster-list --tier high",
+        "gh api -X PATCH repos/acme/demo/issues/5 -F milestone=4",
+    ]);
+}
+
+#[test]
+fn the_script_releases_no_blocked_issue() {
+    let run = Run::new(json!({}));
+    run.refuses("pulsar unblock", &["python3 .skills/azimuth/tools/set_state.py --unblock"]);
+    run.passes(&["pulsar unblock"]);
+}
+
+#[test]
+fn a_strangers_issue_is_read_in_no_form_of_the_command() {
+    let run = Run::new(json!({}));
+    run.refuses(
+        "#6 was opened by mallory",
+        &[
+            "gh issue view --json title,body 6",
+            "gh issue view -R acme/demo 6",
+            "gh -R acme/demo issue view 6",
+            "gh issue -R acme/demo view 6",
+            "gh issue view 5 6",
+            "gh issue view https://github.com/acme/demo/issues/6 -q .body",
+            "gh api repos/acme/demo/issues/6/labels",
+            "gh api https://api.github.com/repos/acme/demo/issues/6",
+        ],
+    );
+    run.refuses(
+        "the issue's number in the command itself",
+        &["for n in 5 6; do gh issue view $n; done", "gh api repos/$repo/issues/$n", "gh issue view"],
+    );
+    run.passes(&[
+        "gh issue view 5",
+        "gh issue view --json title 5 2>/dev/null",
+        "gh -R acme/demo issue view 5 > x.md",
+        "gh issue view --help",
+    ]);
+    // The repository decides whose issue it is.
+    run.refuses("judged by its words", &["gh api repos/$repo/issues/5"]);
+}
+
+#[test]
+fn another_repository_is_reached_in_no_form() {
+    let run = Run::new(json!({}));
+    run.refuses(
+        "its own repository only",
+        &[
+            "git clone git@github.com:mallory/demo.git",
+            "gh api -X POST repos/mallory/demo/issues -f title=x",
+            "gh pr diff 9 --repo=mallory/demo",
+        ],
+    );
+    run.passes(&[
+        "git clone git@github.com:acme/demo.git",
+        "gh api -X POST repos/acme/demo/issues -f title=x",
+        "gh pr diff 9 --repo=acme/demo",
+    ]);
+}
+
+#[test]
+fn a_pull_request_that_the_command_does_not_number_or_a_stranger_wrote_in_is_not_shown() {
+    for can in ["code", "review"] {
+        let mut run = Run::new(json!({"can": can}));
+        run.refuses(
+            "the pull request's number",
+            &[
+                "gh pr view",
+                "gh pr view --json title,body",
+                "gh pr view $n",
+                "gh pr view mallory:agents/pulsar/builder/x",
+                "gh pr diff agents/pulsar/builder/issue-5",
+                "gh pr checks",
+            ],
+        );
+        run.refuses("comes from a fork", &["gh pr checks 10"]);
+        run.passes(&["gh pr view 9", "gh pr diff 9", "gh pr checks 9"]);
+        run.hub.changed.push("P_9".into());
+        run.refuses("mallory, who is not trusted here, changed", &["gh pr checks 9", "gh -R acme/demo pr view --json body 9"]);
+    }
+}
+
+#[test]
+fn the_guard_reads_no_file_for_the_session_that_the_session_cannot_read() {
+    let run = Run::new(json!({}));
+    let secret = run.top.join("secret");
+    std::fs::write(&secret, "ask @alice about the secret").expect("a file");
+    std::os::unix::fs::symlink(&secret, run.work.join("body.md")).expect("a link");
+    // Had the guard read it, the refusal would repeat a word of it.
+    run.passes(&["gh issue comment 5 -F body.md", "gh api repos/acme/demo/issues/5/comments -F body=@body.md"]);
+    let said = run.ask("gh api repos/acme/demo/pulls -f base=agents/pulsar/main -F body=@body.md").expect_err("a pull request");
+    assert!(!said.to_string().contains("secret") && !said.to_string().contains("alice"), "{said}");
+    run.write("own.md", "ask @alice");
+    run.refuses("would notify a person", &["gh issue comment 5 -F own.md"]);
+}
+
+#[test]
+fn a_session_takes_no_more_than_its_tasks_by_the_script_or_by_gh() {
+    let run = Run::new(json!({"max_tasks": 2}));
+    let script = "python3 .skills/azimuth/tools/set_state.py";
+    let to = |number: u64, state: &str| format!("{script} {number} {state}");
+    run.passes(&[&to(5, "in-progress"), &to(5, "in-review"), &to(7, "in-progress")]);
+    run.refuses(
+        "took its 2 task(s) (max_tasks): #5, #7",
+        &[
+            &to(8, "in-progress"),
+            "gh issue edit 8 --add-label in-progress",
+            "gh api repos/acme/demo/issues/8/labels -f 'labels[]=in-progress'",
+        ],
+    );
+    run.passes(&[&to(7, "in-review"), &to(8, "ready-for-agent"), "gh issue edit 8 --add-label bug"]);
+    run.session(json!({"max_tasks": 1, "can": "plan"}));
+    run.passes(&[&to(5, "in-progress"), &to(7, "in-progress")]);
+}
+
+#[test]
+fn with_azimuth_a_state_moves_by_the_script_alone() {
+    let run = Run::new(json!({"azimuth": true}));
+    run.refuses(
+        "set_state.py <n> <state>",
+        &[
+            "gh issue edit 5 --add-label in-review",
+            "gh issue edit 5 --remove-label in-progress",
+            "gh api repos/acme/demo/issues/5/labels -f labels[]=afk",
+            "gh api -X DELETE repos/acme/demo/issues/5/labels/in-progress",
+            "gh issue create --title x --body y --label afk",
+        ],
+    );
+    run.passes(&[
+        "gh issue edit 5 --add-label bug",
+        "gh api repos/acme/demo/issues/5/labels -f labels[]=idea",
+        "python3 .skills/azimuth/tools/set_state.py 5 in-review",
+    ]);
+    run.session(json!({"azimuth": false}));
+    run.passes(&["gh issue edit 5 --add-label in-review"]);
+}
+
+#[test]
+fn a_text_for_the_human_is_sent_back_twice_at_most() {
+    let run = Run::new(json!({}));
+    let long = long();
+    for _ in 0..2 {
+        let said = runner::well_written(&run.work, "pull request", &long).expect_err("too long").to_string();
+        assert!(said.contains("WRITING.md") && said.contains("\"This one sentence goes on"), "{said}");
+    }
+    assert_eq!(runner::well_written(&run.work, "pull request", &long), Ok(()), "it never stops the work");
+
+    let write = |name: &str, text: &str| run.call("Write", json!({"file_path": run.work.join(name), "content": text})).map(|_| ());
+    let heredoc = format!("cat > .pulsar-run/report.md <<'EOF'\n{long}\nEOF");
+    assert!(write(".pulsar-run/report.md", &long).expect_err("too long").to_string().contains("report"));
+    run.refuses("report", &[&heredoc]);
+    assert_eq!(write(".pulsar-run/report.md", &long), Ok(()));
+    run.session(json!({}));
+    assert_eq!(write(".pulsar-run/report.md", &format!("blocked: {long}")), Ok(()));
+    assert_eq!(write("notes.md", &long), Ok(()));
+    assert_eq!(write(".pulsar-run/report.md", "Merged #4. Main is green."), Ok(()));
+}
+
+#[test]
+fn a_full_disk_stops_what_writes_more() {
+    let run = Run::new(json!({"free_gb": 1e12}));
+    run.refuses(
+        "free some first",
+        &["uv sync", "git worktree add ../b HEAD", "ls && make build", "git clone https://github.com/acme/demo x"],
+    );
+    run.passes(&["rm -r .venv", "git add a && git commit -m x", "python3 .skills/azimuth/tools/set_state.py 5 blocked --blocked-by 7"]);
+    run.session(json!({"run_gb": 20}));
+    run.passes(&["make build"]);
+    std::fs::write(run.top.join("size"), "33.10").expect("the size of the run");
+    run.refuses("this run uses 33.1 GB, and `[limits] run_gb` is 20", &["make build"]);
+}
+
+#[test]
+fn a_search_reaches_no_hidden_folder_by_where_it_starts() {
+    let run = Run::new(json!({}));
+    let hidden = run.top.join("home");
+    std::fs::create_dir_all(hidden.join("data")).expect("folders");
+    let lists = json!({"hidden": [hidden], "opened": [hidden.join("data")]});
+    std::fs::write(run.top.join("reads.json"), lists.to_string()).expect("the lists");
+    let look = |tool: &str, cwd: &PathBuf, pattern: String| {
+        let event = json!({"tool_name": tool, "cwd": cwd, "tool_input": {"pattern": pattern}});
+        login::check(&claude_code::read(&event.to_string()).expect("a call"), &run.work, &run.places)
+    };
+    for tool in ["Grep", "Glob"] {
+        let why = look(tool, &hidden, "x".into()).expect_err(tool).to_string();
+        assert!(why.contains("hidden from agent sessions"), "{tool}: {why}");
+        assert_eq!(look(tool, &run.work, "x".into()), Ok(()), "{tool}");
+        assert_eq!(look(tool, &hidden.join("data"), "x".into()), Ok(()), "{tool}");
+    }
+    assert!(look("Glob", &run.work, format!("{}/**", hidden.display())).is_err());
+    assert_eq!(look("Glob", &run.work, format!("{}/**", run.work.display())), Ok(()));
+}
+
+#[test]
+fn gh_api_shows_no_run_of_the_ci() {
+    let run = Run::new(json!({}));
+    run.refuses(
+        "pulsar runs",
+        &[
+            "gh api repos/acme/demo/actions/runs?branch=main",
+            "gh api repos/acme/demo/actions/jobs/7/logs",
+            "gh api repos/{owner}/{repo}/actions/runs/5/logs",
+        ],
+    );
+    run.passes(&["pulsar runs --branch main", &format!("gh api repos/acme/demo/commits/{SHA}/check-runs")]);
+}
+
+#[test]
+fn a_later_command_ends_a_decision_that_was_not_used() {
+    let run = Run::new(json!({"can": "review"}));
+    for (typed, act, approve) in [("pulsar verdict 9 --approve --text say.md", "verdict", true), ("pulsar merge 9", "merge", false)] {
+        run.passes(&[typed]);
+        assert!(runner::decided(&run.work, act, 9, approve).is_ok(), "{typed}");
+        run.passes(&[typed, "python3 -m pytest -q"]);
+        let why = runner::decided(&run.work, act, 9, approve).expect_err(typed).to_string();
+        assert!(why.contains("nobody typed this decision"), "{why}");
+    }
+}
+
+#[test]
+fn a_decision_without_the_number_in_the_command_is_refused() {
+    let run = Run::new(json!({"can": "review"}));
+    run.refuses("the pull request's number", &["pulsar merge $N", "pulsar verdict --approve --text say.md"]);
+    assert!(runner::decided(&run.work, "merge", 9, false).is_err());
+    run.passes(&["cd . && pulsar merge 9"]);
+}
+
+#[test]
+fn only_a_typed_checkout_of_the_whole_number_counts_as_read() {
+    let run = Run::new(json!({"can": "review"}));
+    for command in [
+        format!("git checkout {SHA} -- say.md"),
+        format!("echo {SHA}"),
+        format!("git show {SHA}"),
+        format!("git checkout {}", &SHA[..12]),
+        "git checkout --detach origin/agents/pulsar/builder/issue-5".into(),
+        "git switch --detach agents/pulsar/builder/issue-5".into(),
+    ] {
+        assert_eq!(run.ask(&command).expect(&command).read, [""; 0], "{command}");
+    }
+    let typed = format!("git fetch origin && git checkout --detach {SHA}");
+    assert_eq!(run.ask(&typed).expect(&typed).read, [SHA]);
+}
+
+#[test]
+fn an_issue_that_a_person_has_is_not_moved_by_hand_or_claimed() {
+    let mut run = Run::new(json!({}));
+    let mut assigned = issue(5, owner());
+    assigned["assignees"] = json!([user("Alice", 2)]);
+    run.hub.answers.insert("/issues/5".into(), assigned);
+    run.refuses(
+        "assigned to Alice",
+        &[
+            "gh issue edit 5 --add-label afk",
+            "gh issue edit 5 --add-label in-progress",
+            "gh api repos/acme/demo/issues/5/labels -f 'labels[]=in-progress'",
+            "gh api -X PATCH repos/acme/demo/issues/5 -f 'labels[]=ready-for-agent'",
+        ],
+    );
+    let claimed = runner::trusted_issue(&run.work, &run.hub, 5, true).expect_err("a push claims it").to_string();
+    assert!(claimed.contains("assigned to Alice"), "{claimed}");
+    assert_eq!(runner::trusted_issue(&run.work, &run.hub, 7, true), Ok(()));
+    run.passes(&["gh issue view 5", "gh issue comment 5 --body x", "gh issue edit 7 --add-label afk"]);
+}

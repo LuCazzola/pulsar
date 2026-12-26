@@ -1,0 +1,335 @@
+//! The part of the state that GitHub knows: the questions, the milestones, the tasks, and what came of them. It costs calls, so
+//! the last answer is kept in `github.json`, and the page shows it while GitHub does not answer.
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use base::computer::seconds_now;
+use base::repository::Clone;
+use base::text::{cut, json};
+use base::version::Version;
+use base::{Computer, Fault, Result, Routine, Table, files, lines, routines, runs, tables, team, trouble};
+use desk::hands::Hands;
+use desk::locks::{Locks, Name};
+use github::blocks::{a_question_waits, said};
+use github::collection::Collected;
+use github::data::{Issue, Milestone, Pull};
+use github::milestones::{is_bucket, rank_of};
+use github::trust::Whose;
+use github::waiting::{self, Waiting};
+use github::writers::{Writers, comments_of};
+use github::{Gh, Policy};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::merge_ask::Asker;
+use crate::plain::{LINE, words_of};
+use crate::report::{Item, Moved, by_whom, items};
+use crate::times::{iso, iso_or_empty};
+
+const MERGED_SHOWN: usize = 20;
+const TASKS_SHOWN: usize = 100;
+const SAID_SHOWN: usize = 10;
+/// So long GitHub is asked again for the replies to a question about the report.
+const ASKED_SECONDS: f64 = 7.0 * 86400.0;
+/// What GitHub said last is read again after this time, changed or not.
+const OLD_SECONDS: f64 = 8.0 * 60.0;
+/// After a repository could not be read, the time to the next try.
+const AGAIN_SECONDS: f64 = 5.0 * 60.0;
+
+/// Both programs keep it in this form.
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Known {
+    pub asks: Vec<Table>,
+    pub milestones: Vec<Value>,
+    pub tasks: Vec<Task>,
+    pub merged: Vec<Value>,
+    pub methods: Vec<String>,
+    pub work: Vec<Item>,
+    #[serde(default)]
+    pub timezone: String,
+}
+
+/// An open issue in one of the states of the work.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Task {
+    pub number: u64,
+    pub title: String,
+    pub state: String,
+    pub url: String,
+    /// The computer that works on it, or "".
+    #[serde(default)]
+    pub by: String,
+    /// The mark of its line. None where no constellation has lines.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mark: Option<String>,
+}
+
+/// What GitHub says now. When it does not answer, what it said last, and the page tells the person.
+pub fn now(computer: &Computer, repo: &str, url: &str) -> Result<Known> {
+    let folder = computer.state.join("page").join(repo);
+    let (file, note) = (folder.join("github.json"), folder.join("github.note"));
+    match read(computer, repo, url) {
+        Ok(known) => {
+            files::write_whole(&file, &json(&known))?;
+            // Python makes another mark of the runs, so its loop reads GitHub once more.
+            files::write_whole(&note, &json(&json!({"at": seconds_now(), "runs": runs_mark(computer, repo)})))?;
+            trouble::note(computer, repo, "github", "", None)?;
+            Ok(known)
+        }
+        Err(fault) => {
+            let mut before = files::note(&note);
+            before.insert("failed".into(), seconds_now().into());
+            files::write_whole(&note, &json(&before))?;
+            let (full, why) = (routines::full_name(url), fault.first_line());
+            let said = format!("This computer cannot read {full}, so the tasks and questions here can be old. {why}");
+            trouble::note(computer, repo, "github", &said, None)?;
+            Ok(last_said(&file))
+        }
+    }
+}
+
+fn last_said(file: &std::path::Path) -> Known {
+    let mut known: Known = serde_json::from_value(Value::Object(files::note(file))).unwrap_or_default();
+    // An older pulsar kept questions that no answer could name.
+    known.asks.retain(|ask| !tables::text(ask, "head").is_empty());
+    known
+}
+
+/// What GitHub said last, for the page's loop, which looks each minute: it asks again only when something changed or the
+/// answer is old, and `again` says that something did.
+pub(crate) fn kept(computer: &Computer, repo: &str, url: &str, again: bool) -> Result<Known> {
+    let folder = computer.state.join("page").join(repo);
+    let (file, note) = (folder.join("github.json"), files::note(&folder.join("github.note")));
+    let number = |key: &str| note.get(key).and_then(Value::as_f64).unwrap_or(0.0);
+    let due = again
+        || !file.exists()
+        || tables::text(&note, "runs") != runs_mark(computer, repo)
+        || seconds_now() - number("at") > OLD_SECONDS
+        || answered_there(computer, repo, &last_said(&file));
+    if due && (again || seconds_now() - number("failed") > AGAIN_SECONDS) { now(computer, repo, url) } else { Ok(last_said(&file)) }
+}
+
+/// Changes when a session starts or ends, so GitHub is read again after each one. Also after an update.
+fn runs_mark(computer: &Computer, repo: &str) -> String {
+    let mark = |routine: &Routine| {
+        let last = runs::of(computer, routine.id()).pop().and_then(|run| run.file_name().map(|name| name.to_string_lossy().into_owned()));
+        let ended = runs::last(computer, routine.id()).ok().flatten().map(|run| run.text("ended").to_string());
+        format!("{}:{}:{}", routine.id(), last.unwrap_or_default(), ended.unwrap_or_default())
+    };
+    let all: Vec<String> = routines::of(computer, repo).iter().map(mark).collect();
+    base::text::sha256(format!("{} {}", Version::mine(), all.join(" ")).as_bytes())
+}
+
+/// Whether a pull request that waits for the person's merge changed on GitHub: one call for each.
+fn answered_there(computer: &Computer, repo: &str, known: &Known) -> bool {
+    let gh = Gh::at(computer.state.join("repos").join(repo).join("base"));
+    let changed = |ask: &Table| {
+        let number = tables::text(ask, "id").strip_prefix("merge-")?.parse::<u64>().ok()?;
+        let pull: Pull = gh.get(&format!("/pulls/{number}")).ok()?; // the next look asks again
+        Some(pull.state != "open" || pull.head.sha != tables::text(ask, "head"))
+    };
+    known.asks.iter().filter(|ask| tables::text(ask, "kind") == "merge").any(|ask| changed(ask) == Some(true))
+}
+
+fn read(computer: &Computer, repo: &str, url: &str) -> Result<Known> {
+    let clone = Clone::open(computer, repo, url)?;
+    let gh = Gh::at(&clone.folder);
+    let policy = Policy::accepted(computer, &gh, &clone)?;
+    let mut open = Open::read(computer, &clone, &gh, &policy, url)?;
+    let mut pulls: Vec<Pull> = gh.all("/pulls?state=open")?;
+    let is_ours = |pull: &&Pull| policy.whose(pull) == Whose::Collection && pull.base.branch == clone.default;
+    let collected: Vec<u64> = pulls.iter().filter(is_ours).map(|pull| pull.number).collect();
+    if !collected.is_empty() {
+        let declined = files::note(&computer.state.join("page").join(repo).join("declined.json"));
+        let work = Collected::of(computer, &clone)?;
+        let asker = Asker { clone: &clone, gh: &gh, policy: &policy, work: &work, declined: &declined };
+        for number in collected {
+            open.asks.extend(asker.ask(number)?.and_then(|ask| ask.as_object().cloned()));
+        }
+    }
+    open.asks.sort_by(|one, other| tables::text(one, "asked").cmp(tables::text(other, "asked")));
+    let closed: Vec<Pull> = gh.get("/pulls?state=closed&sort=updated&direction=desc&per_page=100")?;
+    let merged = merged(&closed);
+    pulls.extend(closed);
+    let mut asked = Asked::of(computer, repo);
+    let numbers = asked.numbers();
+    let mut work = items(&open.moved, &pulls, &policy, &numbers);
+    for number in numbers {
+        let Ok(comments) = comments_of(&gh, number) else { continue }; // one that is gone does not hold the state up
+        let said = said(&comments, &policy);
+        if !said.is_empty() && !a_question_waits(&comments, &policy) {
+            asked.close(number);
+        }
+        for item in work.iter_mut().filter(|item| item.number == number || item.issue == Some(number)) {
+            item.hears(&said[said.len().saturating_sub(SAID_SHOWN)..]);
+        }
+    }
+    asked.write()?;
+    open.tasks.truncate(TASKS_SHOWN);
+    let config = clone.config()?.unwrap_or_default();
+    Ok(Known {
+        asks: open.asks,
+        milestones: milestones(gh.all("/milestones?state=open")?),
+        tasks: open.tasks,
+        merged,
+        methods: team::methods(computer, repo)?,
+        work,
+        timezone: tables::text(tables::table(&config, "schedule"), "timezone").into(),
+    })
+}
+
+/// The open issues that are in a state of the work.
+#[derive(Default)]
+struct Open {
+    /// The questions that wait for a person.
+    asks: Vec<Table>,
+    tasks: Vec<Task>,
+    /// What the report may tell of.
+    moved: Vec<Moved>,
+}
+
+impl Open {
+    fn read(computer: &Computer, clone: &Clone, gh: &Gh, policy: &Policy, url: &str) -> Result<Open> {
+        let mut issues: Vec<Issue> = gh.all("/issues?state=open")?;
+        issues.retain(|issue| issue.pull_request.is_none());
+        let writers = Writers::of_issues(gh, policy, issues.iter().filter(|issue| policy.trusts(issue.user.as_ref())))?;
+        let labels = lines::labels(clone.text(".skills/azimuth/azimuth.toml")?.as_deref());
+        let marks = marks(&routines::of(computer, &clone.repo));
+        // Who works on what. The page does without it where GitHub takes no locks.
+        let held = || Locks::of(computer, &clone.repo, "page")?.workers(&Hands::open(computer, &clone.repo, url)?);
+        let workers: BTreeMap<Name, String> = held().unwrap_or_default();
+        let mut open = Open::default();
+        for mut issue in issues {
+            let names = issue.label_names();
+            let of_label = |name: &&str| labels.iter().find(|(_, label)| label == name).map(|(state, _)| state.as_str());
+            let Some(state) = names.iter().find_map(of_label) else { continue };
+            let mark = names.iter().find(|name| marks.iter().any(|mark| mark == *name)).map_or_else(String::new, ToString::to_string);
+            let strange = match (policy.trusts(issue.user.as_ref()), writers.stranger(issue.number)) {
+                (false, _) => Some("opened"),
+                (true, Some(_)) => Some("changed"),
+                (true, None) => None,
+            };
+            if let Some(what) = strange {
+                // The page never shows the words of somebody who is not trusted.
+                issue.title = format!("({what} by somebody who is not trusted)");
+                issue.body = None;
+            }
+            open.tasks.push(Task {
+                number: issue.number,
+                title: cut(&issue.title, LINE),
+                state: state.into(),
+                url: issue.html_url.clone(),
+                by: workers.get(&Name::Issue(issue.number)).cloned().unwrap_or_default(),
+                mark: (!marks.is_empty()).then_some(mark),
+            });
+            let (mut now, mut by) = (state, String::new());
+            if state == "ready-for-human" {
+                let comments = if issue.comments == Some(0) { Vec::new() } else { comments_of(gh, issue.number)? };
+                by = by_whom(&comments, policy);
+                match waiting::question(&issue, &comments, policy) {
+                    Some(waiting) => open.asks.push(question(issue.number, &waiting)?),
+                    None => now = "",
+                }
+            }
+            if strange.is_none() {
+                open.moved.push(Moved::new(&issue, now, by));
+            }
+        }
+        Ok(open)
+    }
+}
+
+/// Every mark that a line of a constellation here has.
+fn marks(routines: &[Routine]) -> Vec<String> {
+    let mut marks: Vec<String> = routines.iter().flat_map(Routine::lines).map(|line| line.mark).filter(|mark| !mark.is_empty()).collect();
+    marks.sort();
+    marks.dedup();
+    marks
+}
+
+/// A question of an issue in the form of the page. `head` names what the person saw: an answer to another one does not count.
+fn question(number: u64, waiting: &Waiting) -> Result<Table> {
+    let Ok(Value::Object(mut ask)) = serde_json::to_value(&waiting.question) else {
+        return Err(Fault::new(format!("the question of #{number} has no form")));
+    };
+    ask.entry("media").or_insert(Value::Null);
+    let more = [
+        ("id", format!("issue-{number}")),
+        ("url", waiting.url.clone()),
+        ("asked", iso_or_empty(&waiting.asked)),
+        ("head", waiting.question.sum()),
+    ];
+    ask.extend(more.map(|(key, value)| (key.to_string(), value.into())));
+    Ok(ask)
+}
+
+/// The owner's ranking first, then the due date.
+fn milestones(all: Vec<Milestone>) -> Vec<Value> {
+    let mut all: Vec<Milestone> = all.into_iter().filter(|one| !is_bucket(&one.title)).collect();
+    let due = |one: &Milestone| one.due_on.as_deref().unwrap_or("").chars().take(10).collect::<String>();
+    all.sort_by_key(|one| {
+        let (rank, due) = (rank_of(one).unwrap_or(9999), due(one));
+        (rank, if due.is_empty() { "9999".into() } else { due }, one.number)
+    });
+    let shown = |one: &Milestone| {
+        let words = words_of(&one.title, one.description.as_deref().unwrap_or(""));
+        json!({
+            "number": one.number, "short": words.short, "title": one.title, "plain": words.plain, "done_when": words.proofs,
+            "done": one.closed_issues, "total": one.closed_issues + one.open_issues, "due": due(one), "rank": rank_of(one).unwrap_or(0), "url": one.html_url,
+        })
+    };
+    all.iter().map(shown).collect()
+}
+
+fn merged(closed: &[Pull]) -> Vec<Value> {
+    let mut merged: Vec<(String, &Pull)> = closed.iter().filter_map(|pull| Some((iso(pull.merged_at.as_deref()?)?, pull))).collect();
+    merged.sort_by(|(one, _), (other, _)| other.cmp(one));
+    let shown = |(when, pull): &(String, &Pull)| json!({"number": pull.number, "title": cut(&pull.title, LINE), "when": when, "url": pull.html_url});
+    merged.iter().take(MERGED_SHOWN).map(shown).collect()
+}
+
+/// The issues and pull requests where a question of the person has no reply yet, the lowest number first.
+pub fn open_questions(computer: &Computer, repo: &str) -> Vec<u64> {
+    let asked = Asked::of(computer, repo);
+    asked.notes.iter().filter(|(_, note)| note["open"] == true).map(|(number, _)| *number).collect()
+}
+
+/// Note that the person asked about an issue or a pull request, and that the question waits for a reply.
+pub fn note_question(computer: &Computer, repo: &str, number: u64) -> Result<()> {
+    let mut asked = Asked::of(computer, repo);
+    asked.notes.insert(number, json!({"at": seconds_now(), "open": true}));
+    asked.write()
+}
+
+/// `questions.json`: the issues and pull requests that the person asked about on the page, with the time and whether the
+/// question still waits.
+struct Asked {
+    file: PathBuf,
+    /// By number, not by the key in the file: `"007"` and `"7"` are one question. A key that is no number is none.
+    notes: BTreeMap<u64, Value>,
+}
+
+impl Asked {
+    fn of(computer: &Computer, repo: &str) -> Asked {
+        let file = computer.state.join("page").join(repo).join("questions.json");
+        let fresh = |note: &Value| seconds_now() - note["at"].as_f64().unwrap_or(0.0) < ASKED_SECONDS;
+        let notes = files::note(&file).into_iter().filter(|(_, note)| fresh(note));
+        let notes = notes.filter_map(|(key, note)| Some((key.parse().ok()?, note))).collect();
+        Asked { file, notes }
+    }
+
+    fn numbers(&self) -> Vec<u64> {
+        self.notes.keys().copied().collect()
+    }
+
+    fn close(&mut self, number: u64) {
+        if let Some(note) = self.notes.get_mut(&number) {
+            note["open"] = false.into();
+        }
+    }
+
+    fn write(&self) -> Result<()> {
+        let notes: Table = self.notes.iter().map(|(number, note)| (number.to_string(), note.clone())).collect();
+        if notes == files::note(&self.file) { Ok(()) } else { files::write_whole(&self.file, &json(&notes)) }
+    }
+}

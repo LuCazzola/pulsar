@@ -1,0 +1,45 @@
+# What `cargo deny` lets into the Rust version of pulsar: the crates that the owner agreed to, and what they bring.
+[graph]
+targets = ["aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu"]
+
+[advisories]
+yanked = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+
+[licenses]
+allow = ["MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-3-Clause", "CDLA-Permissive-2.0", "ISC", "Unicode-3.0", "Zlib"]
+unused-allowed-license = "allow"  # some come with crates that only later steps use
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+allow = [
+  # Agreed, in the milestone "A Rust pulsar runs an agent's session safely". Another one needs the owner's yes.
+  "clap", "flate2", "jiff", "regex", "ring", "rustix", "rustls", "serde", "serde_json", "tar", "tempfile", "toml", "ureq",
+  # This repository's own, one on each line: two branches that each add a crate change no line in common.
+  "base",
+  "contract",
+  "desk",
+  "github",
+  "guard",
+  "jobs",
+  "page",
+  "pulsar",
+  "repository",
+  "requests",
+  "run",
+  "session",
+  "setup",
+  "talk",
+  # What those bring on the two targets.
+  "adler2", "aho-corasick", "anstream", "anstyle", "anstyle-parse", "anstyle-query", "base64", "bitflags", "bytes", "cc", "cfg-if",
+  "clap_builder", "clap_derive", "clap_lex", "colorchoice", "crc32fast", "errno", "fastrand", "filetime", "find-msvc-tools", "getrandom",
+  "heck", "http", "httparse", "is_terminal_polyfill", "itoa", "jiff-core", "jiff-static", "libc", "linux-raw-sys", "log", "memchr",
+  "miniz_oxide", "once_cell", "percent-encoding", "proc-macro2", "quote", "regex-automata", "regex-syntax", "rustls-pki-types",
+  "rustls-webpki", "serde_core", "serde_derive", "serde_spanned", "shlex", "simd-adler32", "strsim", "subtle", "syn", "toml_datetime",
+  "toml_parser", "toml_writer", "unicode-ident", "untrusted", "ureq-proto", "utf8-zero", "utf8parse", "webpki-roots", "winnow", "xattr",
+  "zeroize", "zmij",
+]

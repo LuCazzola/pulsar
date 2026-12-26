@@ -1,0 +1,151 @@
+//! This computer as the program finds it: where the files of pulsar are, and where its words go.
+use std::fs;
+use std::io::{IsTerminal, Write};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use rustix::fs::Mode;
+
+use crate::systemd::Systemd;
+use crate::{Fault, Result};
+
+pub struct Computer {
+    pub home: PathBuf,
+    /// What pulsar keeps: routines, records, clones, locks.
+    pub state: PathBuf,
+    /// The person's own files: the app's key, the team, and the settings of this computer.
+    pub config: PathBuf,
+    pub timer: Systemd,
+    /// Waits between two tries of a fetch, in seconds.
+    pub fetch_retries: Vec<u64>,
+    /// Whether the words for the person go to standard error, because standard output is for a program.
+    aside: AtomicBool,
+    /// Whether nobody hears them.
+    hushed: AtomicBool,
+    /// How a line looks at a terminal. Without it, and everywhere else, a line goes out as it is.
+    look: OnceLock<fn(&str) -> String>,
+}
+
+/// A variable of the environment that is set and not empty.
+pub fn variable(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|value| !value.is_empty())
+}
+
+/// Whether this process belongs to an agent's session.
+pub fn in_session_of_an_agent() -> bool {
+    variable("PULSAR_CAN").is_some()
+}
+
+impl Computer {
+    pub fn here() -> Result<Computer> {
+        let home = std::env::home_dir().filter(|home| home.is_absolute()).ok_or_else(|| Fault::new("HOME names no folder"))?;
+        let retries = std::env::var("PULSAR_FETCH_RETRIES").unwrap_or_else(|_| "2,5".into());
+        Ok(Computer::at(
+            &home,
+            variable("PULSAR_HOME").map_or_else(|| home.join(".local/share/pulsar"), PathBuf::from),
+            variable("PULSAR_CONFIG").map_or_else(|| home.join(".config/pulsar"), PathBuf::from),
+            Systemd {
+                units: variable("PULSAR_UNIT_DIR").map_or_else(|| home.join(".config/systemd/user"), PathBuf::from),
+                live: variable("PULSAR_NO_SYSTEMCTL").as_deref() != Some("1"),
+            },
+            retries.split(',').filter_map(|seconds| seconds.trim().parse().ok()).collect(),
+        ))
+    }
+
+    pub fn at(home: &Path, state: PathBuf, config: PathBuf, timer: Systemd, fetch_retries: Vec<u64>) -> Computer {
+        let (aside, hushed) = (AtomicBool::new(false), AtomicBool::new(false));
+        Computer { home: home.into(), state, config, timer, fetch_retries, aside, hushed, look: OnceLock::new() }
+    }
+
+    /// The state and the keys are this person's alone, whatever umask the shell or the timer has.
+    pub fn keep_private(&self) {
+        rustix::process::umask(Mode::from_raw_mode(0o077));
+        for folder in [&self.state, &self.config] {
+            if let Ok(about) = fs::symlink_metadata(folder)
+                && about.is_dir()
+                && about.permissions().mode() & 0o077 != 0
+            {
+                let _ = fs::set_permissions(folder, fs::Permissions::from_mode(0o700)); // a folder of somebody else stays as it is
+            }
+        }
+    }
+
+    /// The program that a timer starts: a link that an update moves in one step.
+    pub fn installed(&self) -> PathBuf {
+        self.state.join("bin/pulsar")
+    }
+
+    /// The file of this program, as an agent's session names it: an update moves the link, and a session that runs keeps the
+    /// version that it started with. An install removes no version that a process runs.
+    pub fn running(&self) -> Result<PathBuf> {
+        std::env::current_exe().map_err(|error| Fault::new(format!("the program does not find itself: {error}")))
+    }
+
+    /// This program by its stable name when it is the installed one, which tells whether it is that.
+    pub fn program(&self) -> Result<PathBuf> {
+        let own = self.running()?;
+        let installed = self.installed();
+        let ours = installed.parent().and_then(|folder| folder.canonicalize().ok()).is_some_and(|folder| own.starts_with(folder));
+        Ok(if ours { installed } else { own })
+    }
+
+    /// `~/x` with the home folder in it.
+    pub fn full(&self, path: &str) -> PathBuf {
+        match path.strip_prefix('~') {
+            Some("") => self.home.clone(),
+            Some(rest) if rest.starts_with('/') => self.home.join(rest.trim_start_matches('/')),
+            _ => path.into(),
+        }
+    }
+
+    /// From now on standard output is for a program, and the words for the person go to standard error.
+    pub fn talk_aside(&self) {
+        self.aside.store(true, Ordering::Relaxed);
+    }
+
+    /// From now on each line has this look where a terminal shows it. The first look stays.
+    pub fn dress(&self, look: fn(&str) -> String) {
+        let _ = self.look.set(look);
+    }
+
+    /// Nobody may read it any more, as in `pulsar list | head`: that is no fault.
+    fn say(&self, mut to: impl Write + IsTerminal, line: &str) {
+        let _ = match self.look.get().filter(|_| to.is_terminal()) {
+            Some(look) => writeln!(to, "{}", look(line)),
+            None => writeln!(to, "{line}"),
+        };
+    }
+
+    /// Do something that the person hears nothing of but its fault.
+    pub fn hushed<T>(&self, work: impl FnOnce() -> T) -> T {
+        let before = self.hushed.swap(true, Ordering::Relaxed);
+        let done = work();
+        self.hushed.store(before, Ordering::Relaxed);
+        done
+    }
+
+    /// A line for the person.
+    pub fn tell(&self, line: impl AsRef<str>) {
+        if self.hushed.load(Ordering::Relaxed) {
+            return;
+        }
+        if self.aside.load(Ordering::Relaxed) {
+            self.say(std::io::stderr(), line.as_ref());
+        } else {
+            self.say(std::io::stdout(), line.as_ref());
+        }
+    }
+
+    /// A line that tells of a fault, and goes to standard error.
+    pub fn warn(&self, line: impl AsRef<str>) {
+        self.say(std::io::stderr(), line.as_ref());
+    }
+}
+
+/// The seconds since 1970, and 0 for a clock before that.
+pub fn seconds_now() -> f64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |since| since.as_secs_f64())
+}

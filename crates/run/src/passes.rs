@@ -1,0 +1,609 @@
+//! `pulsar run`: the agents of a constellation in their order, one after the other, or one agent alone.
+use std::fmt;
+use std::fs::File;
+use std::time::Duration;
+
+use base::lines::Line;
+use base::repository::Clone;
+use base::runs::{self, After, Alone, AtWork, Ended, How, Note, Outcome, Way};
+use base::text::plain_line;
+use base::{Computer, Fault, Result, Routine, consent, files, pause, routines, sync, trouble};
+use desk::watch::{self, Look, NoAlarm};
+use github::milestones::Preference;
+use jiff::Zoned;
+
+use crate::one::{self, Start};
+use crate::spend::{Budget, Ledger};
+use crate::{after, preflight, stop, waiting};
+
+/// Between two looks whether an agent is free.
+const TURN: Duration = Duration::from_secs(5);
+/// How many signs of a report's first line a person sees.
+const LINE: usize = 80;
+/// How many days the control page shows that an agent did not start.
+const NOTE_DAYS: i64 = 3;
+
+/// The one run of a constellation on this computer, as long as this is there. With it goes the note of who works, and what the
+/// person wished for the run.
+pub(crate) struct Running<'a> {
+    computer: &'a Computer,
+    id: String,
+    _lock: File,
+}
+
+impl Running<'_> {
+    /// None when the constellation runs already, and `wait` is off.
+    pub(crate) fn begin<'a>(computer: &'a Computer, id: &str, wait: bool) -> Result<Option<Running<'a>>> {
+        let lock = files::lock(computer, &format!("{id}.lock"), wait)?;
+        Ok(lock.map(|lock| Running { computer, id: id.into(), _lock: lock }))
+    }
+}
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        let _ = stop::forget(self.computer, &self.id); // the next start does it again
+        if !std::thread::panicking() {
+            let _ = runs::remove_note(self.computer, &self.id); // one that stays is told as a run that died
+        }
+    }
+}
+
+/// What a timer starts, with the id of a constellation or of an agent. Returns whether it went well.
+pub fn run(computer: &Computer, id: &str) -> Result<bool> {
+    let routine = routines::load(computer, id)?;
+    let routine = match fresh(computer, &routine) {
+        Ok(Some(routine)) => routine,
+        Ok(None) => {
+            computer.tell(format!("{id}: removed, its file is gone from the default branch"));
+            return Ok(true);
+        }
+        Err(fault) => {
+            preflight::refuse(computer, &routine, &[fault.to_string()])?;
+            return Ok(false);
+        }
+    };
+    if routine.constellation().is_none() {
+        let preference = Preference::default();
+        let start = Start { routine: &routine, of: None, preference: &preference, deadline: None, asked_for: None };
+        let (how, _) = alone(computer, &start)?;
+        computer.tell(format!("{id}: {how}"));
+        return Ok(matches!(how, How::Success | How::Paused | How::Blocked));
+    }
+    let Some(running) = Running::begin(computer, id, false)? else {
+        computer.tell(format!("{id}: skipped, this constellation is already running"));
+        return Ok(true);
+    };
+    stop::forget(computer, id)?;
+    let problems = preflight::problems(computer, &routine);
+    if !problems.is_empty() {
+        preflight::refuse(computer, &routine, &problems)?;
+        return Ok(false);
+    }
+    let repo = routine.repo().to_string();
+    let well = in_a_row(computer, routine).or_else(|fault| {
+        // Not silent, also when the disk is full: the fault itself ends the program then.
+        runs::write_stop(computer, id, &[fault.first_line().to_string()], Outcome::Error)?;
+        drop(running); // or the page shows it at work
+        preflight::show_on_the_page(computer, &repo);
+        computer.warn(format!("stopped: {fault}"));
+        Ok::<bool, Fault>(false)
+    })?;
+    computer.tell(format!("{id}: {}", if well { "success" } else { "error" }));
+    Ok(well)
+}
+
+/// The routine as it is after a sync. None when the sync removed it. A sync that fails stops the run: an agent must not start
+/// from old files.
+pub(crate) fn fresh(computer: &Computer, routine: &Routine) -> Result<Option<Routine>> {
+    let synced = computer.hushed(|| sync::repository(computer, routine.repo(), routine.text("url")));
+    synced.map_err(|fault| Fault::new(format!("sync failed, nothing ran: {fault}")))?;
+    if routines::path_of(computer, routine.id()).exists() { routines::load(computer, routine.id()).map(Some) } else { Ok(None) }
+}
+
+/// One agent that no constellation started: how its session ended, and the start of its report or why there was none.
+pub(crate) fn alone(computer: &Computer, start: &Start) -> Result<(How, String)> {
+    let routine = start.routine;
+    if start.is_paused(computer) {
+        return Ok((How::Paused, String::new()));
+    }
+    let (mut problems, key) = (preflight::problems(computer, routine), format!("start-{}", routine.id()));
+    let mut spent = None;
+    if problems.is_empty() {
+        let budget = Clone::open(computer, routine.repo(), routine.text("url")).and_then(|clone| budget(computer, &clone));
+        match budget {
+            Ok(budget) => spent = budget.allows(&Ledger::of(computer, routine.repo()), None).err(),
+            Err(fault) => problems.push(fault.to_string()),
+        }
+    }
+    if !problems.is_empty() {
+        let why = problems.join("; ");
+        let said = format!("The {} did not start: {why}", routine.agent().unwrap_or(routine.id()));
+        trouble::note(computer, routine.repo(), &key, &said, Some(NOTE_DAYS))?;
+        preflight::refuse(computer, routine, &problems)?;
+        return Ok((How::PreflightFailed, why));
+    }
+    trouble::note(computer, routine.repo(), &key, "", None)?;
+    if let Some(spent) = spent {
+        preflight::refuse_as(computer, routine, &[spent.to_string()], Outcome::Budget)?;
+        return Ok((How::Budget, spent.to_string()));
+    }
+    let session = one::session(computer, start)?;
+    if let Look::Broken(why) = watch::look(computer, routine.repo(), routine.text("url"))? {
+        return Ok((How::Error, why));
+    }
+    Ok((session.how, session.summary))
+}
+
+/// `[budget]` of the settings that this computer accepted.
+fn budget(computer: &Computer, clone: &Clone) -> Result<Budget> {
+    Budget::of(&consent::accepted_config(computer, clone)?)
+}
+
+/// `runs` in the constellation's file: that many runs follow one another at each start. One that fails, or finds nothing to do,
+/// ends the row.
+fn in_a_row(computer: &Computer, mut routine: Routine) -> Result<bool> {
+    let count = |key: &str| routine.0.get(key).and_then(serde_json::Value::as_u64).and_then(|count| u32::try_from(count).ok());
+    let of = count("runs").unwrap_or(1).max(1);
+    for run in 1..=of {
+        if run > 1 {
+            match fresh(computer, &routine)? {
+                Some(now) => routine = now,
+                None => break,
+            }
+        }
+        let label = if of > 1 { format!("run {run} of {of} ") } else { String::new() };
+        let preference = Preference::of(&routine.names("prefer"));
+        let way = Way::Start { run, of };
+        let passed = Pass { computer, routine: &routine, started: Zoned::now(), way, label, preference, deadline: None }.run()?;
+        if passed.failed {
+            return Ok(false);
+        }
+        if !passed.worked || passed.over.is_some() || run == of {
+            break;
+        }
+        if stop::ends(computer, routine.id(), After::Round)? {
+            let why = format!("{} after run {run} of {of}", Over::Stopped);
+            runs::write_stop(computer, routine.id(), &[why], Outcome::Success)?;
+            preflight::show_on_the_page(computer, routine.repo());
+            break;
+        }
+    }
+    Ok(true)
+}
+
+/// Why no further session of a run may start, though nothing failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Over {
+    Paused,
+    Stopped,
+    /// Its deadline came.
+    Late,
+    Budget(String),
+}
+
+/// As the record of the run says it.
+impl fmt::Display for Over {
+    fn fmt(&self, to: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Over::Paused => to.write_str("the repository is paused"),
+            Over::Stopped => to.write_str("stopped by the person"),
+            Over::Late => to.write_str("its time is over"),
+            Over::Budget(why) => write!(to, "budget: {why}"),
+        }
+    }
+}
+
+/// What came of one pass through a constellation.
+#[derive(Debug, Default)]
+pub(crate) struct Passed {
+    /// A session did some work.
+    pub worked: bool,
+    pub failed: bool,
+    /// The agents that could not work, each with its reason. Another try would not help them.
+    pub blocked: Vec<String>,
+    /// Set when the run ends with this pass. The record of the pass has it.
+    pub over: Option<Over>,
+}
+
+/// What a pass did so far.
+#[derive(Default)]
+struct Log {
+    passed: Passed,
+    lines: Vec<String>,
+    sessions: Vec<runs::Session>,
+}
+
+/// Agents that run after one another, and again in further rounds.
+struct Part {
+    /// None for those before the lines, and for all agents of a constellation without lines.
+    line: Option<Line>,
+    steps: Vec<Routine>,
+    again: Vec<Routine>,
+}
+
+/// One pass through a constellation: each agent once, in order. Then those that go round again, while one of them finds work, up
+/// to `max_rounds`. With lines, the `first` agents run once, and after them each line with a ready task in rounds of its own.
+pub(crate) struct Pass<'a> {
+    pub computer: &'a Computer,
+    pub routine: &'a Routine,
+    pub started: Zoned,
+    pub way: Way,
+    /// Before each line of the output.
+    pub label: String,
+    pub preference: Preference,
+    pub deadline: Option<&'a Zoned>,
+}
+
+impl Pass<'_> {
+    pub fn run(&self) -> Result<Passed> {
+        let (computer, routine) = (self.computer, self.routine);
+        self.note(None)?;
+        let clone = Clone::open(computer, routine.repo(), routine.text("url"))?;
+        let budget = budget(computer, &clone)?;
+        let (mut log, mut after_the_first) = (Log::default(), false);
+        for part in self.parts()? {
+            if let Some(line) = &part.line
+                && !waiting::has_work(computer, &clone, routine, line)
+            {
+                log.lines.push(format!("{}: nothing waits", line.name));
+                self.tell(&line.name, "nothing waits, so none of its agents starts", "");
+                continue;
+            }
+            // A round is all agents once: a stop after the round lets the line run that follows the `first` agents.
+            let border = if after_the_first { After::Session } else { After::Round };
+            if !self.rounds(&part, border, &budget, &mut log)? {
+                break;
+            }
+            after_the_first = part.line.is_none();
+        }
+        // A pause that came before any session is no pass, so nothing follows it.
+        if (log.passed.over != Some(Over::Paused) || !log.sessions.is_empty())
+            && let Some(no_alarm) = self.look_back(&mut log)
+        {
+            for line in after::a_pass(computer, &clone, routine, no_alarm) {
+                self.tell("merge", &line, "");
+                log.lines.push(format!("merge: {line}"));
+            }
+        }
+        self.record(&log)?;
+        self.note(None)?;
+        Ok(log.passed)
+    }
+
+    /// Who changed the default branch during the last session. The answer comes after the sessions, so a fault of the look is
+    /// recorded with them. None after an alarm: then nothing follows the sessions.
+    fn look_back(&self, log: &mut Log) -> Option<NoAlarm> {
+        let (computer, routine) = (self.computer, self.routine);
+        let (looked, no_alarm) = watch::look_after(computer, routine.repo(), routine.text("url"));
+        match looked {
+            Look::Clean => {}
+            Look::Unknown(why) | Look::Blind(why) => log.lines.push(format!("watch: {why}")),
+            Look::Broken(why) => {
+                self.tell("watch", &why, "");
+                log.lines.insert(0, format!("watch: {why}"));
+                log.passed.failed = true;
+            }
+        }
+        no_alarm
+    }
+
+    fn parts(&self) -> Result<Vec<Part>> {
+        let steps = routines::members(self.computer, self.routine)?;
+        let lines = self.routine.lines();
+        if lines.is_empty() {
+            let again = self.routine.names("loop");
+            let again = steps.iter().filter(|step| again.iter().any(|name| Some(name.as_str()) == step.agent())).cloned().collect();
+            return Ok(vec![Part { line: None, steps, again }]);
+        }
+        let members = self.routine.names("agents");
+        let named = |names: &[String]| -> Result<Vec<Routine>> {
+            let step = |name: &String| members.iter().position(|member| member == name).and_then(|at| steps.get(at)).cloned();
+            let missing =
+                |name: &String| Fault::new(format!("{name} is in a line, and not among the agents: `pulsar sync` writes them again"));
+            names.iter().map(|name| step(name).ok_or_else(|| missing(name))).collect()
+        };
+        let mut parts = vec![Part { line: None, steps: named(&self.routine.names("first"))?, again: Vec::new() }];
+        for line in lines {
+            let mut steps = named(&line.agents)?;
+            for step in &mut steps {
+                step.0.insert("mark".into(), line.mark.clone().into());
+            }
+            let again = if steps.len() > 1 { steps.clone() } else { Vec::new() };
+            parts.push(Part { line: Some(line), steps, again });
+        }
+        parts.retain(|part| !part.steps.is_empty());
+        Ok(parts)
+    }
+
+    /// The rounds of one part. `border` is what ends before its first agent. Returns whether the pass goes on after it.
+    fn rounds(&self, part: &Part, mut border: After, budget: &Budget, log: &mut Log) -> Result<bool> {
+        let (computer, routine) = (self.computer, self.routine);
+        let most = routine.0.get("max_rounds").and_then(serde_json::Value::as_u64).unwrap_or(1);
+        let mut steps = &part.steps;
+        for round in 1.. {
+            let (mut found, mut bad) = (false, false);
+            for step in steps {
+                self.wait_turn(step, border)?;
+                if let Some(over) = self.over(border, budget)? {
+                    self.end(over, log);
+                    return Ok(false);
+                }
+                border = After::Session;
+                // As before the first start: a restless run is one start for many hours.
+                if let Some(why) = watch::look(computer, routine.repo(), routine.text("url"))?.refuses() {
+                    log.lines.push(format!("watch: {why}"));
+                    self.tell("watch", why, "");
+                    log.passed.failed = true;
+                    return Ok(false);
+                }
+                let step = routines::in_constellation(computer, step, routine.constellation().unwrap_or_default());
+                let agent = step.agent().unwrap_or_default();
+                self.note(Some((&step, false)))?;
+                let of = Some((routine.id(), self.tag(round)));
+                let start = Start { routine: &step, of, preference: &self.preference, deadline: self.deadline, asked_for: None };
+                let session = one::session(computer, &start)?;
+                let line = first_line(&session.summary);
+                self.tell(agent, session.how, &line);
+                if session.how != How::Paused {
+                    log.lines.push(format!("{agent}: {}{}", session.how, in_brackets(&line)));
+                }
+                for told in &session.around.watch {
+                    log.lines.push(format!("watch: {told}"));
+                    self.tell("watch", told, "");
+                }
+                match session.how {
+                    How::Paused => {
+                        self.end(Over::Paused, log);
+                        return Ok(false);
+                    }
+                    How::Busy => continue, // another start was faster, which is no fault
+                    How::Success if line.to_lowercase().starts_with("nothing to do") => {}
+                    How::Success => found = true,
+                    How::Blocked => log.passed.blocked.push(format!("{agent}: {line}")),
+                    How::Error | How::Cut | How::Timeout | How::SetupFailed | How::PreflightFailed | How::Budget => bad = true,
+                }
+                log.sessions.push(in_the_run(&step, session, line));
+            }
+            log.passed.worked |= found;
+            log.passed.failed |= bad;
+            if !found || bad || round >= most || part.again.is_empty() {
+                break;
+            }
+            (steps, border) = (&part.again, After::Round);
+        }
+        Ok(true)
+    }
+
+    /// What ends the run before its next session.
+    fn over(&self, border: After, budget: &Budget) -> Result<Option<Over>> {
+        if self.is_late() {
+            return Ok(Some(Over::Late));
+        }
+        if stop::ends(self.computer, self.routine.id(), border)? {
+            return Ok(Some(Over::Stopped));
+        }
+        let ledger = Ledger::of(self.computer, self.routine.repo());
+        let allowed = budget.allows(&ledger, Some((self.routine.id(), &self.started)));
+        Ok(allowed.err().map(|why| Over::Budget(why.to_string())))
+    }
+
+    fn is_late(&self) -> bool {
+        self.deadline.is_some_and(|deadline| Zoned::now() >= *deadline)
+    }
+
+    fn end(&self, over: Over, log: &mut Log) {
+        if over != Over::Paused {
+            self.tell(self.routine.constellation().unwrap_or_default(), "ends", &over.to_string()); // the paused agent has its line
+        }
+        log.lines.push(over.to_string());
+        log.passed.over = Some(over);
+    }
+
+    fn record(&self, log: &Log) -> Result<()> {
+        let Passed { failed, blocked, over, .. } = &log.passed;
+        if *over == Some(Over::Paused) && log.sessions.is_empty() && matches!(self.way, Way::Start { run: 1, .. }) {
+            return Ok(()); // no run began: a timer that comes in a pause stops nothing
+        }
+        let outcome = match over {
+            _ if *failed => Outcome::Error,
+            Some(Over::Budget(_)) => Outcome::Budget,
+            _ if !blocked.is_empty() => Outcome::Blocked,
+            _ => Outcome::Success,
+        };
+        let ended = Ended { started: &self.started, outcome, lines: &log.lines, way: Some(&self.way), sessions: &log.sessions };
+        runs::write(self.computer, self.routine.id(), &ended)?;
+        if matches!(self.way, Way::Start { .. }) {
+            runs::remove_note(self.computer, self.routine.id())?; // a restless run stays at work between its passes
+        }
+        preflight::show_on_the_page(self.computer, self.routine.repo());
+        Ok(())
+    }
+
+    /// Tell the page who works now, and whether the run only waits for that agent.
+    fn note(&self, at_work: Option<(&Routine, bool)>) -> Result<()> {
+        let at_work =
+            at_work.map(|(step, waits)| AtWork { agent: step.agent().unwrap_or_default().into(), since: runs::time(&Zoned::now()), waits });
+        let note = Note { way: self.way.clone(), started: runs::time(&self.started), at_work };
+        runs::write_note(self.computer, self.routine.id(), &note)
+    }
+
+    /// An agent runs in one place at a time: wait while another constellation runs it. A pause, a stop and the deadline end the
+    /// wait, and what follows sees them.
+    fn wait_turn(&self, step: &Routine, border: After) -> Result<()> {
+        let mut told = false;
+        while files::lock(self.computer, &format!("{}.lock", step.id()), false)?.is_none() {
+            if pause::on(self.computer, step.repo()) || self.is_late() || stop::ends(self.computer, self.routine.id(), border)? {
+                return Ok(());
+            }
+            if !told {
+                self.note(Some((step, true)))?;
+                self.tell(step.agent().unwrap_or_default(), "waits", "another constellation runs it now");
+                told = true;
+            }
+            std::thread::sleep(TURN);
+        }
+        Ok(())
+    }
+
+    fn tell(&self, who: &str, what: impl fmt::Display, line: &str) {
+        self.computer.tell(format!("{}{who:10} {what:8} {line}", self.label).trim_end());
+    }
+
+    /// Which session this is, in words. It leads from a change on GitHub back to the run that made it.
+    fn tag(&self, round: u64) -> String {
+        let run = match &self.way {
+            Way::Start { run, of } => format!("run {run} of {of}"),
+            Way::Restless { run, .. } => format!("restless run {run}"),
+        };
+        format!("{} {}, {run}, round {round}", self.routine.constellation().unwrap_or_default(), self.started.strftime("%Y-%m-%d %H:%M"))
+    }
+}
+
+fn first_line(report: &str) -> String {
+    plain_line(&report.trim().lines().next().unwrap_or_default().chars().take(LINE).collect::<String>())
+}
+
+fn in_brackets(line: &str) -> String {
+    if line.is_empty() { String::new() } else { format!(" ({line})") }
+}
+
+fn in_the_run(step: &Routine, session: Alone, line: String) -> runs::Session {
+    runs::Session {
+        agent: step.agent().unwrap_or_default().into(),
+        outcome: session.how.to_string(),
+        line,
+        started: Some(session.started),
+        ended: Some(session.ended),
+        cost_usd: session.told.and_then(|told| told.cost_usd),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use base::programs::git;
+    use base::systemd::Systemd;
+    use jiff::SignedDuration;
+    use serde_json::{Value, json};
+    use tempfile::TempDir;
+
+    use super::*;
+
+    const ID: &str = "demo-squad";
+
+    /// A computer with the agents `zoe` and `max`, whose repository is a folder here. No session can start on it.
+    fn place(squad: Value) -> (TempDir, Computer, Routine) {
+        let folder = tempfile::tempdir().expect("a folder");
+        let at = |name: &str| folder.path().join(name);
+        let computer = Computer::at(&at("home"), at("state"), at("config"), Systemd { units: at("units"), live: false }, vec![]);
+        let hub = at("hub");
+        files::write_whole(&hub.join(".skills/pulsar/config.toml"), "[budget]\nrun_usd = 1\n").expect("the settings");
+        let who = ["-c", "user.name=x", "-c", "user.email=x@example.com"];
+        for args in [&["init", "-q", "-b", "main"][..], &["add", "."], &[&who[..], &["commit", "-q", "-m", "x"]].concat()] {
+            let said = git(&hub, args);
+            assert!(said.ok, "git {args:?}: {}", said.err);
+        }
+        let save = |id: &str, more: Value| {
+            let mut routine = json!({"id": id, "repo": "demo", "url": hub.display().to_string()});
+            routine.as_object_mut().expect("a table").extend(more.as_object().expect("a table").clone());
+            files::write_whole(&routines::path_of(&computer, id), &routine.to_string()).expect("a routine");
+        };
+        ["zoe", "max"].iter().for_each(|name| save(&format!("demo-{name}"), json!({"agent": name})));
+        save(ID, squad);
+        let routine = routines::load(&computer, ID).expect("the constellation");
+        (folder, computer, routine)
+    }
+
+    fn pass(computer: &Computer, routine: &Routine, way: Way, deadline: Option<&Zoned>) -> Passed {
+        let pass =
+            Pass { computer, routine, started: Zoned::now(), way, label: String::new(), preference: Preference::default(), deadline };
+        pass.run().expect("a pass")
+    }
+
+    fn restless() -> Way {
+        Way::Restless { run: 2, until: "2026-12-25T07:30:00".into(), goal: String::new() }
+    }
+
+    #[test]
+    fn each_end_of_a_run_leaves_a_record_with_its_reason() {
+        let (_folder, computer, routine) = place(json!({"constellation": "squad", "agents": ["zoe", "max"]}));
+        let last = || {
+            let record = runs::last(&computer, ID).expect("whole").expect("a record");
+            (record.text("outcome").to_string(), record.text("summary").to_string())
+        };
+        let of = |outcome: &str, summary: &str| (outcome.to_string(), summary.to_string());
+
+        let before = &Zoned::now() - SignedDuration::from_secs(1);
+        assert_eq!(pass(&computer, &routine, restless(), Some(&before)).over, Some(Over::Late));
+        assert_eq!(last(), of("success", "its time is over"));
+
+        let wish = runs::wish_path(&computer, ID);
+        files::write_whole(&wish, r#"{"after": "round"}"#).expect("a wish");
+        assert_eq!(pass(&computer, &routine, restless(), None).over, Some(Over::Stopped));
+        assert_eq!(last(), of("success", "stopped by the person"));
+        stop::forget(&computer, ID).expect("the run is over");
+
+        // Another run of today spent the cost of this one: it started in the same second or later.
+        let spent = json!({"x": {"agent": "zoe", "by": ID, "at": "2999-01-01T00:00:00", "usd": 2, "ended": true}});
+        let ledger = computer.state.join("spent/demo.json");
+        files::write_whole(&ledger, &spent.to_string()).expect("a ledger");
+        assert!(matches!(pass(&computer, &routine, restless(), None).over, Some(Over::Budget(_))));
+        assert_eq!(last(), of("budget", "budget: this run reached its budget ($2.00 of $1)"));
+        files::remove(&ledger).expect("it was there");
+
+        pause::put(&computer, "demo").expect("a pause");
+        let runs = runs::of(&computer, ID).len();
+        assert_eq!(pass(&computer, &routine, Way::Start { run: 1, of: 2 }, None).over, Some(Over::Paused));
+        assert_eq!(runs::of(&computer, ID).len(), runs, "a timer that comes in a pause stops nothing");
+        assert_eq!(pass(&computer, &routine, restless(), None).over, Some(Over::Paused));
+        assert_eq!(last(), of("success", "the repository is paused"));
+    }
+
+    /// No case from outside can cause a panic. Its note stays, so that the next look records the run as one that died.
+    #[test]
+    fn a_run_that_crashed_is_told_as_one_that_died() {
+        let (_folder, computer, routine) = place(json!({"constellation": "squad", "agents": ["zoe", "max"]}));
+        let crash = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _running = Running::begin(&computer, ID, false).expect("no fault").expect("it was free");
+            files::write_whole(&computer.state.join("active").join(format!("{ID}.json")), "{}").expect("a note of who works");
+            panic!("a fault of the program");
+        }));
+        assert!(crash.is_err());
+        // Another test of this program can be starting git, which holds the file of the lock open for a moment.
+        let freed = (0..100).any(|_| {
+            let free = runs::active(&computer, &routine) == Ok(None);
+            if !free {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            free
+        });
+        assert!(freed, "it works no more");
+        let record = runs::last(&computer, ID).expect("whole").expect("the crash left no record");
+        assert_eq!(record.text("outcome"), "error");
+    }
+
+    #[test]
+    fn a_line_runs_after_the_first_agents_with_its_own_label() {
+        let lines =
+            json!([{"name": "build", "mark": "", "agents": ["max:lion", "zoe"]}, {"name": "ask", "mark": "explore", "agents": ["zoe"]}]);
+        let squad = json!({"constellation": "squad", "agents": ["zoe", "max:lion"], "first": ["zoe"], "lines": lines});
+        let (_folder, computer, routine) = place(squad);
+        let parts = |routine: &Routine| {
+            let started = Zoned::now();
+            let preference = Preference::default();
+            Pass { computer: &computer, routine, started, way: restless(), label: String::new(), preference, deadline: None }.parts()
+        };
+        let named = |steps: &[Routine]| -> Vec<String> {
+            steps.iter().map(|step| format!("{}:{}:{}", step.agent().unwrap_or(""), step.text("method"), step.text("mark"))).collect()
+        };
+        let found = parts(&routine).expect("three parts");
+        let all: Vec<_> =
+            found.iter().map(|part| (part.line.as_ref().map(|line| line.name.as_str()), named(&part.steps), named(&part.again))).collect();
+        let texts = |all: &[&str]| all.iter().map(ToString::to_string).collect::<Vec<_>>();
+        assert_eq!(all[0], (None, texts(&["zoe::"]), vec![]));
+        assert_eq!(all[1], (Some("build"), texts(&["max:lion:", "zoe::"]), texts(&["max:lion:", "zoe::"])), "two agents answer each other");
+        assert_eq!(all[2], (Some("ask"), texts(&["zoe::explore"]), vec![]));
+        let mut damaged = routine.clone();
+        damaged.0.insert("agents".into(), json!(["zoe"]));
+        assert!(parts(&damaged).is_err_and(|fault| fault.to_string().contains("max:lion is in a line")));
+    }
+}

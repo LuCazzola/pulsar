@@ -50,7 +50,7 @@ Quote a `~` as above, so that it means the home folder there and not the one her
 
 | `--box` | Where | A job uses |
 |---|---|---|
-| `bwrap` | the default for this computer and for SSH | the programs of that computer. `--programs <folder>` opens one more, such as a Python installation |
+| `bwrap` | the default for this computer and for SSH | the programs of that computer. `--programs <folder>` opens one more, such as a toolchain |
 | `docker`, `podman` | this computer and SSH | an image that you named: `--image small=busybox@sha256:<digest>` |
 | `apptainer` | a cluster | an image file that you named, with its hash |
 
@@ -131,6 +131,6 @@ The logs and the results lie on the computer that started the job. An agent on a
 
 With no new line in the log for an hour, it goes back too, and the job runs on.
 
-**A place that does not answer** loses no job. After 3 days without a word the job counts as `lost`. A login that ended does not count. Pulsar never starts a job a second time by itself.
+**A place that does not answer** loses no job. After 3 days without a word the job counts as `lost`. A login that ended does not count. A job whose results are here is never `lost`: when its place goes silent before the clean-up, the job closes after an hour, and its folder stays there. Pulsar never starts a job a second time by itself.
 
 What holds a job, and what does not: [safety.md](safety.md#a-job-in-its-box).
