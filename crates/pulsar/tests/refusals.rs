@@ -1,11 +1,12 @@
 //! What the commands of a person refuse, and when a token for the control page is not asked for or a code not shown.
+#[path = "../../base/tests/shared/mod.rs"]
+mod shared;
+
 use std::fs::{self, File};
 use std::path::Path;
 use std::process::Command;
 
-use base::Computer;
 use base::runs;
-use base::systemd::Systemd;
 use contract::github::GitHub;
 use contract::page::{Phone, STATE_REPOSITORY};
 use contract::world::CONFIG;
@@ -20,13 +21,9 @@ fn on_this_program(name: &str) -> bool {
     if std::env::var_os("PULSAR_BIN").is_some_and(|program| program == MINE) {
         return true;
     }
-    let done = Command::new(std::env::current_exe().expect("this program"))
-        .args(["--exact", name, "--nocapture"])
-        .env("PULSAR_BIN", MINE)
-        .output()
-        .expect("it starts");
-    let (out, err) = (String::from_utf8_lossy(&done.stdout), String::from_utf8_lossy(&done.stderr));
-    assert!(done.status.success() && out.contains("1 passed"), "{out}\n{err}");
+    shared::once_more(name, |again| {
+        again.env("PULSAR_BIN", MINE);
+    });
     false
 }
 
@@ -175,8 +172,7 @@ fn a_new_restless_run_forgets_the_stop_of_the_one_before() {
     world.constellation("squad", "agents = [\"zoe\"]\n");
     world.sync();
     world.plays("zoe", json!([{"report": "Did it."}, {"report": "nothing to do"}]));
-    let timer = Systemd { units: world.path("units"), live: false };
-    let computer = Computer::at(&world.path("home"), world.path("state"), world.path("config"), timer, Vec::new());
+    let computer = shared::computer(&world.path("home"), &world.path(""));
     for left in [runs::wish_path(&computer, "demo-squad"), runs::taken_path(&computer, "demo-squad")] {
         fs::create_dir_all(left.parent().expect("a folder")).expect("a folder");
         fs::write(left, r#"{"after": "round"}"#).expect("what is left of the run before");

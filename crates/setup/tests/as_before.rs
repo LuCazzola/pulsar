@@ -1,5 +1,8 @@
 //! The files that a setup writes, and the protections that it sends to GitHub, are those of the version before. Its answers, from
 //! the Python program at commit 76a505a, are in `fixed/`.
+#[path = "../../base/tests/shared/mod.rs"]
+mod shared;
+
 use std::collections::BTreeMap;
 use std::os::unix::fs::symlink;
 use std::path::Path;
@@ -29,9 +32,7 @@ const BEFORE: &str = include_str!("fixed/config-before.toml");
 const SECTION: &str = include_str!("../../../templates/CLAUDE.section.md");
 
 fn put(root: &Path, path: &str, text: &str) {
-    let path = root.join(path);
-    std::fs::create_dir_all(path.parent().expect("a folder")).expect("a folder");
-    std::fs::write(path, text).expect("a file");
+    shared::write(&root.join(path), text);
 }
 
 fn texts(root: &Path, app: Option<&str>) -> BTreeMap<String, String> {

@@ -1,28 +1,12 @@
 //! Two reads that start fewer programs, and give the answers that they gave before.
-use std::fs;
-use std::path::Path;
-use std::process::Command;
+#[path = "shared/mod.rs"]
+mod shared;
 
-use base::Computer;
+use shared::{computer, git};
+use std::fs;
+
 use base::consent::accepted_state;
 use base::repository::{CONFIG, Clone};
-use base::systemd::Systemd;
-
-fn computer(at: &Path) -> Computer {
-    let timer = Systemd { units: at.join("units"), live: false };
-    Computer::at(at, at.join("state"), at.join("config"), timer, vec![])
-}
-
-fn git(folder: &Path, args: &[&str]) -> String {
-    let ran = Command::new("git")
-        .args(["-c", "user.name=acme", "-c", "user.email=acme@example.com", "-C"])
-        .arg(folder)
-        .args(args)
-        .output()
-        .expect("git starts");
-    assert!(ran.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&ran.stderr));
-    String::from_utf8_lossy(&ran.stdout).trim().to_string()
-}
 
 /// The default branch stands in one file of the clone. The folder here is no repository, so git could not answer.
 #[test]
@@ -30,7 +14,7 @@ fn the_default_branch_is_read_from_its_file() {
     let folder = tempfile::tempdir().expect("a folder");
     let origin = folder.path().join("state/repos/demo/base/.git/refs/remotes/origin");
     fs::create_dir_all(&origin).expect("the folders of a clone");
-    let computer = computer(folder.path());
+    let computer = computer(folder.path(), folder.path());
     fs::write(origin.join("HEAD"), "ref: refs/remotes/origin/release/2\n").expect("the file");
     assert_eq!(Clone::as_fetched(&computer, "demo").map(|clone| clone.default).ok().as_deref(), Some("release/2"));
     // Anything else is for git to judge, and this folder gives it nothing to read.
@@ -55,7 +39,7 @@ fn the_settings_of_the_accepted_commit_stay_the_three_answers() {
     let with = git(&repository, &["rev-parse", "HEAD"]);
     let tree = git(&repository, &["rev-parse", "HEAD^{tree}"]);
 
-    let computer = computer(folder.path());
+    let computer = computer(folder.path(), folder.path());
     fs::create_dir_all(computer.state.join("setup")).expect("a folder");
     let clone = Clone { repo: "demo".into(), folder: repository, default: "main".into() };
     let accept = |commit: &str| {
@@ -80,7 +64,7 @@ fn a_tag_of_an_old_clone_goes_before_the_next_fetch() {
     fs::create_dir(&origin).expect("a folder");
     git(&origin, &["init", "-q", "-b", "main"]);
     git(&origin, &["commit", "-q", "--allow-empty", "-m", "start"]);
-    let computer = computer(folder.path());
+    let computer = computer(folder.path(), folder.path());
     let url = origin.display().to_string();
     let clone = Clone::open(&computer, "demo", &url).expect("a clone");
     let held = folder.path().join("state/repos/demo/base");

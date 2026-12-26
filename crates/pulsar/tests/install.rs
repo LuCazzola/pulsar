@@ -1,4 +1,7 @@
 //! `pulsar install` and `pulsar update` with the real program, beside programs of a plugin that are scripts.
+#[path = "../../base/tests/shared/mod.rs"]
+mod shared;
+
 use std::fs;
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
@@ -24,14 +27,9 @@ impl Here {
         self.0.path().canonicalize().expect("the folder").join(name)
     }
 
-    /// `cp` writes it: a program that another test starts at this moment would hold a file of ours open, and Linux starts no
-    /// such file.
     fn file(&self, name: &str, bytes: &[u8]) -> PathBuf {
-        let (path, text) = (self.path(name), self.path("text"));
-        fs::create_dir_all(path.parent().expect("a folder")).expect("a folder");
-        fs::write(&text, bytes).expect("a file");
-        fs::set_permissions(&text, fs::Permissions::from_mode(0o755)).expect("a program can start");
-        assert!(Command::new("cp").arg(&text).arg(&path).status().expect("cp starts").success());
+        let path = self.path(name);
+        shared::program(&path, bytes);
         path
     }
 
