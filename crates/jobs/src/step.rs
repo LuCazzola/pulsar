@@ -450,7 +450,7 @@ mod tests {
         }
         let more = all;
         let text = format!(
-            "kind = \"{kind}\"\nprojects = [\"acme/demo\"]\n[private]\nssh = \"zofia@big\"\nfolder = \"~/jobs\"\naccount = \"secretacct\"\n\
+            "kind = \"{kind}\"\nshares = {{\"acme/demo\" = {{jobs = 100, gpu_hours_week = 10000}}}}\n[private]\nssh = \"zofia@big\"\nfolder = \"~/jobs\"\naccount = \"secretacct\"\n\
              [box]\nkind = \"{engine}\"\n{images}[limits]\n{more}"
         );
         crate::place::tests::place("far", &text).expect("a place")
@@ -631,11 +631,15 @@ mod tests {
     fn a_box_of_bwrap_has_no_network_until_the_person_gives_one() {
         for (of_box, shared) in [("", false), ("network = true\n", true)] {
             let text = format!(
-                "kind = \"ssh\"\nprojects = [\"acme/demo\"]\n[private]\nssh = \"zofia@big\"\nfolder = \"~/jobs\"\n[box]\nkind = \"bwrap\"\n{of_box}\
+                "kind = \"ssh\"\nshares = {{\"acme/demo\" = {{jobs = 100, gpu_hours_week = 10000}}}}\n[private]\nssh = \"zofia@big\"\nfolder = \"~/jobs\"\n[box]\nkind = \"bwrap\"\n{of_box}\
                  [limits]\njobs = 1\nhours = 24\ngpus = 0\ngpu_hours_week = 0\ndisk_gb = 100\n"
             );
-            far(&crate::place::tests::place("far", &text).expect("a place"), &says("old\n"), |there, _, heard| {
+            let held = crate::place::tests::place("far", &text).expect("a place");
+            far(&held, &says("old\n"), |there, _, heard| {
                 let job = job(there, "j00000001", State::Sending);
+                // Nobody typed the nickname yet, so a box with the network takes no job.
+                assert_eq!(there.clear(&job).expect("a pattern").is_err(), shared);
+                there.note(|facts| facts.shared = Some(held.digest().into())).expect("noted");
                 there.clear(&job).expect("a pattern").unwrap_or_else(|why| panic!("{why}")).start(&job).expect("an answer");
                 let text = heard();
                 assert!(text.contains("--unshare-all"), "{text}");

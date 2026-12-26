@@ -287,7 +287,7 @@ fn a_result_goes_to_its_look_once_and_with_a_try() {
 #[test]
 fn a_job_on_the_page_hides_its_private_word_and_says_that_it_ended() {
     let mut world = world!();
-    let place = "kind = \"here\"\nprojects = [\"acme/demo\"]\nabout = \"The computer below the desk\"\n[box]\nkind = \"bwrap\"\n[limits]\nhours = 5\njobs = 100\ngpus = 8\ngpu_hours_week = 10000\ndisk_gb = 1\n\
+    let place = "kind = \"here\"\nshares = {\"acme/demo\" = {jobs = 100, gpu_hours_week = 10000}}\nabout = \"The computer below the desk\"\n[box]\nkind = \"bwrap\"\n[limits]\nhours = 5\njobs = 100\ngpus = 8\ngpu_hours_week = 10000\ndisk_gb = 1\n\
                  [private]\nhide = [\"secretword\"]\n";
     world.write("config/places/near.toml", place);
     fs::set_permissions(world.path("config/places"), fs::Permissions::from_mode(0o700)).expect("a private folder");

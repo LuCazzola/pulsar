@@ -83,7 +83,7 @@ impl Here {
         let file = at.join("config/places/far.toml");
         let image = format!("images = {{small = \"busybox@sha256:{}\"}}", "0".repeat(64));
         let text = format!(
-            "{more}kind = \"ssh\"\nprojects = [\"acme/demo\"]\n[private]\nssh = \"zofia@big\"\nfolder = \"~/jobs\"\n[box]\nkind = \"podman\"\n{image}\n[limits]\nhours = 24\njobs = 100\ngpus = 8\ngpu_hours_week = 10000\ndisk_gb = 1\n"
+            "{more}kind = \"ssh\"\nshares = {{\"acme/demo\" = {{jobs = 100, gpu_hours_week = 10000}}}}\n[private]\nssh = \"zofia@big\"\nfolder = \"~/jobs\"\n[box]\nkind = \"podman\"\n{image}\n[limits]\nhours = 24\njobs = 100\ngpus = 8\ngpu_hours_week = 10000\ndisk_gb = 1\n"
         );
         fs::write(&file, text).expect("the file of the place");
         fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).expect("a private file");
@@ -252,7 +252,7 @@ fn an_answer_that_is_wrong_or_missing_is_said_and_is_no_success() {
 }
 
 #[test]
-fn a_damaged_record_is_named_and_holds_up_no_other_job() {
+fn a_damaged_record_is_named_and_no_place_takes_a_job() {
     let here = Here::new(0, "");
     let other = "j00000001";
     here.queue(other);
@@ -261,11 +261,19 @@ fn a_damaged_record_is_named_and_holds_up_no_other_job() {
         here.queue(other);
         let _ = fs::remove_file(here.path(&format!("count-{other}")));
         fs::write(here.path("state/jobs").join(ID).join("job.json"), text).expect("the record");
-        here.ends(other, |_, said| assert!(said.contains(ID) && said.contains("damaged"), "{text}: {said}"));
-        assert_eq!(here.job(other).state, State::Done, "{text}");
-        here.ran_once(other, text);
+        // The record may hold GPU hours or a job at work, so the other one waits.
+        let looked = here.look();
+        let said = String::from_utf8_lossy(&looked.stderr);
+        assert!(looked.status.success() && said.contains(ID) && said.contains("damaged"), "{text}: {looked:?}");
+        let waits = here.job(other);
+        assert!(waits.state == State::Queued && waits.note.contains(ID), "{text}: {waits:?}");
         assert!(!here.path(&format!("count-{ID}")).exists() && !here.path("far/jobs").join(ID).exists(), "{text}: it was started");
     }
+    // Once the person removed it, the place takes the job again.
+    fs::remove_dir_all(here.path("state/jobs").join(ID)).expect("the damaged record");
+    here.ends(other, |_, _| {});
+    assert_eq!(here.job(other).state, State::Done);
+    here.ran_once(other, "after");
 }
 
 #[test]

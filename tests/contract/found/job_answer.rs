@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 #[test]
 fn an_answer_about_a_job_names_no_private_word_of_its_place() {
     let mut world = world!();
-    let place = "kind = \"here\"\nprojects = [\"acme/demo\"]\nabout = \"The computer below the desk\"\n[box]\nkind = \"bwrap\"\n[limits]\nhours = 5\njobs = 100\ngpus = 8\ngpu_hours_week = 10000\ndisk_gb = 1\n\
+    let place = "kind = \"here\"\nshares = {\"acme/demo\" = {jobs = 100, gpu_hours_week = 10000}}\nabout = \"The computer below the desk\"\n[box]\nkind = \"bwrap\"\n[limits]\nhours = 5\njobs = 100\ngpus = 8\ngpu_hours_week = 10000\ndisk_gb = 1\n\
                  [private]\nhide = [\"Nightingale\"]\n";
     world.write("config/places/near.toml", place);
     std::fs::set_permissions(world.path("config/places"), std::os::unix::fs::PermissionsExt::from_mode(0o700)).expect("a private folder");

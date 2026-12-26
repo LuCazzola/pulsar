@@ -8,11 +8,11 @@ use base::text::plain_line;
 use base::{Computer, Fault, Result, fail, files};
 use clap::{Args, Subcommand, ValueEnum};
 use jobs::names::{is_open, words_of};
-use jobs::place::{self, Kind, New, NewBox, NewLimits, Nickname, Place, Private};
+use jobs::place::{self, Kind, New, NewBox, NewLimits, Nickname, Place, Private, Share};
 use jobs::reach::{Trouble, Way};
 use jobs::store::State;
 use jobs::there::{self, Seen, There};
-use jobs::{real, step, store, trial};
+use jobs::{choose, real, step, store, trial};
 use rustix::termios::{LocalModes, OptionalActions, SpecialCodeIndex, Termios, tcgetattr, tcsetattr};
 
 /// Between two looks at the test, from the first to the longest. A cluster is asked once a minute.
@@ -45,6 +45,13 @@ pub enum Action {
         /// With --real: the minutes that each job may wait for its turn
         #[arg(long, default_value_t = 60, requires = "real", value_parser = clap::value_parser!(u64).range(1..=10_000))]
         wait: u64,
+    },
+    /// Let one repository use a place, and say how much of it
+    Allow {
+        /// The nickname of the place
+        name: String,
+        /// The repository, as owner/name
+        project: String,
     },
     /// Sign in: ssh asks its questions here
     Login { name: String },
@@ -123,6 +130,7 @@ pub fn place(computer: &Computer, action: Action) -> Result<()> {
             let (cut, wait) = (Duration::from_secs(cut), Duration::from_secs(60 * wait));
             real_test(computer, &read(computer, &name)?, real::Options { gpus, image, cut, wait })
         }
+        Action::Allow { name, project } => allow(computer, &read(computer, &name)?, &project),
         Action::Login { name } => login(computer, &read(computer, &name)?),
         Action::Remove { name } => remove(computer, &name),
     }
@@ -152,6 +160,12 @@ fn pairs(given: Vec<String>, option: &str) -> Result<BTreeMap<String, String>> {
 fn add(computer: &Computer, new: Add) -> Result<()> {
     let name = Nickname::new(&new.name)?;
     place::is_free(computer, &name)?;
+    if let Some(wrong) = new.project.iter().find(|project| !place::is_repository(project)) {
+        return fail(format!("`--project {}`: write owner/name", plain_line(wrong)));
+    }
+    if new.jobs == 0 || new.hours <= 0.0 || !new.hours.is_finite() {
+        return fail("`--jobs` and `--hours` must be above 0");
+    }
     let kind = match () {
         () if new.slurm => Kind::Slurm,
         () if !new.ssh.is_empty() => Kind::Ssh,
@@ -170,7 +184,7 @@ fn add(computer: &Computer, new: Add) -> Result<()> {
     };
     let settings = New {
         kind: kind.name(),
-        projects: new.project,
+        shares: BTreeMap::new(),
         about: new.about,
         private: Private { ssh: new.ssh, folder: new.folder, account: new.account, partition: new.partition, qos: new.qos, hide: new.hide },
         r#box: NewBox {
@@ -180,40 +194,109 @@ fn add(computer: &Computer, new: Add) -> Result<()> {
             images: pairs(new.image, "--image")?,
         },
         data: pairs(new.data, "--data")?,
-        limits: NewLimits {
-            jobs: new.jobs,
-            hours: new.hours,
-            gpus: 1,
-            gpu_hours_week: place::GPU_HOURS_WEEK,
-            disk_gb: place::DISK_GB,
-            result_gb: 2.0,
-        },
+        limits: NewLimits { jobs: new.jobs, hours: new.hours, ..careful_limits(kind, None) },
     };
     let place = place::add(computer, &name, &settings)?;
-    let place = careful(computer, &place, settings)?;
+    let place = careful(computer, &place, settings, &new.project)?;
     computer.tell(format!("written: {}", place::file_of(computer, &name).display()));
     test(computer, &place, new.gpus, "")
 }
 
-/// Lower the limits of a new place to what its first look finds, and name each value that pulsar chose. A place that
-/// does not answer keeps them.
-fn careful(computer: &Computer, place: &Place, mut settings: New) -> Result<Place> {
+/// What a place gets for each limit that the person did not give: from what the last look found, so that no job fills
+/// the machine.
+fn careful_limits(kind: Kind, seen: Option<&Seen>) -> NewLimits {
+    // A cluster's login computer says nothing about the GPUs of its other computers.
+    let none = kind != Kind::Slurm && seen.is_some_and(|seen| seen.gpus.is_empty());
+    let half = seen.map_or(place::DISK_GB, |seen| (seen.free_kb as f64 / 2e6).floor().max(1.0));
+    NewLimits {
+        jobs: 1,
+        hours: 24.0,
+        gpus: if none { 0 } else { 1 },
+        gpu_hours_week: place::GPU_HOURS_WEEK,
+        disk_gb: place::DISK_GB.min(half),
+        result_gb: 2.0,
+    }
+}
+
+/// Lower the limits of a new place to what its first look finds, name each value that pulsar chose, and give each named
+/// repository the whole of the place: the person typed its name. A place that does not answer keeps the limits.
+fn careful(computer: &Computer, place: &Place, mut settings: New, projects: &[String]) -> Result<Place> {
     let there = There::new(computer, place);
     let signed = place.kind() == Kind::Here || there.way().sign_in()?;
     if let Some(seen) = signed.then(|| there.look().ok()).flatten() {
-        // A cluster's login computer says nothing about the GPUs of its other computers.
-        if seen.gpus.is_empty() && place.kind() != Kind::Slurm {
-            settings.limits.gpus = 0;
-        }
-        let half = (seen.free_kb as f64 / 2e6).floor().max(1.0);
-        settings.limits.disk_gb = settings.limits.disk_gb.min(half);
+        let NewLimits { jobs, hours, .. } = settings.limits;
+        settings.limits = NewLimits { jobs, hours, ..careful_limits(place.kind(), Some(&seen)) };
     }
     let limits = &settings.limits;
+    let whole = Share { jobs: f64::from(limits.jobs), gpu_hours_week: limits.gpu_hours_week };
+    settings.shares = projects.iter().map(|project| (project.clone(), whole)).collect();
     computer.tell(format!(
         "limits: {} jobs, {} hours, {} GPUs, {} GPU hours a week, {} GB of disk. Change them in the file of the place",
         limits.jobs, limits.hours, limits.gpus, limits.gpu_hours_week, limits.disk_gb
     ));
     place::write(computer, place.name(), &settings)
+}
+
+/// A number that the person types, or the offered one for no answer.
+fn number(question: &str, offered: f64, above_zero: bool) -> Result<f64> {
+    let typed = crate::terminal::ask(&format!("{question} [{offered}]: ")).unwrap_or_default();
+    if typed.is_empty() {
+        return Ok(offered);
+    }
+    let good = |value: &f64| value.is_finite() && *value >= 0.0 && (!above_zero || *value > 0.0);
+    typed.parse().ok().filter(good).map_or_else(
+        || fail(format!("`{}` is no number {}: nothing changed", plain_line(&typed), if above_zero { "above 0" } else { "from 0 on" })),
+        Ok,
+    )
+}
+
+/// Ask for the limits that the place lacks, then for the share of one repository, and write both.
+fn allow(computer: &Computer, place: &Place, project: &str) -> Result<()> {
+    if !place::is_repository(project) {
+        return fail(format!("`{}` is no repository: write owner/name", plain_line(project)));
+    }
+    let name = place.name();
+    let offered = careful_limits(place.kind(), There::new(computer, place).facts().seen.as_ref());
+    let mut limits = Vec::new();
+    for &lack in place.lacks() {
+        let (value, above_zero) = match lack {
+            "jobs" => (f64::from(offered.jobs), true),
+            "hours" => (offered.hours, true),
+            "gpus" => (f64::from(offered.gpus), false),
+            "gpu_hours_week" => (offered.gpu_hours_week, false),
+            _ => (offered.disk_gb, true),
+        };
+        limits.push((lack, number(&format!("{name} has no limit `{lack}`"), value, above_zero)?));
+    }
+    let of_place = |limit: &str, known: f64| limits.iter().find(|(one, _)| *one == limit).map_or(known, |(_, value)| *value);
+    let before = place.share(project).unwrap_or_else(|| Share {
+        jobs: of_place("jobs", place.limits().jobs),
+        gpu_hours_week: of_place("gpu_hours_week", place.limits().gpu_hours_week),
+    });
+    let share = Share {
+        jobs: number(&format!("Jobs of {project} at the same time"), before.jobs, true)?,
+        gpu_hours_week: number(&format!("GPU hours of {project} in 7 days, 0 for none"), before.gpu_hours_week, false)?,
+    };
+    place::allow(computer, name, &limits, project, share)?;
+    computer.tell(format!("{project} may use {name}: {} jobs at the same time, {} GPU hours in 7 days", share.jobs, share.gpu_hours_week));
+    Ok(())
+}
+
+/// A job at a place with `network = true` can send away what it reads. So the person types the nickname again, once for
+/// each form of the file, before any job goes there.
+fn opens_network(computer: &Computer, place: &Place) -> Result<()> {
+    let (name, there) = (place.name(), There::new(computer, place));
+    if !place.network() || there.facts().shared.as_deref() == Some(place.digest()) {
+        return Ok(());
+    }
+    computer.tell(format!(
+        "{name} gives its jobs the network. A job can then send away its code, its results and each data folder of the file, \
+         and reach other computers in the network of the place."
+    ));
+    if crate::terminal::ask(&format!("Type {name} to allow that: ")).as_deref() != Some(name.as_str()) {
+        return fail(format!("{name} takes no job: its network is not allowed. Set `network = false`, or run `pulsar place test {name}`"));
+    }
+    there.note(|facts| facts.shared = Some(place.digest().into()))
 }
 
 fn login(computer: &Computer, place: &Place) -> Result<()> {
@@ -312,6 +395,7 @@ impl real::Person for AtTerminal<'_> {
 /// All steps of the real test, and the report that the person pastes.
 fn real_test(computer: &Computer, place: &Place, mut options: real::Options) -> Result<()> {
     options.image = image_of(place, &options.image)?.to_string();
+    opens_network(computer, place)?;
     let there = There::new(computer, place);
     let report = {
         let person = AtTerminal { computer, keys: RefCell::new(Some(Keys::new()?)), presses: Cell::new(0) };
@@ -327,6 +411,7 @@ fn real_test(computer: &Computer, place: &Place, mut options: real::Options) -> 
 /// Run the test job, and say what the box holds back.
 fn test(computer: &Computer, place: &Place, gpus: usize, image: &str) -> Result<()> {
     let (name, there) = (place.name(), There::new(computer, place));
+    opens_network(computer, place)?;
     if place.kind() != Kind::Here && !there.way().sign_in()? {
         return fail(format!(
             "ssh did not sign in to {name}. The file stays: run `pulsar place login {name}`, then `pulsar place test {name}`"
@@ -371,20 +456,37 @@ fn list(computer: &Computer) -> Result<()> {
     let (good, bad) = place::every(computer);
     for place in &good {
         let (name, there) = (place.name(), There::new(computer, place));
-        let (facts, ready) = (there.facts(), there.is_ready());
+        let (facts, ready, closed) = (there.facts(), there.is_ready(), there.closed_because());
         let state = match &facts.away {
             Some(away) if away.login => "needs a login".into(),
             Some(away) => format!("no answer since {}", away.since.chars().take(16).collect::<String>()),
-            None if ready => "ready".into(),
+            None if closed.is_none() => "ready".into(),
+            None if ready => "takes no job".into(),
             None => "not tested".to_string(),
         };
-        let projects = if place.projects().is_empty() { "no project yet".into() } else { place.projects().join(", ") };
+        let allowed: Vec<&str> = place.shares().keys().map(String::as_str).collect();
+        let projects = if allowed.is_empty() { "no project yet".into() } else { allowed.join(", ") };
         let (kind, engine, jobs) = (place.kind().name(), place.engine().name(), store::active_at(computer, name.as_str()).len());
         computer.tell(format!("{name:<16} {kind:<6} {engine:<10} {state:<14} {jobs} jobs  for {projects}"));
         if facts.away.is_none() && !ready {
             facts.verdict.iter().filter(|(held, _)| !held).for_each(|(_, what)| computer.tell(format!("  FAIL  {what}")));
             computer.tell(format!("  run `pulsar place test {name}`"));
+        } else if let Some(why) = closed.filter(|_| ready) {
+            computer.tell(format!("  {why}"));
         }
+        for (project, share) in place.shares() {
+            let used = choose::gpu_hours(&there, Some(project));
+            computer.tell(format!(
+                "  {project}: {} jobs at the same time, {used:.1} of {} GPU hours in the last 7 days",
+                share.jobs, share.gpu_hours_week
+            ));
+        }
+        for project in place.unallowed() {
+            computer.tell(format!("  {project} takes nothing from it: run `pulsar place allow {name} {project}`"));
+        }
+    }
+    for damaged in store::all(computer).1 {
+        computer.tell(format!("{damaged}. No place takes a job until then. The state: {}", computer.state.display()));
     }
     for (name, why) in &bad {
         computer.tell(format!("{:<16} NOT USED: {why}", plain_line(name)));

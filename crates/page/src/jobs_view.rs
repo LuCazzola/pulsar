@@ -73,7 +73,9 @@ fn about(computer: &Computer, place: &Place) -> Result<Value> {
     Ok(json!({
         "name": place.name().as_str(), "kind": place.kind().name(), "about": names.clean(place.about()), "jobs": busy.len(),
         "jobs_most": place.limits().jobs, "gpus": gpus, "away": facts.away.as_ref().map_or("", |away| &away.since),
-        "needs_login": facts.away.as_ref().is_some_and(|away| away.login), "ready": there.is_ready(),
+        "needs_login": facts.away.as_ref().is_some_and(|away| away.login),
+        // A place that takes no job is not free.
+        "ready": there.closed_because().is_none(),
     }))
 }
 
@@ -95,7 +97,7 @@ mod tests {
         let computer = Computer::at(&at("home"), at("state"), at("config"), timer, Vec::new());
         fs::create_dir_all(at("config/places")).expect("a folder");
         let file = at("config/places/near.toml");
-        let place = "kind = \"here\"\nprojects = [\"acme/demo\"]\nabout = \"near secretword\"\n[private]\nhide = [\"secretword\"]\n\
+        let place = "kind = \"here\"\nshares = {\"acme/demo\" = {jobs = 100, gpu_hours_week = 10000}}\nabout = \"near secretword\"\n[private]\nhide = [\"secretword\"]\n\
                      [box]\nkind = \"bwrap\"\n[limits]\nhours = 5\n";
         fs::write(&file, place).expect("the place");
         fs::set_permissions(at("config/places"), fs::Permissions::from_mode(0o700)).expect("a private folder");

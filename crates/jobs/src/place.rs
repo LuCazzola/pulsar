@@ -1,6 +1,6 @@
 //! The person's file of a place, `~/.config/pulsar/places/<nickname>.toml`, read strictly: with one doubt the place is not
 //! used. Nothing of a repository is read here, so no merge names, adds or widens a place.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs::{self, DirBuilder};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
@@ -144,12 +144,22 @@ impl Limits {
     }
 }
 
-/// A place whose file has no fault. Only [`Place::read`] and [`add`] give one.
+/// What one repository may take of a place. The person gives it at a terminal.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
+pub struct Share {
+    /// At the same time.
+    pub jobs: f64,
+    /// In 7 days, 0 means none.
+    pub gpu_hours_week: f64,
+}
+
+/// A place whose file has no fault. Only [`Place::read`], [`add`] and [`allow`] give one.
 #[derive(Debug, Clone)]
 pub struct Place {
     name: Nickname,
     kind: Kind,
     projects: Vec<String>,
+    shares: BTreeMap<String, Share>,
     about: String,
     public_log: bool,
     private: Private,
@@ -217,12 +227,14 @@ impl Place {
         programs.iter().try_for_each(|path| one_path(path, "box.programs"))?;
         let data: BTreeMap<String, String> = tables::get(found, "data");
         data.values().try_for_each(|path| one_path(path, "data"))?;
+        let shares = shares_in(tables::table(found, "shares"))?;
         let part = |key: &str| found.get(key).cloned().unwrap_or_else(|| json!({}));
         let measured = ascii_json(&json!([kind.name(), part("private"), part("box"), part("data")]));
         Ok(Place {
             name: name.clone(),
             kind,
             projects: tables::get(found, "projects"),
+            shares,
             about: tables::text(found, "about").into(),
             public_log: tables::get(found, "public_log"),
             private,
@@ -245,9 +257,18 @@ impl Place {
         self.kind
     }
 
-    /// The repositories whose agents may use it, as `owner/name`.
-    pub fn projects(&self) -> &[String] {
-        &self.projects
+    /// What each repository may take, by its `owner/name`.
+    pub fn shares(&self) -> &BTreeMap<String, Share> {
+        &self.shares
+    }
+
+    pub fn share(&self, project: &str) -> Option<Share> {
+        self.shares.iter().find(|(one, _)| one.eq_ignore_ascii_case(project)).map(|(_, share)| *share)
+    }
+
+    /// The repositories of the list `projects` that have no share: the person named them, and no job of theirs is taken.
+    pub fn unallowed(&self) -> impl Iterator<Item = &str> {
+        self.projects.iter().map(String::as_str).filter(|one| self.share(one).is_none())
     }
 
     /// The person's line for the agents, as it is written. It can hold a private word.
@@ -308,9 +329,43 @@ impl Place {
         &self.digest
     }
 
+    /// Whether the agents of this repository may use the place.
     pub fn serves(&self, project: &str) -> bool {
-        self.projects.iter().any(|one| one.to_lowercase() == project.to_lowercase())
+        self.share(project).is_some()
     }
+
+    /// Whether the file names this repository at all. A refusal then says which command is missing.
+    pub fn names_project(&self, project: &str) -> bool {
+        self.serves(project) || self.projects.iter().any(|one| one.eq_ignore_ascii_case(project))
+    }
+}
+
+/// `owner/name` of a repository.
+pub fn is_repository(text: &str) -> bool {
+    static FORM: LazyLock<Regex> = LazyLock::new(|| pattern("^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+$"));
+    FORM.is_match(text)
+}
+
+fn shares_in(found: &Table) -> Result<BTreeMap<String, Share>> {
+    let mut shares = BTreeMap::new();
+    let mut seen = BTreeSet::new();
+    for (project, share) in found {
+        if !is_repository(project) || !seen.insert(project.to_lowercase()) {
+            return fail(format!("`shares`: `{}` must be `owner/name`, once", printable_of(project)));
+        }
+        let Some(table) = share.as_object() else { return fail(format!("`shares.{project}` must be a table")) };
+        shaped(table, &format!("shares.{project}."), SHARE)?;
+        let number = |name: &str| table.get(name).and_then(Value::as_f64);
+        let (Some(jobs), Some(gpu_hours_week)) = (number("jobs").filter(|jobs| *jobs > 0.0), number("gpu_hours_week")) else {
+            return fail(format!("`shares.{project}` needs `jobs`, above 0, and `gpu_hours_week`"));
+        };
+        shares.insert(project.clone(), Share { jobs, gpu_hours_week });
+    }
+    Ok(shares)
+}
+
+fn printable_of(text: &str) -> String {
+    base::text::plain_line(text).chars().take(80).collect()
 }
 
 /// The limits that each place has, and whether 0 is too little: for the others it says "none".
@@ -339,6 +394,7 @@ type Shape = &'static [(&'static str, Form)];
 const WHOLE: Shape = &[
     ("kind", Form::Text),
     ("projects", Form::Texts),
+    ("shares", Form::Table),
     ("about", Form::Text),
     ("public_log", Form::YesNo),
     ("private", Form::Table),
@@ -365,6 +421,7 @@ const LIMITS: Shape = &[
     ("disk_gb", Form::Number),
     ("result_gb", Form::Number),
 ];
+const SHARE: Shape = &[("jobs", Form::Number), ("gpu_hours_week", Form::Number)];
 const TABLES: [(&str, Shape); 3] = [("private", PRIVATE), ("box", BOX), ("limits", LIMITS)];
 
 /// A fault for a setting that pulsar does not know, or that has another form. It never shows the value.
@@ -487,7 +544,8 @@ fn order(computer: &Computer) -> Result<Vec<String>> {
 #[derive(Serialize)]
 pub struct New {
     pub kind: &'static str,
-    pub projects: Vec<String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub shares: BTreeMap<String, Share>,
     pub about: String,
     pub private: Private,
     pub r#box: NewBox,
@@ -518,6 +576,36 @@ pub struct NewLimits {
 /// What a new place gets for a limit that the person did not give: careful, so that no job fills a machine.
 pub const GPU_HOURS_WEEK: f64 = 60.0;
 pub const DISK_GB: f64 = 100.0;
+
+/// Set these limits, and give one repository its share. The other settings stay. It writes the file anew: of the
+/// comments, those at its head stay.
+pub fn allow(computer: &Computer, name: &Nickname, limits: &[(&str, f64)], project: &str, share: Share) -> Result<Place> {
+    if !is_repository(project) {
+        return fail(format!("`{}` is no repository: write owner/name", printable_of(project)));
+    }
+    Place::read(computer, name)?; // a file with a fault is not rewritten
+    let file = file_of(computer, name);
+    let old = files::text(&file)?.ok_or_else(|| Fault::at(&file, "is not there"))?;
+    let mut settings: toml::Table = toml::from_str(&old).map_err(|error| Fault::at(&file, error.message()))?;
+    let number = |value: f64| if value.fract() == 0.0 { toml::Value::Integer(value as i64) } else { toml::Value::Float(value) };
+    let mut table = |key: &str| {
+        let value = settings.entry(key.to_string()).or_insert_with(|| toml::Value::Table(toml::Table::new()));
+        value.as_table_mut().map(std::mem::take).unwrap_or_default()
+    };
+    let (mut held, mut shares) = (table("limits"), table("shares"));
+    held.extend(limits.iter().map(|(limit, value)| (limit.to_string(), number(*value))));
+    shares.retain(|one, _| !one.eq_ignore_ascii_case(project));
+    let own = [("jobs", share.jobs), ("gpu_hours_week", share.gpu_hours_week)];
+    shares.insert(project.to_string(), toml::Value::Table(own.map(|(key, value)| (key.to_string(), number(value))).into_iter().collect()));
+    settings.insert("limits".into(), toml::Value::Table(held));
+    settings.insert("shares".into(), toml::Value::Table(shares));
+    let head: String = old.lines().take_while(|line| line.starts_with('#')).map(|line| format!("{line}\n")).collect();
+    let text = toml::to_string(&settings).map_err(|error| Fault::new(format!("no file can hold these settings: {error}")))?;
+    files::write_whole(&file, &format!("{head}{text}"))?;
+    Place::read(computer, name).inspect_err(|_| {
+        let _ = files::write_whole(&file, &old); // the fault that is told is the first one
+    })
+}
 
 /// A fault when a place of this name is there.
 pub fn is_free(computer: &Computer, name: &Nickname) -> Result<()> {
@@ -565,7 +653,7 @@ pub(crate) mod tests {
         Place::checked(&Nickname::new(name)?, &tables::parse(text).map_err(|error| Fault::new(error.to_string()))?)
     }
 
-    const GOOD: &str = "kind = \"ssh\"\nprojects = [\"acme/demo\"]\n[private]\nssh = \"zofia@big\"\nfolder = \"~/jobs\"\nhide = [\"café\"]\n\
+    const GOOD: &str = "kind = \"ssh\"\nshares = {\"acme/demo\" = {jobs = 100, gpu_hours_week = 10000}}\n[private]\nssh = \"zofia@big\"\nfolder = \"~/jobs\"\nhide = [\"café\"]\n\
                         [box]\nkind = \"bwrap\"\nnetwork = false\n[data]\ncorpus = \"/data/corpus\"\n[limits]\njobs = 1\nhours = 0.5\n";
 
     #[test]

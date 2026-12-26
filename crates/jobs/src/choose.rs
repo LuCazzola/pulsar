@@ -18,7 +18,8 @@ pub fn candidates(computer: &Computer, job: &Job) -> Result<Vec<Place>> {
     let (mut found, _) = place::every(computer);
     found.retain(|place| {
         let named = job.wanted == "any" || job.wanted == place.name().as_str();
-        named && place.serves(&job.project) && !(job.waited_for && place.kind() == Kind::Slurm)
+        // One that names the project without a share stays: `clear` refuses it, and names the command.
+        named && place.names_project(&job.project) && !(job.waited_for && place.kind() == Kind::Slurm)
     });
     Ok(found)
 }
@@ -54,8 +55,8 @@ pub fn too_small(there: &There, job: &Job, seen: &Seen) -> Result<Option<String>
         return Ok(Some(format!("does not have the data {}", missing.join(", "))));
     }
     let limits = place.limits();
-    // For GPUs, 0 says none. For the others it says no limit.
-    if job.gpus as f64 > limits.gpus {
+    // For GPUs, 0 says none. For the others it says no limit. A test of the box needs none of the limits.
+    if job.test.is_empty() && job.gpus as f64 > limits.gpus {
         return Ok(Some(format!("allows {} GPUs for a job", limits.gpus)));
     }
     for (limit, asked, what) in
@@ -72,28 +73,47 @@ pub fn too_small(there: &There, job: &Job, seen: &Seen) -> Result<Option<String>
     Ok(None)
 }
 
-/// What the jobs of a place used in the last 7 days. One that did not end counts with all the time that it may take, also
-/// before it runs.
-fn gpu_hours(there: &There, place: &Place) -> f64 {
-    let jobs = store::every(there.computer()).into_iter().filter(|job| job.place == place.name().as_str());
+/// What the jobs of a place used in the last 7 days, or those of one repository. One that did not end counts with all the
+/// time that it may take, also before it runs.
+pub fn gpu_hours(there: &There, project: Option<&str>) -> f64 {
+    let (place, own) = (there.place(), |job: &Job| project.is_none_or(|one| job.project.eq_ignore_ascii_case(one)));
+    let jobs = store::every(there.computer()).into_iter().filter(|job| job.place == place.name().as_str() && own(job));
     let hours = jobs.filter(|job| job.ended.is_empty() || hours_since(&job.ended) < WEEK_HOURS).map(|job| {
         let ran = job.ran_hours();
         job.gpus as f64 * if job.ended.is_empty() { ran.max(there.allowed_seconds(&job) as f64 / 3600.0) } else { ran }
     });
-    hours.sum()
+    hours.fold(0.0, |all, one| all + one) // `sum` of none is -0.0
 }
 
 /// The GPUs for the job, or why there is no room for it now.
 pub fn room(there: &There, job: &Job, seen: &Seen) -> std::result::Result<Vec<Gpu>, String> {
     let (place, limits) = (there.place(), there.place().limits());
+    // A record that cannot be read may hold GPU hours or a job at work, so it never makes room.
+    if job.test.is_empty()
+        && let Some(damaged) = store::all(there.computer()).1.first()
+    {
+        return Err(format!("takes no job while a record is damaged: {damaged}"));
+    }
     let busy = store::active_at(there.computer(), place.name().as_str());
     if limits.jobs > 0.0 && busy.len() as f64 >= limits.jobs {
         return Err(format!("runs {} jobs, its limit", busy.len()));
     }
-    if job.gpus > 0 {
-        let used = gpu_hours(there, place);
-        if used + there.allowed_seconds(job) as f64 / 3600.0 * job.gpus as f64 > limits.gpu_hours_week {
+    let asked = there.allowed_seconds(job) as f64 / 3600.0 * job.gpus as f64;
+    if job.gpus > 0 && job.test.is_empty() {
+        let used = gpu_hours(there, None);
+        if used + asked > limits.gpu_hours_week {
             return Err(format!("has used {used:.0} of its {} GPU hours in 7 days", limits.gpu_hours_week));
+        }
+    }
+    // A job of the person, a test or a real one, takes of no repository's share.
+    if let Some(share) = place.share(&job.project).filter(|_| job.test.is_empty() && !job.real) {
+        let own = busy.iter().filter(|other| other.project.eq_ignore_ascii_case(&job.project)).count();
+        if own as f64 >= share.jobs {
+            return Err(format!("runs {own} jobs of this repository, its share"));
+        }
+        let used = gpu_hours(there, Some(&job.project));
+        if job.gpus > 0 && used + asked > share.gpu_hours_week {
+            return Err(format!("has used {used:.0} of the {} GPU hours that this repository has in 7 days", share.gpu_hours_week));
         }
     }
     if limits.disk_gb > 0.0 && place.kind() != Kind::Slurm && (seen.free_kb as f64) / 1e6 < limits.disk_gb {
@@ -120,7 +140,7 @@ mod tests {
     use crate::place::tests::place;
     use crate::reach::Way;
 
-    const HERE: &str = "kind = \"here\"\nprojects = [\"acme/demo\"]\n[box]\nkind = \"bwrap\"\n[limits]\n";
+    const HERE: &str = "kind = \"here\"\n[shares.\"acme/demo\"]\njobs = 1\ngpu_hours_week = 4\n[box]\nkind = \"bwrap\"\n[limits]\n";
     const FIVE: [&str; 5] = ["jobs = 1", "hours = 1", "gpus = 0", "gpu_hours_week = 0", "disk_gb = 1"];
 
     /// A missing limit stops each job of an agent.
@@ -142,5 +162,45 @@ mod tests {
             assert_eq!(why(&four).0, [name]);
         }
         assert_eq!(why(&["jobs = 0", "hours = 0", "gpus = 0", "gpu_hours_week = 0", "disk_gb = 0"]).0, ["jobs", "hours", "disk_gb"]);
+    }
+
+    /// The share of one repository holds it back, and no other one. The limits of the place hold for both.
+    #[test]
+    fn a_repository_that_used_its_share_waits_alone() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let at = folder.path();
+        let computer = Computer::at(at, at.join("state"), at.join("config"), Systemd { units: at.join("units"), live: false }, Vec::new());
+        let text = "kind = \"slurm\"\n[private]\nssh = \"zofia@big\"\nfolder = \"~/jobs\"\n[box]\nkind = \"bwrap\"\n\
+                    [shares.\"acme/demo\"]\njobs = 2\ngpu_hours_week = 4\n[shares.\"acme/other\"]\njobs = 1\ngpu_hours_week = 100\n\
+                    [limits]\njobs = 3\nhours = 10\ngpus = 8\ngpu_hours_week = 20\ndisk_gb = 1\n";
+        let held = place("big", text).expect("a place");
+        let there = There::through(Way::through(&computer, &held, &["false"]));
+        let seen: Seen = serde_json::from_value(serde_json::json!({"at": "", "home": "/h", "real": [], "user": "u", "uid": 1, "gid": 1,
+            "free_kb": 100_000_000, "has": [], "hosts": [], "gpus": []}))
+        .expect("what a place says");
+        let job = |id: &str, project: &str, gpus: usize, hours: f64| Job {
+            id: id.into(),
+            project: project.into(),
+            place: "big".into(),
+            state: store::State::Running,
+            gpus,
+            hours,
+            ..Job::default()
+        };
+        let keep = |job: Job| {
+            std::fs::create_dir_all(job.folder(&computer)).expect("a folder");
+            store::save(&computer, &job).expect("a record");
+        };
+        let why = |project: &str, gpus, hours| room(&there, &job("j0000000f", project, gpus, hours), &seen).err().unwrap_or_default();
+        assert_eq!((why("acme/demo", 1, 2.0), why("acme/other", 1, 2.0)), (String::new(), String::new()));
+        keep(job("j00000001", "acme/demo", 1, 2.0)); // 3 GPU hours with the half on top
+        assert!(why("acme/demo", 1, 2.0).contains("of the 4 GPU hours that this repository has"));
+        assert_eq!(why("acme/other", 1, 2.0), "");
+        keep(job("j00000002", "acme/demo", 0, 2.0));
+        assert!(why("ACME/Demo", 0, 2.0).contains("its share"));
+        assert_eq!(why("acme/other", 1, 2.0), "");
+        assert!(why("acme/other", 2, 6.0).contains("of its 20 GPU hours"), "the place holds them all");
+        keep(job("j00000003", "acme/other", 0, 2.0));
+        assert!(why("acme/other", 0, 2.0).contains("runs 3 jobs, its limit"));
     }
 }

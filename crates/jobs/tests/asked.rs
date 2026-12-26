@@ -23,7 +23,7 @@ use tempfile::TempDir;
 const URL: &str = "https://github.com/acme/demo.git";
 const ISSUE: &str = "/repos/acme/demo/issues/5";
 const OWN: &str = "agents/pulsar/builder/";
-const PLACE: &str = "kind = \"here\"\nprojects = [\"acme/demo\"]\nabout = \"near secretword\"\n[private]\nhide = [\"secretword\"]\n\
+const PLACE: &str = "kind = \"here\"\nshares = {\"acme/demo\" = {jobs = 100, gpu_hours_week = 10000}}\nabout = \"near secretword\"\n[private]\nhide = [\"secretword\"]\n\
                      [box]\nkind = \"bwrap\"\n[limits]\nhours = 5\njobs = 100\ngpus = 8\ngpu_hours_week = 10000\ndisk_gb = 1\n";
 
 /// Set in a test that runs again in a process of its own.
@@ -264,6 +264,11 @@ fn a_place_of_another_project_is_out_of_sight_and_takes_no_job() {
         let said = session.start(&session.with(json!({"hours": 6, "wanted": wanted}))).expect_err("a refusal").to_string();
         assert!(said.contains("no place takes") && !said.contains("theirs"), "{wanted}: {said}");
     }
+    // A request that says it is of the other project, or that names a share, is still of this one and has none.
+    let lies = json!({"wanted": "theirs", "project": "acme/other", "repo": "other", "url": "https://github.com/acme/other.git",
+                      "share": {"jobs": 9, "gpu_hours_week": 9}, "shares": {"acme/demo": {"jobs": 9, "gpu_hours_week": 9}}});
+    let said = session.start(&session.with(lies)).expect_err("a refusal").to_string();
+    assert!(!said.contains("theirs: "), "{said}");
     session.nothing_was_done();
     connect(&session.computer, "theirs", &PLACE.replace("hours = 5", "hours = 50"));
     session.start(&session.with(json!({"hours": 6, "wanted": "theirs"}))).expect("a job, when its file names this project");
@@ -273,7 +278,7 @@ fn a_place_of_another_project_is_out_of_sight_and_takes_no_job() {
 #[test]
 fn a_session_waits_for_no_job_of_a_cluster() {
     let session = Session::new();
-    let cluster = "kind = \"slurm\"\nprojects = [\"acme/demo\"]\n[private]\nssh = \"zofia@big\"\nfolder = \"~/jobs\"\n[box]\nkind = \"bwrap\"\n[limits]\nhours = 24\njobs = 100\ngpus = 8\ngpu_hours_week = 10000\ndisk_gb = 1\n";
+    let cluster = "kind = \"slurm\"\nshares = {\"acme/demo\" = {jobs = 100, gpu_hours_week = 10000}}\n[private]\nssh = \"zofia@big\"\nfolder = \"~/jobs\"\n[box]\nkind = \"bwrap\"\n[limits]\nhours = 24\njobs = 100\ngpus = 8\ngpu_hours_week = 10000\ndisk_gb = 1\n";
     connect(&session.computer, "cluster", cluster);
     let short = json!({"short": true, "hours": 0.1, "wanted": "cluster"});
     let said = session.start(&session.with(short)).expect_err("a refusal").to_string();
