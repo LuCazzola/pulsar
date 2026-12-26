@@ -4,11 +4,12 @@ use std::collections::BTreeMap;
 use base::repository::Clone;
 use base::routines::{self, Routine};
 use base::text::{json, plain_line};
-use base::{Computer, Result, Table, local, pause, runs, set, tables, trouble};
+use base::{Computer, Result, Table, limit, local, pause, runs, set, tables, trouble};
 use github::lines::marks;
 use github::{Gh, Policy};
 use run::waiting::Tasks;
 use serde_json::Value;
+use session::agent;
 
 fn or<'a>(text: &'a str, otherwise: &'a str) -> &'a str {
     if text.is_empty() { otherwise } else { text }
@@ -62,6 +63,13 @@ pub fn status(computer: &Computer, repo: &str) -> Result<()> {
         if let Some(name) = routine.constellation() {
             constellation(computer, routine, name)?;
         }
+    }
+    match agent::named("").and_then(|agent| limit::until(computer, &agent.account(computer, repo)?)) {
+        Ok(Some(until)) => {
+            computer.tell(format!("its account waits until {}: a session reached the usage limit", limit::words(until)));
+        }
+        Ok(None) => {}
+        Err(fault) => computer.warn(fault.to_string()),
     }
     ready_tasks(computer, repo, url, &clone);
     let changed: Vec<String> =

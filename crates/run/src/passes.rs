@@ -7,10 +7,11 @@ use base::lines::Line;
 use base::repository::Clone;
 use base::runs::{self, After, Alone, AtWork, Ended, How, Note, Outcome, Way};
 use base::text::plain_line;
-use base::{Computer, Fault, Result, Routine, consent, files, pause, routines, sync, trouble};
+use base::{Computer, Fault, Result, Routine, consent, files, limit, pause, routines, sync, trouble};
 use desk::watch::{self, Look, NoAlarm};
 use github::milestones::Preference;
-use jiff::Zoned;
+use jiff::{SignedDuration, Timestamp, Zoned};
+use session::agent;
 
 use crate::one::{self, Start};
 use crate::spend::{Budget, Ledger};
@@ -22,6 +23,13 @@ const TURN: Duration = Duration::from_secs(5);
 const LINE: usize = 80;
 /// How many days the control page shows that an agent did not start.
 const NOTE_DAYS: i64 = 3;
+/// A session that starts with less time left than this has no time to do anything.
+pub(crate) const LEAST: SignedDuration = SignedDuration::from_mins(10);
+
+/// Until when no session of the repository's account starts, after one of them reached the usage limit.
+pub(crate) fn held(computer: &Computer, step: &Routine) -> Result<Option<Timestamp>> {
+    limit::until(computer, &agent::named(step.text("harness"))?.account(computer, step.repo())?)
+}
 
 /// The one run of a constellation on this computer, as long as this is there. With it goes the note of who works, and what the
 /// person wished for the run.
@@ -117,8 +125,12 @@ pub(crate) fn alone(computer: &Computer, start: &Start) -> Result<(How, String)>
         return Ok((How::Paused, String::new()));
     }
     let (mut problems, key) = (preflight::problems(computer, routine), format!("start-{}", routine.id()));
-    let mut spent = None;
+    let (mut spent, mut waits) = (None, None);
     if problems.is_empty() {
+        match held(computer, routine) {
+            Ok(until) => waits = until,
+            Err(fault) => problems.push(fault.to_string()),
+        }
         let budget = Clone::open(computer, routine.repo(), routine.text("url")).and_then(|clone| budget(computer, &clone));
         match budget {
             Ok(budget) => spent = budget.allows(&Ledger::of(computer, routine.repo()), None).err(),
@@ -136,6 +148,11 @@ pub(crate) fn alone(computer: &Computer, start: &Start) -> Result<(How, String)>
     if let Some(spent) = spent {
         preflight::refuse_as(computer, routine, &[spent.to_string()], Outcome::Budget)?;
         return Ok((How::Budget, spent.to_string()));
+    }
+    if let Some(until) = waits {
+        let why = Over::Limited(until).to_string();
+        preflight::refuse(computer, routine, std::slice::from_ref(&why))?;
+        return Ok((How::PreflightFailed, why));
     }
     let session = one::session(computer, start)?;
     if let Look::Broken(why) = watch::look(computer, routine.repo(), routine.text("url"))? {
@@ -187,6 +204,10 @@ pub(crate) enum Over {
     Stopped,
     /// Its deadline came.
     Late,
+    /// Less than [`LEAST`] is left until its deadline.
+    Short,
+    /// A session of the account reached the usage limit, which ends then.
+    Limited(Timestamp),
     Budget(String),
 }
 
@@ -197,6 +218,8 @@ impl fmt::Display for Over {
             Over::Paused => to.write_str("the repository is paused"),
             Over::Stopped => to.write_str("stopped by the person"),
             Over::Late => to.write_str("its time is over"),
+            Over::Short => write!(to, "less than {} minutes of its time are left, so no session starts", LEAST.as_mins()),
+            Over::Limited(until) => write!(to, "the usage limit of its account holds until {}", limit::words(*until)),
             Over::Budget(why) => write!(to, "budget: {why}"),
         }
     }
@@ -333,7 +356,7 @@ impl Pass<'_> {
             let (mut found, mut bad) = (false, false);
             for step in steps {
                 self.wait_turn(step, border)?;
-                if let Some(over) = self.over(border, budget)? {
+                if let Some(over) = self.over(step, border, budget)? {
                     self.end(over, log);
                     return Ok(false);
                 }
@@ -384,7 +407,7 @@ impl Pass<'_> {
     }
 
     /// What ends the run before its next session.
-    fn over(&self, border: After, budget: &Budget) -> Result<Option<Over>> {
+    fn over(&self, step: &Routine, border: After, budget: &Budget) -> Result<Option<Over>> {
         if self.is_late() {
             return Ok(Some(Over::Late));
         }
@@ -393,7 +416,16 @@ impl Pass<'_> {
         }
         let ledger = Ledger::of(self.computer, self.routine.repo());
         let allowed = budget.allows(&ledger, Some((self.routine.id(), &self.started)));
-        Ok(allowed.err().map(|why| Over::Budget(why.to_string())))
+        if let Err(why) = allowed {
+            return Ok(Some(Over::Budget(why.to_string())));
+        }
+        // After what ends the run for good: a wait for the limit would only put that off.
+        if self.deadline.is_some_and(|deadline| deadline.duration_since(&Zoned::now()) < LEAST) {
+            return Ok(Some(Over::Short));
+        }
+        // A pause ends a run, and a wait for the limit would hide it.
+        let paused = pause::on(self.computer, step.repo());
+        Ok(held(self.computer, step)?.map(|until| if paused { Over::Paused } else { Over::Limited(until) }))
     }
 
     fn is_late(&self) -> bool {

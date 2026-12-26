@@ -7,7 +7,7 @@ use base::repository::{COLLECT, Clone};
 use base::routines::{self, agent_in};
 use base::runs::{self, Alone, Around, How, Told};
 use base::text::plain_line;
-use base::{Computer, Fault, Result, Routine, consent, files, pause, places, tables};
+use base::{Computer, Fault, Result, Routine, consent, files, limit, pause, places, tables};
 use desk::{Desk, Hands, Locks, NotTaken, Project};
 use github::api::Api;
 use github::app::Role;
@@ -310,12 +310,23 @@ impl Attempt<'_> {
         drop(login);
         let usd = end.as_ref().ok().and_then(End::cost_usd);
         // A conversation that did not start again is lost, unless the usage limit held it: that one comes back with time.
-        let lost = place.goes_on() && matches!(end, Ok(End::NotStarted { spent: false, .. }));
+        let lost = place.goes_on() && matches!(end, Ok(End::NotStarted { spent: None, .. }));
+        let limit = match &end {
+            Ok(End::NotStarted { spent, .. }) => *spent,
+            Ok(End::Ended(answer)) => answer.spent,
+            _ => None,
+        };
+        // Before the next session of this account can ask.
+        if let Some(until) = limit.and_then(|spent| spent.until)
+            && let Err(fault) = limit::note(computer, &session.account, until)
+        {
+            computer.warn(format!("until when the account waits is not noted, so the next session asks it again: {fault}"));
+        }
         let (how, summary) = match end {
             // Nobody knows how far it came, so it is no start that was refused.
             Err(fault) => (How::Error, fault.to_string()),
             Ok(End::NotStarted { why, spent, .. }) => {
-                record.limit = spent;
+                record.limit = spent.is_some();
                 (How::Error, why)
             }
             Ok(End::TimedOut) if time < own => {
@@ -376,7 +387,7 @@ impl Attempt<'_> {
             None => (How::Success, report),
         };
         record.told = Some(Told { exit_code: answer.code, session_id: answer.conversation, cost_usd: answer.cost_usd });
-        record.limit = answer.spent;
+        record.limit = answer.spent.is_some();
         (how, summary)
     }
 }

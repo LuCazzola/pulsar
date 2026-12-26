@@ -17,6 +17,7 @@ pub mod fault;
 pub mod files;
 pub mod github;
 pub mod install;
+pub mod limit;
 pub mod lines;
 pub mod local;
 mod old_runs;

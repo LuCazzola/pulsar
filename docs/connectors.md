@@ -21,7 +21,7 @@ What to know:
 
 - **`state` measures two things.** *Installed*: the program is there. *Configured*: it has a login on a plan, and its sandbox works. When one is missing, the `State` says which, and gives one step to repair it.
 - **Do not guess.** What only a paid call could tell is not claimed.
-- **`run` waits for the end** and turns the program's answer into an `End`. A session that was cut, or that reached the usage limit, is told as such.
+- **`run` waits for the end** and turns the program's answer into an `End`. A session that was cut, or that reached the usage limit, is told as such. `Spent::until` is the moment when the limit ends, when the message says it. Read it only from a whole message of the program, and never from words that a session wrote. The core keeps it, and refuses one that is past or more than 8 days ahead.
 - **A session with `reads_only`** has tools that read and search files, and no other. No settings file, plugin or MCP server adds one. The milestone talk of the control page needs it.
 - **A guard gets the call in your agent's own format.** Add a module beside `crates/guard/src/claude_code.rs`: it reads that format into the `Asked` of `call.rs`.
 - **A session takes no settings from the repository**: no hook, variable or MCP server that lies there. The guards come from the `Policy` alone.

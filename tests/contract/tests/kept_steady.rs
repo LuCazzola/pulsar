@@ -43,7 +43,12 @@ fn a_restless_run_records_a_row_of_failed_syncs_once() {
     world.sync();
     let takes = format!("mv '{}' '{}'", world.path("demo.git").display(), world.path("away.git").display());
     world.plays("zoe", json!([{"calls": [{"tool": "Bash", "input": {"command": takes}}], "report": "Did it."}]));
-    let ran = world.pulsar(&["restless", "squad", "--repo", "demo", "--hours", "0.002"]);
+    let run = world.start(&["restless", "squad", "--repo", "demo", "--hours", "1"]);
+    world.wait_for("the first session", || world.sessions().len() == 1);
+    // Long enough for several passes, one second apart.
+    std::thread::sleep(std::time::Duration::from_secs(6));
+    assert_eq!(world.pulsar(&["stop", "squad", "--repo", "demo"]).code, Some(0));
+    let ran = run.end();
     assert!(said(&ran).matches("sync failed").count() >= 2, "it did not go on: {ran:?}");
     let records = world.runs("demo-squad");
     let failed = records.iter().filter(|record| record["outcome"] == "preflight-failed").count();

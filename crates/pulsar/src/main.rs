@@ -27,12 +27,13 @@ use std::sync::Arc;
 use base::constellations::{self, Action};
 use base::runs::After;
 use base::set::{self, Change};
-use base::{Computer, Result, fail, install, pause, routines, sync};
+use base::{Computer, Result, fail, install, limit, pause, routines, sync};
 use clap::{Parser, Subcommand};
 use github::download;
 use run::restless::{Asked, GoingOn};
 use run::{passes, preflight, restless, review, stop};
 use serde_json::json;
+use session::agent;
 
 /// Local routines for coding agents.
 #[derive(Parser)]
@@ -405,8 +406,13 @@ fn run(computer: &Arc<Computer>, command: Command) -> Result<ExitCode> {
         }
         Command::Resume { repo } => {
             let repo = pause::known(computer, &repo)?;
-            pause::lift(computer, &repo, at_terminal())?;
+            let person = at_terminal();
+            pause::lift(computer, &repo, person)?;
             computer.tell(format!("{repo}: resumed"));
+            // The person can have bought more. A session or the page does not end the wait.
+            if person && limit::lift(computer, &agent::named("")?.account(computer, &repo)?)? {
+                computer.tell("its account waits for its usage limit no more");
+            }
             ExitCode::SUCCESS
         }
         Command::Stop { constellation, round, undo, repo } => {

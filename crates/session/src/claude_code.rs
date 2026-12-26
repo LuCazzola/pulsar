@@ -10,10 +10,13 @@ use base::claude_code::{self as known, ACCOUNT, ALIASES, EFFORTS};
 use base::programs::{answer_to, end_of, find};
 use base::text::{pattern, quoted};
 use base::{Computer, Fault, Result, State, Table, fail, files, tables};
+use jiff::civil::Date;
+use jiff::tz::TimeZone;
+use jiff::{SignedDuration, Timestamp};
 use regex::Regex;
 use serde_json::{Value, json};
 
-use crate::agent::{Answer, Checked, CodingAgent, Conversation, End, Guarantee, Kind, Model, Policy, Session};
+use crate::agent::{Answer, Checked, CodingAgent, Conversation, End, Guarantee, Kind, Model, Policy, Session, Spent};
 use crate::{Environment, group};
 
 const PROGRAM: &str = "claude";
@@ -69,6 +72,60 @@ fn is_paid(name: &str) -> bool {
 fn says_spent(text: &str) -> bool {
     static LIMIT: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?i)hit your [\w -]{0,40}limit|(usage|session|weekly) limit reached"));
     LIMIT.is_match(text)
+}
+
+/// When the limit ends, by a text that is one of the messages of the program and nothing else. A session writes its last words
+/// itself, so words about a limit inside another text set no time.
+///
+/// The forms: `Claude AI usage limit reached|<second since 1970>`, and `You've hit your weekly limit · resets Oct 9, 10am
+/// (Europe/Rome)`, where the day, the minutes and `at` can be missing. A time with no zone, or with one that nobody knows,
+/// is no time.
+fn resets(message: &str, now: Timestamp) -> Option<Timestamp> {
+    static SECOND: LazyLock<Regex> = LazyLock::new(|| pattern(r"\AClaude (AI )?usage limit reached\|(\d{1,11})\z"));
+    static CLOCK: LazyLock<Regex> = LazyLock::new(|| {
+        pattern(concat!(
+            r"\A(?:You.ve hit your [\w -]{0,40}limit|(?:Claude )?(?:AI )?(?:[Uu]sage|[Ss]ession|[Ww]eekly) limit reached)",
+            r" ?\S? ?[Rr]esets (?:at )?(?:(?P<month>[A-Z][a-z]{2}) (?P<day>\d{1,2})(?:,| at) )?",
+            r"(?P<hour>\d{1,2})(?::(?P<minute>\d\d))? ?(?P<half>[ap]m) \((?P<zone>[A-Za-z0-9_+/-]{1,40})\)\.?\z",
+        ))
+    });
+    let message = message.trim();
+    if let Some(found) = SECOND.captures(message) {
+        return Timestamp::from_second(found[2].parse().ok()?).ok();
+    }
+    let found = CLOCK.captures(message)?;
+    let number = |name: &str| found.name(name).map_or(Some(0), |digits| digits.as_str().parse::<i8>().ok());
+    let (hour, minute) = (number("hour")?, number("minute")?);
+    if !(1..=12).contains(&hour) {
+        return None;
+    }
+    let hour = hour % 12 + if &found["half"] == "pm" { 12 } else { 0 };
+    let zone = TimeZone::get(&found["zone"]).ok()?;
+    let today = now.to_zoned(zone.clone()).date();
+    let days: Vec<Date> = match found.name("month") {
+        Some(name) => {
+            const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+            let month = MONTHS.iter().position(|month| *month == name.as_str()).and_then(|at| i8::try_from(at + 1).ok())?;
+            let day = number("day")?;
+            // At the end of December a day of January is in the next year.
+            [today.year(), today.year().checked_add(1)?].into_iter().filter_map(|year| Date::new(year, month, day).ok()).collect()
+        }
+        None => vec![today, today.tomorrow().ok()?],
+    };
+    // A message can be a moment old, so a time that just passed is not that of tomorrow.
+    let after = now - SignedDuration::from_mins(5);
+    // Where the clocks go back, a time comes twice. Where they go on, one is skipped, and both give the moment after it.
+    let both = |day: Date| {
+        let clock = day.at(hour, minute.clamp(0, 59), 0, 0);
+        [zone.to_ambiguous_zoned(clock).compatible(), zone.to_ambiguous_zoned(clock).later()]
+    };
+    days.into_iter().flat_map(both).filter_map(|moment| Some(moment.ok()?.timestamp())).filter(|moment| *moment > after).min()
+}
+
+/// The limit that a session ran into: `said` are the messages of the program, and `result` its last words when it failed.
+fn limit_of(result: &str, said: &str, now: Timestamp) -> Option<Spent> {
+    let until = || std::iter::once(result).chain(said.lines()).find_map(|message| resets(message, now));
+    (says_spent(result) || says_spent(said)).then(|| Spent { until: until() })
 }
 
 /// The tools of one kind, as the matcher of a hook names them.
@@ -521,7 +578,7 @@ impl CodingAgent for ClaudeCode {
 fn end_of_session(session: &Session, ok: bool, code: Option<i32>, out: &str, said: String) -> End {
     let Ok(Value::Object(answer)) = serde_json::from_str(out) else {
         // No result: the session never started.
-        let spent = says_spent(&said);
+        let spent = limit_of("", &said, Timestamp::now());
         return End::NotStarted { why: if said.is_empty() { out.into() } else { said }, spent, code };
     };
     let text = tables::text(&answer, "result").trim().to_string();
@@ -532,7 +589,7 @@ fn end_of_session(session: &Session, ok: bool, code: Option<i32>, out: &str, sai
         failed,
         // It ended the session while its background task still ran, and reports no error.
         cut: (!failed && said.contains(BACKGROUND_CUT)).then_some("Claude Code stopped a background task the session waited for"),
-        spent: failed && (says_spent(&text) || says_spent(&said)),
+        spent: failed.then(|| limit_of(&text, &said, Timestamp::now())).flatten(),
         conversation: if told.is_empty() { id.clone() } else { told.into() },
         cost_usd: answer.get("total_cost_usd").and_then(Value::as_f64),
         code,
@@ -543,6 +600,59 @@ fn end_of_session(session: &Session, ok: bool, code: Option<i32>, out: &str, sai
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn at(moment: &str) -> Timestamp {
+        moment.parse().expect("a moment")
+    }
+
+    #[test]
+    fn the_moment_of_a_limit_is_read_over_midnight_and_over_a_change_of_the_clocks() {
+        let reads = |message: &str, now: &str, then: &str| {
+            assert_eq!(resets(message, at(now)), Some(at(then)), "{message} at {now}");
+        };
+        let session = |time: &str| format!("You've hit your session limit · resets {time} (Europe/Rome)");
+        reads(&session("3pm"), "2026-12-26T12:00:00Z", "2026-12-26T14:00:00Z");
+        reads(&session("3:30pm"), "2026-12-26T12:00:00Z", "2026-12-26T14:30:00Z");
+        reads(&session("12:40am"), "2026-12-26T22:00:00Z", "2026-12-26T23:40:00Z"); // over midnight
+        reads(&session("12pm"), "2026-12-26T08:00:00Z", "2026-12-26T11:00:00Z");
+        reads(&session("3pm"), "2026-12-26T14:00:30Z", "2026-12-26T14:00:00Z"); // it just passed, and is not tomorrow's
+        // The clocks go on at 2:00 on 28 March 2027, and back at 3:00 on 25 October 2026.
+        reads(&session("4am"), "2027-03-28T00:00:00Z", "2027-03-28T02:00:00Z");
+        reads(&session("2:30am"), "2027-03-28T00:00:00Z", "2027-03-28T01:30:00Z");
+        reads(&session("2:30am"), "2026-10-24T23:00:00Z", "2026-10-25T00:30:00Z"); // the first of the two
+        reads(&session("2:30am"), "2026-10-25T01:00:00Z", "2026-10-25T01:30:00Z"); // then the second
+        reads("You’ve hit your weekly limit · resets Oct 9, 10am (Europe/Rome)", "2026-10-05T00:00:00Z", "2026-10-09T08:00:00Z");
+        reads("You've hit your limit · resets Jan 2 at 7pm (America/New_York)", "2026-12-30T00:00:00Z", "2027-01-03T00:00:00Z");
+        reads("Claude usage limit reached. Resets at 5am (UTC)", "2026-12-26T12:00:00Z", "2026-12-27T05:00:00Z");
+        reads("Claude AI usage limit reached|1798291800", "2026-12-26T12:00:00Z", "2026-12-26T13:30:00Z");
+    }
+
+    #[test]
+    fn words_that_are_no_message_of_the_program_give_no_moment() {
+        let now = at("2026-12-26T12:00:00Z");
+        for text in [
+            "Claude usage limit reached",
+            "You've hit your weekly limit",
+            "You've hit your weekly limit · resets 3pm",
+            "You've hit your weekly limit · resets 3pm (Mars/Olympus)",
+            "You've hit your weekly limit · resets 13pm (Europe/Rome)",
+            "You've hit your weekly limit · resets Foo 3, 1pm (Europe/Rome)",
+            "You've hit your weekly limit · resets Feb 30, 1pm (Europe/Rome)",
+            "Claude AI usage limit reached|soon",
+            "The test says: You've hit your weekly limit · resets 3pm (Europe/Rome)",
+            "You've hit your weekly limit · resets 3pm (Europe/Rome)\nand then I went on",
+            "I read: Claude AI usage limit reached|1798291800",
+        ] {
+            assert_eq!(resets(text, now), None, "{text}");
+        }
+        let spent = limit_of("The log says:\nClaude AI usage limit reached|1798291800", "", now);
+        assert_eq!(spent, Some(Spent { until: None }), "a session that fails and quotes one");
+        assert_eq!(
+            limit_of("done", "warning: x\nClaude AI usage limit reached|1798291800", now).and_then(|one| one.until),
+            Some(at("2026-12-26T13:30:00Z"))
+        );
+        assert_eq!(limit_of("done", "", now), None);
+    }
 
     #[test]
     fn a_model_has_a_readable_name() {
