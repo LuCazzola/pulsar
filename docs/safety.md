@@ -195,7 +195,7 @@ What is not covered:
   - **A setting that points `gh` elsewhere counts wherever it stands:** in front of a shell, behind a wrapper, in a block or in a function. Only a program that runs none of its words carries it as text, such as `echo`, `grep`, `git commit` or `gh`. The words of `echo`, `printf` and `jq` count too where the shell can run what they print: in a line with `$(...)`, `<(...)` or backticks, through a pipe to more than a program that reads or prints, into `>(...)`, from a `coproc`, and into a variable with `printf -v`. `HOME` and `XDG_CONFIG_HOME` count only where a `gh`, a script of azimuth or a shell with one of them gets the value.
 
   What stays open, each for a reason:
-  - A name that comes whole from a variable, such as `$x pr list`, or that the call makes itself with an alias or a copy. A reader of the text does not know the value. `$SHELL` and `$BASH` are known, and count as shells.
+  - A name that comes whole from a variable, such as `$x pr list`, or that the call makes itself with an alias or a copy. A reader of the text does not know the value. `$SHELL` and `$BASH` are known, and count as shells. A function or an alias with the name of a program that only reads or prints, such as `echo`, is refused.
   - A script in a file: `bash f` and `bash < f` run it. The guard does not read files.
   - What a command puts out, given to a shell as its text: `echo 'gh pr list' | bash -c "$(cat)"`.
   - A shell by a way that the guard does not know: `echo 'gh pr list' | $0`, or `| script -qc bash /dev/null`.
