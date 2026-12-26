@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use base::programs::{ASK, Said, answer_to_file, end_of};
-use base::repository::Clone;
+use base::repository::{Clone, far};
 use base::text::{cut, last_line, plain_line};
 use base::{Computer, Fault, Result, fail};
 use github::Runner;
@@ -19,6 +19,11 @@ use github::app::App;
 use tempfile::{NamedTempFile, TempDir};
 
 const GITHUB: &str = "https://github.com/";
+/// The longest that one try of a fetch may take, in seconds. The desk fetches its locks, which are small.
+const FETCH_TRY: u64 = 60;
+/// A fetch that failed is made again this often at most. With the usual waits, all tries take 187 seconds at most, and a
+/// session waits 240 for its answer.
+const FETCH_AGAIN: usize = 2;
 /// The owner's other ways to GitHub. Nothing that acts as the app has them.
 const OWNERS_LOGIN: [&str; 5] = ["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "SSH_AUTH_SOCK", "SSH_ASKPASS"];
 /// What git may keep of its own variables: the person's settings, and the way through their network. The others name another
@@ -61,6 +66,8 @@ pub struct Hands {
     github: Runner,
     address: String,
     env: Environment,
+    /// The waits between the tries of a fetch, in seconds.
+    waits: Vec<u64>,
     /// In the runner's state, which no session reads.
     private: PathBuf,
 }
@@ -75,7 +82,8 @@ impl Hands {
         let private = computer.state.join("desk");
         DirBuilder::new().recursive(true).mode(0o700).create(&private).map_err(|error| Fault::at(&private, error))?;
         let github = Runner::new(&App::of(computer, repo)?, api, url)?;
-        Ok(Hands { address: format!("{GITHUB}{}.git", github.repository()), github, env, private })
+        let waits = computer.fetch_retries.iter().copied().take(FETCH_AGAIN).collect();
+        Ok(Hands { address: format!("{GITHUB}{}.git", github.repository()), github, env, waits, private })
     }
 
     /// The repository on GitHub, besides its commits.
@@ -162,24 +170,26 @@ impl Tray<'_> {
         if said.ok { Ok(said.text()) } else { fail(format!("git failed ({}): {}", args.join(" "), last_line(&said.err))) }
     }
 
-    /// A call of git to GitHub.
-    fn far(&self, args: &[&str], spec: &str) -> Result<Said> {
+    /// A call of git to GitHub, with one more try after each of the `waits` while it fails ([`far`]).
+    fn far(&self, args: &[&str], spec: &str, waits: &[u64], seconds: u64) -> Result<Said> {
         let (private, secret) = (&self.hands.private, self.hands.github.secret());
         let lost = |error: std::io::Error| Fault::at(private, error);
         let mut login = tempfile::Builder::new().prefix("login-").tempfile_in(private).map_err(lost)?;
         login.write_all(format!("username=x-access-token\npassword={secret}\n").as_bytes()).map_err(lost)?;
-        let mut git = self.command();
-        // The empty one takes away the person's own. The other answers for GitHub alone.
-        git.args(["-c", "credential.helper=", "-c", &format!("credential.{GITHUB}.helper={}", helper(&login))]);
-        git.args(args).args([&self.hands.address, spec]);
-        let mut said = end_of(git, Some(ASK));
+        let mut said = far(waits, || {
+            let mut git = self.command();
+            // The empty one takes away the person's own. The other answers for GitHub alone.
+            git.args(["-c", "credential.helper=", "-c", &format!("credential.{GITHUB}.helper={}", helper(&login))]);
+            git.args(args).args([&self.hands.address, spec]);
+            end_of(git, Some(seconds))
+        });
         said.err = said.err.replace(secret, "(hidden)"); // git has no reason to say it
         Ok(said)
     }
 
-    /// Bring what `spec` names from GitHub.
+    /// Bring what `spec` names from GitHub. A call that failed is made again: it changes nothing there.
     pub fn fetch(&self, spec: &str) -> Result<()> {
-        let said = self.far(&["fetch", "-q", "--no-tags"], spec)?;
+        let said = self.far(&["fetch", "-q", "--no-tags"], spec, &self.hands.waits, FETCH_TRY)?;
         if said.ok { Ok(()) } else { fail(format!("git fetch failed: {}", last_line(&said.err))) }
     }
 
@@ -195,7 +205,8 @@ impl Tray<'_> {
 
     fn pushed(&self, commit: &str, to: &str, lease: &str, more: &[&str]) -> Result<(), NotPushed> {
         let lease = format!("--force-with-lease={to}:{lease}");
-        let said = self.far(&[&["push", "-q", &lease], more].concat(), &format!("{commit}:{to}"));
+        // One try: after a cut line nobody knows whether GitHub took it, and a second push would call that one another's.
+        let said = self.far(&[&["push", "-q", &lease], more].concat(), &format!("{commit}:{to}"), &[], ASK);
         let said = said.map_err(NotPushed::Failed)?;
         if said.ok { Ok(()) } else { Err(refusal(&said.err)) }
     }

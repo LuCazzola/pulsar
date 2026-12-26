@@ -9,7 +9,7 @@
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::fs;
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::FileTypeExt;
 use std::path::{Path, PathBuf};
@@ -318,27 +318,49 @@ impl Copy {
         let gone: Vec<PathBuf> = gone.map(|entry| entry.path.clone()).collect();
         self.ignore(gone.iter().map(PathBuf::as_path))?;
         // A placeholder is no version of the file.
-        let placeholder = |path: &PathBuf| fs::symlink_metadata(self.0.join(path)).is_ok_and(|about| about.file_type().is_char_device());
-        other.extend(gone.into_iter().filter(|path| !placeholder(path)));
+        other.extend(gone.into_iter().filter(|path| !self.placeholder(path)));
         Ok(other)
     }
 
+    /// Whether what is here is only what the sandbox puts where a protected file is missing: `/dev/null`, or an empty file
+    /// that cannot be written.
+    fn placeholder(&self, path: &Path) -> bool {
+        let at = self.0.join(path);
+        fs::symlink_metadata(&at).is_ok_and(|about| {
+            let empty = about.is_file() && about.len() == 0 && rustix::fs::access(&at, Access::WRITE_OK).is_err();
+            about.file_type().is_char_device() || empty
+        })
+    }
+
+    /// Add each path to the list of what git ignores, unless its line is there.
     fn ignore<'a>(&self, paths: impl Iterator<Item = &'a Path>) -> Result<()> {
-        let mut lines = Vec::new();
-        for path in paths {
-            lines.extend_from_slice(b"\n/");
-            for byte in path.as_os_str().as_bytes() {
-                if b"*?[\\ ".contains(byte) {
-                    lines.push(b'\\');
+        let wanted: Vec<Vec<u8>> = paths
+            .map(|path| {
+                let mut line = vec![b'/'];
+                for byte in path.as_os_str().as_bytes() {
+                    if b"*?[\\ ".contains(byte) {
+                        line.push(b'\\');
+                    }
+                    line.push(*byte);
                 }
-                lines.push(*byte);
-            }
+                line
+            })
+            .collect();
+        if wanted.is_empty() {
+            return Ok(());
         }
+        let file = self.0.join(self.git(&["rev-parse", "--git-path", "info/exclude"])?);
+        let there = match fs::read(&file) {
+            Ok(there) => there,
+            Err(error) if error.kind() == ErrorKind::NotFound => Vec::new(),
+            Err(error) => return Err(Fault::at(&file, error)),
+        };
+        let new = wanted.iter().filter(|line| !there.split(|byte| *byte == b'\n').any(|old| old == line.as_slice()));
+        let mut lines: Vec<u8> = new.flat_map(|line| [b"\n", line.as_slice()].concat()).collect();
         if lines.is_empty() {
             return Ok(());
         }
         lines.push(b'\n');
-        let file = self.0.join(self.git(&["rev-parse", "--git-path", "info/exclude"])?);
         let put = || fs::File::options().append(true).create(true).open(&file)?.write_all(&lines);
         put().map_err(|error| Fault::at(&file, error))
     }
@@ -360,6 +382,8 @@ impl Copy {
 
 #[cfg(test)]
 mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
     use super::*;
 
     /// The sandbox of Claude Code puts `/dev/null` where a protected file is missing. A test makes no mount, so the device
@@ -367,5 +391,62 @@ mod tests {
     #[test]
     fn a_device_is_held_though_it_says_it_can_be_written() {
         assert!(Copy("/dev".into()).holds(Path::new("null")));
+    }
+
+    /// A repository whose branch `with` has `.mcp.json` with this text, checked out, and whose branch `without` lacks it.
+    fn repository(text: &str) -> (tempfile::TempDir, Copy) {
+        let folder = tempfile::tempdir().expect("a folder");
+        let copy = Copy(folder.path().into());
+        let git = |args: &[&str]| {
+            let all = ["-c", "user.name=x", "-c", "user.email=x@example.com", "-c", "core.hooksPath=/dev/null"];
+            copy.git(&[&all, args].concat()).expect("git")
+        };
+        git(&["init", "-q", "-b", "without"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "first"]);
+        git(&["switch", "-q", "-c", "with"]);
+        fs::write(folder.path().join(".mcp.json"), text).expect("a file");
+        git(&["add", "-f", ".mcp.json"]);
+        git(&["commit", "-q", "-m", "second"]);
+        (folder, copy)
+    }
+
+    /// The sandbox also puts an empty file that cannot be written where a protected file is missing.
+    fn holds_empty(folder: &Path) {
+        let file = folder.join(".mcp.json");
+        fs::remove_file(&file).ok();
+        fs::write(&file, "").expect("a file");
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o444)).expect("its mode");
+    }
+
+    #[test]
+    fn an_empty_file_that_cannot_be_written_is_no_version_of_git() {
+        for switches in [false, true] {
+            let (folder, copy) = repository("{}\n");
+            copy.git(&["symbolic-ref", "HEAD", "refs/heads/without"]).expect("git");
+            copy.git(&["read-tree", "without"]).expect("git");
+            holds_empty(folder.path());
+            let said = if switches { switch(folder.path(), "with") } else { take_in(folder.path(), "with") };
+            let said = said.expect("done");
+            assert!(said.contains(".mcp.json"), "git has a version with content: {said}");
+            let said = switch(folder.path(), "without").expect("done");
+            assert!(!said.contains("another version"), "{said}");
+        }
+    }
+
+    #[test]
+    fn a_line_is_ignored_once() {
+        let (folder, copy) = repository("{}\n");
+        let exclude = folder.path().join(".git/info/exclude");
+        fs::create_dir_all(folder.path().join(".git/info")).expect("a folder");
+        fs::write(&exclude, "/mine\n").expect("a file");
+        holds_empty(folder.path());
+        for _ in 0..2 {
+            copy.git(&["symbolic-ref", "HEAD", "refs/heads/with"]).expect("git");
+            copy.git(&["read-tree", "with"]).expect("git");
+            switch(folder.path(), "without").expect("done");
+        }
+        let lines = fs::read_to_string(&exclude).expect("a file");
+        let lines: Vec<&str> = lines.lines().filter(|line| !line.is_empty()).collect();
+        assert_eq!(lines, ["/mine", "/.mcp.json"]);
     }
 }

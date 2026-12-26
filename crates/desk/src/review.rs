@@ -32,7 +32,7 @@ const AGAIN_SECONDS: i64 = 3600;
 /// In the comment of each verdict that sends back, in front of the commit. It counts only with that commit's failed status.
 const SENT_BACK: &str = "<!-- pulsar-sent-back ";
 const HOW_TO_NAME_THE_FAILURE: &str = "security work is listed here, so a send-back names what fails, in a line of its own: \
-    `Fails: <the number of a line under \"Attack cases\">`, `Fails: check <the first words of an acceptance check>`, or \
+    `Fails: <the number of a line under \"Attack cases\", or several, such as 1, 2>`,`Fails: check <the first words of an acceptance check>`, or \
     `Fails: the last release refused <what>`. A new form of attack that was open before is a ticket. Nothing was posted";
 const RULE_HEADING: &str = "## General rule";
 const HOW_TO_NAME_THE_RULE: &str = "this pull request was sent back before, so name the general rule that it breaks: the next change \
