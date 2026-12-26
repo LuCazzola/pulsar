@@ -26,6 +26,7 @@ fn contract() -> Value {
     let number = json!({"any of": ["null", "number"]});
     let time = json!({"any of": ["null", "time"]});
     json!({
+        "goal": {"any of": ["null", {"milestone": "whole", "name": "text", "cause": "text", "text": "text", "since": time, "url": "text", "old": "yes or no"}]},
         "v": "whole", "written": "time", "repo": "text", "runner": "text", "paused": "yes or no",
         "computers": [{"id": "text", "name": "text", "serves": "yes or no", "seen": "time"}],
         "troubles": [{"text": "text", "since": "time"}],

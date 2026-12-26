@@ -2,7 +2,6 @@
 //! stand in for others.
 #![allow(dead_code)] // each test program uses a part
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -11,6 +10,9 @@ use base::Computer;
 use base::systemd::Systemd;
 use session::agent::{Conversation, Guard, Kind};
 use session::{Environment, Policy, Session, WorkingCopy};
+
+#[path = "../../../base/tests/shared/mod.rs"]
+mod shared;
 
 pub struct Place {
     folder: tempfile::TempDir,
@@ -57,9 +59,7 @@ impl Place {
 
     /// Put a shell script on the PATH of the case.
     pub fn program(&self, name: &str, script: &str) {
-        let path = self.path("bin").join(name);
-        fs::write(&path, format!("#!/bin/sh\n{script}\n")).expect("a program");
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("a program can start");
+        shared::script(&self.path("bin").join(name), script);
     }
 
     /// The environment of the person's shell, with these variables too, as a session gets it.

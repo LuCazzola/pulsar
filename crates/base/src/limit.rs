@@ -49,6 +49,11 @@ pub fn until(computer: &Computer, account: &Path) -> Result<Option<Timestamp>> {
     Ok(ahead.is_positive().then_some(until))
 }
 
+/// When the wait was noted: the time of its file.
+pub fn noted(computer: &Computer, account: &Path) -> Option<Timestamp> {
+    Timestamp::try_from(std::fs::metadata(path(computer, account)).ok()?.modified().ok()?).ok()
+}
+
 /// End the wait. Returns whether there was a note.
 pub fn lift(computer: &Computer, account: &Path) -> Result<bool> {
     let file = path(computer, account);

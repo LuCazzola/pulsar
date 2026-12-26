@@ -22,6 +22,7 @@ use github::{Gh, Policy};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::goal::{self, Blocks, Goal, Seen};
 use crate::merge_ask::Asker;
 use crate::plain::{LINE, words_of};
 use crate::report::{Item, Moved, by_whom, items};
@@ -48,6 +49,12 @@ pub struct Known {
     pub work: Vec<Item>,
     #[serde(default)]
     pub timezone: String,
+    /// What holds the first goal back, as GitHub says it.
+    #[serde(default)]
+    pub goal: Option<Goal>,
+    /// The `Blocked by` lines that were read, so that the next look asks for the changed ones only.
+    #[serde(default)]
+    pub(crate) blocks: Blocks,
 }
 
 /// An open issue in one of the states of the work.
@@ -93,6 +100,11 @@ fn last_said(file: &std::path::Path) -> Known {
     let mut known: Known = serde_json::from_value(Value::Object(files::note(file))).unwrap_or_default();
     // An older pulsar kept questions that no answer could name.
     known.asks.retain(|ask| !tables::text(ask, "head").is_empty());
+    let note = files::note(&file.with_extension("note"));
+    let time = |key: &str| note.get(key).and_then(Value::as_f64).unwrap_or(0.0);
+    if let Some(goal) = &mut known.goal {
+        goal.old = time("failed") > time("at");
+    }
     known
 }
 
@@ -160,6 +172,7 @@ fn read(computer: &Computer, repo: &str, url: &str) -> Result<Known> {
     open.asks.sort_by(|one, other| tables::text(one, "asked").cmp(tables::text(other, "asked")));
     let closed: Vec<Pull> = gh.get("/pulls?state=closed&sort=updated&direction=desc&per_page=100")?;
     let merged = merged(&closed);
+    let open_pulls = pulls.len();
     pulls.extend(closed);
     let mut asked = Asked::of(computer, repo);
     let numbers = asked.numbers();
@@ -177,9 +190,31 @@ fn read(computer: &Computer, repo: &str, url: &str) -> Result<Known> {
     asked.write()?;
     open.tasks.truncate(TASKS_SHOWN);
     let config = clone.config()?.unwrap_or_default();
+    let all_milestones: Vec<Milestone> = gh.all("/milestones?state=open")?;
+    let milestones = milestones(all_milestones.clone());
+    let mut blocks = last_said(&computer.state.join("page").join(repo).join("github.json")).blocks;
+    let seen = Seen {
+        computer,
+        clone: &clone,
+        gh: &gh,
+        policy: &policy,
+        milestones: &milestones,
+        all_milestones: &all_milestones,
+        issues: &open.issues,
+        pulls: &pulls[..open_pulls],
+        held: &open.held,
+    };
+    let asked_of = |issue: &Issue| {
+        let id = format!("issue-{}", issue.number);
+        let ask = open.asks.iter().find(|ask| tables::text(ask, "id") == id);
+        Ok(ask.map(|ask| (tables::text(ask, "asked").into(), tables::text(ask, "url").into())))
+    };
+    let goal = seen.goal(&mut blocks, asked_of)?;
     Ok(Known {
+        goal,
+        blocks,
         asks: open.asks,
-        milestones: milestones(gh.all("/milestones?state=open")?),
+        milestones,
         tasks: open.tasks,
         merged,
         methods: team::methods(computer, repo)?,
@@ -196,6 +231,10 @@ struct Open {
     tasks: Vec<Task>,
     /// What the report may tell of.
     moved: Vec<Moved>,
+    /// The open issues, without the pull requests.
+    issues: Vec<Issue>,
+    /// Who works on what.
+    held: BTreeMap<Name, String>,
 }
 
 impl Open {
@@ -208,7 +247,7 @@ impl Open {
         // Who works on what. The page does without it where GitHub takes no locks.
         let held = || Locks::of(computer, &clone.repo, "page")?.workers(&Hands::open(computer, &clone.repo, url)?);
         let workers: BTreeMap<Name, String> = held().unwrap_or_default();
-        let mut open = Open::default();
+        let mut open = Open { issues: issues.clone(), ..Open::default() };
         for mut issue in issues {
             let names = issue.label_names();
             let of_label = |name: &&str| labels.iter().find(|(_, label)| label == name).map(|(state, _)| state.as_str());
@@ -245,8 +284,49 @@ impl Open {
                 open.moved.push(Moved::new(&issue, now, by));
             }
         }
+        open.held = workers;
         Ok(open)
     }
+}
+
+/// What holds the first goal back, for the terminal: read now, or what GitHub said last when it does not answer. None where
+/// no goal has open work.
+pub fn first_goal(computer: &Computer, repo: &str, url: &str) -> Option<Goal> {
+    let folder = computer.state.join("page").join(repo);
+    let goal = match goal_now(computer, repo, url) {
+        Ok(goal) => goal,
+        Err(_) => last_said(&folder.join("github.json")).goal.map(|goal| Goal { old: true, ..goal }),
+    };
+    goal::here(computer, repo, goal)
+}
+
+fn goal_now(computer: &Computer, repo: &str, url: &str) -> Result<Option<Goal>> {
+    let clone = Clone::open(computer, repo, url)?;
+    let gh = Gh::at(&clone.folder);
+    let policy = Policy::accepted(computer, &gh, &clone)?;
+    let all_milestones: Vec<Milestone> = gh.all("/milestones?state=open")?;
+    let milestones = milestones(all_milestones.clone());
+    let mut issues: Vec<Issue> = gh.all("/issues?state=open")?;
+    issues.retain(|issue| issue.pull_request.is_none());
+    let pulls: Vec<Pull> = gh.all("/pulls?state=open")?;
+    let held = || Locks::of(computer, &clone.repo, "page")?.workers(&Hands::open(computer, &clone.repo, url)?);
+    let held = held().unwrap_or_default();
+    let seen = Seen {
+        computer,
+        clone: &clone,
+        gh: &gh,
+        policy: &policy,
+        milestones: &milestones,
+        all_milestones: &all_milestones,
+        issues: &issues,
+        pulls: &pulls,
+        held: &held,
+    };
+    let mut blocks = last_said(&computer.state.join("page").join(repo).join("github.json")).blocks;
+    seen.goal(&mut blocks, |issue| {
+        let comments = comments_of(&gh, issue.number)?;
+        Ok(waiting::question(issue, &comments, &policy).map(|one| (one.asked, one.url)))
+    })
 }
 
 /// Every mark that a line of a constellation here has.
