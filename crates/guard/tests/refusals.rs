@@ -662,3 +662,109 @@ fn a_word_or_a_part_of_a_call_that_cannot_be_placed_is_refused() {
         "gh issue edit 5 https://github.com/acme/demo/issues/5 -m 3",
     ]);
 }
+
+/// Issue 5, the planner's own, with this text and these labels.
+fn task_of_the_agents(run: &mut Run, body: &str, labels: &[&str]) {
+    let mut found = issue(5, json!({"login": "pulsar-acme-demo[bot]", "id": 4242, "type": "Bot"}));
+    found["body"] = json!(body);
+    found["milestone"] = json!({"number": 3});
+    found["labels"] = json!(labels.iter().map(|name| json!({"name": name})).collect::<Vec<_>>());
+    run.hub.answers.insert("/issues/5".into(), found);
+}
+
+const READY: &str = "## Context\n\nx\n\n## Acceptance checks\n\n- it opens\n\n**For the person:** x\n\n**Why it matters:** x\n\n\
+    **Reach goal:** x\n\n**Attack cases:**\n1. a write\n";
+
+#[test]
+fn a_label_in_other_letters_is_the_same_label() {
+    let note = json!({"can": "plan", "labels": {"ready-for-agent": "afk", "ready-for-human": "needs-human"}});
+    let mut run = with_a_goal("", note.clone());
+    task_of_the_agents(&mut run, "the body", &[]);
+    let ready = [
+        "gh issue edit 5 --add-label AFK",
+        "gh api -X POST repos/acme/demo/issues/5/labels -f 'labels[]=AFK'",
+        "gh issue edit 5 --add-label Ready-For-Agent",
+    ];
+    run.refuses("Acceptance checks", &ready);
+    run.refuses(
+        "pulsar ask",
+        &["gh issue edit 5 --add-label Needs-Human", "gh api -X POST repos/acme/demo/issues/5/labels -f 'labels[]=NEEDS-HUMAN'"],
+    );
+    task_of_the_agents(&mut run, READY, &[]);
+    run.session(note.clone());
+    run.passes(&ready);
+    // A text is no label.
+    task_of_the_agents(&mut run, "the body", &[]);
+    run.session(note.clone());
+    run.passes(&["gh api -X PATCH repos/acme/demo/issues/5 -f 'body=AFK and Needs-Human'"]);
+    let mut azimuth = note;
+    azimuth["azimuth"] = json!(true);
+    run.session(azimuth);
+    run.refuses(
+        "set_state.py <n> <state>",
+        &[
+            "gh issue edit 5 --add-label In-Review",
+            "gh issue edit 5 --remove-label AFK",
+            "gh api -X POST repos/acme/demo/issues/5/labels -f 'labels[]=BLOCKED'",
+            "gh api -X DELETE repos/acme/demo/issues/5/labels/In-Progress",
+        ],
+    );
+    run.passes(&["gh issue edit 5 --add-label Bug", "gh api -X POST repos/acme/demo/issues/5/labels -f 'labels[]=Bug'"]);
+}
+
+#[test]
+fn a_task_in_the_queue_gets_no_new_text_without_its_list() {
+    let mut run = with_a_goal("", json!({"can": "plan"}));
+    run.write("bad.md", "**Attack cases:** a write is refused.");
+    run.write("good.md", "**Attack cases:**\n1. a write\n");
+    let listless = [
+        "cat bad.md | gh issue edit 5 --add-label afk --body-file -",
+        "gh issue edit 5 -b '**Attack cases:** a write is refused.'",
+        "gh issue edit 5 --body-file bad.md",
+        "gh api -X PATCH repos/acme/demo/issues/5 -f 'body=**Attack cases:** a write is refused.'",
+        "gh api -X PATCH repos/acme/demo/issues/5 -F body=@bad.md",
+    ];
+    let unread = [
+        "cat good.md | gh issue edit 5 --add-label afk --body-file -",
+        "cat good.md | gh issue edit 5 --body-file -",
+        "cat good.md | gh api -X PATCH repos/acme/demo/issues/5 -F body=@-",
+        "gh issue edit 5 --body-file not-there.md",
+    ];
+    let good = [
+        "gh issue edit 5 --add-label AFK -b '**Attack cases:**\n1. a write'",
+        "gh issue edit 5 --add-label afk --body-file - <<'EOF'\n**Attack cases:**\n1. a write\nEOF",
+        "gh issue edit 5 --body-file good.md",
+        "gh api -X PATCH repos/acme/demo/issues/5 -F body=@good.md",
+        "gh api -X PATCH repos/acme/demo/issues/5 -f 'body=No such part.'",
+    ];
+    for label in ["afk", "AFK", "in-progress"] {
+        task_of_the_agents(&mut run, READY, &[label]);
+        run.session(json!({"can": "plan"}));
+        run.refuses("numbered list", &listless[1..]);
+        run.refuses("a text that the guard can read", &unread);
+        run.passes(&good);
+    }
+    // The new text does not come with the move into the queue.
+    task_of_the_agents(&mut run, READY, &[]);
+    run.session(json!({"can": "plan"}));
+    run.refuses("a text that the guard can read", &[listless[0], unread[0]]);
+    // Nor does the pipe pass where the task's own text has no list.
+    task_of_the_agents(&mut run, "## Acceptance checks\n\n- it opens\n\n**Attack cases:** a write is refused.", &[]);
+    run.session(json!({"can": "plan"}));
+    run.refuses("numbered list", &listless[..1]);
+    // Outside the queue any text goes, as before.
+    task_of_the_agents(&mut run, "the body", &["bug"]);
+    run.session(json!({"can": "plan"}));
+    run.passes(&listless[1..]);
+    run.passes(&unread[1..]);
+}
+
+#[test]
+fn a_mark_in_other_letters_is_the_same_mark() {
+    let mut run = with_a_goal("", json!({"can": "code"}));
+    let mut found = issue(5, owner());
+    found["labels"] = json!([{"name": "Explore"}]);
+    run.hub.answers.insert("/issues/5".into(), found);
+    run.session(json!({"mark": "", "marks": ["explore"]}));
+    run.refuses("explore", &["gh issue edit 5 --add-label In-Progress"]);
+}
