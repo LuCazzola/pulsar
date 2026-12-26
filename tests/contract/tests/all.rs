@@ -84,6 +84,8 @@ mod runner_killed;
 mod scheduler;
 #[path = "../found/settings_wait.rs"]
 mod settings_wait;
+#[path = "../found/take_in.rs"]
+mod take_in;
 #[path = "../found/team_save.rs"]
 mod team_save;
 #[path = "../attacks/trust.rs"]

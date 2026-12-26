@@ -52,6 +52,8 @@ One line for each command of `pulsar --help`, the hidden ones too, and for each 
 | `unblock` | `desk::an_issue_is_released_on_a_trusted_word_only` |
 | `record` | `desk::a_record_calls_nobody_and_is_a_sessions` |
 | `milestone` | `page::a_milestone_is_written_from_a_whole_file_only`, `page::a_talk_goes_from_the_wish_to_the_milestone` |
+| `take-in` | `take_in::a_branch_takes_in_the_owners_change_of_a_protected_file`, `take_in::a_conflict_in_another_file_is_the_sessions_to_settle`, `take_in::a_conflict_in_a_held_file_is_the_other_sides`, `take_in::no_merge_brings_a_protected_file_of_the_sessions_choice_to_github`, `take_in::a_protected_file_is_no_more_open_to_a_file_tool_after_a_take_in`, `take_in::a_take_in_works_under_the_mounts_of_a_box`, `take_in::a_push_after_a_take_in_starts_nothing_of_the_working_copy` |
+| `switch` | `take_in::a_branch_with_an_older_protected_file_is_checked_out_and_worked_on`, `take_in::a_conflict_in_a_held_file_is_the_other_sides` |
 | `places` | `jobs::a_place_is_reached_in_one_fixed_way_and_its_box_is_locked` |
 | `job` | `jobs::a_place_is_reached_in_one_fixed_way_and_its_box_is_locked`, `jobs::a_session_chooses_nothing_beyond_the_file_of_the_place` |
 | `job-look` | `jobs::a_place_is_reached_in_one_fixed_way_and_its_box_is_locked`, `jobs::a_line_that_is_cut_starts_no_job_twice`, `places::a_job_ends_once_and_a_later_session_reads_its_results` |

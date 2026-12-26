@@ -23,6 +23,7 @@ mod held;
 pub mod offers;
 pub mod reach;
 pub mod setup;
+pub mod take_in;
 
 pub use agent::{CodingAgent, End, Fit, Policy, Session};
 pub use copy::WorkingCopy;

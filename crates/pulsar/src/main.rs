@@ -20,7 +20,7 @@ mod update;
 mod verify;
 
 use std::io::{IsTerminal, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
@@ -33,6 +33,7 @@ use github::download;
 use run::restless::{Asked, GoingOn};
 use run::{passes, preflight, restless, review, stop};
 use serde_json::json;
+use session::take_in;
 
 /// Local routines for coding agents.
 #[derive(Parser)]
@@ -236,6 +237,10 @@ enum Command {
         #[command(subcommand)]
         action: place::Action,
     },
+    /// Merge a branch into what is checked out, and leave each file that the sandbox holds (for an agent session)
+    TakeIn { branch: String },
+    /// Check out a branch, and leave each file that the sandbox holds (for an agent session)
+    Switch { branch: String },
     /// Where this project's jobs can run, and how to start one (for an agent session)
     Places,
     /// A long command in a closed box, at a place that the person connected
@@ -447,6 +452,8 @@ fn run(computer: &Arc<Computer>, command: Command) -> Result<ExitCode> {
         }
         Command::Constellation { action } => constellation(computer, &action)?.ends(),
         Command::Place { action } => place::place(computer, action)?.ends(),
+        Command::TakeIn { branch } => computer.tell(take_in::take_in(Path::new("."), &branch)?).ends(),
+        Command::Switch { branch } => computer.tell(take_in::switch(Path::new("."), &branch)?).ends(),
         Command::Places => job::places(computer)?.ends(),
         Command::Job { action } => job::job(computer, action)?.ends(),
         Command::JobLook => jobs::watcher::watch(computer)?.ends(),
