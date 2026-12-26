@@ -11,6 +11,7 @@ use regex::Regex;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::way::{self, Way};
 use crate::{Gh, data};
 
 /// Pulsar's own milestone. It holds each open issue that no other one claims.
@@ -100,6 +101,8 @@ impl Milestone {
         if is_bucket(&title) {
             faults.push(format!("`{BUCKET}` is pulsar's own milestone: it is never written here"));
         }
+        // The default branch is not known here. A choice of it is refused anyway: it is not under `agents/pulsar/`.
+        faults.extend(Way::of_text(&rest, "main").err().map(|fault| fault.to_string()));
         if !faults.is_empty() {
             return Err(faults);
         }
@@ -261,7 +264,8 @@ pub fn write(computer: &Computer, gh: &Gh, milestone: &Milestone, number: Option
             let path = format!("/milestones/{number}");
             let before: data::Milestone = gh.get(&path).map_err(refused)?;
             keep(computer, number, &before)?;
-            sent["description"] = with_rank(&milestone.description, rank_of(&before)).into();
+            let text = way::kept(&milestone.description, before.description.as_deref().unwrap_or(""));
+            sent["description"] = with_rank(&text, rank_of(&before)).into();
             gh.patch(&path, &sent).map_err(refused)?
         }
     };
@@ -413,6 +417,7 @@ mod tests {
             ("- CSV", "- <each behaviour>", "`## In scope`"),
             ("2099-03-01", "2099-3-1", "the due date is a day"),
             ("# Export", "Export", "the title"),
+            ("- CSV\n", "- CSV\n\nBranch: main\n", "can collect no work"),
         ];
         for (whole, gap, named) in gaps {
             assert!(read(&WHOLE.replacen(whole, gap, 1)).is_err_and(|fault| fault.to_string().contains(named)), "{gap}");
