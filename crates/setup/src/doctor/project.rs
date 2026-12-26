@@ -7,6 +7,7 @@ use guard::trust::{Account, names_a_person, names_a_program};
 use repository::cleanup;
 use run::preflight;
 use serde_json::{Value, json};
+use session::reach;
 
 use super::{Found, Install, Report, not_known};
 
@@ -92,7 +93,8 @@ fn sandbox(install: &Install, config: &Table, report: &mut Report) {
     };
     report.say("network allows GitHub", network);
 
-    let hidden: Vec<String> = tables::get(sandbox, "deny_read");
+    // A value that is no list starts no session, and reads as empty here.
+    let hidden = reach::denied(sandbox).unwrap_or_default();
     let home = "home folder hidden from sessions";
     if hidden.is_empty() {
         report.note(home, "`deny_read` is empty; set it on a public repository");

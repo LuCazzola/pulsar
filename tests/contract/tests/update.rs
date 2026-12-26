@@ -99,3 +99,46 @@ fn an_update_pushes_nothing_onto_a_commit_of_somebody_else() {
     assert!(ran.code == Some(0) && ran.out.contains("has a commit that is not pulsar's"), "{ran:?}");
     assert_eq!((refs(&world), pulls(&world).len()), (before, 0), "{ran:?}");
 }
+
+/// Close the only pull request without a merge, with this commit as its head, as GitHub keeps it.
+fn close(world: &World, head: &str) {
+    world.github.kept(|kept| {
+        let pull = &mut kept.lists.get_mut("pulls").expect("a pull request")[0];
+        pull["state"] = json!("closed");
+        pull["merged_at"] = Value::Null;
+        pull["head"]["sha"] = json!(head);
+    });
+}
+
+#[test]
+fn a_closed_pull_request_stays_closed_with_its_branch_and_without_it() {
+    let world = linked(BEFORE);
+    assert_eq!(after(&world).code, Some(0));
+    close(&world, &bare(&world, &["rev-parse", BRANCH]));
+    for deleted in [false, true] {
+        if deleted {
+            bare(&world, &["branch", "-D", BRANCH]);
+        }
+        let before = refs(&world);
+        let ran = after(&world);
+        assert!(ran.code == Some(0) && ran.out.contains("without a merge"), "deleted: {deleted}, {ran:?}");
+        assert_eq!((refs(&world), pulls(&world).len()), (before, 1), "deleted: {deleted}, {ran:?}");
+    }
+}
+
+#[test]
+fn a_newer_workflow_is_a_new_question_after_a_closed_pull_request() {
+    for deleted in [false, true] {
+        let world = linked(BEFORE);
+        assert_eq!(after(&world).code, Some(0));
+        // What was closed held another text than the one of this program.
+        close(&world, &world.main());
+        if deleted {
+            bare(&world, &["branch", "-D", BRANCH]);
+        } else {
+            bare(&world, &["update-ref", &format!("refs/heads/{BRANCH}"), &world.main()]);
+        }
+        let ran = after(&world);
+        assert!(ran.code == Some(0) && ran.out.contains("/pull/2"), "deleted: {deleted}, {ran:?}");
+    }
+}

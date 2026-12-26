@@ -66,11 +66,13 @@ pub fn bring(computer: &Computer, repo: &str, url: &str) -> Result<Brought> {
     let known = known.as_array().map_or(&[][..], Vec::as_slice);
     let address = |pull: &serde_json::Value| pull["html_url"].as_str().map_or_else(|| format!("#{}", pull["number"]), str::to_string);
     let open = known.iter().find(|pull| pull["state"] == "open");
-    let closed =
-        known.iter().find(|pull| pull["state"] == "closed" && pull["merged_at"].is_null() && pull["head"]["sha"] == there.as_str());
-    // A newer template than the one that was closed is a new question.
-    if let (None, Some(closed), false) = (open, closed, pushed) {
-        return Ok(Brought::Left(format!("you closed {} without a merge, so yours stays", address(closed))));
+    // Judged by what it held, so that it stays closed when its branch is deleted. A newer template is a new question.
+    if open.is_none() {
+        for pull in known.iter().filter(|pull| pull["state"] == "closed" && pull["merged_at"].is_null()) {
+            if offered(&at, url, &clone.main(), pull["head"]["sha"].as_str().unwrap_or_default())? {
+                return Ok(Brought::Left(format!("you closed {} without a merge, so yours stays", address(pull))));
+            }
+        }
     }
     if pushed {
         // Only onto what was looked at: a commit that came since makes the push fail.
@@ -85,6 +87,17 @@ pub fn bring(computer: &Computer, repo: &str, url: &str) -> Result<Brought> {
     }
     let fields = [("title", TITLE), ("head", BRANCH), ("base", &clone.default), ("body", BODY)];
     Ok(Brought::Opened(address(&github::make(&clone.folder, &pulls, &fields)?)))
+}
+
+/// Whether a commit of this head beyond the default branch held the template of this program. GitHub keeps the head of a pull
+/// request after its branch is gone, so it can still be fetched.
+fn offered(at: &std::path::Path, url: &str, main: &str, head: &str) -> Result<bool> {
+    must(git_far(at, &["fetch", "-q", url, head], FETCH), "git fetch")?;
+    let list = must(git(at, &["rev-list", &format!("{main}..{head}")]), "git rev-list")?;
+    Ok(list.lines().any(|commit| {
+        let text = git(at, &["show", &format!("{commit}:{}", WORKFLOW.target)]);
+        text.ok && text.text().trim() == WORKFLOW.text.trim()
+    }))
 }
 
 /// Whether each commit of the branch beyond the default one has one parent, and changes the workflow alone to a text that some
