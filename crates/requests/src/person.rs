@@ -108,7 +108,8 @@ impl Person<'_> {
             waits: &Labels::of(checkout)?.name("ready-for-human"),
         };
         let due = about.due(&changes_in(&self.gh, self.policy, &inside)?)?;
-        if due.later.is_empty() {
+        // Not due any more: another computer wrote it first, as the page sends it to each one.
+        if due.later.is_empty() && due.now {
             return No::because("No open goal here asks at each change, so there is nothing to put off.".to_string());
         }
         for (milestone, _) in &due.later {

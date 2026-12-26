@@ -1459,6 +1459,9 @@ fn a_question_that_is_put_off_is_written_into_the_goal_by_the_person_only() {
 
     // GitHub has it now, so also a computer that did not get the answer asks nothing.
     goal(world, "Ask: goal done", ("open", &[]));
+    let before = written();
+    page.does("answer", json!({"ask": "merge-20", "value": "later", "head": head}));
+    assert_eq!(written(), before, "the page sends it to each computer, and the second one finds it written");
     let other = page.other_computer();
     assert_eq!(merge_question(&other), None);
     for merged in 1..=10 {
