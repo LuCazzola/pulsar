@@ -4,6 +4,8 @@
 //! it, and only a person at a terminal ends such a pause.
 use std::path::PathBuf;
 
+use jiff::Timestamp;
+
 use crate::routines::{self, named_or_here, owner_of};
 use crate::{Computer, Fault, Result, files};
 
@@ -13,6 +15,11 @@ fn flag(computer: &Computer, repo: &str) -> PathBuf {
 
 pub fn on(computer: &Computer, repo: &str) -> bool {
     flag(computer, repo).exists()
+}
+
+/// Since when it is paused: the time of its file.
+pub fn since(computer: &Computer, repo: &str) -> Option<Timestamp> {
+    Timestamp::try_from(std::fs::metadata(flag(computer, repo)).ok()?.modified().ok()?).ok()
 }
 
 /// The guarantee that is broken, "" for a person's own pause and for none.

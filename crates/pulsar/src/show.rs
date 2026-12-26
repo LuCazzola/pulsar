@@ -82,6 +82,12 @@ pub fn status(computer: &Computer, repo: &str) -> Result<()> {
         Err(fault) => computer.warn(fault.to_string()),
     }
     ready_tasks(computer, repo, url, &clone);
+    if let Some(goal) = page::first_goal(computer, repo, url) {
+        let since = goal.since.as_deref().and_then(|since| since.parse().ok());
+        let since = since.map_or_else(String::new, |since| format!(" Since {}.", limit::words(since)));
+        let old = if goal.old { " GitHub does not answer, so this is old." } else { "" };
+        computer.tell(format!("\n{}{since}{old}", goal.text));
+    }
     let changed: Vec<String> =
         set::all(computer, repo)?.iter().filter(|one| !one.is_usual()).map(|one| format!("  {}", one.line(": ", " "))).collect();
     if !changed.is_empty() {
