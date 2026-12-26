@@ -129,10 +129,10 @@ fn only_reads(words: &[String], at: usize) -> bool {
 fn puts_a_name_into_a_call(words: &[String]) -> bool {
     let replaced = replaced_by(words);
     words.iter().enumerate().any(|(at, text)| {
-        let judged = pattern!(r"(^|[^\w-])gh([^\w-]|$)|set_state\.py|edit_ticket\.py|azimuth/tools/");
         text.contains(char::is_whitespace)
             && replaced.iter().any(|name| text.contains(name))
-            && judged.is_match(text)
+            // The pattern is made only for such a text: the guard answers each command.
+            && pattern!(r"(^|[^A-Za-z0-9_-])gh([^A-Za-z0-9_-]|$)|set_state\.py|edit_ticket\.py|azimuth/tools/").is_match(text)
             && !only_reads(words, at)
     })
 }
@@ -221,8 +221,12 @@ fn gh_texts(words: &[String], at: usize) -> Result<Vec<usize>> {
     let mut open: Vec<usize> = call.values.iter().filter(|(_, name, value)| text(name, value)).map(|(at, ..)| from + at).collect();
     // A read of a milestone may have a variable for its number: only the owner writes there. Who wrote an issue or a pull
     // request is checked by its number, so that one is written out.
-    let number = pattern!(r"^repos/(\{owner\}|[\w.-]+)/(\{repo\}|[\w.-]+)/milestones/\$\{\w+\}(/labels)?$");
-    if call.reads() && call.fields.is_empty() && number.is_match(&call.path) {
+    // The pattern is made only for a path with a variable: the guard answers each command.
+    if call.reads()
+        && call.fields.is_empty()
+        && call.path.contains('$')
+        && pattern!(r"^repos/(\{owner\}|[\w.-]+)/(\{repo\}|[\w.-]+)/milestones/\$\{\w+\}(/labels)?$").is_match(&call.path)
+    {
         open.extend(call.path_at.map(|at| from + at));
     }
     Ok(open)
