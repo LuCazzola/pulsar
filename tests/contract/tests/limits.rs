@@ -92,13 +92,16 @@ fn after_a_limit_no_session_of_its_account_starts_before_it_ends() {
 fn a_restless_run_goes_on_when_the_limit_ends_and_its_cut_session_too() {
     let world = squad();
     // The session ran, and its last words are the message.
-    world.plays("zoe", json!([{"error": true, "text": limit(&world, 5)}, idle()]));
+    // Enough seconds that the first session of a slow computer still starts before the end.
+    let said = limit(&world, 15);
+    let ends: f64 = said.rsplit('|').next().and_then(|second| second.parse().ok()).expect("its end");
+    world.plays("zoe", json!([{"error": true, "text": said}, idle()]));
     let ran = world.pulsar(&["restless", "squad", "--hours", "1"]);
     assert_eq!(ran.code, Some(0), "{ran:?}");
     let sessions = world.sessions();
     assert_eq!(world.worked(), ["zoe", "zoe", "max"], "{ran:?}");
     let at = |turn: usize| sessions[turn]["at"].as_f64().expect("its time");
-    assert!(at(1) - at(0) >= 3.0, "it did not wait for the limit: {ran:?}");
+    assert!(at(0) < ends && at(1) >= ends, "it did not wait for the limit: {ran:?}");
     assert_eq!((&sessions[1]["resumed"], &sessions[1]["work"]), (&json!(true), &sessions[0]["work"]));
 }
 
