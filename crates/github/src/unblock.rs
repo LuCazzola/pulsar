@@ -86,11 +86,8 @@ pub fn release(
     let changed = policy.trust.each_changed_by(github, &asked).map_err(Fault::new)?;
     for (issue, _) in issues.iter().zip(changed).filter(|(_, changed)| changed.stranger.is_none()) {
         let comments = github.comments_to_believe(policy, issue.number)?;
-        let trusted = comments.iter().rev().filter(|comment| policy.trusts(comment.user.as_ref()));
-        // The newest word of the two kinds: `Some(None)` when it ended a block.
-        let last = trusted.map(|one| one.text()).find_map(|text| blockers(text).map(Some).or_else(|| ends_a_block(text).then_some(None)));
         // Blocked by hand with no blocker named, a person releases it. The watcher of a job releases one of a job.
-        let Some(Some((Some(by), was))) = last else { continue };
+        let Some((_, Some((Some(by), was)))) = last_word(&comments, policy) else { continue };
         let ended = match waiting {
             Waiting::All => None,
             Waiting::For(ended) if by.iter().any(|one| ended.contains(one)) => Some(*ended),
@@ -107,6 +104,18 @@ pub fn release(
         freed(issue.number, back, &by);
     }
     Ok(())
+}
+
+/// What `records::blockers` reads out of a comment: the issues, or None for a job, and the state from before.
+pub type Named = (Option<Vec<u64>>, String);
+
+/// The newest comment of the agents or of a trusted person that names blockers or ends a block, and what it names: None when
+/// it ended one. A stranger's says nothing.
+pub fn last_word<'a>(comments: &'a [Comment], policy: &Policy) -> Option<(&'a Comment, Option<Named>)> {
+    let trusted = comments.iter().rev().filter(|comment| policy.trusts(comment.user.as_ref()));
+    trusted
+        .map(|one| (one, one.text()))
+        .find_map(|(one, text)| blockers(text).map(|named| (one, Some(named))).or_else(|| ends_a_block(text).then_some((one, None))))
 }
 
 fn all_closed(github: &impl Frees, issues: &[u64], ended: Option<&BTreeSet<u64>>) -> Result<bool> {

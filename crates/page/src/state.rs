@@ -15,6 +15,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use session::{agent, offers};
 
+use crate::goal;
 use crate::jobs_view;
 use jobs::names::Leaving;
 
@@ -98,6 +99,7 @@ pub fn build(computer: &Computer, repo: &str, full: &str, known: &Known, depth: 
         "results": fit(json!(results.unwrap_or_default())),
         "jobs": jobs, "places": jobs_view::places(computer, full)?,
     });
+    state["goal"] = json!(goal::here(computer, repo, known.goal.clone()));
     // Only while it waits: the page hides it once the moment passed. A note that cannot be read is told by the run.
     if let Ok(Some(until)) = agent::named("").and_then(|agent| limit::until(computer, &agent.account(computer, repo)?)) {
         state["waits_until"] = until.to_string().into();
@@ -120,7 +122,7 @@ pub fn small(computer: &Computer, repo: &str, full: &str, said: &str) -> Result<
         "troubles": timed(computer, repo, full, found),
         "available": {"agents": [], "accounts": []},
         "asks": [], "constellations": [], "crew": [], "removed": [], "milestones": [], "tasks": [], "merged": [], "runs": [],
-        "report": [], "talks": [], "results": [], "jobs": [], "places": [],
+        "report": [], "talks": [], "results": [], "jobs": [], "places": [], "goal": null,
     }))
 }
 
