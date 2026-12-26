@@ -88,7 +88,8 @@ the agents' app: `pulsar app` says how.
 5. **Take the work.** Read the pull request from `agents/pulsar/main`, and merge it on GitHub.
 
 In a hurry? `/pulsar:restless dev-squad 8 "prefer the login milestone"` runs the team `dev-squad`
-for 8 hours without pause.
+for 8 hours without pause. One more squad beside it, with tasks and priorities of its own:
+`pulsar restless dev-squad --another --hours 8`.
 
 ## Why the page is safe
 

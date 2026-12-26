@@ -37,6 +37,8 @@ pub fn own_folder(computer: &Computer, repo: &str) -> PathBuf {
 pub struct Local {
     pub agents: BTreeMap<String, Table>,
     pub constellations: BTreeMap<String, OfConstellation>,
+    /// How many of one constellation run at once at most.
+    pub copies: Option<u64>,
 }
 
 #[derive(Debug, Default)]
@@ -73,16 +75,20 @@ pub fn read(computer: &Computer, repo: &str) -> Result<Local> {
         let fault = table.iter().find_map(|(key, value)| problem(keys, key, value));
         fault.map_or(Ok(()), |fault| Err(Fault::at(&path, format!("[{place}] {fault}"))))
     };
-    if let Some(kind) = given.keys().find(|kind| *kind != "agents" && *kind != "constellations") {
+    if let Some(kind) = given.keys().find(|kind| !["agents", "constellations", "copies"].contains(&kind.as_str())) {
         return Err(Fault::at(
             &path,
             format!(
-                "`{kind}` cannot be set on one machine. It holds [agents.<name>] and [constellations.<name>] only; \
+                "`{kind}` cannot be set on one machine. It holds `copies`, [agents.<name>] and [constellations.<name>] only; \
                  any other setting is the repository's, in .skills/pulsar/config.toml"
             ),
         ));
     }
     let mut out = Local { agents: named("agents", given.get("agents"))?, ..Local::default() };
+    if let Some(value) = given.get("copies") {
+        let number = value.as_u64().filter(|number| *number >= 1);
+        out.copies = Some(number.ok_or_else(|| Fault::at(&path, format!("`copies` is a whole number, 1 or more, not {value}")))?);
+    }
     for (name, table) in &out.agents {
         check(&format!("agents.{name}"), &AGENT_KEYS, table)?;
     }

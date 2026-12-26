@@ -6,6 +6,7 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 
 **New**
 
+- `pulsar restless <constellation> --hours <n> --another` starts one more copy beside a run that goes on, with its own hours, priorities and stop. Its names end in a letter, such as `builder-b`. At most 4 run at once; `copies = <n>` in this computer's file for the repository changes that. A second start without `--another` now ends at once, also while a timer's pass runs: before, it waited.
 - The first screen of the app and `pulsar status` say what holds the first goal back, and since when.
 - A loop on one number for the scientist: a plan with a `## Loop` part, then `pulsar loop`. It keeps a try only when it is better twice, as a commit, and takes each other one back.
 - A try of that loop can be a job at a place, with the line `- Job:` in `## Loop`, so that it may take hours.
