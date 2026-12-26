@@ -680,3 +680,41 @@ fn a_session_that_ended_before_the_job_started_loses_no_branch() {
     assert!(stage.judge().expect("judged").contains("before a job started"));
     assert_eq!(stage.head(), start);
 }
+
+#[test]
+fn a_session_that_ended_after_the_forced_push_is_finished_by_the_next_judge() {
+    let stage = Stage::job_started("9 tries");
+    let start = stage.head();
+    stage.job_try("0.5");
+    stage.ends("done", "0.5");
+    let before = stage.book.tables()[0].text();
+    stage.judge().expect("judged");
+    // The row was not written: the notebook has the text from before, and the branch is at the best try.
+    stage.book.comments.borrow_mut().last_mut().expect("the tries").0 = before;
+    assert!(stage.judge().expect("judged again").contains("worse"));
+    assert_eq!((stage.head(), stage.last_row().outcome, stage.book.rows().len()), (start, Outcome::Worse, 2));
+}
+
+#[test]
+fn a_repeat_whose_job_cannot_start_is_started_by_the_next_judge() {
+    let stage = Stage::job_started("9 tries");
+    let better = stage.job_try("9");
+    stage.ends("done", "9");
+    *stage.book.refuses.borrow_mut() = Some("20 jobs of this project wait already".into());
+    stage.refused(stage.judge(), "20 jobs of this project wait already");
+    *stage.book.refuses.borrow_mut() = None;
+    assert!(stage.judge().expect("the repeat").contains("The repeat"));
+    stage.ends("done", "9");
+    assert!(stage.judge().expect("judged").contains("kept as"));
+    assert_eq!(stage.head(), better);
+    // A stop starts no further job for it.
+    stage.job_try("20");
+    stage.ends("done", "20");
+    *stage.book.refuses.borrow_mut() = Some("20 jobs of this project wait already".into());
+    stage.refused(stage.judge(), "wait already");
+    *stage.book.refuses.borrow_mut() = None;
+    stage.book.goes.set(Goes::Stopped);
+    let jobs = stage.book.jobs.borrow().len();
+    assert!(stage.judge().expect("no job").contains("the loop ended: a stop"));
+    assert_eq!((stage.book.jobs.borrow().len(), stage.head()), (jobs, better));
+}

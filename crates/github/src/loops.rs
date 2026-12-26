@@ -592,11 +592,20 @@ impl Loop<'_> {
             return Ok("pulsar is paused: no job starts, and nothing goes to GitHub. `--judge` after the pause".into());
         }
         let copy = Tree(self.work);
-        if row.count > 0 && copy.head()? != row.commit {
+        // A try that is not kept leaves the branch before its row says so. A session that ended between the two left the
+        // branch at the best try, and the judgement is made again.
+        let head = copy.head()?;
+        let taken_back = row.count > 0 && head != row.commit && state.best().is_some_and(|(_, best)| best == head);
+        if row.count > 0 && head != row.commit && !taken_back {
             return fail(format!("the branch is not at the commit of try {}: check out your branch as GitHub has it", row.count));
         }
         if !copy.changes(&form)?.is_empty() {
             return fail("change nothing before the judgement: take your changes back");
+        }
+        // The first run looked better, and the job of its repeat did not start. A stop starts no further job.
+        if row.job.is_empty() && row.number.is_some() && !taken_back && self.book.goes()? != Goes::Stopped {
+            let (count, said) = (row.count, state.job_of(self.book, &form, row)?);
+            return Ok(format!("try {count}. The repeat: {said}"));
         }
         let ran = if row.job.is_empty() { None } else { Some(self.book.job(&row.job)?) };
         if let Some(ran) = &ran
@@ -637,6 +646,10 @@ impl Loop<'_> {
         let better = |value: f64| form.counts(form.gain(old, value));
         let mut why = String::new();
         let row = match came {
+            // Only a commit that is on the branch can be kept or run again.
+            Ok(Ok(value)) if taken_back && better(value) => {
+                return fail(format!("the branch is not at the commit of try {count}: check out your branch as GitHub has it"));
+            }
             Ok(Ok(value)) => match row.number {
                 None if !better(value) => Row { outcome: Outcome::Worse, number: Some(value), ..row },
                 // A stop starts no further job, so the try has no repeat.
