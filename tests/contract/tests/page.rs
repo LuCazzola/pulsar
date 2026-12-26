@@ -1363,6 +1363,12 @@ fn a_milestone_is_written_from_a_whole_file_only() {
         let file = write(&MILESTONE.replacen(whole, wrong, 1));
         assert_ne!(world.pulsar(&["milestone", "create", &file]).code, Some(0), "{whole:?} became {wrong:?}");
     }
+    // A `Next:` of a goal on the usual branch promises what the runner never does.
+    let file = write(&format!("{MILESTONE}\n\nNext: agents/pulsar/night\n"));
+    for words in [vec!["milestone", "create", &file, "--check"], vec!["milestone", "create", &file]] {
+        let ran = world.pulsar(&words);
+        assert_ne!(ran.code, Some(0), "{ran:?}");
+    }
     let file = write(MILESTONE);
     assert_ne!(world.pulsar(&["milestone", "edit", "1", &file]).code, Some(0), "`Issueless` is never edited");
     assert!(written(&world).is_empty(), "{:#?}", written(&world));

@@ -12,6 +12,7 @@ use regex::Regex;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::branches::carried_on;
 use crate::way::{self, Ask, Collection, Way};
 use crate::{Gh, data};
 
@@ -56,6 +57,28 @@ impl Milestone {
             let all: String = faults.iter().map(|fault| format!("\n- {fault}")).collect();
             Fault::new(format!("nothing was written. The milestone needs:{all}"))
         })
+    }
+
+    pub fn names_next(&self) -> bool {
+        self.way().is_ok_and(|way| way.next.is_some())
+    }
+
+    /// Refuse a `Next:` that the runner would never follow. The page and `milestone way` refuse it too.
+    pub fn next_takes_effect(&self, usual: &str) -> Result<()> {
+        let way = self.way()?;
+        let branch = way.collect.as_ref().map_or("", Collection::branch);
+        if way.next.is_none() || carried_on(branch, usual) {
+            return Ok(());
+        }
+        fail(format!(
+            "nothing was written: `Next:` does nothing on the usual branch `{usual}`. Name another branch with `Branch:`, or take \
+             `Next:` out"
+        ))
+    }
+
+    /// The choices of a new text. The default branch is not known here: `check` refused a choice that no branch can be.
+    fn way(&self) -> Result<Way> {
+        Way::of_text(&self.description, "main")
     }
 
     /// The same, with each gap as a line of its own.
@@ -370,7 +393,7 @@ fn lines_of(counted: &str, choices: &Choices, default: &str, usual: &str) -> Res
     };
     let (branch, mut next) = (of(&choices.branch, now.collect), of(&choices.next, now.next));
     // The runner carries on only a branch of the goal's own. A `Next:` without one would promise what never happens.
-    if branch.is_empty() || branch == usual {
+    if !carried_on(&branch, usual) {
         if choices.next.as_ref().is_some_and(|chosen| !chosen.is_empty()) {
             return fail(format!(
                 "nothing was written: the usual branch `{usual}` goes into `{default}` only. Give the goal a branch of its own \

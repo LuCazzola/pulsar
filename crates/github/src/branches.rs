@@ -52,6 +52,12 @@ pub fn usual<'a>(targets: impl IntoIterator<Item = &'a str>) -> String {
     targets.into_iter().find(|target| !target.is_empty()).unwrap_or(COLLECT).to_string()
 }
 
+/// Whether the runner carries the work of this branch on to a `Next:`. It does so for a branch of the goal's own only: the
+/// usual one goes into the default branch.
+pub fn carried_on(branch: &str, usual: &str) -> bool {
+    !branch.is_empty() && branch != usual
+}
+
 impl Shown {
     /// The way of a goal before its changes are counted.
     fn of(computer: &Computer, repo: &str, milestone: &Milestone, usual: &str, default: &str) -> Shown {
@@ -71,10 +77,9 @@ impl Shown {
         let named = |branch: &Option<way::Collection>| branch.as_ref().map_or_else(String::new, |one| one.branch().to_string());
         let (set_branch, set_next) = (named(&way.collect), named(&way.next));
         let branch = if set_branch.is_empty() { usual.to_string() } else { set_branch.clone() };
-        // What the runner does: only a branch of its own is carried on, and it goes into the usual one when `Next:` names
-        // none. The usual branch goes into the default one, whatever `Next:` says.
+        // What the runner does: a branch of its own goes into the usual one when `Next:` names none.
         let next = match &set_next {
-            _ if branch == usual => main.clone(),
+            _ if !carried_on(&branch, usual) => main.clone(),
             next if next.is_empty() => usual.to_string(),
             next => next.clone(),
         };

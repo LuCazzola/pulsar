@@ -5,6 +5,7 @@ use std::fs;
 use std::path::Path;
 
 use base::text::cut;
+use github::branches::carried_on;
 use github::milestones::{Milestone, today};
 use guard::strict;
 use serde::{Deserialize, Serialize};
@@ -94,7 +95,8 @@ impl Draft {
     }
 
     /// All that is wrong with a draft that a session wrote in the folder `work`. `shown` are the lines that the page has already.
-    pub fn faults(&self, work: &Path, shown: &[String]) -> Vec<String> {
+    /// `usual` is the branch of a goal that chooses none.
+    pub fn faults(&self, work: &Path, shown: &[String], usual: &str) -> Vec<String> {
         let is_line = |text: &String| text.chars().count() <= LINE_CHARS && !text.contains(|sign: char| sign.is_control());
         // A value with a line end would write a line of its own.
         if !self.texts().into_iter().chain(self.choices().map(|(_, value)| value)).all(is_line) {
@@ -107,8 +109,10 @@ impl Draft {
             )];
         }
         let mut faults = self.milestone().err().unwrap_or_default();
-        if !self.next.is_empty() && self.branch.is_empty() {
-            faults.push("`next` does nothing without a `branch`: name the branch of the goal, or leave `next` empty".into());
+        if !self.next.is_empty() && !carried_on(&self.branch, usual) {
+            faults.push(format!(
+                "`next` does nothing on the usual branch `{usual}`: name another `branch` for the goal, or leave `next` empty"
+            ));
         }
         let names = strict::RULES.map(|rule| format!("`{}: {}`", rule.name, rule.values[1]));
         let named = |line: &&String| strict::RULES.iter().any(|rule| line.starts_with(&format!("{}: ", rule.name)));
@@ -182,7 +186,7 @@ mod tests {
             let mut draft = whole();
             draft[key] = value;
             match serde_json::from_value::<Draft>(draft) {
-                Ok(draft) => draft.faults(made.path(), &["The page shows this line now".into()]).join("; "),
+                Ok(draft) => draft.faults(made.path(), &["The page shows this line now".into()], "agents/pulsar/main").join("; "),
                 Err(error) => error.to_string(),
             }
         };
@@ -196,6 +200,14 @@ mod tests {
         ] {
             assert_eq!(faults(key, fine), "", "{key}");
         }
+        let idle = |branch: &str| {
+            let mut draft = whole();
+            (draft["branch"], draft["next"]) = (json!(branch), json!("agents/pulsar/night"));
+            let draft: Draft = serde_json::from_value(draft).expect("a draft");
+            draft.faults(made.path(), &[], "agents/pulsar/main").join("; ")
+        };
+        assert!(idle("agents/pulsar/main").contains("does nothing"), "{}", idle("agents/pulsar/main"));
+        assert_eq!(idle("agents/pulsar/x"), "");
         for (key, wrong, named) in [
             ("more", json!(1), "unknown field"),
             ("limits", json!("x"), "invalid type"),
@@ -214,7 +226,7 @@ mod tests {
             ("done_when", json!(vec!["x"; 13]), "13 lines"),
             ("branch", json!("main"), "can collect no work"),
             ("next", json!("agents/pulsar/a\nRank: 1"), "one line"),
-            ("next", json!("agents/pulsar/night"), "without a `branch`"),
+            ("next", json!("agents/pulsar/night"), "does nothing"),
             ("ask", json!("sometimes"), "`Ask:` is one of"),
             ("outcome", json!(key), "a line of a file here"),
             ("limits", json!([key]), "a line of a file here"),

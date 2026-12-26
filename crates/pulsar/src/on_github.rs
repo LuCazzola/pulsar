@@ -418,6 +418,10 @@ fn milestone(computer: &Computer, gh: &Gh, action: MilestoneAction) -> Result<()
         MilestoneAction::Way { number, branch, next, ask } => return way_of(computer, gh, number, [branch, next], ask),
     };
     let milestone = Milestone::read(&text_of(&file)?, milestones::today())?;
+    if milestone.names_next() {
+        let targets = routines::of(computer, &routines::named_or_here(computer, "")?);
+        milestone.next_takes_effect(&branches::usual(targets.iter().map(|routine| routine.text("target"))))?;
+    }
     if check {
         let due = if let Due::On(day) = milestone.due { format!("due {day}") } else { "no due date".into() };
         computer.tell(format!("complete: \"{}\", {due}", milestone.title));
