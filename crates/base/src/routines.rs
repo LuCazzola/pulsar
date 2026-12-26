@@ -41,6 +41,17 @@ impl Routine {
         self.0.get("agent").and_then(Value::as_str)
     }
 
+    /// The letter of a copy that runs beside its original.
+    pub fn copy(&self) -> Option<&str> {
+        Some(self.text("copy")).filter(|letter| !letter.is_empty())
+    }
+
+    /// The name by which the team's files and this computer's settings know it: a copy's is that of its original.
+    pub fn original(&self) -> &str {
+        let of = Some(self.text("of")).filter(|name| !name.is_empty());
+        of.or_else(|| self.agent().or(self.constellation())).unwrap_or_else(|| self.id())
+    }
+
     pub fn enabled(&self) -> bool {
         self.0.get("enabled").and_then(Value::as_bool).unwrap_or(true)
     }
@@ -214,7 +225,7 @@ pub fn of(computer: &Computer, repo: &str) -> Vec<Routine> {
 /// The one planner of a repository, which hears what the person asked: the agent `planner`, else the first that may plan.
 pub fn planner_of(computer: &Computer, repo: &str) -> Option<Routine> {
     let mut plans = of(computer, repo);
-    plans.retain(|routine| routine.agent().is_some() && routine.text("can") == "plan");
+    plans.retain(|routine| routine.agent().is_some() && routine.text("can") == "plan" && routine.copy().is_none());
     let named = plans.iter().position(|routine| routine.agent() == Some("planner"));
     plans.into_iter().nth(named.unwrap_or(0))
 }
@@ -296,7 +307,8 @@ pub fn members(computer: &Computer, routine: &Routine) -> Result<Vec<Routine>> {
 }
 
 /// An agent as this constellation runs it now. The settings are read at each session, so a change holds from the next one on.
-/// The more exact place wins: the agent in this constellation, then the agent, then the repository.
+/// The more exact place wins: the agent in this constellation, then the agent, then the repository. An agent of a copy takes
+/// those of its original, whatever name `constellation` has.
 pub fn in_constellation(computer: &Computer, step: &Routine, constellation: &str) -> Routine {
     let given = match local::read(computer, step.repo()) {
         Ok(given) => given,
@@ -305,17 +317,18 @@ pub fn in_constellation(computer: &Computer, step: &Routine, constellation: &str
             return step.clone();
         }
     };
-    let name = slug(step.agent().unwrap_or(""));
+    let name = slug(if step.agent().is_some() { step.original() } else { "" });
     let mut now = step.0.clone();
     now.extend(step.local().clone());
     if step.0.contains_key("named_method") {
         now.insert("method".into(), step.text("method").into()); // the method that the constellation's file names is the team's too
     }
     now.extend(given.agents.get(&name).cloned().unwrap_or_default());
-    let here = given.constellations.get(&slug(constellation)).and_then(|table| table.agents.get(&name));
+    let constellation = if step.copy().is_some() { step.text("squad").to_string() } else { slug(constellation) };
+    let here = given.constellations.get(&constellation).and_then(|table| table.agents.get(&name));
     now.extend(here.cloned().unwrap_or_default());
     // How strict the work is belongs to the constellation, so each of its agents gets it.
-    let its = |one: &Routine| one.constellation().is_some_and(|its| slug(its) == slug(constellation));
+    let its = |one: &Routine| one.constellation().is_some_and(|its| slug(its) == slug(&constellation));
     if let Some(whole) = of(computer, step.repo()).into_iter().find(its) {
         now.extend(local::STRICT.iter().filter_map(|(key, _)| Some((key.to_string(), whole.0.get(*key)?.clone()))));
     }

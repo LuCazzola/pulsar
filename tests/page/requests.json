@@ -1,6 +1,7 @@
 {
   "answer": ["ask", "head", "value"],
   "job-stop": ["job"],
+  "news-close": ["news", "since"],
   "pause": [],
   "set": ["agent", "constellation", "key", "value"]
 }

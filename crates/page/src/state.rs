@@ -184,12 +184,13 @@ fn cleaned(leaving: &Leaving, value: &mut Value) {
 /// The troubles as the page gets them, the oldest first, and each with a time. One whose start is not known has the time
 /// when it was first seen here, which a note keeps: else each look would give the state a new time.
 fn timed(computer: &Computer, repo: &str, full: &str, found: Vec<(String, String)>) -> Vec<Value> {
+    let news = trouble::news_of(computer, repo);
     let file = computer.state.join("page").join(repo).join("first_seen.json");
     let before = files::note(&file);
     let now = trouble::time(Timestamp::now());
     let mut seen = Table::new();
     let leaving = Leaving::here(computer, full);
-    let mut found: Vec<(String, String)> = found
+    let mut found: Vec<(String, String, Option<&String>)> = found
         .into_iter()
         .map(|(whole, since)| {
             let text = leaving.fit(&whole);
@@ -205,7 +206,7 @@ fn timed(computer: &Computer, repo: &str, full: &str, found: Vec<(String, String
                 seen.insert(text.clone(), first.clone().into());
                 first
             });
-            (text, since)
+            (text, since, news.get(&whole))
         })
         .collect();
     if seen != before
@@ -214,8 +215,15 @@ fn timed(computer: &Computer, repo: &str, full: &str, found: Vec<(String, String
         // The state still goes out, with the time of this look.
         computer.warn(format!("the first sight of a trouble is not kept: {}", fault.first_line()));
     }
-    found.sort_by(|(_, one), (_, other)| one.cmp(other));
-    found.into_iter().map(|(text, since)| json!({"text": text, "since": since})).collect()
+    found.sort_by(|(_, one, _), (_, other, _)| one.cmp(other));
+    let told = |(text, since, news): (String, String, Option<&String>)| {
+        let mut one = json!({"text": text, "since": since});
+        if let Some(key) = news {
+            one["news"] = key.as_str().into();
+        }
+        one
+    };
+    found.into_iter().map(told).collect()
 }
 
 /// What this computer offers, as the page has it. It is measured again after some minutes: that starts programs.
@@ -514,6 +522,18 @@ mod tests {
         assert_eq!(small(), first);
         let whole = troubles(&computer, "demo", "acme/demo", &[]).expect("the troubles");
         assert!(whole.len() == 2 && whole.iter().all(|one| one["since"] == first[0].1.as_str()), "{whole:?}");
+    }
+
+    #[test]
+    fn news_is_marked_with_its_name_and_a_stop_is_not() {
+        let made = tempfile::tempdir().expect("a folder");
+        let computer = computer(made.path());
+        trouble::news(&computer, "demo", "settings-taken", "This computer took them.", 3).expect("a note");
+        trouble::note(&computer, "demo", "build", "No state.", None).expect("a note");
+        let troubles = troubles(&computer, "demo", "acme/demo", &[]).expect("the troubles");
+        let mut marked: Vec<_> = troubles.iter().map(|one| (one["text"].as_str(), one["news"].as_str())).collect();
+        marked.sort();
+        assert_eq!(marked, [(Some("No state."), None), (Some("This computer took them."), Some("settings-taken"))]);
     }
 
     /// The picture of a question and what was said about a job come from this computer. An id and an address stay, also

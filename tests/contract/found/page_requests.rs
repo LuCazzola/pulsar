@@ -42,6 +42,7 @@ fn each_kind() -> Vec<(&'static str, Value)> {
         ("ask-about", json!({"item": "pull-30", "text": "words-of-a-thief", "at": null})),
         ("job-stop", json!({"job": "j0123abcd"})),
         ("job-ask", json!({"job": "j0123abcd", "text": "words-of-a-thief"})),
+        ("news-close", json!({"news": "settings-taken", "since": "2026-12-01T00:00:00Z"})),
     ]
 }
 

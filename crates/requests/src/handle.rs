@@ -18,7 +18,8 @@ use crate::{No, Request};
 /// How many files that were refused unread the page hears of, one by one.
 const TOLD: usize = 10;
 /// How long the page shows that something was refused, or that a result was lost.
-const DAYS: Option<i64> = Some(3);
+const NEWS_DAYS: i64 = 3;
+const DAYS: Option<i64> = Some(NEWS_DAYS);
 const TOKENS: &str = "https://github.com/settings/personal-access-tokens";
 
 /// Where the requests of one repository are done.
@@ -113,7 +114,7 @@ impl Desk<'_> {
     fn keep(&self, book: &mut Book, outcome: &Outcome) {
         if let Err(fault) = book.keep(outcome) {
             let said = format!("A request was done, and its result could not be saved: {}", line_of(&fault.to_string(), 120));
-            if let Err(fault) = trouble::note(self.computer, self.repo, "results", &said, DAYS) {
+            if let Err(fault) = trouble::news(self.computer, self.repo, "results", &said, NEWS_DAYS) {
                 self.computer.warn(format!("{said}. The page cannot tell it: {fault}"));
             }
         }

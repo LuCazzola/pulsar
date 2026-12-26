@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use crate::programs::must;
 use crate::repository::{CONFIG, Clone};
-use crate::text::{as_written, json as shown, line_of, plain_line, sha256};
+use crate::text::{as_written, cut, json as shown, line_of, plain_line, sha256};
 use crate::{Computer, Fault, Result, Table, fail, files, github, routines, tables, trouble};
 
 const SECTIONS: [&str; 10] = ["environment", "checks", "sandbox", "trust", "identity", "protect", "budget", "limits", "merge", "review"];
@@ -178,8 +178,14 @@ fn utf8(bytes: Vec<u8>) -> Result<String> {
     String::from_utf8(bytes).map_err(|_| Fault::new(format!("{CONFIG} is no text in UTF-8")))
 }
 
-/// One line for each setting that is not as it was.
-fn differs(old: &Table, new: &Table) -> Vec<String> {
+/// How many signs the entries of one part of a changed list take, where a line is short.
+const PART: usize = 80;
+/// How many of them one entry takes there.
+const ENTRY: usize = 60;
+
+/// One line for each setting that is not as it was. `room` is how many signs the entries of one part of a changed list may
+/// take, for a line that is cut later. None names each entry, for the person who says yes to them.
+fn differs(old: &Table, new: &Table, room: Option<usize>) -> Vec<String> {
     let mut names: Vec<&String> = old.keys().chain(new.keys()).filter(|name| binds(name) && old.get(*name) != new.get(*name)).collect();
     names.sort();
     names.dedup();
@@ -188,9 +194,44 @@ fn differs(old: &Table, new: &Table) -> Vec<String> {
         (Some(_), Some(_)) if name == CONFIG => format!("{name} changed"),
         (None, _) if name == CONFIG => format!("{name} is new"),
         (_, None) if name == CONFIG => format!("{name} is gone"),
+        (Some(Value::Array(old)), Some(Value::Array(new))) => format!("{name}: {}", of_a_list(old, new, room)),
         (old, new) => format!("{name}: {} -> {}", said(old), said(new)),
     };
     names.into_iter().map(line).collect()
+}
+
+/// The changes for one line of `most` signs. Each changed setting gets its share of the room.
+fn in_short(old: &Table, new: &Table, most: usize) -> String {
+    let changed = differs(old, new, None).len().max(1);
+    as_written(&differs(old, new, Some(PART / changed)).join("; "), most)
+}
+
+/// What a changed list has less and more. The whole of a long one would hide that: a line is cut. So each part has its own
+/// room, and what was taken away comes first.
+fn of_a_list(old: &[Value], new: &[Value], room: Option<usize>) -> String {
+    let only_in = |one: &[Value], other: &[Value]| one.iter().filter(|item| !other.contains(item)).map(shown).collect::<Vec<_>>();
+    let parts = [("taken away", only_in(old, new)), ("added", only_in(new, old))];
+    let parts: Vec<String> =
+        parts.into_iter().filter(|(_, items)| !items.is_empty()).map(|(what, items)| format!("{what} {}", named(&items, room))).collect();
+    if parts.is_empty() { "the same entries, in another order or number".into() } else { parts.join("; ") }
+}
+
+/// The entries of one part: all of them, or as many as have room, at least one, and how many more there are.
+fn named(items: &[String], room: Option<usize>) -> String {
+    let Some(room) = room else { return items.join(", ") };
+    let mut out: Vec<String> = Vec::new();
+    let mut taken = 0;
+    for item in items {
+        let item = cut(item, ENTRY.min(room));
+        taken += item.chars().count() + 2;
+        if !out.is_empty() && taken > room {
+            break;
+        }
+        out.push(item);
+    }
+    let more = items.len() - out.len();
+    let rest = if more > 0 { format!(" and {more} more") } else { String::new() };
+    format!("{}{rest}", out.join(", "))
 }
 
 /// The newest commit of the default branch.
@@ -245,7 +286,7 @@ impl Shown {
         let lines = match accepted(computer, clone).ok().flatten() {
             None => everything(clone, &commit, &settings),
             Some(before) => {
-                let mut lines = differs(&before.settings, &settings);
+                let mut lines = differs(&before.settings, &settings, None);
                 if !lines.is_empty() && settings.contains_key(CONFIG) {
                     lines.push(String::new());
                     lines.extend(everything(clone, &commit, &settings));
@@ -335,19 +376,18 @@ pub fn check(computer: &Computer, clone: &Clone) -> Result<()> {
         }
         return keep(computer, repo, &head, &now);
     };
-    let changes = differs(&before.settings, &now);
-    if changes.is_empty() {
+    if differs(&before.settings, &now, None).is_empty() {
         if before.commit != head {
             keep(computer, repo, &head, &now)?;
         }
         return trouble::note(computer, repo, KEY, "", None);
     }
-    let changed = as_written(&changes.join("; "), 300);
+    let changed = in_short(&before.settings, &now, 300);
     let why = match not_mine(clone, &before.commit, &head) {
         Ok(None) => {
             keep(computer, repo, &head, &now)?;
             let told = format!("This computer took the settings that you changed: {changed}");
-            trouble::note(computer, repo, TOLD.0, &told, Some(TOLD.1))?;
+            trouble::news(computer, repo, TOLD.0, &told, TOLD.1)?;
             computer.tell(told);
             return Ok(());
         }
@@ -360,4 +400,48 @@ pub fn check(computer: &Computer, clone: &Clone) -> Result<()> {
     );
     trouble::note(computer, repo, KEY, &refusal, None)?;
     Err(Fault::new(refusal))
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn paths(value: Value) -> Table {
+        Table::from_iter([("protect.paths".to_string(), value)])
+    }
+
+    fn told(old: Value, new: Value) -> Vec<String> {
+        differs(&paths(old), &paths(new), None)
+    }
+
+    #[test]
+    fn a_changed_list_tells_what_was_added_and_taken_away() {
+        let long: Vec<String> = (0..80).map(|number| format!("src/file-{number}.rs")).collect();
+        let mut new = long[1..].to_vec();
+        new.push("docs/".into());
+        assert_eq!(told(json!(long), json!(new)), [r#"protect.paths: taken away "src/file-0.rs"; added "docs/""#]);
+        assert_eq!(told(json!(["a"]), json!(["a", "b", "c"])), [r#"protect.paths: added "b", "c""#]);
+        assert_eq!(told(json!(["a", "b"]), json!(["b"])), [r#"protect.paths: taken away "a""#]);
+        assert_eq!(told(json!(["a", "b"]), json!(["b", "a"])), ["protect.paths: the same entries, in another order or number"]);
+        assert_eq!(told(json!(["a"]), json!("a")), [r#"protect.paths: ["a"] -> "a""#]);
+    }
+
+    #[test]
+    fn many_added_entries_do_not_hide_what_was_taken_away() {
+        let added: Vec<String> = (0..40).map(|number| format!("crates/desk/tests/fixed/case-{number}.json")).collect();
+        let line = in_short(&paths(json!(["crates/desk/"])), &paths(json!(added)), 300);
+        assert!(line.starts_with(r#"protect.paths: taken away "crates/desk/"; added "crates/desk/tests/fixed/case-0.json""#), "{line}");
+        assert!(line.ends_with(" and 38 more"), "{line}");
+
+        // Two long lists, and each says both of its parts.
+        let long = |start: &str| (0..20).map(|number| format!("{start}/{}-{number}", "x".repeat(80))).collect::<Vec<_>>();
+        let two = |one: &str, other: &str| {
+            Table::from_iter([("protect.paths".to_string(), json!(long(one))), ("sandbox.read".to_string(), json!(long(other)))])
+        };
+        let line = in_short(&two("a", "b"), &two("c", "d"), 300);
+        assert_eq!((line.matches("taken away").count(), line.matches("added").count()), (2, 2), "{line}");
+        assert_eq!(line.matches(" and 19 more").count(), 4, "{line}");
+    }
 }

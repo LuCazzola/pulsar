@@ -37,8 +37,12 @@ pub fn list(computer: &Computer) -> Result<()> {
 }
 
 pub fn logs(computer: &Computer, id: &str, most: usize) -> Result<()> {
-    routines::load(computer, id)?;
-    let all = runs::of(computer, id);
+    let known = routines::load(computer, id);
+    let all = if id.contains('/') { Vec::new() } else { runs::of(computer, id) };
+    // The history of a copy stays after the copy is gone.
+    if all.is_empty() {
+        known?;
+    }
     for run in &all[all.len().saturating_sub(most)..] {
         let name = run.file_name().unwrap_or_default().to_string_lossy();
         let Some(record) = runs::record(run)? else {
@@ -130,7 +134,7 @@ fn ready_tasks(computer: &Computer, repo: &str, url: &str, clone: &Clone) {
     }
     let gh = Gh::at(&clone.folder);
     let count = Policy::accepted(computer, &gh, clone)
-        .and_then(|policy| Tasks { computer, clone, repo, url, gh: &gh, policy: &policy }.waiting(|_| true));
+        .and_then(|policy| Tasks { computer, clone, repo, url, gh: &gh, policy: &policy }.waiting(None, |_| true));
     let count = match count {
         Ok(count) => count,
         Err(fault) => return computer.tell(format!("\nthe tasks of each line: not read, {}", fault.first_line())),

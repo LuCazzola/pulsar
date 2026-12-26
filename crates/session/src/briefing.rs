@@ -49,9 +49,9 @@ impl Briefing {
         }
         let agents = team::files_of(computer, repo, AGENTS)?;
         let role = agents
-            .get(&slug(name))
+            .get(&slug(routine.original()))
             .ok_or_else(|| Fault::new(format!("there is no agent '{name}' any more: `pulsar sync` in the repository")))?;
-        let words = team::notes_for(computer, clone, name, commit)?;
+        let words = team::notes_for(computer, clone, routine.original(), commit)?;
         let notes = if words.is_empty() { String::new() } else { format!("{NOTES_HEAD}{words}") };
         put(ROLE, &format!("{}{notes}\n", team::parse_agent(&role.text).1.trim()))?;
         Ok(Briefing(folder))
