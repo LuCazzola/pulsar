@@ -5,9 +5,8 @@
 //! where the shell keeps it one word.
 use super::api::Api;
 use super::github::{noun_and_verb, runs, script_at};
-use crate::running::LEADS;
-use crate::running::is_assignment;
-use crate::shell::{base, is_shell};
+use crate::running::{LEADS, PRINTS, is_assignment};
+use crate::shell::{base, is_shell, names};
 use crate::{Result, pattern, refuse};
 
 const HOW: &str = "a call to GitHub is judged by its words, so write out each word of the call, with no variable and no `*` or `?` \
@@ -21,6 +20,8 @@ const SCRIPT_TEXTS: [&str; 5] = ["--comment", "--verified", "--where", "--repro"
 const FOUND: [&str; 4] = ["-exec", "-execdir", "-ok", "-okdir"];
 /// The builtins that give a variable to the commands behind them.
 const SETTING: [&str; 5] = ["export", "declare", "typeset", "readonly", "local"];
+/// The folder of azimuth's scripts, in a path.
+const SCRIPT_FOLDER: &str = r"azimuth/(\.?/)*tools/";
 /// The variables with which `gh` names another repository.
 const ELSEWHERE: [&str; 2] = ["GH_REPO", "GH_HOST"];
 
@@ -36,15 +37,24 @@ impl Unseen {
     /// Refuse a call in these words that has a word which decides and is not written out.
     pub fn in_a_call(&self, words: &[String]) -> Result {
         self.in_the_setting(words)?;
+        if puts_a_name_into_a_call(words) {
+            return refuse(HOW);
+        }
         let script = script_at(words);
         for (at, word) in words.iter().enumerate() {
-            let gh = base(word) == "gh" && starts(words, at);
-            // `env` hands its words to the shell, and so to each `gh` in the text of the shell.
-            let shell = is_shell(word) && starts(words, at) && words[..at].iter().any(|word| base(word) == "env");
-            if (gh || shell) && self.hidden.iter().any(|place| *place < at && !self.is_a_value(words, *place)) {
+            // A wrapper that no list knows can stand in front, so each `gh` counts that no other program only reads.
+            let gh = base(word) == "gh" && !is_assignment(word) && !only_reads(words, at);
+            // The name of a script, made by a variable or a pattern.
+            if self.hidden.contains(&at) && pattern!(SCRIPT_FOLDER).is_match(word) && !only_reads(words, at) {
                 return refuse(HOW);
             }
+            // `env` hands its words to the shell, and so to each `gh` in the text of the shell.
+            let shell = is_shell(word) && starts(words, at) && words[..at].iter().any(|word| base(word) == "env");
             let script = script == Some(at);
+            let run = gh || shell || script && !only_reads(words, at);
+            if run && self.hidden.iter().any(|place| *place < at && !self.is_a_value(words, *place)) {
+                return refuse(HOW);
+            }
             if !gh && !script {
                 continue;
             }
@@ -76,7 +86,7 @@ impl Unseen {
             // `GH_REPO+=x` sets an empty variable, and the older rule reads `GH_REPO=` only.
             let named = name.is_some_and(|name| ELSEWHERE.contains(&name))
                 && (hidden || word.contains("+="))
-                && (only || builtin.is_some() || starts(words, at));
+                && (only || builtin.is_some() || starts(words, at) || self.stands_before_gh(words, at));
             // `export "$x"`: the value of `x` has the name.
             let unnamed = hidden && builtin.is_some_and(|builtin| at > builtin) && name.is_none() && !word.starts_with('-');
             if named || unnamed {
@@ -84,6 +94,11 @@ impl Unseen {
             }
         }
         Ok(())
+    }
+
+    /// Whether a `gh`, or a shell that can run one, stands behind the word at `at`, also behind a wrapper that no list knows.
+    fn stands_before_gh(&self, words: &[String], at: usize) -> bool {
+        !only_reads(words, at) && words[at + 1..].iter().any(|word| base(word) == "gh" || is_shell(word))
     }
 
     /// Whether the unwritten word at `place`, in front of a program, is the value of a variable that is written by its name. The
@@ -97,6 +112,55 @@ impl Unseen {
 /// The name in `NAME=value` or `NAME+=value`.
 fn assigned(word: &str) -> Option<&str> {
     is_assignment(word).then(|| word.split(['=', '+', '[']).next()).flatten()
+}
+
+/// Whether a program that only reads or prints stands in front of the word at `at`: `grep -r gh`, `git grep gh`, `find -name gh`.
+fn only_reads(words: &[String], at: usize) -> bool {
+    let programs = names(words).0;
+    // What `find` runs is a program, though `find` stands in front of it.
+    let program = programs.iter().rfind(|name| **name < at).filter(|_| !programs.contains(&at)).copied();
+    program.is_some_and(|name| {
+        let base = base(&words[name]);
+        PRINTS.contains(&base) || base == "find" || base == "git" && words.get(name + 1).is_some_and(|verb| verb == "grep")
+    })
+}
+
+/// Whether `find` or `xargs` puts a name into the text of a command that has a judged call. The name is in no rule's sight.
+fn puts_a_name_into_a_call(words: &[String]) -> bool {
+    let replaced = replaced_by(words);
+    words.iter().enumerate().any(|(at, text)| {
+        let judged = pattern!(r"(^|[^\w-])gh([^\w-]|$)|set_state\.py|edit_ticket\.py|azimuth/tools/");
+        text.contains(char::is_whitespace)
+            && replaced.iter().any(|name| text.contains(name))
+            && judged.is_match(text)
+            && !only_reads(words, at)
+    })
+}
+
+/// What `find` and `xargs` replace in the words behind them: `{}`, or what `-I` and `--replace` name.
+fn replaced_by(words: &[String]) -> Vec<&str> {
+    let mut found = Vec::new();
+    if words.iter().any(|word| FOUND.contains(&word.as_str()) || base(word) == "parallel") {
+        found.push("{}");
+    }
+    let Some(xargs) = words.iter().position(|word| base(word) == "xargs") else { return found };
+    let mut behind = words[xargs + 1..].iter().map(String::as_str);
+    while let Some(word) = behind.next() {
+        let named = if let Some(long) = word.strip_prefix("--r") {
+            // `--replace`, also cut short.
+            Some(long.split_once('=').map_or("{}", |(_, name)| name))
+        } else {
+            // `-I R`, `-IR`, `-i` and `-iR`, also behind other letters, as `-0I{}`.
+            let letters = word.strip_prefix('-').filter(|letters| !letters.starts_with('-'));
+            letters.and_then(|letters| letters.find(['I', 'i']).map(|at| letters.split_at(at + 1))).and_then(|(option, name)| match name {
+                "" if option.ends_with('I') => behind.next(),
+                "" => Some("{}"),
+                name => Some(name),
+            })
+        };
+        found.extend(named.filter(|name| !name.is_empty()));
+    }
+    found
 }
 
 /// Whether the word at `at` can start a program: of the command, or of what `find` runs for each file.
