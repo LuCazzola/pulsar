@@ -194,6 +194,26 @@ fn a_run_that_ends_between_its_sessions_leaves_a_record_with_its_reason() {
     }
 }
 
+#[test]
+fn a_run_of_what_the_person_removed_ends_and_says_why() {
+    let world = team(&["zoe"], &[("squad", "agents = [\"zoe\"]\n"), ("night", "agents = [\"zoe\"]\n")]);
+    world.plays("zoe", json!([held(&world, "Did it.")]));
+    let remove = |file: &str| std::fs::remove_file(world.path(&format!("config/demo/{file}"))).expect("it was there");
+
+    let run = world.start(&["restless", "squad", "--hours", "1"]);
+    world.wait_for("the first session", || world.sessions().len() == 1);
+    remove("constellations/squad.toml");
+    world.write("go", "");
+    let ran = run.end();
+    assert_eq!((ran.code, world.sessions().len()), (Some(0), 1), "{ran:?}");
+    let why = "the restless run ended: the constellation is gone from the default branch";
+    assert!(world.runs("demo-squad").iter().any(|record| record["summary"] == why), "{ran:?}");
+
+    remove("constellations/night.toml");
+    let ran = world.pulsar(&["run", "demo-night"]);
+    assert!(ran.code == Some(0) && ran.out.contains("removed, its file is gone from the default branch"), "{ran:?}");
+}
+
 /// An update of pulsar during a run of many hours.
 #[test]
 fn a_restless_run_goes_on_as_the_program_that_replaced_it() {
