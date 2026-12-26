@@ -80,7 +80,7 @@ fn runner_age() -> Option<Value> {
     project()?;
     let (mine, theirs) = (plugin_version(), version_of(&Computer::here().ok()?.installed())?);
     let line = format!(
-        "pulsar: the timers run the runner {theirs}, and the plugin is {mine}. Run /pulsar:init to update this repository and the runner."
+        "pulsar: the timers run the runner {theirs}, and the plugin is {mine}. Run `pulsar update` in a terminal."
     );
     is_older(&theirs, &mine).then(|| json!({ "systemMessage": line }))
 }
