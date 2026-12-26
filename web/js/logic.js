@@ -46,6 +46,10 @@ export const word = (table, key) => Object.hasOwn(table, key) ? table[key] : und
 
 const said = v => rows(v, s => ({who: s.who === 'person' ? 'person' : 'agent', text: str(s.text), when: str(s.when)}));
 
+// The branches of a goal. None where an older pulsar wrote. A count that is not a whole number is not known.
+const wayOf = (w, at) => some(w) ? {branch: str(w.branch, 120), next: str(w.next, 120), main: str(w.main, 120), ask: str(w.ask, 20), set_branch: str(w.set_branch, 120), set_next: str(w.set_next, 120),
+  ahead: Number.isInteger(w.ahead) && w.ahead >= 0 ? w.ahead : null, fault: str(w.fault, 400), changes: rows(w.changes, c => ({number: num(c.number), title: str(c.title), url: at(c.url)}))} : null;
+
 // `repo`: the project that the file stands under.
 export function read(raw, repo) {
   raw = obj(raw);
@@ -68,12 +72,12 @@ export function read(raw, repo) {
         agents: rows(c.agents, a => ({id: str(a.id), harness: str(a.harness), model: str(a.model), effort: str(a.effort), method: str(a.method),
           methods: strs(a.methods), max_minutes: num(a.max_minutes), max_tasks: num(a.max_tasks)})),
         running: some(r) ? {agent: str(r.agent), since: str(r.since), does: str(r.does), url: at(r.url), restless_until: str(r.restless_until),
-          stops: typeof r.stops === 'string' ? r.stops : r.stopping === true ? 'session' : '', undo: typeof r.stops === 'string'} : null};
+          stops: typeof r.stops === 'string' ? r.stops : r.stopping === true ? 'session' : '', undo: typeof r.stops === 'string', branch: str(r.branch, 120)} : null};
     }).filter(c => c.id),
     crew: rows(raw.crew, a => ({id: str(a.id), can: str(a.can), does: str(a.does)})).filter(a => a.id), removed: strs(raw.removed),
     milestones: rows(raw.milestones, m => ({number: num(m.number), short: str(m.short) || str(m.title), title: str(m.title), plain: str(m.plain),
-      done_when: strs(m.done_when), done: num(m.done), total: num(m.total), due: str(m.due, 10), rank: num(m.rank), url: at(m.url)})),
-    tasks: rows(raw.tasks, t => ({number: num(t.number), title: str(t.title), state: str(t.state), url: at(t.url), by: str(t.by, 90), mark: str(t.mark, 40)})),
+      done_when: strs(m.done_when), done: num(m.done), total: num(m.total), due: str(m.due, 10), rank: num(m.rank), url: at(m.url), way: wayOf(m.way, at)})),
+    tasks: rows(raw.tasks, t => ({number: num(t.number), title: str(t.title), state: str(t.state), url: at(t.url), by: str(t.by, 90), mark: str(t.mark, 40), branch: str(t.branch, 120)})),
     merged: rows(raw.merged, t => ({number: num(t.number), title: str(t.title), when: str(t.when), url: at(t.url)})),
     runs: rows(raw.runs, r => ({constellation: str(r.constellation), started: str(r.started), ended: str(r.ended), outcome: str(r.outcome), line: str(r.line),
       cost: num(r.cost_usd), sessions: rows(r.sessions, s => ({agent: str(s.agent), line: str(s.line), cost: num(s.cost_usd)}))})),
