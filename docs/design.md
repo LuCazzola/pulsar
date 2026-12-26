@@ -21,7 +21,7 @@ A repository advances on its own. The human writes milestones and rules, answers
 
 Alternatives were checked and set aside. Cloud scheduled tasks run on Anthropic's machines. Their self-hosted runner is for Team and Enterprise. Desktop tasks need the app open. `/loop` needs an open session.
 
-**Install.** `pulsar install` copies the running program to `~/.local/share/pulsar/bin/versions/<version>-<hash>/bin/`, starts the copy, then moves one link. Timers, hooks and sessions name the link, so nobody sees half an update.
+**Install.** `pulsar install` copies the running program to `~/.local/share/pulsar/bin/versions/<version>-<hash>/bin/`, starts the copy, then moves one link. Timers name the link, so nobody sees half an update. An agent's session names the file of the version itself.
 
 The last three versions stay. A session keeps the version that it started with. A restless run takes the new one at its next pass.
 

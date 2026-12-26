@@ -78,11 +78,20 @@ fn question() -> Option<Question> {
 /// An update of the plugin does not replace the program that the timers start.
 fn runner_age() -> Option<Value> {
     project()?;
-    let (mine, theirs) = (env!("CARGO_PKG_VERSION"), version_of(&Computer::here().ok()?.installed())?);
+    let (mine, theirs) = (plugin_version(), version_of(&Computer::here().ok()?.installed())?);
     let line = format!(
         "pulsar: the timers run the runner {theirs}, and the plugin is {mine}. Run /pulsar:init to update this repository and the runner."
     );
-    is_older(&theirs, mine).then(|| json!({ "systemMessage": line }))
+    is_older(&theirs, &mine).then(|| json!({ "systemMessage": line }))
+}
+
+/// The version of the plugin whose hook this is. The installed program can be the one that runs the hook, so its own version
+/// says nothing about the plugin. Without the plugin's folder, it is the version of this program.
+fn plugin_version() -> String {
+    let file = variable("CLAUDE_PLUGIN_ROOT").map(|root| Path::new(&root).join(".claude-plugin/plugin.json"));
+    let plugin = file.and_then(|file| std::fs::read(file).ok()).and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+    let version = plugin.and_then(|plugin| plugin["version"].as_str().map(str::to_string));
+    version.unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string())
 }
 
 /// The version of an installed program: the one in Python has it in its text, and a compiled one says it.

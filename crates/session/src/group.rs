@@ -5,6 +5,7 @@ use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
+use base::programs::ends_by;
 use base::{Fault, Result};
 use rustix::process::{Pid, PidfdFlags, Signal, kill_process_group, pidfd_open, pidfd_send_signal};
 
@@ -43,17 +44,10 @@ pub fn run(command: &Command, mark: &str, limit: Duration, out: File, err: File)
         let _ = gate.write_all(b"\n"); // a program that has ended already is seen below
     }
     let end = Instant::now() + limit;
-    let ended = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break Some(status),
-            Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(50).min(limit)),
-            _ => break None,
-        }
-    };
+    let ended = ends_by(&mut child, end).ok().flatten();
     let _ = kill_process_group(group, Signal::TERM); // that nobody is left in it is no fault
-    let patience = Instant::now() + PATIENCE;
-    while ended.is_none() && Instant::now() < patience && matches!(child.try_wait(), Ok(None)) {
-        std::thread::sleep(Duration::from_millis(20));
+    if ended.is_none() {
+        let _ = ends_by(&mut child, Instant::now() + PATIENCE); // one that stays is killed next
     }
     let _ = kill_process_group(group, Signal::KILL);
     let _ = child.kill();

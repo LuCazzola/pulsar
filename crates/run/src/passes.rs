@@ -42,7 +42,9 @@ impl Running<'_> {
 impl Drop for Running<'_> {
     fn drop(&mut self) {
         let _ = stop::forget(self.computer, &self.id); // the next start does it again
-        let _ = runs::remove_note(self.computer, &self.id); // one that stays is told as a run that died
+        if !std::thread::panicking() {
+            let _ = runs::remove_note(self.computer, &self.id); // one that stays is told as a run that died
+        }
     }
 }
 
@@ -554,6 +556,29 @@ mod tests {
         assert_eq!(runs::of(&computer, ID).len(), runs, "a timer that comes in a pause stops nothing");
         assert_eq!(pass(&computer, &routine, restless(), None).over, Some(Over::Paused));
         assert_eq!(last(), of("success", "the repository is paused"));
+    }
+
+    /// No case from outside can cause a panic. Its note stays, so that the next look records the run as one that died.
+    #[test]
+    fn a_run_that_crashed_is_told_as_one_that_died() {
+        let (_folder, computer, routine) = place(json!({"constellation": "squad", "agents": ["zoe", "max"]}));
+        let crash = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _running = Running::begin(&computer, ID, false).expect("no fault").expect("it was free");
+            files::write_whole(&computer.state.join("active").join(format!("{ID}.json")), "{}").expect("a note of who works");
+            panic!("a fault of the program");
+        }));
+        assert!(crash.is_err());
+        // Another test of this program can be starting git, which holds the file of the lock open for a moment.
+        let freed = (0..100).any(|_| {
+            let free = runs::active(&computer, &routine) == Ok(None);
+            if !free {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            free
+        });
+        assert!(freed, "it works no more");
+        let record = runs::last(&computer, ID).expect("whole").expect("the crash left no record");
+        assert_eq!(record.text("outcome"), "error");
     }
 
     #[test]

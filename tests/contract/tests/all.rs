@@ -10,7 +10,12 @@ mod desk_path;
 mod github;
 mod held;
 mod isolation;
+mod kept_runner;
+mod kept_setup;
+mod kept_steady;
+mod kept_teams;
 mod page;
+mod page_live;
 mod passes;
 mod places;
 mod plans;
@@ -43,6 +48,8 @@ mod guard_github;
 mod guard_ways;
 #[path = "../attacks/guards.rs"]
 mod guards;
+#[path = "../found/job_answer.rs"]
+mod job_answer;
 #[path = "../attacks/jobs.rs"]
 mod jobs;
 #[path = "../attacks/locks.rs"]
@@ -65,6 +72,8 @@ mod requests;
 mod role_guard;
 #[path = "../found/run.rs"]
 mod run;
+#[path = "../found/runner_file.rs"]
+mod runner_file;
 #[path = "../found/runner_killed.rs"]
 mod runner_killed;
 #[path = "../found/scheduler.rs"]

@@ -326,6 +326,13 @@ fn the_age_hook_names_an_old_runner_where_pulsar_is_used() {
     assert_eq!(hook(&[("CLAUDE_PROJECT_DIR", &elsewhere)]), "", "a project without pulsar");
     world.write("state/bin/pulsar", "# pulsar\nVERSION = \"99.0.0\"\n");
     assert_eq!(hook(&[]), "", "a new runner");
+    // A plugin has no program of its own: the installed one runs its hook. Python takes the version from its own files.
+    if !program::is_python() {
+        world.write("plugin/.claude-plugin/plugin.json", r#"{"version": "99.0.1"}"#);
+        let plugin = world.path("plugin").display().to_string();
+        let said = hook(&[("CLAUDE_PLUGIN_ROOT", &plugin)]);
+        assert!(said.contains("99.0.0") && said.contains("99.0.1"), "a later plugin: {said:?}");
+    }
 }
 
 /// Only the person's yes to the plan that they see starts a setup from a session. The word of the yes is good for the program too.

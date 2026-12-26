@@ -15,6 +15,10 @@ pub fn repository() -> &'static Path {
 /// the Rust run does not read on purpose (#147). Its file is protected, so the choice is made here.
 const NEEDS_PYTHONS_RUN: &str = "locks::a_dead_computers_lock_is_taken_over_and_a_living_ones_is_not";
 
+/// The one case that lets the control page talk to the Rust program: while `PULSAR_BIN` names Python, it takes the one
+/// that Cargo built.
+const NEEDS_THE_RUST_PROGRAM: &str = "page_live::the_page_in_chrome_and_the_rust_program_do_an_answer_and_a_setting";
+
 /// What is a script of its own in the Python program, and a command of `pulsar` in another one.
 const SCRIPTS: &[(&str, &str)] = &[
     ("compare", "scripts/compare.py"),
@@ -75,6 +79,9 @@ fn is_rust(program: &Path) -> bool {
 /// The program that the running case starts with these words: the one under test, but for [`NEEDS_PYTHONS_RUN`].
 pub(crate) fn starts(args: &[&str]) -> PathBuf {
     let named = under_test();
+    if std::thread::current().name() == Some(NEEDS_THE_RUST_PROGRAM) {
+        return if is_rust(&named) { named } else { built() };
+    }
     // A program that does nothing gets each command of a case, or that case would prove no refusal.
     let needs = args.first() == Some(&"run") && std::thread::current().name() == Some(NEEDS_PYTHONS_RUN);
     if needs && is_rust(&named) { python() } else { named }

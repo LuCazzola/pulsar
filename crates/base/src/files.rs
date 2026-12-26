@@ -147,6 +147,20 @@ mod tests {
         assert_eq!(fs::read_dir(folder.path()).expect("it").count(), 2, "a part of the write stays behind");
     }
 
+    /// A repository can hold links under the names that a part of a write could get.
+    #[test]
+    fn a_link_at_the_name_of_a_part_is_not_followed() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let (file, theirs) = (folder.path().join("a"), folder.path().join("theirs"));
+        fs::write(&theirs, "theirs").expect("a file");
+        // The other cases of this process count on too, so many names are taken.
+        let links: Vec<_> = (0..1000).map(|count| folder.path().join(format!(".a.{}-{count}", std::process::id()))).collect();
+        links.iter().for_each(|link| std::os::unix::fs::symlink(&theirs, link).expect("a link"));
+        write_whole(&file, "mine").expect("it is written");
+        assert_eq!((fs::read_to_string(&theirs).expect("it"), fs::read_to_string(&file).expect("it")), ("theirs".into(), "mine".into()));
+        assert!(file.symlink_metadata().expect("it").is_file() && links.iter().all(|link| link.is_symlink()));
+    }
+
     /// The write itself fails, after the new file is there: a process that may make no file longer than nothing runs this
     /// case a second time.
     #[test]

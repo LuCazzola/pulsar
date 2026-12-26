@@ -63,7 +63,7 @@ pub fn verify(computer: &Computer, path: &Path, login_only: bool, plan: &str) ->
         url: &url,
         settings: &settings,
         protected: reach::protected(&settings, &PROTECTED)?,
-        program: computer.program()?,
+        program: computer.running()?,
         routine: Routine(routine.as_object().cloned().unwrap_or_default()),
         agent: coding_agent(computer, &repo)?,
         me: github::me(checkout),

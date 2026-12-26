@@ -53,6 +53,8 @@ impl Api {
             } else if api.path.is_empty() {
                 let bare = pattern!(r"^https?://api\.github\.com").replace(word, "");
                 api.path = bare.trim_start_matches('/').into();
+            } else if word.contains(['$', '`']) {
+                return refuse("`gh api` takes one path: write each option of it in the command, not in a variable");
             }
         }
         if api.method.is_empty() {
