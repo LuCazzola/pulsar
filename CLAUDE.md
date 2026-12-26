@@ -81,9 +81,8 @@ install.sh                  the one command that installs all
 
 **A release**
 
-- The version is in each `Cargo.toml`, `.claude-plugin/plugin.json` and `templates/pulsar/config.toml`. `CHANGELOG.md` gets its entry.
-- Issue #185 has the order of the steps at a release, with the digests.
-- Then name the tag and its commit in `.claude-plugin/marketplace.json` of `LuCazzola/skills`. Before that, no computer gets the version.
+- The version is in the `Cargo.toml` at the top. `CHANGELOG.md` gets its entry.
+- The owner runs `sh scripts/publish.sh <version> <key file>`. It sets the version in the other places, tags, seals and publishes to both repositories.
 
 **The public site** is alone on the branch `gh-pages`: one static file and its `assets/`. A push publishes it. Look at it at phone, tablet and desktop width first. `assets/site-hero.png` is a picture of its top.
 
