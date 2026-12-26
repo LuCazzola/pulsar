@@ -201,7 +201,7 @@ Milestones go by the owner's ranking: a line `Rank: 2` at the end of the milesto
 | Security | `listed`, `open` | the runner |
 
 - **A closed finish line.** A task of the agents joins a milestone only with a line `Proves: <the first words of a "Done when" line>` that the milestone's text on GitHub has. A new issue and a moved one are asked the same. `Issueless` and a task of a person are not.
-- **Listed security work.** A task with "Attack cases" enters the queue only with a numbered list under them, also a new one that brings the label. The call is judged as it leaves the task, so an input that the guard cannot read is refused. A verdict that sends it back has a line `Fails: <n>`, `Fails: check <words>` or `Fails: the last release refused <what>`, or nothing is posted. A failed CI run needs no such line.
+- **Listed security work.** A task with "Attack cases" enters the queue only with a numbered list under them, also a new one that brings the label. The call is judged as it leaves the task, so what it cannot place is refused: an input that it cannot read, a field beside `--input`, and an issue of `gh issue edit` that is not named by its number or its address. A verdict that sends it back has a line `Fails: <n>`, `Fails: check <words>` or `Fails: the last release refused <what>`, or nothing is posted. A failed CI run needs no such line.
 
 - **A milestone** stays open when it is finished, because work can come back to it. Only you close it, on the page or on GitHub.
 - **`Issueless`** holds every open issue that no other open milestone claims. When you close or delete a milestone, the runner moves its open issues there. It has no date, comes last, and is always there: the runner makes it again.

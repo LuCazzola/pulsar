@@ -631,3 +631,34 @@ fn a_new_task_enters_the_queue_only_with_a_numbered_list() {
     with_a_goal("- Security: open", json!({"can": "plan"}))
         .passes(&["gh issue create -t x -l afk -m 3 -b 'Proves: app export writes\n**Attack cases:** a write.'"]);
 }
+
+#[test]
+fn a_word_or_a_part_of_a_call_that_cannot_be_placed_is_refused() {
+    let run = with_a_goal("", json!({"can": "plan"}));
+    run.write("p.json", r#"{"milestone":3,"title":"x"}"#);
+    run.write("a.json", r#"{"title":"x","labels":["afk"],"body":"**Attack cases:** a write is refused."}"#);
+    run.refuses(
+        "plain number",
+        &[
+            "gh issue edit 5 https://github.com/acme/demo/issues/7/ -m 3",
+            "gh issue edit 5 https://github.com/acme/demo/issues/7#top -m 3",
+            "gh issue edit 5 http://github.com/acme/demo/issues/7 -m 3",
+            "gh issue edit 5 https://github.com/acme/demo/pull/7 -m 3",
+            "gh issue edit 5 http://github.com/acme/demo/issues/7 --add-label afk",
+        ],
+    );
+    run.refuses(
+        "no field beside it",
+        &[
+            "gh api -X POST repos/acme/demo/issues --input p.json -f milestone=",
+            "gh api -X POST repos/acme/demo/issues --input p.json -f 'body=Proves: app export writes'",
+            "gh api -X POST repos/acme/demo/issues --input a.json -f body=none",
+        ],
+    );
+    run.refuses("numbered list", &["gh issue create -t x -b '**Attack cases:** a write.' --label AFK"]);
+    run.refuses("a text that the guard can read", &["gh issue create -t x -l afk --template bug"]);
+    run.passes(&[
+        "gh issue edit 5 --title 'A new name' --add-label bug 2>&1",
+        "gh issue edit 5 https://github.com/acme/demo/issues/5 -m 3",
+    ]);
+}

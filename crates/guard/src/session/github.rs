@@ -41,7 +41,8 @@ const HOW_TO_WRITE_OUT: &str = "on an issue that there is, write out each word o
      not with `--input`";
 const HUMAN: &str = "ready-for-human";
 const HOW_TO_SEND: &str = "the guard reads what a call sends to an issue, and this input cannot be read or is no JSON object. Write it to \
-    a file in a command before this one and name it with `--input <file>`, or send fields, such as `-F milestone=<n>`";
+    a file in a command before this one and name it with `--input <file>` and no field beside it, or send fields only, such as \
+    `-F milestone=<n>`";
 const HOW_TO_QUEUE_A_NEW_ONE: &str = "a new task that enters the queue at once needs a text that the guard can read: write it out in \
     quotes, or name a file that is there, with `--body-file <file>` or `-F body=@<file>`";
 /// The options of `gh issue edit` whose value can look like the number of an issue.
@@ -72,20 +73,27 @@ struct Change {
     queues: bool,
 }
 
-/// Each issue that `gh issue edit` names, and never none.
-fn edited(rest: &[String]) -> Vec<String> {
+/// Each issue that `gh issue edit` names, and never none. A word that is no option, no value of one and no issue can name
+/// an issue in a way that no rule reads, so it is refused.
+fn edited(rest: &[String]) -> Result<Vec<String>> {
     let (mut found, mut words) = (Vec::new(), rest.iter());
     while let Some(word) = words.next() {
         if EDIT_VALUES.contains(&word.as_str()) {
             words.next();
         } else if pattern!(r"^(#?[0-9]+|https://\S+/issues/[0-9]+)$").is_match(word) {
             found.push(first_number(std::slice::from_ref(word)).to_string());
+        } else if !word.starts_with('-') {
+            let word: String = word.chars().take(60).collect();
+            return refuse(format!(
+                "name each issue of `gh issue edit` by its plain number, as `gh issue edit 5 7`: `{word}` is no number, no option and no \
+                 value of one"
+            ));
         }
     }
     if found.is_empty() {
         found.push(first_number(rest).to_string());
     }
-    found
+    Ok(found)
 }
 
 // --- the words of a command ----------------------------------------------------
@@ -675,6 +683,12 @@ impl Session<'_> {
         }
         for verb in ["comment", "close", "reopen", "edit"] {
             let Some(rest) = gh(words, &["issue", verb]).filter(|rest| !wants_help(rest)) else { continue };
+            if verb == "edit" {
+                for number in edited(rest)? {
+                    self.trusted_issue(&number, Doing::Writing)?;
+                }
+                continue;
+            }
             let clear = rest.iter().find(|word| pattern!(r"^(#?[0-9]+|https://\S+/issues/[0-9]+)$").is_match(word));
             let number = clear.map_or_else(|| first_number(rest), |word| first_number(std::slice::from_ref(word)));
             self.trusted_issue(number, Doing::Writing)?;
@@ -705,12 +719,8 @@ impl Session<'_> {
         }
         let added = names(Some(edit), &["--add-label"]);
         let gets = MOVES.map(|states| self.note.labels_of(states).iter().any(|label| added.iter().any(|name| name == label)));
-        let mut numbers: Vec<&str> = edit.iter().map(|word| word.trim_start_matches('#')).filter(|word| is_number(word)).collect();
-        if numbers.is_empty() {
-            numbers.push(first_number(edit));
-        }
-        for number in numbers {
-            self.moved(number, gets)?;
+        for number in edited(edit)? {
+            self.moved(&number, gets)?;
         }
         Ok(())
     }
@@ -757,10 +767,14 @@ impl Session<'_> {
             let Some(rest) = gh(words, &["issue", verb]).filter(|rest| !wants_help(rest)) else { continue };
             let milestone = option(rest, &["-m", "--milestone"]).last().map(ToString::to_string);
             let file = option(rest, &["-F", "--body-file"]).last().map(|file| self.text(file)).transpose()?;
-            let body = file.or_else(|| option(rest, &["-b", "--body"]).last().map(ToString::to_string));
+            let mut body = file.or_else(|| option(rest, &["-b", "--body"]).last().map(ToString::to_string));
+            // A new issue without a text, or with one that `gh` takes from a template or a saved try, has none that is read here.
+            if verb == "create" && (body.is_none() || !option(rest, &["--recover"]).is_empty()) {
+                body = Some(String::new());
+            }
             let labels: &[&str] = if verb == "edit" { &["--add-label"] } else { &["--label", "-l"] };
             let queues = self.queues(option(rest, labels).into_iter().flat_map(|value| value.split(',')));
-            let numbers = if verb == "edit" { edited(rest) } else { Vec::new() };
+            let numbers = if verb == "edit" { edited(rest)? } else { Vec::new() };
             changes.push(Change { numbers, milestone, body, queues });
         }
         for change in changes {
@@ -772,8 +786,11 @@ impl Session<'_> {
     fn change_by_api(&mut self, call: &Api) -> Result<Option<Change>> {
         let tail = call.below().1.unwrap_or(&call.path).split('?').next().unwrap_or("");
         let Some(found) = pattern!(r"^issues(?:/([^/]+))?/?$").captures(tail) else { return Ok(None) };
+        // With `--input`, the file is what GitHub gets, and a field goes into the address: a field could hide the file.
         let sent = if call.input.is_empty() {
             Value::Null
+        } else if !call.fields.is_empty() {
+            return refuse(HOW_TO_SEND);
         } else {
             let read = serde_json::from_str::<Value>(&self.text(&call.input)?).ok().filter(Value::is_object);
             let Some(read) = read else { return refuse(HOW_TO_SEND) };
@@ -800,7 +817,8 @@ impl Session<'_> {
     /// Whether one of these labels puts a task into the queue.
     fn queues<'b>(&self, mut labels: impl Iterator<Item = &'b str>) -> bool {
         let queue = self.note.labels_of(&["ready-for-agent", "in-progress"]);
-        labels.any(|label| queue.contains(label.trim()))
+        // GitHub does not tell `AFK` from `afk`.
+        labels.any(|label| queue.iter().any(|one| one.eq_ignore_ascii_case(label.trim())))
     }
 
     fn judge(&mut self, change: Change) -> Result {
