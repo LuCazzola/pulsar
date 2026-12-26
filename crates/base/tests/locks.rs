@@ -1,55 +1,28 @@
 //! What a repository, a setting of this computer and the PATH of a shell may not do, each with a use beside it that passes.
 //!
 //! Programs and variables come from a process, so some looks are this test program once more, with the variable `CHILD`.
+#[path = "shared/mod.rs"]
+mod shared;
+
+use shared::{computer, git, once_more, script, write};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use base::repository::Clone;
 use base::routines::{self, Routine};
 use base::set::{self, Change, CodingAgents};
-use base::systemd::Systemd;
-use base::{Computer, Result, consent, github, local, sync};
+use base::{Result, consent, github, local, sync};
 use serde_json::{Value, json};
 
 const CONFIG: &str = ".skills/pulsar/config.toml";
 
-fn computer(at: &Path) -> Computer {
-    let timer = Systemd { units: at.join("units"), live: false };
-    Computer::at(&at.join("home"), at.join("state"), at.join("config"), timer, Vec::new())
-}
-
-fn write(path: &Path, text: &str) {
-    fs::create_dir_all(path.parent().expect("a folder")).expect("a folder");
-    fs::write(path, text).expect("a file");
-}
-
-fn program(path: &Path, script: &str) {
-    write(path, &format!("#!/bin/sh\n{script}\n"));
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("it can start");
-}
-
-fn git(folder: &Path, args: &[&str]) -> String {
-    let ran = Command::new("git")
-        .args(["-c", "user.name=x", "-c", "user.email=x@example.com", "-c", "init.defaultBranch=main"])
-        .args(args)
-        .current_dir(folder)
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .output()
-        .expect("git starts");
-    assert!(ran.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&ran.stderr));
-    String::from_utf8_lossy(&ran.stdout).trim().to_string()
-}
-
 /// Run the test `name` again with these variables, and without those of a session.
 fn again(name: &str, at: &Path, variables: &[(&str, String)]) {
-    let mut child = Command::new(std::env::current_exe().expect("this program"));
-    child.args([name, "--exact", "--nocapture"]).env("CHILD", at).env_remove("PULSAR_CAN").env_remove("XDG_RUNTIME_DIR");
-    child.envs(variables.iter().map(|(name, value)| (*name, value.as_str())));
-    let done = child.output().expect("it starts");
-    let said = String::from_utf8_lossy(&done.stdout);
-    assert!(done.status.success() && said.contains("1 passed"), "{said}{}", String::from_utf8_lossy(&done.stderr));
+    once_more(name, |child| {
+        child.env("CHILD", at).env_remove("PULSAR_CAN").env_remove("XDG_RUNTIME_DIR");
+        child.envs(variables.iter().map(|(name, value)| (*name, value.as_str())));
+    });
 }
 
 fn child() -> Option<PathBuf> {
@@ -76,14 +49,14 @@ fn commit(clone: &Clone, config: &str) -> String {
 fn an_answer_that_names_nobody_is_not_the_person() {
     let Some(at) = child() else {
         let folder = tempfile::tempdir().expect("a folder");
-        program(
+        script(
             &folder.path().join("bin/gh"),
             r#"case "$*" in *activity*) printf 'HTTP/2.0 200 OK\r\n\r\n'; cat "$CHILD/record" ;; *) cat "$CHILD/user" ;; esac"#,
         );
         let path = format!("{}:{}", folder.path().join("bin").display(), std::env::var("PATH").expect("a PATH"));
         return again("an_answer_that_names_nobody_is_not_the_person", folder.path(), &[("PATH", path)]);
     };
-    let computer = computer(&at);
+    let computer = computer(&at.join("home"), &at);
     let clone = repository(&at);
     let old = commit(&clone, "[merge]\nby = \"owner\"\n");
     consent::Shown::of(&computer, &clone).expect("shown").accept(&computer, &clone).expect("accepted");
@@ -96,8 +69,8 @@ fn an_answer_that_names_nobody_is_not_the_person() {
         (me.clone(), json!({"login": "me"}), false),
         (me.clone(), me.clone(), true),
     ] {
-        write(&at.join("user"), &user.to_string());
-        write(&at.join("record"), &json!([{"before": old, "after": new, "actor": actor}]).to_string());
+        write(&at.join("user"), user.to_string());
+        write(&at.join("record"), json!([{"before": old, "after": new, "actor": actor}]).to_string());
         let said = consent::check(&computer, &clone);
         assert_eq!(said.is_ok(), passes, "{user} {actor}: {said:?}");
     }
@@ -106,7 +79,7 @@ fn an_answer_that_names_nobody_is_not_the_person() {
 #[test]
 fn a_repository_that_never_lived_here_takes_nothing_by_itself() {
     let folder = tempfile::tempdir().expect("a folder");
-    let computer = computer(folder.path());
+    let computer = computer(&folder.path().join("home"), folder.path());
     let clone = repository(folder.path());
     commit(&clone, "[merge]\nby = \"agents\"\n");
     let why = consent::check(&computer, &clone).expect_err("nothing was accepted").to_string();
@@ -120,7 +93,7 @@ fn a_repository_that_never_lived_here_takes_nothing_by_itself() {
 #[test]
 fn the_accepted_merge_rules_hold_after_the_default_branch_loosens_them() {
     let folder = tempfile::tempdir().expect("a folder");
-    let computer = computer(folder.path());
+    let computer = computer(&folder.path().join("home"), folder.path());
     let clone = repository(folder.path());
     commit(&clone, "[merge]\nby = \"owner\"\n");
     consent::Shown::of(&computer, &clone).expect("shown").accept(&computer, &clone).expect("accepted");
@@ -134,7 +107,7 @@ fn the_accepted_merge_rules_hold_after_the_default_branch_loosens_them() {
 #[test]
 fn a_setting_of_this_computer_sets_no_rule_of_the_repository() {
     let folder = tempfile::tempdir().expect("a folder");
-    let computer = computer(folder.path());
+    let computer = computer(&folder.path().join("home"), folder.path());
     let read = |text: &str| {
         write(&local::path(&computer, "demo"), text);
         local::read(&computer, "demo")
@@ -177,9 +150,9 @@ fn the_command_sets_no_rule_of_the_repository() {
         let folder = tempfile::tempdir().expect("a folder");
         return again("the_command_sets_no_rule_of_the_repository", folder.path(), &[]);
     };
-    let computer = computer(&at);
+    let computer = computer(&at.join("home"), &at);
     let routine = json!({"id": "demo-ann", "repo": "demo", "agent": "ann", "url": "x"});
-    write(&routines::path_of(&computer, "demo-ann"), &routine.to_string());
+    write(&routines::path_of(&computer, "demo-ann"), routine.to_string());
     let run = |setting: &str| {
         let change = Change { repo: "demo", setting, value: Some("x"), unset: false };
         set::set(&computer, &change, &Ready).expect_err(setting).to_string()
@@ -196,7 +169,7 @@ fn the_command_sets_no_rule_of_the_repository() {
 #[test]
 fn the_repository_does_not_open_the_setup_gate_and_a_routine_that_was_off_stays_off() {
     let folder = tempfile::tempdir().expect("a folder");
-    let computer = computer(folder.path());
+    let computer = computer(&folder.path().join("home"), folder.path());
     let clone = repository(folder.path());
     commit(&clone, "[sandbox]\nverified = \"2026-12-01\"\n");
     git(folder.path(), &["clone", "-q", "--bare", "work", "origin.git"]);
@@ -211,7 +184,7 @@ fn the_repository_does_not_open_the_setup_gate_and_a_routine_that_was_off_stays_
     assert!(enabled("demo-builder") && enabled("demo-planner"));
     let Routine(mut off) = routines::load(&computer, "demo-builder").expect("a routine");
     off.insert("enabled".into(), false.into());
-    write(&routines::path_of(&computer, "demo-builder"), &Value::Object(off).to_string());
+    write(&routines::path_of(&computer, "demo-builder"), Value::Object(off).to_string());
     sync::repository(&computer, "demo", &url).expect("again");
     assert!(!enabled("demo-builder") && enabled("demo-planner"));
 
@@ -235,7 +208,7 @@ fn a_timer_keeps_only_folders_named_from_the_top_that_not_everybody_writes() {
         let path = format!("relative:.:{0}/open:{0}/good", at.display());
         return again(name, &at, &[("PATH", path), ("TMPDIR", at.join("temp").display().to_string())]);
     };
-    let computer = computer(&at);
+    let computer = computer(&at.join("home"), &at);
     let wanted = format!("{}:{}", computer.state.join("bin").display(), at.join("good").display());
     assert_eq!(routines::unit_path(&computer), wanted);
 }
@@ -246,12 +219,12 @@ fn an_answer_without_its_list_is_no_empty_list() {
     let name = "an_answer_without_its_list_is_no_empty_list";
     let Some(at) = child() else {
         let folder = tempfile::tempdir().expect("a folder");
-        program(&folder.path().join("bin/gh"), r#"cat "$CHILD/answer""#);
+        script(&folder.path().join("bin/gh"), r#"cat "$CHILD/answer""#);
         let path = format!("{}:{}", folder.path().join("bin").display(), std::env::var("PATH").expect("a PATH"));
         return again(name, folder.path(), &[("PATH", path)]);
     };
     for answer in [json!({}), json!([]), Value::Null, json!({"message": "odd"}), json!({"check_runs": null})] {
-        write(&at.join("answer"), &answer.to_string());
+        write(&at.join("answer"), answer.to_string());
         let said = github::all_under(&at, "x", "check_runs");
         assert!(said.is_err(), "{answer}: {said:?}");
     }

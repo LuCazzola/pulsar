@@ -1,10 +1,10 @@
 //! What the timers, the file of an agent and the settings that were accepted refuse.
-use std::fs;
-use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
-use std::process::Command;
+#[path = "shared/mod.rs"]
+mod shared;
 
-use base::Computer;
+use std::fs;
+use std::path::Path;
+
 use base::consent::accepted_config;
 use base::constellations::agent_problems;
 use base::repository::{CONFIG, Clone};
@@ -34,15 +34,10 @@ fn systemd_gets_no_variable_to_fill_in() {
     }
     let folder = tempfile::tempdir().expect("a folder");
     let program = folder.path().join("systemd-run");
-    fs::write(&program, "#!/bin/sh\necho \"$*\" > \"$PULSAR_TEST_TOLD/told\"\n").expect("a program");
-    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).expect("it can start");
-    let done = Command::new(std::env::current_exe().expect("this program"))
-        .args(["--exact", "systemd_gets_no_variable_to_fill_in"])
-        .env("PULSAR_TEST_TOLD", folder.path())
-        .env("PATH", format!("{}:/usr/bin:/bin", folder.path().display()))
-        .output()
-        .expect("it starts");
-    assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stdout));
+    shared::program(&program, "#!/bin/sh\necho \"$*\" > \"$PULSAR_TEST_TOLD/told\"\n");
+    shared::once_more("systemd_gets_no_variable_to_fill_in", |again| {
+        again.env("PULSAR_TEST_TOLD", folder.path()).env("PATH", format!("{}:/usr/bin:/bin", folder.path().display()));
+    });
     let told = fs::read_to_string(folder.path().join("told")).expect("systemd was told");
     assert!(told.trim_end().ends_with(" x --prefer=$${NPM_TOKEN} $$HOME"), "{told}");
 }
@@ -83,16 +78,7 @@ fn a_control_name_that_nobody_accepted_here_is_not_in_the_settings() {
     let folder = tempfile::tempdir().expect("a folder");
     let repository = folder.path().join("demo");
     fs::create_dir_all(repository.join(".skills/pulsar")).expect("a folder");
-    let git = |args: &[&str]| {
-        let ran = Command::new("git")
-            .args(["-c", "user.name=acme", "-c", "user.email=acme@example.com", "-C"])
-            .arg(&repository)
-            .args(args)
-            .output()
-            .expect("git starts");
-        assert!(ran.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&ran.stderr));
-        String::from_utf8_lossy(&ran.stdout).trim().to_string()
-    };
+    let git = |args: &[&str]| shared::git(&repository, args);
     git(&["init", "-q", "-b", "main"]);
     let commit = |names: &str| {
         fs::write(repository.join(CONFIG), format!("[trust]\ncontrol = [{names}]\n")).expect("settings");
@@ -105,8 +91,7 @@ fn a_control_name_that_nobody_accepted_here_is_not_in_the_settings() {
     git(&["update-ref", "refs/remotes/origin/main", &merged]);
 
     let at = folder.path();
-    let timer = Systemd { units: at.join("units"), live: false };
-    let computer = Computer::at(at, at.join("state"), at.join("config"), timer, vec![]);
+    let computer = shared::computer(at, at);
     fs::create_dir_all(computer.state.join("setup")).expect("a folder");
     let kept = format!("{{\"commit\": \"{accepted}\", \"settings\": {{}}}}");
     fs::write(computer.state.join("setup/demo.accepted.json"), kept).expect("what was accepted");
@@ -128,32 +113,16 @@ fn a_gap_in_githubs_record_of_pushes_is_not_the_persons() {
     let program = folder.path().join("gh");
     let script = "#!/bin/sh\ncase \"$*\" in\n*activity*) printf 'HTTP/2.0 200 OK\\r\\n\\r\\n'; cat \"$PULSAR_TEST_RECORD/record\" ;;\n\
                   *) echo '{\"id\": 1, \"login\": \"ann\"}' ;;\nesac\n";
-    fs::write(folder.path().join("text"), script).expect("a file");
-    fs::set_permissions(folder.path().join("text"), fs::Permissions::from_mode(0o755)).expect("it can start");
-    assert!(Command::new("cp").arg(folder.path().join("text")).arg(&program).status().expect("cp starts").success());
-    let done = Command::new(std::env::current_exe().expect("this program"))
-        .args(["--exact", "a_gap_in_githubs_record_of_pushes_is_not_the_persons"])
-        .env("PULSAR_TEST_RECORD", folder.path())
-        .env("PATH", format!("{}:/usr/bin:/bin", folder.path().display()))
-        .output()
-        .expect("it starts");
-    let out = String::from_utf8_lossy(&done.stdout);
-    assert!(done.status.success() && out.contains("1 passed"), "{out}");
+    shared::program(&program, script);
+    shared::once_more("a_gap_in_githubs_record_of_pushes_is_not_the_persons", |again| {
+        again.env("PULSAR_TEST_RECORD", folder.path()).env("PATH", format!("{}:/usr/bin:/bin", folder.path().display()));
+    });
 }
 
 fn record_is_read(folder: &Path) {
     let repository = folder.join("demo");
     fs::create_dir_all(repository.join(".skills/pulsar")).expect("a folder");
-    let git = |args: &[&str]| {
-        let ran = Command::new("git")
-            .args(["-c", "user.name=acme", "-c", "user.email=acme@example.com", "-C"])
-            .arg(&repository)
-            .args(args)
-            .output()
-            .expect("git starts");
-        assert!(ran.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&ran.stderr));
-        String::from_utf8_lossy(&ran.stdout).trim().to_string()
-    };
+    let git = |args: &[&str]| shared::git(&repository, args);
     git(&["init", "-q", "-b", "main"]);
     let [a, b, c, d] = ["ann", "bea", "cem", "mallory"].map(|name| {
         fs::write(repository.join(CONFIG), format!("[trust]\ncontrol = [\"{name}\"]\n")).expect("settings");
@@ -163,8 +132,7 @@ fn record_is_read(folder: &Path) {
     });
     git(&["update-ref", "refs/remotes/origin/main", &d]);
 
-    let timer = Systemd { units: folder.join("units"), live: false };
-    let computer = Computer::at(folder, folder.join("state"), folder.join("config"), timer, vec![]);
+    let computer = shared::computer(folder, folder);
     fs::create_dir_all(computer.state.join("setup")).expect("a folder");
     let accepted = computer.state.join("setup/demo.accepted.json");
     let kept = format!("{{\"commit\": \"{a}\", \"settings\": {{\"trust.control\": [\"ann\"]}}}}");

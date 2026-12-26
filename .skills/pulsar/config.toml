@@ -4,7 +4,6 @@ version = "0.3.22"  # the plugin version that set up or last updated this reposi
 
 [checks]
 whitespace = "git show --check --format= HEAD"
-tests = "python3 tests/run.py --boxed"   # what the sandbox can run. GitHub runs all: .github/workflows/tests.yml
 # The Rust version of pulsar (milestones 2 to 5). `cargo --version` alone until the first Cargo.toml is there.
 rust = "cargo --version && { [ ! -f Cargo.toml ] || { cargo fmt --all --check && cargo clippy --workspace --all-targets --locked -- -D warnings && cargo test --workspace --locked; }; }"
 # Used only when the repository has no .skills/azimuth/azimuth.toml, which otherwise defines the checks.
@@ -15,7 +14,7 @@ rust = "cargo --version && { [ ! -f Cargo.toml ] || { cargo fmt --all --check &&
 # How long the full checks take on this machine, in minutes. `pulsar verify` measures it.
 # A session may run one shell command 1.5 times as long, and never less than 10 minutes:
 # without it, Claude Code stops a command after 2 minutes.
-check_minutes = 3
+check_minutes = 4
 # true when the CI on GitHub runs the same full checks on every pull request. The reviewer
 # then takes the CI's result for the head commit and does not run the checks again.
 runs_checks = true
@@ -61,22 +60,33 @@ verified = "2026-12-24"
 # ending in "/" is that folder at any depth; anything else is a path from the top.
 # Good candidates: steering files, CI workflows, test and lint configuration.
 # Here: what holds an agent back, and what proves it. A change of these is the owner's, in a session of their own.
+# Open until the milestone on less code ends (#287): crates/guard/, crates/session/, crates/jobs/, crates/requests/src/,
+# crates/talk/src/turn.rs, and one, again, passes, preflight, prompt and beside in crates/run/src/.
+# Open until the milestone on what we learned ends (#259): runner and collection in crates/github/src/, repository in
+# crates/base/src/, place in crates/pulsar/src/, and what is not named below of crates/desk/.
 paths = [
-  "AGENTS.md", "install.sh", ".claude-plugin/", ".github/", "hooks/hooks.json", "templates/github/", "templates/pulsar/hooks/",
+  "AGENTS.md", "install.sh", ".claude-plugin/", ".github/", "hooks/hooks.json", "templates/github/",
   # the guards of a session, its sandbox and its account
-  "pulsar_core/session.py", "pulsar_core/session_guard.py", "pulsar_core/shell.py", "pulsar_core/login_guard.py", "pulsar_core/workcopy.py",
-  "pulsar_core/setupbox.py", "pulsar_core/places.py", "pulsar_core/accounts.py", "pulsar_core/verify.py", "pulsar_core/connectors/",
+  "crates/guard/src/session/from_python.json", "crates/guard/src/test_guard_rows.json", "crates/session/tests/fixed/", "crates/pulsar/src/guards.rs", "crates/pulsar/src/hook.rs", "crates/pulsar/src/verify.rs",
+  "crates/pulsar/src/login_test.rs", "crates/base/src/places.rs", "crates/base/src/claude_code.rs", "crates/base/src/systemd.rs",
   # who is trusted, what a person accepted, and what reaches GitHub
-  "pulsar_core/trust.py", "pulsar_core/rights.py", "pulsar_core/consent.py", "pulsar_core/accept.py", "pulsar_core/github_app.py", "pulsar_core/desk.py",
-  "pulsar_core/remote.py", "pulsar_core/repositories.py", "pulsar_core/reviews.py", "pulsar_core/merging.py", "pulsar_core/watch.py", "pulsar_core/files.py",
+  "crates/github/src/trust.rs", "crates/github/src/rights.rs", "crates/github/src/app.rs", "crates/github/src/asking.rs",
+  "crates/github/src/pushing.rs", "crates/github/src/reviews.rs",
+  "crates/github/src/writers.rs", "crates/github/src/data.rs", "crates/github/src/reading.rs", "crates/github/src/login.rs",
+  "crates/github/src/app_checks.rs", "crates/github/src/newapp.rs", "crates/github/src/api.rs", "crates/base/src/tables.rs",
+  "crates/desk/Cargo.toml", "crates/desk/src/clock.rs", "crates/desk/src/commits.rs", "crates/desk/src/identity.rs", "crates/desk/src/job.rs",
+  "crates/desk/src/lib.rs", "crates/desk/src/locks.rs", "crates/desk/src/watch.rs", "crates/desk/tests/fixed/", "crates/desk/tests/locks.rs",
+  "crates/desk/tests/watch.rs", "crates/base/src/consent.rs", "crates/base/src/files.rs",
+  "crates/pulsar/src/accept.rs", "crates/setup/src/accept.rs",
   # requests of the page and the sign-in, the box of a job, and the way to another computer
-  "pulsar_core/bridge/inbox.py", "pulsar_core/bridge/signin.py", "pulsar_core/bridge/statebox.py", "web/js/vault.js", "web/js/dom.js",
-  "pulsar_core/jobs/box.py", "pulsar_core/jobs/far.py", "pulsar_core/jobs/names.py", "pulsar_core/jobs/person.py", "pulsar_core/jobs/place.py",
-  "pulsar_core/jobs/reach.py", "pulsar_core/jobs/results.py", "pulsar_core/jobs/trial.py", "pulsar_core/jobs/asked.py",
-  # their tests
-  "tests/contract/attacks/",
-  "tests/run.py", "tests/away.py", "tests/away.sh", "tests/test_guard.sh", "tests/test_guard_text.py", "tests/test_trust.py", "tests/test_desk.py",
-  "tests/test_files.py", "tests/test_signin.py", "tests/test_connectors.py", "tests/test_repository.py", "tests/test_jobs.py", "tests/test_jobs_asked.py",
+  "crates/pulsar/src/terminal.rs",
+  # what asks GitHub and starts other programs, and what of a run and a setup holds a guard
+  "crates/base/src/github.rs", "crates/base/src/programs.rs", "crates/github/src/gh.rs", "crates/setup/src/protection.rs",
+  "crates/page/src/seal.rs", "crates/page/src/token.rs",
+  "crates/page/src/statebox.rs", "crates/page/src/remote.rs", "crates/page/src/setup.rs", "crates/page/src/github_api.rs",
+  "crates/pulsar/src/sign_in.rs", "crates/jobs/src/far.sh", "crates/jobs/src/tries.sh", "web/js/vault.js", "web/js/dom.js",
+  # their tests, and what runs the cases from outside
+  "tests/contract/attacks/", "tests/contract/src/", "crates/page/tests/token.rs",
 ]
 
 [identity]

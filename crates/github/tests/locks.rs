@@ -1,14 +1,13 @@
 //! Whom a broken file of accepted settings trusts, and which workflows stop a start.
 //!
 //! `gh` comes from the PATH of a process, so a look is this test program once more, with the variable `CHILD`.
-use std::fs;
-use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
-use std::process::Command;
+#[path = "../../base/tests/shared/mod.rs"]
+mod shared;
 
-use base::Computer;
+use shared::{git, once_more, path_with, program, write};
+use std::path::PathBuf;
+
 use base::repository::Clone;
-use base::systemd::Systemd;
 use github::gh::Gh;
 use github::rights::no_workflow_writes;
 use github::trust::Policy;
@@ -25,36 +24,18 @@ case "$path" in
     *) echo '{"owner": {"login": "own", "id": 1, "type": "User"}}' ;;
 esac"#;
 
-fn write(path: &Path, text: &str) {
-    fs::create_dir_all(path.parent().expect("a folder")).expect("a folder");
-    fs::write(path, text).expect("a file");
-}
-
 fn child(name: &str) -> Option<PathBuf> {
     if let Some(at) = std::env::var_os("CHILD") {
         return Some(at.into());
     }
     let folder = tempfile::tempdir().expect("a folder");
     let gh = folder.path().join("bin/gh");
-    write(&gh, GH);
-    fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).expect("it can start");
-    let path = format!("{}:{}", folder.path().join("bin").display(), std::env::var("PATH").expect("a PATH"));
-    let mut again = Command::new(std::env::current_exe().expect("this program"));
-    let done = again.args([name, "--exact", "--nocapture"]).env("CHILD", folder.path()).env("PATH", path).output().expect("it starts");
-    let said = String::from_utf8_lossy(&done.stdout);
-    assert!(done.status.success() && said.contains("1 passed"), "{said}{}", String::from_utf8_lossy(&done.stderr));
+    program(&gh, GH);
+    let path = path_with(&folder.path().join("bin"));
+    once_more(name, |again| {
+        again.env("CHILD", folder.path()).env("PATH", path);
+    });
     None
-}
-
-fn git(folder: &Path, args: &[&str]) -> String {
-    let ran = Command::new("git")
-        .args(["-c", "user.name=x", "-c", "user.email=x@example.com"])
-        .args(args)
-        .current_dir(folder)
-        .output()
-        .expect("git starts");
-    assert!(ran.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&ran.stderr));
-    String::from_utf8_lossy(&ran.stdout).trim().to_string()
 }
 
 #[test]
@@ -66,8 +47,7 @@ fn a_broken_file_of_accepted_settings_trusts_nobody_of_the_lists() {
     git(&folder, &["add", ".skills"]);
     git(&folder, &["commit", "-q", "-m", "x"]);
     let commit = git(&folder, &["rev-parse", "HEAD"]);
-    let timer = Systemd { units: at.join("units"), live: false };
-    let computer = Computer::at(&at.join("home"), at.join("state"), at.join("config"), timer, Vec::new());
+    let computer = shared::computer(&at.join("home"), &at);
     let clone = Clone { repo: "demo".into(), folder: folder.clone(), default: "main".into() };
     let user = |login: &str| Account { login: login.into(), id: Some(9), kind: "User".into() };
     let good = json!({"commit": commit, "settings": {}}).to_string();
@@ -94,8 +74,8 @@ fn a_workflow_that_may_write_stops_a_start_without_an_approval_by_a_person() {
         (given("write", true.into()), count(1), false),
         (given("write", Value::Null), count(1), false),
     ] {
-        write(&at.join("workflow"), &workflow.to_string());
-        write(&at.join("protection"), &protection.to_string());
+        write(&at.join("workflow"), workflow.to_string());
+        write(&at.join("protection"), protection.to_string());
         let said = no_workflow_writes(&clone, "https://github.com/acme/demo");
         assert_eq!(said.is_ok(), passes, "{workflow} {protection}: {said:?}");
     }

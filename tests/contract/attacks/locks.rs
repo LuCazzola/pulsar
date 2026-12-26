@@ -1,9 +1,8 @@
 //! Several computers on one project, and a default branch that somebody else changed. Two computers are two folders
 //! `PULSAR_HOME` with one GitHub.
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use contract::github::{bot, owner};
-use contract::stage::{Act, Step, TARGET, config, does, refused};
+use contract::stage::{Act, TARGET, config, does, refused};
 use contract::{Stage, world};
 use serde_json::{Value, json};
 
@@ -74,40 +73,6 @@ fn five_races() {
         assert_eq!(has(&stage, number), winners, "round {number}");
     }
     assert!(stage.locks().is_empty(), "a session that ended keeps no lock: {:?}", stage.locks());
-}
-
-#[test]
-fn a_dead_computers_lock_is_taken_over_and_a_living_ones_is_not() {
-    let stage = two(5..=5);
-    // The session on the other computer ends with a fault and keeps its lock, and nobody comes back for it. Its branch goes,
-    // so nothing but the lock says that the issue is taken.
-    stage.session_on(OTHER, "gardener", vec![does(claim(&stage, "gardener", 5))], true);
-    stage.world.git(
-        &["-C", &stage.world.path("demo.git").display().to_string(), "update-ref", "-d", &format!("refs/heads/{}", branch("gardener", 5))],
-        "",
-    );
-    let [lock] = &stage.locks()[..] else { panic!("one lock: {:?}", stage.locks()) };
-    let sign = lock.split(' ').nth(1).expect("its commit").to_string();
-
-    // This computer remembers since when it sees the same sign. An older time there takes the place of a wait.
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).expect("a clock").as_secs();
-    let file = stage.world.path("state/locks/demo.seen.json").display().to_string();
-    let remembers = |since: &str, minutes: u64| {
-        let note = json!({"issue-5": [since, now - 60 * minutes]});
-        does(stage.script(&format!("grep -q {sign} {file} || exit 99\nprintf '%s' '{note}' > {file}\n")))
-    };
-    let mine = || claim(&stage, "builder", 5);
-    let steps: Vec<Step> = vec![
-        refused(mine()),
-        remembers(&sign, 29),
-        refused(mine()),
-        remembers(&"0".repeat(40), 31), // the holder gave a new sign since then
-        refused(mine()),
-        remembers(&sign, 31),
-        does(mine()),
-    ];
-    stage.session("builder", steps);
-    assert_eq!(has(&stage, 5), ["builder"]);
 }
 
 #[test]

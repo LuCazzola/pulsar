@@ -14,9 +14,8 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use base::text::{plain_line, slug};
+use base::text::{plain_line, sha256, slug};
 use base::{Computer, Fault, Result, fail, files, routines};
-use ring::digest::{SHA256, digest};
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -348,7 +347,7 @@ fn secret() -> Result<String> {
 
 /// Whether two texts are the same. How long it takes says nothing about where they differ.
 fn same(given: &str, secret: &str) -> bool {
-    digest(&SHA256, given.as_bytes()).as_ref() == digest(&SHA256, secret.as_bytes()).as_ref()
+    sha256(given.as_bytes()) == sha256(secret.as_bytes())
 }
 
 /// Base64 as a `data:` address has it.

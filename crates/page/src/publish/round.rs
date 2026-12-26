@@ -2,6 +2,7 @@
 //! one commit. What a request does and how a talk goes on is not known here: [`Work`] says it.
 use std::collections::BTreeSet;
 
+use base::computer::seconds_now;
 use base::routines::{self, full_name};
 use base::{Computer, Fault, Result, tables, trouble};
 use serde_json::{Value, json};
@@ -59,7 +60,7 @@ impl<'a> PageLoop<'a> {
         }
         look.keep()?;
         let since = look.memory.get("waits_since").and_then(Value::as_f64).unwrap_or(0.0);
-        let young = known::seconds() - since < SOON_SECONDS;
+        let young = seconds_now() - since < SOON_SECONDS;
         let waits = tables::says(look.memory.get("again")) && young;
         Ok(near || waits || tables::says(look.memory.get("more")))
     }
@@ -107,18 +108,11 @@ impl Look<'_> {
         tree.files.keys().any(|path| !done.contains(path) && ours.iter().any(|folder| path.starts_with(folder)))
     }
 
-    fn waits(&mut self, again: bool) {
-        if again && !tables::says(self.memory.get("again")) {
-            self.memory.insert("waits_since".into(), json!(known::seconds()));
-        }
-        self.memory.insert("again".into(), again.into());
-    }
-
     /// `state.json` of each repository that changed, in one commit, with the answered requests gone.
     fn write_all(&mut self, fresh: &BTreeSet<String>) -> Result<()> {
         let written = self.memory.get("written").and_then(Value::as_f64).unwrap_or(0.0);
         let more = tables::says(self.memory.remove("more").as_ref());
-        let due = more || known::seconds() - written > ALIVE_SECONDS;
+        let due = more || seconds_now() - written > ALIVE_SECONDS;
         let mut marks = tables::table(&self.memory, "marks").clone();
         let mut drafts = Vec::new();
         let mut failed = None;
@@ -140,13 +134,9 @@ impl Look<'_> {
         }
         let sent = self.push(drafts, &gone, true)?;
         self.waits(self.left(&sent.tree));
-        self.set_blobs_all(&sent.blobs);
-        let news = json!({
-            "head": sent.commit, "blobs_at": sent.commit, "written": known::seconds(), "marks": marks, "delete": [], "more": sent.left,
-        });
-        if let Some(news) = news.as_object() {
-            self.memory.extend(news.clone());
-        }
+        self.wrote(&sent, marks);
+        self.memory.insert("written".into(), json!(seconds_now()));
+        self.memory.insert("delete".into(), json!([]));
         self.keep()?;
         failed.map_or(Ok(()), Err)
     }

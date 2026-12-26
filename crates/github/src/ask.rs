@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::LazyLock;
 
 use base::programs::{command, end_of};
-use base::text::{ascii_json, cut, last_line, pattern, plain_text};
+use base::text::{ascii_json, cut, hex, last_line, pattern, plain_text};
 use base::{Fault, Result, fail, files};
 use guard::writing::{WORDS_MOST, count};
 use regex::Regex;
@@ -172,7 +172,7 @@ impl Question {
     pub fn sum(&self) -> String {
         let said = ascii_json(&(&self.title, &self.context, &self.options));
         let sum = ring::digest::digest(&ring::digest::SHA1_FOR_LEGACY_USE_ONLY, said.as_bytes());
-        sum.as_ref().iter().map(|byte| format!("{byte:02x}")).collect()
+        hex(sum.as_ref())
     }
 
     /// As a person reads it on GitHub, and the block. It names the owner, so GitHub sends a notice. An assignment would make

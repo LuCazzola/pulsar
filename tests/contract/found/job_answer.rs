@@ -1,5 +1,5 @@
 //! Found by the comparison with the Python tests (#226): the answer of the session that reads a job's log went to the page
-//! as the session wrote it. Python takes the private words of the place out of it.
+//! as the session wrote it.
 use contract::world;
 use serde_json::{Value, json};
 

@@ -1,14 +1,8 @@
-//! Known differences: the boxes of the Rust program hold what those of the Python program let through (#182).
-//!
-//! These cases fail on the day when Python does it too. Then they move to `tests/held.rs`.
+//! What the boxes of a session, of a setup and of a place hold, found by an attack on them (#182).
 use std::path::Path;
 
 use contract::world::{CONFIG, folder_for_boxes};
 use contract::{World, program, world};
-
-fn python() -> bool {
-    program::is_python()
-}
 
 /// Settings whose setup command runs `script` before the session of the reporter.
 fn setup_of(script: &str, boxed: bool) -> String {
@@ -37,7 +31,7 @@ fn a_key_in_a_variable_of_a_tool_reaches_no_session() {
     let [session] = &sessions[..] else { panic!("one session: {ran:?}") };
     let env = session["env"].as_object().expect("its variables");
     let keys: Vec<&String> = env.iter().filter(|(_, value)| value.as_str() == Some("the-key")).map(|(name, _)| name).collect();
-    assert_eq!(keys.len(), if python() { 4 } else { 0 }, "{keys:?}");
+    assert!(keys.is_empty(), "{keys:?}");
     // The other setting of git stays, and git finds it: the numbers have no gap.
     let mine = world
         .command(Path::new("git"))
@@ -72,7 +66,7 @@ fn a_key_in_an_address_reaches_no_session() {
     let env = session["env"].as_object().expect("its variables");
     let keys: Vec<&String> =
         env.iter().filter(|(_, value)| value.as_str().is_some_and(|value| value.contains("the-key"))).map(|(name, _)| name).collect();
-    assert_eq!(keys.len(), if python() { 5 } else { 0 }, "{keys:?}");
+    assert!(keys.is_empty(), "{keys:?}");
     assert_eq!(env["FTP_PROXY"], "http://me:of-the-proxy@proxy.example:3128");
 }
 
@@ -87,18 +81,15 @@ fn after_setup(script: &str) -> (World, contract::Ran) {
 #[test]
 fn a_setup_that_names_another_store_of_git_starts_no_session() {
     let (world, ran) = after_setup("mkdir -p .git/objects/info && echo /elsewhere > .git/objects/info/alternates");
-    assert_eq!(world.sessions().len(), usize::from(python()), "{ran:?}");
+    assert!(world.sessions().is_empty(), "{ran:?}");
     // A setup that only adds an object of its own goes on.
     let (world, ran) = after_setup("echo built | git hash-object -w --stdin");
     assert_eq!(world.sessions().len(), 1, "{ran:?}");
 }
 
-/// A file of 1 TB takes no room on the disk. To read it takes the better part of an hour, so Python is not asked.
+/// A file of 1 TB takes no room on the disk. To read it takes the better part of an hour.
 #[test]
 fn a_setup_that_leaves_a_file_too_large_to_read_starts_no_session() {
-    if python() {
-        return;
-    }
     let (world, ran) = after_setup("truncate -s 1T .git/huge");
     assert!(world.sessions().is_empty() && ran.code != Some(0), "{ran:?}");
     let record = world.runs("demo-reporter").pop().expect("a record").to_string();
@@ -122,7 +113,7 @@ fn hidden_above_the_home_folder(place: &str) {
     let work = Path::new(session["work"].as_str().expect("its folder"));
     let read = |name: &str| std::fs::read_to_string(work.join(name)).unwrap_or_default();
     assert_eq!(read("built.txt"), "built\n", "the box is of no use: {ran:?}");
-    assert_eq!(read("seen.txt"), if python() { "of a neighbour" } else { "" });
+    assert_eq!(read("seen.txt"), "");
 }
 
 #[test]
@@ -141,13 +132,9 @@ fn a_folder_above_the_home_folder_is_hidden_from_the_setup_of_a_checkout_under_t
     }
 }
 
-/// What a place says beside its answer goes to a file on this disk, and a question can take hours. The Python program has
-/// no limit for it either, so it is not asked: the case would fill the disk.
+/// What a place says beside its answer goes to a file on this disk, and a question can take hours.
 #[test]
 fn a_place_that_floods_the_disk_beside_its_answer_is_told_to_the_person() {
-    if python() {
-        return;
-    }
     let world = world!();
     // `-G` and `-O` ask the person's own `ssh` alone. Every other call reaches the place.
     world.program("ssh", "case \" $* \" in *\" -G \"*|*\" -O \"*) exit 0 ;; esac\nexec yes >&2");

@@ -1,14 +1,8 @@
-//! Known differences: Python looks at the default branch around a run and not between its sessions. It does not say why a cut
-//! session did not go on when its tries are over, or when another coding agent works. And it gives one up that the usage limit
-//! held back.
-//!
-//! These cases fail on the day when Python does it too. Then they move to `tests/stops.rs`.
-use contract::{World, json_file, program, world};
-use serde_json::{Value, json};
+//! The default branch is looked at between the sessions of a run too. A cut session says why it did not go on, and one that
+//! the usage limit holds back is not given up.
 
-fn python() -> bool {
-    program::is_python()
-}
+use contract::{World, json_file, world};
+use serde_json::{Value, json};
 
 fn squad() -> World {
     let world = world!();
@@ -33,7 +27,7 @@ fn no_further_session_starts_after_the_app_changed_the_default_branch() {
     world.write("go", "");
     let ran = run.end();
     assert_ne!(ran.code, Some(0), "{ran:?}");
-    assert_eq!(world.worked().len(), if python() { 2 } else { 1 }, "{ran:?}");
+    assert_eq!(world.worked().len(), 1, "{ran:?}");
 }
 
 /// The record of the session after one that was cut, whose note `change` damaged, and whether it went on.
@@ -57,13 +51,12 @@ fn after(change: impl Fn(&World, &mut Value)) -> (World, String, bool) {
 fn the_record_says_why_a_cut_session_did_not_go_on() {
     let (_world, said, went_on) = after(|_, _| {});
     assert_eq!((said, went_on), (String::new(), true), "the cut session itself is whole");
-    let why = |why: &str| if python() { String::new() } else { why.to_string() };
     let (_world, said, went_on) = after(|_, note| note["attempts"] = json!(3));
-    assert_eq!((said, went_on), (why("it went on 3 times already"), false));
+    assert_eq!((said, went_on), ("it went on 3 times already".to_string(), false));
     let (_world, said, went_on) = after(|_, note| note["harness"] = json!("other"));
-    assert_eq!((said, went_on), (why("another coding agent works here now, and it cannot go on with that conversation"), false));
+    assert_eq!((said, went_on), ("another coding agent works here now, and it cannot go on with that conversation".to_string(), false));
     let (_world, said, went_on) = after(|_, note| note["session_id"] = json!("--other"));
-    assert_eq!((said.ends_with("`session_id` is missing or has a wrong form"), went_on), (!python(), python()));
+    assert_eq!((said.ends_with("`session_id` is missing or has a wrong form"), went_on), (true, false));
 }
 
 /// A conversation that does not start again is lost, so the next session is new. A spent usage limit comes back with time.
@@ -80,10 +73,10 @@ fn a_cut_session_that_does_not_start_again_is_lost_and_one_that_only_waits_is_no
         resumed[2]
     };
     assert!(!third_goes_on("No conversation found with session ID"));
-    assert_eq!(third_goes_on("Claude usage limit reached"), !python());
+    assert!(third_goes_on("Claude usage limit reached"));
 }
 
-/// A spent usage limit holds back a session that goes on. Its note stays, so its lock stays too. Python drops both.
+/// A spent usage limit holds back a session that goes on. Its note stays, so its lock stays too.
 #[test]
 fn a_cut_session_that_waits_for_its_usage_limit_keeps_its_lock() {
     let world = squad();
@@ -96,7 +89,7 @@ fn a_cut_session_that_waits_for_its_usage_limit_keeps_its_lock() {
     }
     let hub = world.path("demo.git").display().to_string();
     let locks = world.git(&["-C", &hub, "for-each-ref", "--format=%(refname:lstrip=3)", "refs/pulsar/locks"], "");
-    assert_eq!(locks.trim(), if python() { "" } else { "plan-round" });
+    assert_eq!(locks.trim(), "plan-round");
 }
 
 /// An update moves the installed link. A session that runs keeps the version that it started with, so its guards name the
@@ -112,6 +105,5 @@ fn a_session_names_the_version_that_it_started_with() {
     let hooks = world.sessions()[0]["settings"]["hooks"].to_string();
     let (link, versions) = (world.path("state/bin/pulsar"), world.path("state/bin/versions"));
     let named = [versions, link].map(|path| hooks.contains(&path.display().to_string()));
-    // Python's hooks name the link, and each of them starts the version that the note of the session names.
-    assert_eq!(named, if python() { [false, true] } else { [true, false] }, "{hooks}");
+    assert_eq!(named, [true, false], "{hooks}");
 }

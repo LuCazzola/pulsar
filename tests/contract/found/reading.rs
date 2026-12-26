@@ -55,7 +55,7 @@ fn unblock_releases_on_no_strangers_word() {
 fn a_pull_request_shows_no_strangers_review_or_line_comment() {
     let stage = stage();
     let mut pull = stage.issue(20, bot(), &[]);
-    pull["pull_request"] = json!({"url": "of a pull request"}); // Python takes an empty one for none
+    pull["pull_request"] = json!({"url": "of a pull request"});
     answer(&stage.world, "issues/20", 200, pull);
     answer(&stage.world, "issues/20/comments", 200, json!([]));
     let line = |id: &str, user: Value, body: &str, changed: bool| {

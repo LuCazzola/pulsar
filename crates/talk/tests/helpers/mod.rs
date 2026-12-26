@@ -2,8 +2,13 @@
 //!
 //! Programs come from the PATH of a process, and no test may change its own. So each test starts itself once more, as a process
 //! with the environment of its place.
+#[path = "../../../base/tests/shared/mod.rs"]
+mod shared;
+
+use shared::stand_in;
+use std::collections::BTreeMap;
 use std::fs;
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::fs::symlink;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::{Arc, Mutex};
@@ -20,14 +25,6 @@ pub const JOB: &str = "j0123abcd";
 pub const KEY: &str = "SERVICE_KEY = 'abcd-efgh-ijkl-mnop'";
 const PLACE: &str = "PULSAR_TEST_PLACE";
 const CONFIG: &str = "version = \"0.3.22\"\n[limits]\nfree_gb = 0\n[budget]\ndaily_usd = 100\n";
-/// The line of a script that starts a stand-in, which Cargo builds with the tests, for a test in `home`.
-fn stand_in(name: &str, home: &std::path::Path) -> String {
-    let tests = std::env::current_exe().expect("this program");
-    let program = tests.ancestors().map(|folder| folder.join("examples").join(name)).find(|program| program.is_file());
-    let program = program.expect("the stand-in: `cargo test` builds it, and `--test` alone does not");
-    format!("STAND_IN_HOME='{}' exec '{}' \"$@\"\n", home.display(), program.display())
-}
-
 /// `gh` of the person works, and one that is sent to a folder without a login does not.
 const GH: &str = "#!/bin/sh\n[ -z \"${GH_CONFIG_DIR+x}\" ] || [ -d \"$GH_CONFIG_DIR\" ] || { echo 'no login' >&2; exit 4; }\n";
 
@@ -50,21 +47,19 @@ pub fn alone(name: &str, seconds: u32, test: impl FnOnce(Place)) {
     let made = tempfile::tempdir().expect("a folder");
     let place = Place { at: made.path().canonicalize().expect("its real path") };
     place.furnish();
-    let mut again = Command::new(std::env::current_exe().expect("this program"));
-    again.args(["--exact", name, "--nocapture"]).env_clear().env(PLACE, &place.at);
-    let path = format!("{}:/usr/bin:/bin", place.path("bin").display());
-    again.envs([("PATH", path.as_str()), ("GIT_CONFIG_NOSYSTEM", "1"), ("PULSAR_NO_SYSTEMCTL", "1"), ("PULSAR_FETCH_RETRIES", "")]);
-    // What the person's shell knows, and no session may.
-    again.envs([("GH_TOKEN", "ghs-owner"), ("ANTHROPIC_API_KEY", "never"), ("PYTHONDONTWRITEBYTECODE", "1")]);
-    again.env("PULSAR_TALK_SECONDS", seconds.to_string());
-    for (name, folder) in
-        [("HOME", "home"), ("PULSAR_HOME", "state"), ("PULSAR_CONFIG", "config"), ("PULSAR_UNIT_DIR", "units"), ("TMPDIR", "tmp")]
-    {
-        again.env(name, place.path(folder));
-    }
-    let done = again.output().expect("the test starts");
-    let (out, err) = (String::from_utf8_lossy(&done.stdout), String::from_utf8_lossy(&done.stderr));
-    assert!(done.status.success() && out.contains("1 passed"), "{out}\n{err}");
+    shared::once_more(name, |again| {
+        again.env_clear().env(PLACE, &place.at);
+        let path = format!("{}:/usr/bin:/bin", place.path("bin").display());
+        again.envs([("PATH", path.as_str()), ("GIT_CONFIG_NOSYSTEM", "1"), ("PULSAR_NO_SYSTEMCTL", "1"), ("PULSAR_FETCH_RETRIES", "")]);
+        // What the person's shell knows, and no session may.
+        again.envs([("GH_TOKEN", "ghs-owner"), ("ANTHROPIC_API_KEY", "never"), ("PYTHONDONTWRITEBYTECODE", "1")]);
+        again.env("PULSAR_TALK_SECONDS", seconds.to_string());
+        for (name, folder) in
+            [("HOME", "home"), ("PULSAR_HOME", "state"), ("PULSAR_CONFIG", "config"), ("PULSAR_UNIT_DIR", "units"), ("TMPDIR", "tmp")]
+        {
+            again.env(name, place.path(folder));
+        }
+    });
 }
 
 /// Whether something becomes true in some seconds.
@@ -92,8 +87,7 @@ impl Place {
     }
 
     fn program(&self, name: &str, text: &str) {
-        self.write(name, text);
-        fs::set_permissions(self.path(name), fs::Permissions::from_mode(0o755)).expect("a program can start");
+        shared::program(&self.path(name), text);
     }
 
     fn git(&self, args: &[&str]) {
@@ -112,7 +106,7 @@ impl Place {
         self.write("home/.claude/.credentials.json", "{}");
         self.write("config/demo.app.pem", "the key of the app");
         self.write("state/setup/demo.json", r#"{"ready": "2026-12-24"}"#);
-        self.program("bin/claude", &format!("#!/bin/sh\n{}", stand_in("claude-of-talk", &self.path(""))));
+        self.program("bin/claude", &stand_in("claude-of-talk", &self.path("")));
         self.program("bin/gh", &format!("{GH}{}", stand_in("gh-of-talk", &self.path(""))));
         self.write("theirs/.skills/pulsar/config.toml", CONFIG);
         self.write("theirs/keys/live.env", &format!("MODE=x\n{KEY}\n"));
@@ -142,6 +136,20 @@ impl Place {
         let computer = Arc::new(Computer::here().expect("this computer"));
         base::repository::Clone::open(&computer, "demo", URL).expect("a clone");
         Talks::of(&computer, "demo", URL)
+    }
+
+    /// The interviews, as the page shows them.
+    pub fn shown(&self) -> Vec<Value> {
+        self.page_shows().0
+    }
+
+    /// What the page shows about each job.
+    pub fn shown_jobs(&self) -> BTreeMap<String, Value> {
+        self.page_shows().1
+    }
+
+    fn page_shows(&self) -> (Vec<Value>, BTreeMap<String, Value>) {
+        page::shown_talks(&Computer::here().expect("this computer"), "demo").expect("what the page shows")
     }
 
     /// The last messages of the next sessions.
@@ -228,7 +236,7 @@ pub fn settle(talks: &Talks, jobs: &Arc<OneJob>) {
 }
 
 /// The interview as the page shows it, after the turn that waits.
-pub fn next(talks: &Talks) -> Value {
+pub fn next(place: &Place, talks: &Talks) -> Value {
     settle(talks, &Arc::default());
-    talks.shown().into_iter().find(|talk| talk["id"] == TALK).expect("the talk")
+    place.shown().into_iter().find(|talk| talk["id"] == TALK).expect("the talk")
 }

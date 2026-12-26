@@ -12,7 +12,8 @@ use std::fmt;
 use std::str::FromStr;
 use std::sync::LazyLock;
 
-use base::text::{pattern, plain_line, slug};
+use base::text::{pattern, plain_line, random, slug};
+use base::trouble::time;
 use base::{Computer, Fault, Result, files, tables, trouble};
 use jiff::Timestamp;
 use regex::Regex;
@@ -20,7 +21,7 @@ use serde_json::{Value, json};
 
 use crate::clock::{Moment, ages};
 use crate::hands::{Hands, NotPushed, Tray};
-use crate::identity::{Identity, random};
+use crate::identity::Identity;
 
 const PLACE: &str = "refs/pulsar/locks/";
 /// The holder gives a new sign after this many seconds.
@@ -305,8 +306,8 @@ impl<'a> Locks<'a> {
     fn sign(&self, name: Name, old: &str, tray: &Tray) -> Result<String, NotPushed> {
         let made = || -> Result<String> {
             let person = person(self.computer);
-            let at = Timestamp::now().strftime("%Y-%m-%dT%H:%M:%SZ").to_string(); // for a person who looks. Nothing reads it
-            let note = json!({"owner": self.owner, "computer": self.here.name, "at": at, "sign": random()?, "person": person});
+            let at = time(Timestamp::now()); // for a person who looks. Nothing reads it
+            let note = json!({"owner": self.owner, "computer": self.here.name, "at": at, "sign": random::<16>()?, "person": person});
             let empty = tray.git(&["hash-object", "-t", "tree", "-w", "/dev/null"])?;
             tray.git(&["-c", "user.name=pulsar", "-c", "user.email=pulsar@localhost", "commit-tree", "-m", &note.to_string(), &empty])
         };

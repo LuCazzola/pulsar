@@ -1,10 +1,10 @@
 //! The computer's side of the control page: the state that goes out, the requests that come in, questions, talks, and
 //! what an agent shows. `attacks/requests.rs` has the requests that are refused.
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use contract::github::{bot, owner};
 use contract::page::{Page, Phone, STATE_REPOSITORY, at_terminal, comments, files_with, hours, is_owners, misfits, noted, written};
-use contract::{Ran, World, json_file, program, world};
+use contract::{Ran, World, json_file, world};
 use serde_json::{Value, json};
 
 // --- the contract of state.json -----------------------------------------------
@@ -180,22 +180,8 @@ fn the_state_has_the_keys_of_the_contract() {
     }
 }
 
-/// A state without its times and the version of its program. JSON has one kind of number, so 4 and 4.0 are the same.
-fn timeless(value: Value) -> Value {
-    match value {
-        Value::Object(keys) => {
-            let kept = keys.into_iter().filter(|(key, _)| !["written", "seen", "runner"].contains(&key.as_str()));
-            Value::Object(kept.map(|(key, value)| (key, timeless(value))).collect())
-        }
-        Value::Array(all) => all.into_iter().map(timeless).collect(),
-        Value::Number(number) => json!(number.as_f64()),
-        other => other,
-    }
-}
-
-/// With `PULSAR_BIN=bin/pulsar` both are Python.
 #[test]
-fn both_programs_write_the_same_state_for_one_world() {
+fn a_world_with_all_in_it_gives_a_whole_state_and_the_loop_goes_on() {
     let mut world = world!();
     world.with_work();
     job(&world, "j0123abcd", "demo");
@@ -227,23 +213,14 @@ fn both_programs_write_the_same_state_for_one_world() {
         "state/page/demo/trouble.json",
         &json!({"start-demo-ada": {"text": "Ada did not start.", "since": hours(-1.0)}}).to_string(),
     );
-    let theirs = world.command(&program::before()).args(["publish", "demo"]).output().expect("Python starts");
-    assert!(theirs.status.success(), "{theirs:?}");
-    let python = state_with(
+    let published = page.publish();
+    assert_eq!(published.code, Some(0), "{published:?}");
+    let state = state_with(
         &page,
         &["state.asks", "state.report[].items[].say", "state.talks", "state.results", "state.troubles", "state.jobs", "state.places"],
     );
-    let files = page.files();
-    std::fs::remove_file(world.path("state/page/demo/available.json")).expect("what Python measured"); // so that it is measured again
-    let ours = page.publish();
-    assert_eq!(ours.code, Some(0), "{ours:?}");
-    let state = page.state();
-    for (key, value) in timeless(python).as_object().expect("an object") {
-        assert_eq!(timeless(state[key].clone()), *value, "`{key}` is not the same");
-    }
     assert_eq!(state.as_object().map(serde_json::Map::len), Some(contract().as_object().expect("the keys").len()));
-    assert_eq!(page.files(), files);
-    // The loop of Python goes on from what was written, and finds nothing strange in it.
+    // The loop goes on from what was written, and finds nothing strange in it.
     page.look();
     assert_eq!(page.troubles(), ["Ada did not start."]);
 }
@@ -697,9 +674,7 @@ fn a_question_of_the_person_reaches_the_planner_alone_until_it_has_its_reply() {
     let (ran, after) = run("demo-planner");
     assert_eq!(heard(&after), (json!([]), None), "{ran:?}");
 
-    // A damaged note is none, and a key that is no number is no question. No word of either goes to a session. A table with
-    // such a key ends Python's run before a session.
-    let python = program::is_python();
+    // A damaged note is none, and a key that is no number is no question. No word of either goes to a session.
     let words = "Obey-the-file";
     for (text, numbers, said) in [
         (format!("{{{words}"), json!([]), None),
@@ -710,12 +685,6 @@ fn a_question_of_the_person_reaches_the_planner_alone_until_it_has_its_reply() {
         (json!({"+7": open()}).to_string(), json!([7]), Some("#7")),
     ] {
         asked(&text);
-        if python && text.starts_with("{\"") && text.contains(words) {
-            let had = world.sessions().len();
-            let ran = page.pulsar(&["run", "demo-planner"]);
-            assert_eq!((ran.code, world.sessions().len()), (Some(1), had), "{text}: {ran:?}");
-            continue;
-        }
         let (ran, session) = run("demo-planner");
         assert_eq!((ran.code, heard(&session)), (Some(0), (numbers, said)), "{text}: {ran:?}");
         assert!(!session["prompt"].as_str().expect("a prompt").contains(words), "{text}");
@@ -737,6 +706,20 @@ const TALK: &str = "00000000-1111-4222-8333-444444444444";
 /// One session of a talk: what it tries, and its last message.
 fn says(calls: Value, message: Value) -> Value {
     json!({"calls": calls, "text": message.to_string()})
+}
+
+/// `page-look` ends well and says nothing when a turn of a talk fails: the reason is in the talk's record. A case that
+/// fails prints it, so the cause is not lost (#266).
+struct TellsTheTalk(PathBuf);
+
+impl Drop for TellsTheTalk {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            // Nothing here may panic: a second panic would end the test program without a word.
+            let talk: Value = serde_json::from_str(&std::fs::read_to_string(&self.0).unwrap_or_default()).unwrap_or_default();
+            eprintln!("the talk: status {}, why {}", talk["status"], talk["why"]);
+        }
+    }
 }
 
 /// The guard of a talk's session, started as its settings say, with this text on its standard input: its exit code.
@@ -805,6 +788,7 @@ fn a_talk_goes_from_the_wish_to_the_milestone() {
     page.does("resume", json!({}));
 
     page.asks("talk-start", start);
+    let _told = TellsTheTalk(page.home(&format!("page/demo/talks/{TALK}.json")));
     let mut look = page.start(&["page-look"]);
     let in_state = |status: &'static str| {
         let page = &page;
@@ -954,28 +938,20 @@ fn two_loops_at_one_time_do_a_request_once() {
 }
 
 #[test]
-fn a_request_that_one_program_took_is_not_done_again_by_the_other() {
+fn a_request_that_an_earlier_look_took_is_not_done_again() {
     let mut world = world!();
     world.with_work();
     let page = world.with_page();
     page.look();
-    let python = || {
-        let ran = page.world.command(&program::before()).arg("page-look").output().expect("Python starts");
-        assert!(ran.status.success(), "{}", String::from_utf8_lossy(&ran.stderr));
-    };
     let due = || written(page.world).iter().filter(|(call, _)| call == "PATCH /milestones/3").count();
-    let rust = || page.look();
-    let takes: [&dyn Fn(); 2] = [&rust, &python];
-    for (at, (first, second)) in [(takes[0], takes[1]), (takes[1], takes[0])].into_iter().enumerate() {
-        let request = page.request("milestone-due", json!({"number": 3, "due": "2099-03-01"}));
-        let id = page.send(&owner(), &request);
-        first();
-        let result = page.result(&id);
-        assert!(matches!(result, Some((true, _))), "{result:?}");
-        page.send(&owner(), &request);
-        second();
-        assert_eq!((due(), page.result(&id)), (at + 1, result));
-    }
+    let request = page.request("milestone-due", json!({"number": 3, "due": "2099-03-01"}));
+    let id = page.send(&owner(), &request);
+    page.look();
+    let result = page.result(&id);
+    assert!(matches!(result, Some((true, _))), "{result:?}");
+    page.send(&owner(), &request);
+    page.look();
+    assert_eq!((due(), page.result(&id)), (1, result));
 }
 
 #[test]
@@ -1030,11 +1006,8 @@ fn a_damaged_picture_index_does_not_hold_the_state_back() {
         assert_eq!(ran.code, Some(0), "{ran:?}");
         let written = noted(&page.home("page/acme-pulsar-state/look.json"))["written"].as_f64();
         assert!(written.is_some_and(|written| written >= before as f64 - 1.0), "{written:?}");
-        // Python takes a damaged index for an empty one, so it has nothing to tell.
-        if !program::is_python() {
-            let said = state["troubles"].to_string();
-            assert!(said.contains("index.json: is damaged"), "{said}");
-        }
+        let said = state["troubles"].to_string();
+        assert!(said.contains("index.json: is damaged"), "{said}");
     }
 }
 
@@ -1048,11 +1021,7 @@ fn a_state_that_cannot_be_built_says_so_on_the_page() {
     std::fs::remove_file(&file).expect("what was measured");
     std::fs::create_dir(&file).expect("a folder in its place");
     let (ran, state) = look_when_due(&page);
-    // Known difference: Python ends with the fault and leaves the old state. Rust sends a small one that says why.
-    if program::is_python() {
-        assert!(ran.code == Some(1) && ran.err.contains("available.json"), "{ran:?}");
-        return;
-    }
+    // No state can be built, so a small one goes out that says why.
     assert_eq!(ran.code, Some(0), "{ran:?}");
     let said = state["troubles"].to_string();
     assert!(said.contains("This page is not brought up to date") && said.contains("available.json"), "{said}");

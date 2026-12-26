@@ -7,10 +7,9 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
-use base::text::{ascii_json, pattern, printable};
+use base::text::{ascii_json, pattern, printable, sha256};
 use base::{Computer, Fault, Result, Table, fail, files, tables};
 use regex::Regex;
-use ring::digest::{SHA256, digest};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -231,7 +230,7 @@ impl Place {
             images,
             data,
             limits: tables::get(found, "limits"),
-            digest: digest(&SHA256, measured.as_bytes()).as_ref().iter().map(|byte| format!("{byte:02x}")).collect(),
+            digest: sha256(measured.as_bytes()),
         })
     }
 

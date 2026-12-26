@@ -173,10 +173,15 @@ pub fn without_table(text: &str, table: &str) -> String {
     out.join("\n").trim_end().to_string() + "\n"
 }
 
-/// Give back the file of this computer as it was before a change that failed.
-pub fn restore(computer: &Computer, repo: &str, before: Option<&str>) -> Result<()> {
+/// Run a change of this computer's file, and give the file back as it was when it fails. `write` gets the old text, and `same`
+/// ends the words "nothing changed".
+pub fn or_restore(computer: &Computer, repo: &str, same: &str, write: impl FnOnce(Option<&str>) -> Result<()>) -> Result<()> {
     let path = path(computer, repo);
-    before.map_or_else(|| files::remove(&path), |text| files::write_whole(&path, text))
+    let before = files::text(&path)?;
+    write(before.as_deref()).or_else(|fault| {
+        before.as_deref().map_or_else(|| files::remove(&path), |text| files::write_whole(&path, text))?;
+        fail(format!("nothing changed{same}: {fault}"))
+    })
 }
 
 /// A setting out of an agent's file as this file has it: a limit is a number.

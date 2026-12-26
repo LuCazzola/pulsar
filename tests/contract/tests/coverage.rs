@@ -30,12 +30,8 @@ fn names(rows: &[(String, String)]) -> BTreeSet<String> {
     names
 }
 
-/// The commands that a `--help` text lists. What Python has as a script of its own, and `help` itself, are none.
+/// The commands that a `--help` text lists. `help` itself is none.
 fn listed(help: &str) -> BTreeSet<String> {
-    // argparse writes them as `{a,b}`, and clap one in each line under `Commands:`.
-    if let Some((names, _)) = help.split_once('{').and_then(|(_, rest)| rest.split_once('}')) {
-        return names.split(',').map(|name| name.split_whitespace().collect()).collect();
-    }
     let below = help.split_once("\nCommands:\n").map_or("", |(_, rest)| rest);
     let lines = below.lines().take_while(|line| !line.is_empty());
     let names = lines.filter_map(|line| line.strip_prefix("  ")?.split_whitespace().next());
@@ -67,8 +63,7 @@ fn each_command_and_each_lock_has_a_line() {
 
 #[test]
 fn each_line_names_a_case_that_is_there_or_says_why_not() {
-    // `python/` goes with the Python program, as the cases in it do.
-    for folder in ["tests", "attacks", "found", "python"].into_iter().filter(|folder| *folder != "python" || program::python().is_file()) {
+    for folder in ["tests", "attacks", "found"] {
         for file in std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join(folder)).expect("a folder of cases") {
             let name = file.expect("a file of cases").file_name().into_string().expect("a name");
             let line = format!("mod {};", name.trim_end_matches(".rs"));
@@ -84,13 +79,8 @@ fn each_line_names_a_case_that_is_there_or_says_why_not() {
     for (name, covered) in rows(TABLE, |_| true) {
         assert!(case.is_match(&covered) || task.is_match(&covered) || covered.starts_with("None: "), "{name}: {covered}");
         for found in case.captures_iter(&covered) {
-            // These go with the Python program: the step from it, and the case that needs its `run` (#147).
-            let goes = &found[1] == "from_python" || &found[2] == "a_dead_computers_lock_is_taken_over_and_a_living_ones_is_not";
-            if goes && !program::python().is_file() {
-                continue;
-            }
             let here = Path::new(env!("CARGO_MANIFEST_DIR"));
-            let there = ["tests", "attacks", "found", "python"].iter().any(|folder| {
+            let there = ["tests", "attacks", "found"].iter().any(|folder| {
                 let text = std::fs::read_to_string(here.join(folder).join(format!("{}.rs", &found[1]))).unwrap_or_default();
                 text.contains(&format!("fn {}()", &found[2]))
             });

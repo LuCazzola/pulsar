@@ -1,8 +1,12 @@
 //! A release as a computer gets it: `release/installer.sh`, `pulsar update` and the way back. A small server of this test
 //! stands in for the release page.
+#[path = "../../base/tests/shared/mod.rs"]
+mod shared;
+
+use shared::program;
 use std::fs;
 use std::io::Write;
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::Arc;
@@ -22,16 +26,6 @@ fn says(version: &str) -> Vec<u8> {
 
 fn text(done: &Output) -> String {
     String::from_utf8_lossy(&done.stdout).into_owned() + &String::from_utf8_lossy(&done.stderr)
-}
-
-/// `cp` writes it: a program that another test starts at this moment would hold a file of ours open.
-fn program(path: &Path, bytes: &[u8]) {
-    let text = path.with_extension("text");
-    fs::create_dir_all(path.parent().expect("a folder")).expect("a folder");
-    fs::write(&text, bytes).expect("a file");
-    fs::set_permissions(&text, fs::Permissions::from_mode(0o755)).expect("a program can start");
-    assert!(Command::new("cp").arg(&text).arg(path).status().expect("cp starts").success());
-    fs::remove_file(text).expect("the text");
 }
 
 /// A computer with a coding agent that says "yes" to each command, and the site of the releases.

@@ -60,7 +60,7 @@ impl<'world> Session<'world> {
                 env.insert(name.into(), value.as_str().unwrap_or("").into());
             }
         }
-        let session = Session { hooks: hooks(&given, &run, &work), world, run, env, given };
+        let session = Session { hooks: hooks(&given, &work), world, run, env, given };
         fs::create_dir_all(session.temporary()).expect("this folder ended with the run too");
         // The runner answers requests through this folder. It has gone, and without the folder nobody waits for it.
         let _ = fs::remove_dir_all(session.beside("answers"));
@@ -234,19 +234,17 @@ pub fn call(tool: &str, input: &Value) -> String {
     json!({"hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": input, "cwd": "{work}"}).to_string()
 }
 
-/// The hook of each guard in `src/guards.rs`, as the settings of the session have it. The program that ran the session wrote
-/// them: the one under test, or Python in the one case that needs Python's `run`.
-fn hooks(given: &Value, run: &Path, work: &Path) -> Vec<Hook> {
+/// The hook of each guard in `src/guards.rs`, as the settings of the session have it. The program under test wrote them.
+fn hooks(given: &Value, work: &Path) -> Vec<Hook> {
     let listed = given["settings"]["hooks"]["PreToolUse"].as_array().expect("the hooks of the session");
     let written = |hook: &Value| hook["hooks"][0]["command"].as_str().map(str::to_string);
-    let by_python = listed.iter().filter_map(written).any(|command| command.contains("python3 "));
-    let ran = if by_python { program::python() } else { program::under_test() };
+    let ran = program::under_test();
     let hook = |guard: &guards::Guard| {
-        let words = guard.command(&ran, &run.join("guard.py"), work)[1..].join(" "); // the first can have its whole path
+        let words = guard.command(&ran, work)[1..].join(" "); // the first can have its whole path
         let command = |hook: &Value| written(hook).filter(|text| text.contains(&words));
         let found = listed.iter().find_map(|hook| Some((hook["matcher"].as_str()?, command(hook)?)));
         let (sees, command) = found.unwrap_or_else(|| panic!("no hook starts the {} guard", guard.name));
         Hook { name: guard.name, sees: Regex::new(&format!("^(?:{sees})$")).expect("a matcher is a pattern"), command }
     };
-    guards::of(&ran).guards.iter().map(hook).collect()
+    guards::GUARDS.iter().map(hook).collect()
 }

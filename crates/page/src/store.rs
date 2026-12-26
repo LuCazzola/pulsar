@@ -4,8 +4,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
-use std::time::{SystemTime, UNIX_EPOCH};
 
+use base::computer::seconds_now;
 use base::ordered::Ordered;
 use base::text::{self, pattern};
 use base::{Computer, Fault, Result, Table, fail, files, tables};
@@ -88,7 +88,7 @@ impl Store {
         let all: Ordered<Table> = serde_json::from_str(&text).map_err(|_| damaged())?;
         let mut items =
             all.0.into_iter().map(|(id, table)| Some((id, Kept::read(table)?))).collect::<Option<Vec<_>>>().ok_or_else(damaged)?;
-        let now = now();
+        let now = seconds_now();
         items.retain(|(_, kept)| now - kept.at < SECONDS_KEPT);
         Ok(items)
     }
@@ -153,7 +153,7 @@ impl Store {
             }
             let id = item.id();
             let before = items.iter().position(|(other, _)| *other == id).map(|at| items.remove(at).1);
-            let (at, was_asked) = before.map_or_else(|| (now(), false), |before| (before.at, before.asked));
+            let (at, was_asked) = before.map_or_else(|| (seconds_now(), false), |before| (before.at, before.asked));
             items.push((id, Kept { item, at, by: by.into(), asked: asked || was_asked }));
             taken.count += 1;
         }
@@ -187,10 +187,6 @@ impl Store {
         }
         Ok(())
     }
-}
-
-fn now() -> f64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |since| since.as_secs_f64())
 }
 
 /// The folder in which a session left what it shows, held open. The session can put a link or another folder under its name
@@ -315,7 +311,7 @@ mod tests {
     }
 
     fn name(data: &[u8]) -> String {
-        format!("{}.png", crate::sha256(data))
+        format!("{}.png", base::text::sha256(data))
     }
 
     fn picture(task: u32, file: &str) -> Value {
@@ -326,7 +322,7 @@ mod tests {
     fn what_a_session_showed_is_kept_with_its_time_and_its_constellation() {
         let case = Case::new();
         let file = case.picture(1, 5);
-        let begin = now();
+        let begin = seconds_now();
         assert_eq!(case.collect(), Taken { count: 1, refused: vec![] });
         let items = case.store.items().expect("a whole index");
         let (id, kept) = &items[0];
@@ -489,7 +485,7 @@ mod tests {
 
         let mut index: Value = serde_json::from_slice(&fs::read(case.store.index()).expect("it")).expect("JSON");
         for (_, one) in index.as_object_mut().expect("an object") {
-            one["at"] = json!(now() - SECONDS_KEPT - 1.0);
+            one["at"] = json!(seconds_now() - SECONDS_KEPT - 1.0);
         }
         fs::write(case.store.index(), index.to_string()).expect("it is written");
         assert_eq!(case.tasks(), [0; 0]);

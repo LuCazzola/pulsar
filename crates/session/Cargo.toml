@@ -1,13 +1,13 @@
 [package]
 name = "session"
 description = "One session of a coding agent: its account, its environment, its texts, its setup in a box, and the locked start."
-version = "0.4.0-dev"
+version = "0.4.0"
 edition = "2024"
 license = "MIT"
 publish = false
 
 [dependencies]
-base = { path = "../base", version = "0.4.0-dev" }
+base = { path = "../base", version = "0.4.0" }
 regex = "1"
 ring = "0.17"
 rustix = { version = "1", features = ["fs", "process"] }

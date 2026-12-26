@@ -1,9 +1,7 @@
-//! Known differences: `pulsar verify` of the Python program hands logins of the person to the setup command and to the
-//! session of its checks.
-//!
-//! The case fails on the day when Python does not do it either. Then it moves to `tests/setup.rs`.
+//! `pulsar verify` hands no login of the person to the setup command, nor to the session of its checks.
+
+use contract::world;
 use contract::world::{ACME, CONFIG};
-use contract::{program, world};
 
 /// The variables that lead to a login of the person.
 const LOGINS: [&str; 8] = [
@@ -34,18 +32,15 @@ fn the_setup_and_the_checks_of_verify_get_no_login_of_the_person() {
         world.set(name, "http://harmless.example");
     }
     world.set("NO_PROXY", "*"); // the proxy is not there, and the program reaches GitHub without it
-    let python = program::is_python();
 
     let ran = world.pulsar(&["verify", "."]);
     let sessions = world.sessions();
     let checks = sessions.first().unwrap_or_else(|| panic!("no session: {ran:?}"));
     let env = checks["env"].as_object().expect("its variables");
     let found: Vec<&str> = LOGINS.into_iter().filter(|name| env.contains_key(*name)).collect();
-    // Python takes out those with a token or a socket by their names. The setup box takes the desktop's bus out too.
-    let kept = ["GIT_ASKPASS", "SSH_ASKPASS", "GIT_SSH_COMMAND", "DBUS_SESSION_BUS_ADDRESS"];
-    assert_eq!(found, if python { kept.to_vec() } else { vec![] }, "{ran:?}");
+    assert_eq!(found, Vec::<&str>::new(), "{ran:?}");
     // The check passes only when the setup command saw none of them.
-    assert_eq!(ran.lines_with(&["pass  test ! -s leaked.txt"]).len(), usize::from(!python), "{ran:?}");
+    assert_eq!(ran.lines_with(&["pass  test ! -s leaked.txt"]).len(), 1, "{ran:?}");
     for name in HARMLESS {
         assert_eq!(env[name], "http://harmless.example", "{name}");
     }

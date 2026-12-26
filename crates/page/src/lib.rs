@@ -48,7 +48,7 @@ pub use jobs_view::facts_of as job_facts;
 pub use jobs_view::without_private as job_text;
 pub use known::{note_question, open_questions};
 pub use publish::{PageLock, PageLoop, Work};
-pub use state::available;
+pub use state::{available, shown_talks};
 
 /// The folder in a working copy that is the session's own, and the one in it with what the session shows.
 const SCRATCH: &str = ".pulsar-run";
@@ -58,7 +58,3 @@ const FOLDER: &str = "show";
 const FILES_MOST: usize = 20;
 /// The most bytes of a note, and of a file with the numbers of a chart.
 const NOTE_BYTES: u64 = 200_000;
-
-fn sha256(bytes: &[u8]) -> String {
-    ring::digest::digest(&ring::digest::SHA256, bytes).as_ref().iter().map(|byte| format!("{byte:02x}")).collect()
-}

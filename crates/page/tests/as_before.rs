@@ -1,9 +1,11 @@
 //! What the program before kept of a session, and the code that it drew, are in `fixed/`. This crate does the same.
+#[path = "../../base/tests/shared/mod.rs"]
+mod shared;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use base::systemd::Systemd;
-use base::{Computer, Table};
+use base::Table;
 use page::chart::Chart;
 use page::item::{Item, What};
 use page::store::Store;
@@ -36,8 +38,7 @@ fn is_kept_as(home: &Path, fixed: &str) {
 
 /// How many things were taken and how many were refused.
 fn collects(home: &Path, work: &Path) -> (usize, usize) {
-    let timer = Systemd { units: home.join("units"), live: false };
-    let computer = Computer::at(home, home.join("state"), home.join("config"), timer, Vec::new());
+    let computer = shared::computer(home, home);
     let taken = Store::of(&computer, "demo").collect(work, "nightly").expect("no fault of the runner");
     (taken.count, taken.refused.len())
 }

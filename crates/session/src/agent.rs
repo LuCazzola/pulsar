@@ -113,6 +113,17 @@ pub enum End {
     Ended(Answer),
 }
 
+impl End {
+    /// What the session cost: nothing when it did not start, and None when nobody can tell.
+    pub fn cost_usd(&self) -> Option<f64> {
+        match self {
+            End::NotStarted { .. } => Some(0.0),
+            End::Ended(answer) => answer.cost_usd,
+            End::TimedOut => None,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct Answer {
     /// The last message.

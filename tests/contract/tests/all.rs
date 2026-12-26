@@ -41,8 +41,6 @@ mod desk;
 mod doctor;
 #[path = "../found/file_name.rs"]
 mod file_name;
-#[path = "../python/from_python.rs"]
-mod from_python;
 #[path = "../found/guard_github.rs"]
 mod guard_github;
 #[path = "../found/guard_ways.rs"]

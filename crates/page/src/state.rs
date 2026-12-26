@@ -1,7 +1,9 @@
 //! `state.json`: what the control page shows, from GitHub and from this computer, with no model. The page reads its keys, so
 //! each one stays.
+use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
+use base::computer::seconds_now;
 use base::routines::{agent_in, in_constellation, members};
 use base::text::{cut, json, line_of, pattern, plain_text, slug};
 use base::version::Version;
@@ -14,7 +16,7 @@ use serde_json::{Value, json};
 use session::offers;
 
 use crate::jobs_view;
-use crate::known::{Known, Task, seconds};
+use crate::known::{Known, Task};
 use crate::plain::{LINE, capital};
 use crate::report::{self, run_line};
 use crate::store::{Kept, Store};
@@ -37,9 +39,9 @@ pub enum Depth {
 pub fn build(computer: &Computer, repo: &str, full: &str, known: &Known, depth: Depth) -> Result<Value> {
     let here = Identity::here(computer)?;
     let page = computer.state.join("page").join(repo);
-    let (routines, talks, media) = match depth {
-        Depth::Whole => (routines::of(computer, repo), talks(computer, repo)?, Store::of(computer, repo).items()?),
-        Depth::Bare => (Vec::new(), Vec::new(), Vec::new()),
+    let (routines, (talks, about_jobs), media) = match depth {
+        Depth::Whole => (routines::of(computer, repo), shown_talks(computer, repo)?, Store::of(computer, repo).items()?),
+        Depth::Bare => Default::default(),
     };
     let ask = |ask: &Table| {
         let shown = media.iter().find(|(id, _)| id == tables::text(ask, "media")).map(|(_, kept)| Kept::for_the_page(kept));
@@ -58,7 +60,7 @@ pub fn build(computer: &Computer, repo: &str, full: &str, known: &Known, depth: 
         Depth::Bare => Vec::new(),
     };
     let results = files::text(&page.join("results.json"))?.and_then(|text| serde_json::from_str::<Vec<Value>>(&text).ok());
-    let said = |job: &str| talks.iter().find(|talk| talk.kind == "job" && talk.id == job).map_or(Value::Null, Talk::about_a_job);
+    let said = |job: &str| about_jobs.get(job).cloned().unwrap_or_default();
     Ok(json!({
         "v": 1, "written": "", "repo": full, "runner": Version::mine().to_string(), "paused": pause::on(computer, repo),
         "computers": [{"id": here.id, "name": here.name, "serves": true}],
@@ -71,7 +73,7 @@ pub fn build(computer: &Computer, repo: &str, full: &str, known: &Known, depth: 
         "milestones": known.milestones, "tasks": known.tasks, "merged": known.merged,
         "runs": runs_of(computer, &routines)?,
         "report": report::build(computer, &routines, &known.work, &media)?,
-        "talks": talks.iter().filter(|talk| talk.kind.is_empty()).map(Talk::shown).collect::<Vec<_>>(),
+        "talks": talks,
         "results": results.unwrap_or_default(),
         "jobs": jobs_view::jobs(computer, repo, said)?, "places": jobs_view::places(computer, full)?,
     }))
@@ -149,14 +151,14 @@ fn timed(computer: &Computer, repo: &str, found: Vec<(String, String)>) -> Vec<V
 pub fn available(computer: &Computer, repo: &str) -> Result<Value> {
     let file = computer.state.join("page").join(repo).join("available.json");
     let mut known = files::note(&file);
-    let age = seconds() - known.get("at").and_then(Value::as_f64).unwrap_or(0.0);
+    let age = seconds_now() - known.get("at").and_then(Value::as_f64).unwrap_or(0.0);
     if age <= OFFERS_SECONDS
         && let Some(found) = known.remove("found")
     {
         return Ok(found);
     }
     let found = offers::for_the_page(computer, &offers::found(computer, repo)?);
-    files::write_whole(&file, &json(&json!({"at": seconds(), "found": found})))?;
+    files::write_whole(&file, &json(&json!({"at": seconds_now(), "found": found})))?;
     Ok(found)
 }
 
@@ -331,21 +333,21 @@ struct Draft {
     limits: Vec<String>,
 }
 
-fn talks(computer: &Computer, repo: &str) -> Result<Vec<Talk>> {
+/// The talks of one repository as `state.json` has them: the interviews, the oldest first, and what was said about each
+/// job, by the id of the job.
+pub fn shown_talks(computer: &Computer, repo: &str) -> Result<(Vec<Value>, BTreeMap<String, Value>)> {
     let mut found = Vec::new();
     for file in files::with_ending(&computer.state.join("page").join(repo).join("talks"), "json") {
         let Some(table) = files::object(&file)? else { continue }; // it ended since
         found.push(serde_json::from_value::<Talk>(Value::Object(table)).map_err(|error| base::Fault::at(&file, error))?);
     }
     found.sort_by(|one, other| one.made.total_cmp(&other.made));
-    Ok(found)
+    let (jobs, interviews): (Vec<Talk>, Vec<Talk>) = found.into_iter().partition(|talk| talk.kind == "job");
+    let said = |talk: Talk| (talk.id, json!({"say": talk.said, "thinking": talk.status == "thinking", "why": talk.why}));
+    Ok((interviews.iter().filter(|talk| talk.kind.is_empty()).map(Talk::shown).collect(), jobs.into_iter().map(said).collect()))
 }
 
 impl Talk {
-    fn about_a_job(&self) -> Value {
-        json!({"say": self.said, "thinking": self.status == "thinking", "why": self.why})
-    }
-
     fn shown(&self) -> Value {
         let ask = if self.status == "asking" { &self.ask } else { &Value::Null };
         let draft = self.draft.as_ref().filter(|_| ["draft", "done"].contains(&self.status.as_str()));

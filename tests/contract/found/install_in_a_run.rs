@@ -62,9 +62,6 @@ fn succeeds(world: &World, args: &[&str]) {
 
 #[test]
 fn an_install_refuses_while_a_run_of_the_old_program_works() {
-    if program::is_python() {
-        return; // the program in Python has no such check
-    }
     let world = team();
     // The version that a way back would take, installed while nothing runs.
     succeeds(&world, &["install"]);
@@ -90,9 +87,6 @@ fn an_install_refuses_while_a_run_of_the_old_program_works() {
 
 #[test]
 fn an_install_names_how_to_end_an_agent_that_runs_alone() {
-    if program::is_python() {
-        return;
-    }
     let world = team();
     install_the_old(&world);
     let run = world.start(&["run", "demo-zoe"]);
@@ -107,9 +101,6 @@ fn an_install_names_how_to_end_an_agent_that_runs_alone() {
 /// The run holds its lock all the same, and the command that the refusal names ends it.
 #[test]
 fn an_install_finds_a_run_whose_routine_is_removed_or_damaged() {
-    if program::is_python() {
-        return;
-    }
     let world = team();
     install_the_old(&world);
     let run = world.start(&["run", "demo-squad"]);
@@ -133,9 +124,6 @@ fn an_install_finds_a_run_whose_routine_is_removed_or_damaged() {
 /// A talk of the control page runs in the loop of the page, which holds `page.lock`.
 #[test]
 fn an_install_refuses_while_a_talk_of_the_old_program_works() {
-    if program::is_python() {
-        return;
-    }
     let world = team();
     install_the_old(&world);
     let talk = |status: &str| world.write("state/page/demo/talks/abc.json", &json!({"status": status}).to_string());
@@ -175,9 +163,6 @@ fn newer_copy(world: &World) -> PathBuf {
 /// A session of this program names it by the folder of its version, so the way back needs no check.
 #[test]
 fn the_way_back_leaves_a_run_of_this_program_whole() {
-    if program::is_python() {
-        return;
-    }
     let world = team();
     succeeds(&world, &["install"]);
     let newer = world.command(&newer_copy(&world)).arg("install").output().expect("it starts");

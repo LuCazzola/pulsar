@@ -1,6 +1,5 @@
 //! The control page: who may ask for something there, its private state repository, and whether this computer keeps it going.
-use std::time::{SystemTime, UNIX_EPOCH};
-
+use base::computer::seconds_now;
 use base::repository::Clone;
 use base::text::plain_line;
 use base::version::Version;
@@ -86,7 +85,7 @@ fn repository(install: &Install, state: &StateBox, report: &mut Report) {
 }
 
 fn last_written(install: &Install, state: &StateBox, report: &mut Report) {
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |past| past.as_secs_f64());
+    let now = seconds_now();
     let age = state.last_look().map(|written| (now - written) / 60.0);
     let mut text = age.map_or("none yet".into(), |age| format!("{age:.0} minutes ago"));
     let outage = files::note(&install.computer.state.join("page/outage.json"));

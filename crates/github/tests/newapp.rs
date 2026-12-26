@@ -1,5 +1,9 @@
 //! The page that takes GitHub's answer, asked as a browser asks, and as others on this computer could. GitHub is that of the
 //! outside suite. No real app is made.
+#[path = "../../base/tests/shared/mod.rs"]
+mod shared;
+
+use shared::computer;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::os::unix::fs::PermissionsExt;
@@ -8,7 +12,6 @@ use std::sync::mpsc::{Sender, channel};
 use std::time::{Duration, Instant};
 
 use base::Computer;
-use base::systemd::Systemd;
 use contract::GitHub;
 use contract::github::{APP, CLIENT_ID, key};
 use github::api::Api;
@@ -20,10 +23,6 @@ use serde_json::{Value, json};
 const URL: &str = "https://github.com/acme/demo.git";
 const CONVERT: &str = "POST /app-manifests/the-code/conversions";
 const LONG: Duration = Duration::from_secs(20);
-
-fn computer(at: &Path) -> Computer {
-    Computer::at(at, at.join("state"), at.join("config"), Systemd { units: at.join("units"), live: false }, vec![])
-}
 
 fn made(owner: &str) -> Value {
     json!({"owner": {"login": owner}, "slug": APP, "client_id": CLIENT_ID, "client_secret": "not-kept", "pem": key().0})
@@ -52,7 +51,7 @@ struct Page {
 
 /// One try to make the app, with a person that does `act` once the page is there. Returns how it ended, and what it told.
 fn attempt(at: &Path, github: &GitHub, time: Duration, act: impl FnOnce(&Page, Sender<String>) + Send) -> (Option<String>, Vec<String>) {
-    let here = computer(at);
+    let here = computer(at, at);
     let wanted = Wanted { computer: &here, repo: "demo", url: URL, owner: "acme", name: "demo", organization: false };
     let ((paste, pasted), (opened, addresses), mut told) = (channel(), channel::<(String, String)>(), Vec::new());
     let (host, app) = std::thread::scope(|scope| {
@@ -109,7 +108,7 @@ fn the_app_comes_with_two_answers_at_one_moment_and_its_code_is_used_once() {
         assert!(!said.concat().contains("the-code") && !said.concat().contains("PRIVATE KEY"), "{said:?}");
     });
     assert_eq!((app.as_deref(), told, exchanges(&github)), (Some(APP), vec![], 1));
-    let here = computer(folder.path());
+    let here = computer(folder.path(), folder.path());
     for file in files_of(&here, "demo") {
         assert_eq!(file.metadata().expect("a file").permissions().mode() & 0o777, 0o600, "{}", file.display());
         assert!(!std::fs::read_to_string(&file).expect("a file").contains("not-kept"), "the client secret was kept");
@@ -223,7 +222,7 @@ fn a_form_that_nobody_saw_ends_it_at_once() {
     // replaced that child has the socket too: the page would seem to stay open.
     key();
     let (folder, github) = (tempfile::tempdir().expect("a folder"), GitHub::start());
-    let (here, (_, pasted)) = (computer(folder.path()), channel());
+    let (here, (_, pasted)) = (computer(folder.path(), folder.path()), channel());
     let wanted = Wanted { computer: &here, repo: "demo", url: URL, owner: "acme", name: "demo", organization: true };
     let mut address = String::new();
     let show = |at: &Addresses| {
@@ -238,7 +237,7 @@ fn a_form_that_nobody_saw_ends_it_at_once() {
 #[test]
 fn a_key_is_private_in_the_place_of_an_open_one() {
     let folder = tempfile::tempdir().expect("a folder");
-    let here = computer(folder.path());
+    let here = computer(folder.path(), folder.path());
     std::fs::create_dir_all(&here.config).expect("a folder");
     let elsewhere = folder.path().join("elsewhere");
     std::fs::write(&elsewhere, "theirs").expect("a file");
@@ -256,7 +255,7 @@ fn a_key_is_private_in_the_place_of_an_open_one() {
 
 /// A computer with the app.
 fn with_app(at: &Path) -> (Computer, App) {
-    let here = computer(at);
+    let here = computer(at, at);
     keep(&here, "demo", URL, CLIENT_ID, &key().0).expect("the key");
     let app = App::of(&here, "demo").expect("the app");
     (here, app)

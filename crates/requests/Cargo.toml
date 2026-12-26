@@ -1,23 +1,23 @@
 [package]
 name = "requests"
 description = "What the control page asks of this computer: each request in its exact form, from a person who may control pulsar, and once."
-version = "0.4.0-dev"
+version = "0.4.0"
 edition = "2024"
 license = "MIT"
 publish = false
 
 [dependencies]
-base = { path = "../base", version = "0.4.0-dev" }
-github = { path = "../github", version = "0.4.0-dev" }
-guard = { path = "../guard", version = "0.4.0-dev" }
+base = { path = "../base", version = "0.4.0" }
+github = { path = "../github", version = "0.4.0" }
+guard = { path = "../guard", version = "0.4.0" }
 jiff = { version = "0.2", default-features = false, features = ["std", "tz-system"] }
-jobs = { path = "../jobs", version = "0.4.0-dev" }
-page = { path = "../page", version = "0.4.0-dev" }
+jobs = { path = "../jobs", version = "0.4.0" }
+page = { path = "../page", version = "0.4.0" }
 regex = "1"
-run = { path = "../run", version = "0.4.0-dev" }
+run = { path = "../run", version = "0.4.0" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-talk = { path = "../talk", version = "0.4.0-dev" }
+talk = { path = "../talk", version = "0.4.0" }
 
 [dev-dependencies]
 ring = "0.17"

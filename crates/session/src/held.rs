@@ -8,6 +8,7 @@ use std::io::{self, Read};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
+use base::text::hex;
 use base::{Fault, Result, fail};
 use ring::digest::{Context, SHA1_FOR_LEGACY_USE_ONLY, SHA256};
 
@@ -243,7 +244,7 @@ pub fn blob(folder: &Folder, name: &OsStr, like: &str, budget: &Budget) -> io::R
         Stands::Link(to) => {
             context.update(format!("blob {}\0", to.len()).as_bytes());
             context.update(to.as_bytes());
-            Ok(hex(context))
+            Ok(hex(context.finish().as_ref()))
         }
         _ => Err(io::Error::from(io::ErrorKind::InvalidInput)),
     }
@@ -269,11 +270,7 @@ fn digest(folder: &Folder, name: &OsStr, size: u64, budget: &Budget, context: Co
     }
     let mut to = Hasher(context);
     io::copy(&mut file.take(size), &mut to)?; // no more: a program that is left over can write on without an end
-    Ok(hex(to.0))
-}
-
-fn hex(context: Context) -> String {
-    context.finish().as_ref().iter().map(|byte| format!("{byte:02x}")).collect()
+    Ok(hex(to.0.finish().as_ref()))
 }
 
 #[cfg(test)]

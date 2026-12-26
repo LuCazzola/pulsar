@@ -87,13 +87,6 @@ pub enum Item {
     Pull(Number),
 }
 
-/// What an interview is about.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum About {
-    NewMilestone,
-    Milestone(Number),
-}
-
 /// What a restless run goes for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Prefer {
@@ -121,102 +114,6 @@ pub enum AgentSetting {
     MaxTasks(u64),
 }
 
-/// All that the page can ask for.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Act {
-    Pause,
-    Resume,
-    /// `head` is what the person saw: the sum of the question, or the commit.
-    Answer {
-        ask: Question,
-        value: Words,
-        head: String,
-    },
-    Set {
-        constellation: Name,
-        setting: Setting,
-    },
-    RunOnce {
-        constellation: Name,
-    },
-    Restless {
-        constellation: Name,
-        until: Timestamp,
-        prefer: Prefer,
-    },
-    Stop {
-        constellation: Name,
-    },
-    StopRound {
-        constellation: Name,
-    },
-    StopUndo {
-        constellation: Name,
-    },
-    ConstellationAdd {
-        constellation: Name,
-        does: Words,
-        schedule: String,
-        agents: Vec<Name>,
-    },
-    /// None: the usual ones again.
-    ConstellationAgents {
-        constellation: Name,
-        agents: Vec<Name>,
-    },
-    ConstellationRemove {
-        constellation: Name,
-    },
-    ConstellationBack {
-        constellation: Name,
-    },
-    /// No mark: the line that takes every other task.
-    TaskLine {
-        number: Number,
-        mark: Option<Name>,
-    },
-    /// Groups of milestones, the first group first.
-    Rank {
-        order: Vec<Vec<Number>>,
-    },
-    MilestoneClose {
-        number: Number,
-    },
-    MilestoneDue {
-        number: Number,
-        due: Option<Date>,
-    },
-    TalkStart {
-        talk: Id,
-        about: About,
-        wish: Words,
-    },
-    TalkAnswer {
-        talk: Id,
-        count: u64,
-        value: Words,
-    },
-    TalkCreate {
-        talk: Id,
-    },
-    TalkCancel {
-        talk: Id,
-    },
-    /// `at` is a second of a clip.
-    AskAbout {
-        item: Item,
-        text: Words,
-        at: Option<f64>,
-    },
-    JobStop {
-        job: String,
-    },
-    JobAsk {
-        job: String,
-        text: Words,
-    },
-}
-
 /// A request that passed. Who may send it is a question of [`crate::inbox`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct Request {
@@ -225,33 +122,85 @@ pub struct Request {
     pub act: Act,
 }
 
-/// Each request with its own keys, beside `v`, `id`, `made` and `do`, which all have.
-const KINDS: [(&str, &[&str]); 24] = [
-    ("pause", &[]),
-    ("resume", &[]),
-    ("answer", &["ask", "value", "head"]),
-    ("set", &["constellation", "agent", "key", "value"]),
-    ("run-once", &["constellation"]),
-    ("restless", &["constellation", "until", "prefer"]),
-    ("stop", &["constellation"]),
-    ("stop-round", &["constellation"]),
-    ("stop-undo", &["constellation"]),
-    ("constellation-add", &["constellation", "does", "schedule", "agents"]),
-    ("constellation-agents", &["constellation", "agents"]),
-    ("constellation-remove", &["constellation"]),
-    ("constellation-back", &["constellation"]),
-    ("task-line", &["number", "mark"]),
-    ("rank", &["order"]),
-    ("milestone-close", &["number"]),
-    ("milestone-due", &["number", "due"]),
-    ("talk-start", &["talk", "about", "wish"]),
-    ("talk-answer", &["talk", "count", "value"]),
-    ("talk-create", &["talk"]),
-    ("talk-cancel", &["talk"]),
-    ("ask-about", &["item", "text", "at"]),
-    ("job-stop", &["job"]),
-    ("job-ask", &["job", "text"]),
-];
+/// Declares [`Act`], the list of requests and their reading. Each request stands here once: its word in the page's list, what it
+/// asks for, and each of its keys with the check that the value must pass. A key has the name of its field; a field that is made
+/// of other keys names them in brackets. The values are checked in this order, so the first wrong one is named.
+macro_rules! requests {
+    ($($(#[$about:meta])* $kind:literal => $act:ident $({
+        $($(#[$of:meta])* $field:ident $([$($key:ident)+])?: $type:ty = $check:expr),+ $(,)?
+    })?;)+) => {
+        /// All that the page can ask for.
+        #[derive(Debug, Clone, PartialEq)]
+        pub enum Act {
+            $($(#[$about])* $act $({ $($(#[$of])* $field: $type),+ })?,)+
+        }
+
+        /// Each request with its own keys, beside `v`, `id`, `made` and `do`, which all have.
+        const KINDS: &[(&str, &[&[&str]])] = &[$(($kind, &[$($(&keys_of!($field $($($key)+)?)),+)?])),+];
+
+        fn act(kind: &str, keys: &Keys) -> Result<Act, Wrong> {
+            Ok(match kind {
+                $($kind => Act::$act { $($($field: value_of!(keys, $field, $check $(, $($key)+)?)),+)? },)+
+                _ => return Err(Wrong("do")),
+            })
+        }
+    };
+}
+
+macro_rules! keys_of {
+    ($field:ident) => {
+        [stringify!($field)]
+    };
+    ($field:ident $($key:ident)+) => {
+        [$(stringify!($key)),+]
+    };
+}
+
+macro_rules! value_of {
+    ($keys:ident, $field:ident, $check:expr) => {
+        $keys.take(stringify!($field), $check)?
+    };
+    ($keys:ident, $field:ident, $check:expr, $($key:ident)+) => {
+        $check($keys)?
+    };
+}
+
+requests! {
+    "pause" => Pause;
+    "resume" => Resume;
+    /// `head` is what the person saw: the sum of the question, or the commit.
+    "answer" => Answer { ask: Question = question, value: Words = words(1, 4000), head: String = matching(&HEAD) };
+    "set" => Set { constellation: Name = name, setting[agent key value]: Setting = setting };
+    "run-once" => RunOnce { constellation: Name = name };
+    "restless" => Restless { constellation: Name = name, until: Timestamp = moment, prefer: Prefer = prefer };
+    "stop" => Stop { constellation: Name = name };
+    "stop-round" => StopRound { constellation: Name = name };
+    "stop-undo" => StopUndo { constellation: Name = name };
+    "constellation-add" => ConstellationAdd {
+        constellation: Name = short_name,
+        does: Words = words(0, 200),
+        schedule: String = schedule,
+        agents: Vec<Name> = |value| agents(value).filter(|agents| !agents.is_empty()),
+    };
+    /// None: the usual ones again.
+    "constellation-agents" => ConstellationAgents { constellation: Name = name, agents: Vec<Name> = agents };
+    "constellation-remove" => ConstellationRemove { constellation: Name = name };
+    "constellation-back" => ConstellationBack { constellation: Name = name };
+    /// No mark: the line that takes every other task.
+    "task-line" => TaskLine { number: Number = number, mark: Option<Name> = mark };
+    /// Groups of milestones, the first group first.
+    "rank" => Rank { order: Vec<Vec<Number>> = order };
+    "milestone-close" => MilestoneClose { number: Number = number };
+    "milestone-due" => MilestoneDue { number: Number = number, due: Option<Date> = day };
+    "talk-start" => TalkStart { talk: Id = id, about: talk::About = about, wish: Words = words(1, 2000) };
+    "talk-answer" => TalkAnswer { talk: Id = id, count: u64 = within(0, 1000), value: Words = words(1, 4000) };
+    "talk-create" => TalkCreate { talk: Id = id };
+    "talk-cancel" => TalkCancel { talk: Id = id };
+    /// `at` is a second of a clip.
+    "ask-about" => AskAbout { item: Item = item, text: Words = words(1, 4000), at: Option<f64> = second };
+    "job-stop" => JobStop { job: String = matching(&JOB) };
+    "job-ask" => JobAsk { job: String = matching(&JOB), text: Words = words(1, 2000) };
+}
 
 impl Request {
     /// The request in these bytes, or what is wrong with it. `pushed` is GitHub's time of the push. Both times count, that and the
@@ -269,10 +218,10 @@ impl Request {
             return No::because("The request's id is not the name of its file.");
         }
         let kind = given.get("do").and_then(Value::as_str);
-        let Some((kind, own)) = KINDS.iter().find(|(one, _)| Some(*one) == kind) else {
+        let Some(&(kind, own)) = KINDS.iter().find(|(one, _)| Some(*one) == kind) else {
             return No::because("Pulsar does not know this request.");
         };
-        let wanted: Vec<&str> = ["v", "id", "made", "do"].iter().chain(*own).copied().collect();
+        let wanted: Vec<&str> = ["v", "id", "made", "do"].into_iter().chain(own.concat()).collect();
         let missing = || wanted.iter().copied().filter(|key| !given.contains_key(*key));
         match given.keys().map(String::as_str).filter(|key| !wanted.contains(key)).min() {
             Some(odd) => {
@@ -316,79 +265,8 @@ impl Keys<'_> {
     }
 }
 
-/// The values are looked at in the order of the request's keys, so the first wrong one is named.
-fn act(kind: &str, keys: &Keys) -> Result<Act, Wrong> {
-    let constellation = || keys.take("constellation", name);
-    let talk = || keys.take("talk", |value| Id::of(value.as_str()?));
-    let job = || keys.take("job", matching(&JOB));
-    Ok(match kind {
-        "pause" => Act::Pause,
-        "resume" => Act::Resume,
-        "answer" => Act::Answer {
-            ask: keys.take("ask", |value| one_of(value, [("issue-", Question::Issue), ("merge-", Question::Merge)]))?,
-            value: keys.take("value", words(1, 4000))?,
-            head: keys.take("head", matching(&HEAD))?,
-        },
-        "set" => {
-            let constellation = constellation()?;
-            let agent = keys.take("agent", |value| if value.is_null() { Some(None) } else { name(value).map(Some) })?;
-            Act::Set { constellation, setting: setting(agent, keys)? }
-        }
-        "run-once" => Act::RunOnce { constellation: constellation()? },
-        "restless" => {
-            Act::Restless { constellation: constellation()?, until: keys.take("until", moment)?, prefer: keys.take("prefer", prefer)? }
-        }
-        "stop" => Act::Stop { constellation: constellation()? },
-        "stop-round" => Act::StopRound { constellation: constellation()? },
-        "stop-undo" => Act::StopUndo { constellation: constellation()? },
-        "constellation-add" => Act::ConstellationAdd {
-            constellation: keys.take("constellation", |value| name(value).filter(|name| name.len() <= SHORT))?,
-            does: keys.take("does", words(0, 200))?,
-            schedule: keys.take("schedule", schedule)?,
-            agents: keys.take("agents", |value| agents(value).filter(|agents| !agents.is_empty()))?,
-        },
-        "constellation-agents" => Act::ConstellationAgents { constellation: constellation()?, agents: keys.take("agents", agents)? },
-        "constellation-remove" => Act::ConstellationRemove { constellation: constellation()? },
-        "constellation-back" => Act::ConstellationBack { constellation: constellation()? },
-        "task-line" => {
-            let mark = |value: &Value| if value == "" { Some(None) } else { name(value).filter(|mark| mark.len() <= SHORT).map(Some) };
-            Act::TaskLine { number: keys.take("number", number)?, mark: keys.take("mark", mark)? }
-        }
-        "rank" => Act::Rank { order: keys.take("order", order)? },
-        "milestone-close" => Act::MilestoneClose { number: keys.take("number", number)? },
-        "milestone-due" => Act::MilestoneDue { number: keys.take("number", number)?, due: keys.take("due", day)? },
-        "talk-start" => Act::TalkStart {
-            talk: talk()?,
-            about: keys.take("about", |value| match value.as_str() {
-                Some("new") => Some(About::NewMilestone),
-                Some(text) => numbered(text).map(About::Milestone),
-                None => number(value).map(About::Milestone),
-            })?,
-            wish: keys.take("wish", words(1, 2000))?,
-        },
-        "talk-answer" => {
-            Act::TalkAnswer { talk: talk()?, count: keys.take("count", within(0, 1000))?, value: keys.take("value", words(1, 4000))? }
-        }
-        "talk-create" => Act::TalkCreate { talk: talk()? },
-        "talk-cancel" => Act::TalkCancel { talk: talk()? },
-        "ask-about" => Act::AskAbout {
-            item: keys.take("item", |value| one_of(value, [("issue-", Item::Issue), ("pull-", Item::Pull)]))?,
-            text: keys.take("text", words(1, 4000))?,
-            at: keys.take("at", |value| match value {
-                Value::Null => Some(None),
-                _ => value.as_f64().filter(|second| (0.0..=86400.0).contains(second)).map(Some),
-            })?,
-        },
-        "job-stop" => Act::JobStop { job: job()? },
-        "job-ask" => Act::JobAsk { job: job()?, text: keys.take("text", words(1, 2000))? },
-        _ => return Err(Wrong("do")),
-    })
-}
-
-/// The most signs in the name of a new constellation, and in a mark.
-const SHORT: usize = 40;
-
-fn setting(agent: Option<Name>, keys: &Keys) -> Result<Setting, Wrong> {
+fn setting(keys: &Keys) -> Result<Setting, Wrong> {
+    let agent = keys.take("agent", |value| if value.is_null() { Some(None) } else { name(value).map(Some) })?;
     const OF_AGENT: [&str; 6] = ["harness", "model", "effort", "method", "max_minutes", "max_tasks"];
     let key = keys.take("key", |value| {
         let known = |key: &&str| OF_AGENT.contains(key) == agent.is_some() && (agent.is_some() || ["on", "schedule"].contains(key));
@@ -415,6 +293,46 @@ fn setting(agent: Option<Name>, keys: &Keys) -> Result<Setting, Wrong> {
 fn name(value: &Value) -> Option<Name> {
     static NAME: LazyLock<Regex> = LazyLock::new(|| pattern("^[a-z0-9][a-z0-9-]{0,80}$"));
     value.as_str().filter(|text| NAME.is_match(text)).map(|text| Name(text.into()))
+}
+
+/// The most signs in the name of a new constellation, and in a mark.
+const SHORT: usize = 40;
+
+fn short_name(value: &Value) -> Option<Name> {
+    name(value).filter(|name| name.len() <= SHORT)
+}
+
+fn id(value: &Value) -> Option<Id> {
+    Id::of(value.as_str()?)
+}
+
+fn mark(value: &Value) -> Option<Option<Name>> {
+    if value == "" { Some(None) } else { short_name(value).map(Some) }
+}
+
+fn question(value: &Value) -> Option<Question> {
+    one_of(value, [("issue-", Question::Issue), ("merge-", Question::Merge)])
+}
+
+fn item(value: &Value) -> Option<Item> {
+    one_of(value, [("issue-", Item::Issue), ("pull-", Item::Pull)])
+}
+
+fn about(value: &Value) -> Option<talk::About> {
+    let of = |number: Number| talk::About::Milestone(number.get());
+    match value.as_str() {
+        Some("new") => Some(talk::About::New),
+        Some(text) => numbered(text).map(of),
+        None => number(value).map(of),
+    }
+}
+
+/// None: no place in a clip.
+fn second(value: &Value) -> Option<Option<f64>> {
+    match value {
+        Value::Null => Some(None),
+        _ => value.as_f64().filter(|second| (0.0..=86400.0).contains(second)).map(Some),
+    }
 }
 
 // `$` of a pattern is the end of the text here, and not also the place before a last new line.
@@ -567,7 +485,7 @@ mod tests {
             serde_json::from_str(include_str!("../../../tests/page/requests.json")).expect("the file of the page's suite");
         assert!(!file.is_empty());
         for (kind, keys) in &file {
-            let listed = KINDS.iter().find(|(one, _)| one == kind).map(|(_, own)| own.iter().map(ToString::to_string).collect());
+            let listed = KINDS.iter().find(|(one, _)| one == kind).map(|(_, own)| own.concat().iter().map(ToString::to_string).collect());
             assert_eq!(listed.as_ref(), Some(keys), "tests/page/requests.json: {kind}");
         }
     }

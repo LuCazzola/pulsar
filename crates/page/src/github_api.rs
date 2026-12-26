@@ -1,7 +1,7 @@
 //! Questions to GitHub with the person's own `gh` login, for which the status is a part of the answer.
 use std::sync::LazyLock;
 
-use base::programs::{ASK, answer_to, command, end_of};
+use base::programs::{ASK, answer_to, end_of};
 use base::text::{last_line, pattern};
 use base::{Fault, Result, github};
 use regex::Regex;
@@ -25,17 +25,17 @@ pub fn ask(path: &str) -> Result<Answer> {
 /// The same, or status 304 when the answer is still the one with this mark. That does not count against GitHub's limit.
 pub fn ask_since(path: &str, etag: &str) -> Result<Answer> {
     let header = format!("If-None-Match: {etag}");
-    let mut args = vec!["api", "-i", path];
+    let mut args = vec!["-i", path];
     if !etag.is_empty() {
         args.extend(["-H", &header]);
     }
-    let said = end_of(command("gh", &args, None), Some(ASK));
+    let said = end_of(github::gh(None, &args), Some(ASK));
     read(&String::from_utf8_lossy(&said.out)).ok_or_else(|| Fault::new(format!("GitHub gave no answer: {}", last_line(&said.err))))
 }
 
 /// Make something on GitHub, with this JSON.
 pub fn make(path: &str, what: &Value) -> Result<Value> {
-    github::read(answer_to(command("gh", &["api", "--method", "POST", path, "--input", "-"], None), what.to_string(), Some(ASK)), path)
+    github::read(answer_to(github::gh(None, &["--method", "POST", path, "--input", "-"]), what.to_string(), Some(ASK)), path)
 }
 
 fn read(said: &str) -> Option<Answer> {

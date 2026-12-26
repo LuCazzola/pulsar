@@ -4,7 +4,7 @@ use std::path::Path;
 
 use contract::github::OWNER;
 use contract::world::{ACME, BOB, CONFIG};
-use contract::{World, json_file, program, world};
+use contract::{World, json_file, world};
 use serde_json::{Value, json};
 
 const RUN: &[&str] = &["run", "demo-squad"];
@@ -86,7 +86,7 @@ fn a_spent_budget_starts_no_session() {
 fn a_damaged_record_of_costs_starts_no_session() {
     let world = squad(&format!("{CONFIG}[budget]\ndaily_usd = 100\n"));
     let line = |at: Value, usd: Value| json!({"x": {"agent": "zoe", "by": "", "at": at, "usd": usd, "ended": true}}).to_string();
-    // Python takes an empty file for no JSON too. The last two are lines whose time or cost is none.
+    // An empty file is no JSON too. The last two are lines whose time or cost is none.
     for text in ["", "{", "[]", "null", "{\"x\": 3}", &line(json!(5), json!(1)), &line(json!("2999-01-01T00:00:00"), json!("much"))] {
         world.write("state/spent/demo.json", text);
         let ran = world.pulsar(RUN);
@@ -395,11 +395,6 @@ fn a_cut_planner_that_finds_the_round_taken_keeps_its_note_and_its_locks() {
     world.write("state/resume/demo-ann.json", &note.to_string());
     let ran = world.pulsar(&["run", "demo-ann"]);
     assert_eq!((last(&world, "demo-ann")["outcome"].clone(), world.sessions().len()), (json!("busy"), 1), "{ran:?}");
-    if program::is_python() {
-        // Python gives the cut session up here, and its work with it.
-        assert!(!file.exists() && !locks_at(&world).contains("issue-5 "), "{}", locks_at(&world));
-        return;
-    }
     assert_eq!(json_file(&file), note, "the note of the cut session");
     assert!(locks_at(&world).contains("issue-5 "), "its lock is gone: {}", locks_at(&world));
     world.git(&["-C", &hub, "update-ref", "-d", "refs/pulsar/locks/plan-round"], "");
@@ -731,7 +726,7 @@ fn a_cost_that_cannot_be_written_skips_nothing_at_the_end() {
     let ran = world.pulsar(&["run", "demo-zoe"]);
     std::fs::set_permissions(&spent, std::os::unix::fs::PermissionsExt::from_mode(0o700)).expect("it is there");
     assert_eq!((ran.code, &last(&world, "demo-zoe")["outcome"]), (Some(0), &json!("success")), "{ran:?}");
-    assert!(program::is_python() || ran.err.contains("cost of the session is not noted"), "nobody hears of it: {ran:?}");
+    assert!(ran.err.contains("cost of the session is not noted"), "nobody hears of it: {ran:?}");
     let sessions = world.sessions();
     let run = folder(&sessions[0]).parent().expect("the run");
     assert!(!run.join("gh").exists(), "the token of the app stays");

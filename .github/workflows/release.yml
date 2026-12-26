@@ -1,0 +1,42 @@
+# Builds the static file of pulsar for each processor, and puts both on the release of a tag.
+name: release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ${{ matrix.machine }}
+    strategy:
+      matrix:
+        machine: [ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update -q && sudo apt-get install -yq musl-tools
+          rustup target add "$(uname -m)-unknown-linux-musl"
+      - run: sh scripts/release.sh out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pulsar-${{ matrix.machine }}
+          path: out
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          chmod +x out/pulsar-x86_64-linux
+          test "v$(out/pulsar-x86_64-linux --version | cut -d' ' -f2)" = "$GITHUB_REF_NAME"
+          cat out/*.sha256 | tee -a "$GITHUB_STEP_SUMMARY"
+          gh release create "$GITHUB_REF_NAME" out/pulsar-*-linux out/*.sha256 --repo "$GITHUB_REPOSITORY" --verify-tag --title "$GITHUB_REF_NAME" --notes "See CHANGELOG.md."

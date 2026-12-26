@@ -152,9 +152,3 @@ impl Talks {
         Ok("Pulsar stops the job now.")
     }
 }
-
-/// What was said about a job, with its id. None for another talk.
-pub fn shown(talk: &Talk) -> Option<(String, Value)> {
-    let Subject::Job(about) = &talk.subject else { return None };
-    Some((talk.id.to_string(), json!({"say": about.said, "thinking": talk.status == Status::Thinking, "why": talk.why})))
-}

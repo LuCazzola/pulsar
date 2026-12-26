@@ -2,7 +2,7 @@
 
 What changed in each release, newest first. `/pulsar:init` reads this file when it updates a repository where pulsar is already installed.
 
-## 0.4.0 (not released yet)
+## 0.4.0 (2026-12-26)
 
 Pulsar is one program, written in Rust. It needs no Python and no `openssl`.
 

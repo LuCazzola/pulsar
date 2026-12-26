@@ -1,6 +1,6 @@
 //! What this computer has for the agents: the coding agents with their models and accounts, and the timer.
+use base::text::sha256;
 use base::{Computer, Result, State, routines};
-use ring::digest::{SHA256, digest};
 use serde_json::{Value, json};
 
 use crate::Environment;
@@ -39,9 +39,8 @@ fn coding_agent(computer: &Computer, repo: &str, agent: &dyn CodingAgent) -> Res
     let models = if ready { agent.models(computer, &env, &folder, &used) } else { Vec::new() };
     let efforts: Vec<&str> = if ready { agent.efforts().iter().rev().copied().collect() } else { Vec::new() };
     let account = |folder: &std::path::PathBuf| {
-        let mark = digest(&SHA256, folder.as_os_str().as_encoded_bytes());
-        let id: String = mark.as_ref().iter().take(4).map(|byte| format!("{byte:02x}")).collect();
-        json!({"id": format!("a{id}"), "name": agent.account_name(computer, folder)})
+        let mark = sha256(folder.as_os_str().as_encoded_bytes());
+        json!({"id": format!("a{}", &mark[..8]), "name": agent.account_name(computer, folder)})
     };
     let mut out = about(agent.id(), agent.name(), &state);
     out["unchecked"] = json!(state.unchecked);

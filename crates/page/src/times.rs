@@ -1,4 +1,5 @@
 //! The times of the state: UTC to the second, as GitHub writes them.
+use base::trouble::time;
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
@@ -8,13 +9,9 @@ pub fn moment(text: &str) -> Option<Timestamp> {
     text.parse().ok().or_else(|| Some(text.parse::<DateTime>().ok()?.to_zoned(TimeZone::system()).ok()?.timestamp()))
 }
 
-pub fn utc(moment: Timestamp) -> String {
-    moment.strftime("%Y-%m-%dT%H:%M:%SZ").to_string()
-}
-
 /// Such a time in the form of the state. None for a text that is no time.
 pub fn iso(text: &str) -> Option<String> {
-    moment(text).map(utc)
+    moment(text).map(time)
 }
 
 pub fn iso_or_empty(text: &str) -> String {
@@ -36,6 +33,6 @@ mod tests {
         assert_eq!(iso("2026-12-24T07:00:00Z").as_deref(), Some("2026-12-24T07:00:00Z"));
         let here = "2026-12-24T07:00:00".parse::<DateTime>().expect("a time").to_zoned(TimeZone::system()).expect("a moment");
         assert_eq!(moment("2026-12-24 07:00:00"), Some(here.timestamp()));
-        assert!(iso("soon").is_none() && !is_recent("") && is_recent(&utc(Timestamp::now())) && !is_recent("2026-01-01T00:00:00Z"));
+        assert!(iso("soon").is_none() && !is_recent("") && is_recent(&time(Timestamp::now())) && !is_recent("2026-01-01T00:00:00Z"));
     }
 }
