@@ -180,11 +180,40 @@ fn add(computer: &Computer, new: Add) -> Result<()> {
             images: pairs(new.image, "--image")?,
         },
         data: pairs(new.data, "--data")?,
-        limits: NewLimits { jobs: new.jobs, hours: new.hours, result_gb: 2.0 },
+        limits: NewLimits {
+            jobs: new.jobs,
+            hours: new.hours,
+            gpus: 1,
+            gpu_hours_week: place::GPU_HOURS_WEEK,
+            disk_gb: place::DISK_GB,
+            result_gb: 2.0,
+        },
     };
     let place = place::add(computer, &name, &settings)?;
+    let place = careful(computer, &place, settings)?;
     computer.tell(format!("written: {}", place::file_of(computer, &name).display()));
     test(computer, &place, new.gpus, "")
+}
+
+/// Lower the limits of a new place to what its first look finds, and name each value that pulsar chose. A place that
+/// does not answer keeps them.
+fn careful(computer: &Computer, place: &Place, mut settings: New) -> Result<Place> {
+    let there = There::new(computer, place);
+    let signed = place.kind() == Kind::Here || there.way().sign_in()?;
+    if let Some(seen) = signed.then(|| there.look().ok()).flatten() {
+        // A cluster's login computer says nothing about the GPUs of its other computers.
+        if seen.gpus.is_empty() && place.kind() != Kind::Slurm {
+            settings.limits.gpus = 0;
+        }
+        let half = (seen.free_kb as f64 / 2e6).floor().max(1.0);
+        settings.limits.disk_gb = settings.limits.disk_gb.min(half);
+    }
+    let limits = &settings.limits;
+    computer.tell(format!(
+        "limits: {} jobs, {} hours, {} GPUs, {} GPU hours a week, {} GB of disk. Change them in the file of the place",
+        limits.jobs, limits.hours, limits.gpus, limits.gpu_hours_week, limits.disk_gb
+    ));
+    place::write(computer, place.name(), &settings)
 }
 
 fn login(computer: &Computer, place: &Place) -> Result<()> {

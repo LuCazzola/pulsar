@@ -96,7 +96,7 @@ fn passed(world: &World, agent: &str) -> Vec<bool> {
 
 /// A job of this project that runs at the place `near`. `tests/contract` starts real ones with #15: here lies its record.
 fn job(world: &World, id: &str, project: &str) {
-    let place = "kind = \"here\"\nprojects = [\"acme/demo\"]\nabout = \"The computer below the desk\"\n[box]\nkind = \"bwrap\"\n[limits]\nhours = 5\n";
+    let place = "kind = \"here\"\nprojects = [\"acme/demo\"]\nabout = \"The computer below the desk\"\n[box]\nkind = \"bwrap\"\n[limits]\nhours = 5\njobs = 100\ngpus = 8\ngpu_hours_week = 10000\ndisk_gb = 1\n";
     world.write("config/places/near.toml", place);
     std::fs::set_permissions(world.path("config/places"), std::os::unix::fs::PermissionsExt::from_mode(0o700)).expect("a private folder");
     let record = json!({"id": id, "asked": hours(-2.0), "started": hours(-1.0), "name": "train the model", "run": ["python", "train.py"], "results": "out", "hours": 4,

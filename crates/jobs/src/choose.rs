@@ -54,12 +54,13 @@ pub fn too_small(there: &There, job: &Job, seen: &Seen) -> Result<Option<String>
         return Ok(Some(format!("does not have the data {}", missing.join(", "))));
     }
     let limits = place.limits();
-    for (limit, asked, what) in [
-        (limits.gpus, job.gpus as f64, "GPUs"),
-        (limits.cpus, job.cpus, "CPUs"),
-        (limits.memory_gb, job.memory_gb, "GB of memory"),
-        (limits.hours, job.hours, "hours"),
-    ] {
+    // For GPUs, 0 says none. For the others it says no limit.
+    if job.gpus as f64 > limits.gpus {
+        return Ok(Some(format!("allows {} GPUs for a job", limits.gpus)));
+    }
+    for (limit, asked, what) in
+        [(limits.cpus, job.cpus, "CPUs"), (limits.memory_gb, job.memory_gb, "GB of memory"), (limits.hours, job.hours, "hours")]
+    {
         if limit > 0.0 && asked > limit {
             return Ok(Some(format!("allows {limit} {what} for a job")));
         }
@@ -89,7 +90,7 @@ pub fn room(there: &There, job: &Job, seen: &Seen) -> std::result::Result<Vec<Gp
     if limits.jobs > 0.0 && busy.len() as f64 >= limits.jobs {
         return Err(format!("runs {} jobs, its limit", busy.len()));
     }
-    if limits.gpu_hours_week > 0.0 {
+    if job.gpus > 0 {
         let used = gpu_hours(there, place);
         if used + there.allowed_seconds(job) as f64 / 3600.0 * job.gpus as f64 > limits.gpu_hours_week {
             return Err(format!("has used {used:.0} of its {} GPU hours in 7 days", limits.gpu_hours_week));
@@ -109,4 +110,37 @@ pub fn room(there: &There, job: &Job, seen: &Seen) -> std::result::Result<Vec<Gp
     }
     free.truncate(job.gpus);
     Ok(free)
+}
+
+#[cfg(test)]
+mod tests {
+    use base::systemd::Systemd;
+
+    use super::*;
+    use crate::place::tests::place;
+    use crate::reach::Way;
+
+    const HERE: &str = "kind = \"here\"\nprojects = [\"acme/demo\"]\n[box]\nkind = \"bwrap\"\n[limits]\n";
+    const FIVE: [&str; 5] = ["jobs = 1", "hours = 1", "gpus = 0", "gpu_hours_week = 0", "disk_gb = 1"];
+
+    /// A missing limit stops each job of an agent.
+    #[test]
+    fn a_place_without_a_limit_takes_no_job() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let at = folder.path();
+        let computer = Computer::at(at, at.join("state"), at.join("config"), Systemd { units: at.join("units"), live: false }, Vec::new());
+        let job = Job { project: "acme/demo".into(), hours: 0.5, ..Job::default() };
+        let why = |limits: &[&str]| {
+            let held = place("near", &format!("{HERE}{}\n", limits.join("\n"))).expect("a place");
+            let there = There::through(Way::through(&computer, &held, &["false"]));
+            there.note(|facts| facts.tested = Some(held.digest().into())).expect("noted");
+            (held.lacks().to_vec(), there.clear(&job).expect("a pattern").err().unwrap_or_default())
+        };
+        for one in 0..FIVE.len() {
+            let mut four = FIVE.to_vec();
+            let name = four.remove(one).split(' ').next().expect("a name");
+            assert_eq!(why(&four).0, [name]);
+        }
+        assert_eq!(why(&["jobs = 0", "hours = 0", "gpus = 0", "gpu_hours_week = 0", "disk_gb = 0"]).0, ["jobs", "hours", "disk_gb"]);
+    }
 }

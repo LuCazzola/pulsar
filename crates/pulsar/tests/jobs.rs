@@ -83,7 +83,7 @@ impl Here {
         let file = at.join("config/places/far.toml");
         let image = format!("images = {{small = \"busybox@sha256:{}\"}}", "0".repeat(64));
         let text = format!(
-            "{more}kind = \"ssh\"\nprojects = [\"acme/demo\"]\n[private]\nssh = \"zofia@big\"\nfolder = \"~/jobs\"\n[box]\nkind = \"podman\"\n{image}\n"
+            "{more}kind = \"ssh\"\nprojects = [\"acme/demo\"]\n[private]\nssh = \"zofia@big\"\nfolder = \"~/jobs\"\n[box]\nkind = \"podman\"\n{image}\n[limits]\nhours = 24\njobs = 100\ngpus = 8\ngpu_hours_week = 10000\ndisk_gb = 1\n"
         );
         fs::write(&file, text).expect("the file of the place");
         fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).expect("a private file");

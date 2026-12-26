@@ -295,6 +295,11 @@ impl<'a> There<'a> {
         if (if is_test { Some(job.test.as_str()) } else { facts.tested.as_deref() }) != Some(digest) {
             return Ok(Err("was not tested since its file changed: the person runs `pulsar place test`".into()));
         }
+        // A test of the box needs no limit: it is a short job of pulsar.
+        let lacks = self.place().lacks();
+        if !is_test && !lacks.is_empty() {
+            return Ok(Err(format!("has no limit `{}`: the person adds it to the file of the place", lacks.join("`, `"))));
+        }
         if !is_test && !job.real && !self.place().serves(&job.project) {
             return Ok(Err("is not for this project any more".into()));
         }

@@ -24,7 +24,7 @@ const URL: &str = "https://github.com/acme/demo.git";
 const ISSUE: &str = "/repos/acme/demo/issues/5";
 const OWN: &str = "agents/pulsar/builder/";
 const PLACE: &str = "kind = \"here\"\nprojects = [\"acme/demo\"]\nabout = \"near secretword\"\n[private]\nhide = [\"secretword\"]\n\
-                     [box]\nkind = \"bwrap\"\n[limits]\nhours = 5\n";
+                     [box]\nkind = \"bwrap\"\n[limits]\nhours = 5\njobs = 100\ngpus = 8\ngpu_hours_week = 10000\ndisk_gb = 1\n";
 
 /// Set in a test that runs again in a process of its own.
 const CHILD: &str = "PULSAR_TEST_CHILD";
@@ -273,8 +273,7 @@ fn a_place_of_another_project_is_out_of_sight_and_takes_no_job() {
 #[test]
 fn a_session_waits_for_no_job_of_a_cluster() {
     let session = Session::new();
-    let cluster =
-        "kind = \"slurm\"\nprojects = [\"acme/demo\"]\n[private]\nssh = \"zofia@big\"\nfolder = \"~/jobs\"\n[box]\nkind = \"bwrap\"\n";
+    let cluster = "kind = \"slurm\"\nprojects = [\"acme/demo\"]\n[private]\nssh = \"zofia@big\"\nfolder = \"~/jobs\"\n[box]\nkind = \"bwrap\"\n[limits]\nhours = 24\njobs = 100\ngpus = 8\ngpu_hours_week = 10000\ndisk_gb = 1\n";
     connect(&session.computer, "cluster", cluster);
     let short = json!({"short": true, "hours": 0.1, "wanted": "cluster"});
     let said = session.start(&session.with(short)).expect_err("a refusal").to_string();

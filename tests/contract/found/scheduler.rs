@@ -26,7 +26,7 @@ fn with_job(world: &World) {
     }
     world.write(
         "config/places/queue.toml",
-        "kind = \"slurm\"\nprojects = [\"acme/demo\"]\n[private]\nssh = \"zofia@big\"\nfolder = \"~/jobs\"\n[box]\nkind = \"bwrap\"\n",
+        "kind = \"slurm\"\nprojects = [\"acme/demo\"]\n[private]\nssh = \"zofia@big\"\nfolder = \"~/jobs\"\n[box]\nkind = \"bwrap\"\n[limits]\nhours = 24\njobs = 100\ngpus = 8\ngpu_hours_week = 10000\ndisk_gb = 1\n",
     );
     for private in ["config/places", "config/places/queue.toml"] {
         let mode = if private.ends_with("toml") { 0o600 } else { 0o700 };

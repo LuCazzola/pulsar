@@ -111,11 +111,11 @@ torch = "registry.example/torch@sha256:<digest>"
 [data]
 corpus = "/data/corpus"
 
-[limits]                        # 0 or no line: no limit
-jobs = 1                        # at the same time
+[limits]                        # jobs, hours, disk_gb, gpus and gpu_hours_week must be there
+jobs = 1                        # at the same time. Above 0, as hours and disk_gb are
 hours = 24                      # for one job
-gpus = 1                        # for one job. So are cpus and memory_gb
-gpu_hours_week = 60
+gpus = 1                        # for one job, 0 means none. cpus and memory_gb: 0 or no line is no limit
+gpu_hours_week = 60             # 0 means none
 disk_gb = 200                   # for one job
 result_gb = 2                   # what comes back from one job. No line: 2
 ```

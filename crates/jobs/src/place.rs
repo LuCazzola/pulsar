@@ -127,7 +127,7 @@ pub struct Limits {
 }
 
 impl Limits {
-    /// Those that the person set, in words.
+    /// Those that the person set, in words. A 0 of `gpus` and of `gpu_hours_week` says "none", so it is named too.
     pub fn named(&self) -> Vec<String> {
         let all = [
             ("jobs", self.jobs),
@@ -139,7 +139,8 @@ impl Limits {
             ("disk gb", self.disk_gb),
             ("result gb", self.result_gb),
         ];
-        all.iter().filter(|(_, value)| *value > 0.0).map(|(name, value)| format!("{name} {value}")).collect()
+        let says = |name: &str, value: f64| value > 0.0 || name.starts_with("gpu");
+        all.iter().filter(|(name, value)| says(name, *value)).map(|(name, value)| format!("{name} {value}")).collect()
     }
 }
 
@@ -158,6 +159,7 @@ pub struct Place {
     images: BTreeMap<String, String>,
     data: BTreeMap<String, String>,
     limits: Limits,
+    lacks: Vec<&'static str>,
     digest: String,
 }
 
@@ -230,6 +232,7 @@ impl Place {
             images,
             data,
             limits: tables::get(found, "limits"),
+            lacks: lacking(tables::table(found, "limits")),
             digest: sha256(measured.as_bytes()),
         })
     }
@@ -289,6 +292,11 @@ impl Place {
         &self.limits
     }
 
+    /// The limits that the file lacks. A place with one takes no job.
+    pub fn lacks(&self) -> &[&'static str] {
+        &self.lacks
+    }
+
     /// What may come back from one job, in bytes.
     pub fn result_bytes(&self) -> u64 {
         let gb = if self.limits.result_gb > 0.0 { self.limits.result_gb } else { RESULT_GB };
@@ -303,6 +311,14 @@ impl Place {
     pub fn serves(&self, project: &str) -> bool {
         self.projects.iter().any(|one| one.to_lowercase() == project.to_lowercase())
     }
+}
+
+/// The limits that each place has, and whether 0 is too little: for the others it says "none".
+const MUST_HAVE: [(&str, bool); 5] = [("jobs", true), ("hours", true), ("gpus", false), ("gpu_hours_week", false), ("disk_gb", true)];
+
+fn lacking(limits: &Table) -> Vec<&'static str> {
+    let has = |name: &str, above: bool| limits.get(name).and_then(Value::as_f64).is_some_and(|value| !above || value > 0.0);
+    MUST_HAVE.iter().filter(|(name, above)| !has(name, *above)).map(|(name, _)| *name).collect()
 }
 
 /// The form of one setting.
@@ -493,8 +509,15 @@ pub struct NewBox {
 pub struct NewLimits {
     pub jobs: u32,
     pub hours: f64,
+    pub gpus: u32,
+    pub gpu_hours_week: f64,
+    pub disk_gb: f64,
     pub result_gb: f64,
 }
+
+/// What a new place gets for a limit that the person did not give: careful, so that no job fills a machine.
+pub const GPU_HOURS_WEEK: f64 = 60.0;
+pub const DISK_GB: f64 = 100.0;
 
 /// A fault when a place of this name is there.
 pub fn is_free(computer: &Computer, name: &Nickname) -> Result<()> {
@@ -508,6 +531,11 @@ pub fn is_free(computer: &Computer, name: &Nickname) -> Result<()> {
 /// Write the file of a new place, and read it as each later start does. One with a fault does not stay.
 pub fn add(computer: &Computer, name: &Nickname, new: &New) -> Result<Place> {
     is_free(computer, name)?;
+    write(computer, name, new)
+}
+
+/// The same for a place that [`add`] wrote a moment ago, with what its first look found.
+pub fn write(computer: &Computer, name: &Nickname, new: &New) -> Result<Place> {
     let settings = toml::to_string(new).map_err(|error| Fault::new(format!("no file can hold these settings: {error}")))?;
     let (file, folder) = (file_of(computer, name), folder(computer));
     DirBuilder::new().recursive(true).mode(0o700).create(&folder).map_err(|error| Fault::at(&folder, error))?;

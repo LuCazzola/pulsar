@@ -343,7 +343,7 @@ fn the_real_test_of_a_cluster_and_of_this_computer() {
     let image = "small = \"~/small.sif@sha256:6105d6cc76af400325e94d588ce511be5bfdbb73b437dc51eca43917d7a43e3d\"";
     // Written by hand: `place add` asks a cluster about its test once a minute only.
     let file = format!(
-        "kind = \"slurm\"\n[private]\nssh = \"zofia@bigbox\"\nfolder = \"~/jobs\"\n[box]\nkind = \"apptainer\"\n[box.images]\n{image}\n"
+        "kind = \"slurm\"\n[private]\nssh = \"zofia@bigbox\"\nfolder = \"~/jobs\"\n[box]\nkind = \"apptainer\"\n[box.images]\n{image}\n[limits]\nhours = 24\njobs = 100\ngpus = 8\ngpu_hours_week = 10000\ndisk_gb = 1\n"
     );
     world.write("config/places/zanzibar.toml", &file);
     for (path, mode) in [("config/places", 0o700), ("config/places/zanzibar.toml", 0o600)] {

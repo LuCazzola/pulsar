@@ -441,6 +441,14 @@ mod tests {
 
     fn place(kind: &str, engine: &str, more: &str) -> Place {
         let images = if engine == "docker" { format!("images = {{ small = \"x@sha256:{}\" }}\n", "0".repeat(64)) } else { String::new() };
+        // Each limit that the case does not name is wide.
+        let mut all = more.to_string();
+        for (name, wide) in [("jobs", "100"), ("hours", "24"), ("gpus", "8"), ("gpu_hours_week", "10000"), ("disk_gb", "100")] {
+            if !more.lines().any(|line| line.starts_with(&format!("{name} ="))) {
+                all.push_str(&format!("{name} = {wide}\n"));
+            }
+        }
+        let more = all;
         let text = format!(
             "kind = \"{kind}\"\nprojects = [\"acme/demo\"]\n[private]\nssh = \"zofia@big\"\nfolder = \"~/jobs\"\naccount = \"secretacct\"\n\
              [box]\nkind = \"{engine}\"\n{images}[limits]\n{more}"
@@ -623,7 +631,8 @@ mod tests {
     fn a_box_of_bwrap_has_no_network_until_the_person_gives_one() {
         for (of_box, shared) in [("", false), ("network = true\n", true)] {
             let text = format!(
-                "kind = \"ssh\"\nprojects = [\"acme/demo\"]\n[private]\nssh = \"zofia@big\"\nfolder = \"~/jobs\"\n[box]\nkind = \"bwrap\"\n{of_box}"
+                "kind = \"ssh\"\nprojects = [\"acme/demo\"]\n[private]\nssh = \"zofia@big\"\nfolder = \"~/jobs\"\n[box]\nkind = \"bwrap\"\n{of_box}\
+                 [limits]\njobs = 1\nhours = 24\ngpus = 0\ngpu_hours_week = 0\ndisk_gb = 100\n"
             );
             far(&crate::place::tests::place("far", &text).expect("a place"), &says("old\n"), |there, _, heard| {
                 let job = job(there, "j00000001", State::Sending);
