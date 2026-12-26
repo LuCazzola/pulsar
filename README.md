@@ -40,11 +40,16 @@ plan works too. Your part:
    the program shows the command, and runs it after your yes.
 2. Press "Create", then "Install", on GitHub: the agents get an identity of their own. Through a
    remote shell, you copy one address to your browser and one back.
-3. Merge the pull request that the setup opens. The setup waits for it, 12 hours at most, and goes
-   on by itself.
-4. Say yes to the control page, and sign in there.
+3. Say yes or no to the control page, when this computer has none yet.
+4. Merge the pull request that the setup opens. You can merge at once. The setup waits for it, 12
+   hours at most.
 
-When it stops, `pulsar setup` goes on where it was. No agent starts before every check has passed.
+After your merge you can go. The setup protects the branches, runs your checks in real sessions and
+makes the timers. Leave the terminal open. When it stops, `pulsar setup` goes on where it was. No agent
+starts before every check has passed on this computer.
+
+The setup makes a new control page only after your checks. When it says so, run `pulsar page` once in a
+terminal: it signs your phone in.
 
 **What it changes**
 
@@ -204,7 +209,7 @@ before the first night, or a smaller model.
 
 ## Update
 
-Run `pulsar update` in a terminal on each computer. It takes the newest plugin, then the program. The page names
+Run `pulsar update` in a terminal on each computer. It takes the newest plugin, then the program of its release, which must have the owner's seal. The page names
 the computers that are behind.
 
 `pulsar update` of 0.3 does not reach 0.4.0. A computer with 0.3.22 runs `install.sh` once, by the command of

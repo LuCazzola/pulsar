@@ -2,6 +2,13 @@
 
 What changed in each release, newest first. `/pulsar:init` reads this file when it updates a repository where pulsar is already installed.
 
+## Not released yet
+
+**Changed**
+
+- `pulsar update` and `install.sh` take only a release with the owner's seal. They need `ssh-keygen` (the package `openssh-client`).
+- `pulsar update` refuses a release that is older than the installed program. It runs no program that a plugin holds. `pulsar update --back` still returns to the version before, with no network.
+
 ## 0.4.0 (2026-12-26)
 
 Pulsar is one program, written in Rust. It needs no Python and no `openssl`.

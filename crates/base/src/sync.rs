@@ -48,11 +48,36 @@ pub fn in_checkout(computer: &Computer, checkout: &Path) -> Result<()> {
 /// Whether the first timers of a repository would start before `pulsar setup` measured every gate on this computer: the date in
 /// config.toml comes with the files, and anybody can write it. A repository that has its timers here goes on as it was.
 pub fn setup_unfinished(computer: &Computer, repo: &str) -> bool {
-    let ready = tables::says(files::note(&computer.state.join("setup").join(format!("{repo}.json"))).get("ready"));
+    let ready = tables::says(setup_note(computer, repo).get("ready"));
     !ready && !routines::of(computer, repo).iter().any(|routine| routine.constellation().is_some())
 }
 
-/// Whether a repository is set up: its settings say that a session tested the checks in its sandbox.
+/// What `pulsar setup` keeps of a repository on this computer, empty before it.
+fn setup_note(computer: &Computer, repo: &str) -> serde_json::Map<String, Value> {
+    files::note(&computer.state.join("setup").join(format!("{repo}.json")))
+}
+
+/// Whether pulsar's files are in these settings' repository: they name the agents' app, which the setup writes before its pull
+/// request. It says nothing about the checks. A date without a name is from before the app.
+pub fn is_linked(config: &Table) -> bool {
+    tables::says(tables::table(config, "identity").get("github_app")) || is_verified(config)
+}
+
+/// The settings with what this computer measured of the checks, where the repository says nothing: the setup runs them after
+/// its pull request is merged, so it cannot write their time there.
+pub fn measured(computer: &Computer, repo: &str, mut settings: Table) -> Table {
+    let minutes = setup_note(computer, repo).get("proof").and_then(|proof| proof["minutes"].as_i64()).unwrap_or(0);
+    let known = tables::table(&settings, "ci").get("check_minutes").and_then(Value::as_f64).is_some_and(|said| said > 0.0);
+    if minutes > 0 && !known {
+        let ci = settings.entry("ci").or_insert_with(|| Table::new().into());
+        if let Some(ci) = ci.as_object_mut() {
+            ci.insert("check_minutes".into(), minutes.into());
+        }
+    }
+    settings
+}
+
+/// Whether the settings carry a date of a test of the checks, as a setup of an older version wrote it.
 pub fn is_verified(config: &Table) -> bool {
     tables::says(tables::table(config, "sandbox").get("verified"))
 }
@@ -68,7 +93,8 @@ pub fn repository(computer: &Computer, repo: &str, url: &str) -> Result<()> {
     }
     let Some(config) = clone.config()? else { return fail(format!("no {CONFIG} on the default branch yet; sync again after it merges")) };
     let sandbox = tables::table(&config, "sandbox");
-    if !is_verified(&config) {
+    // The proof that the checks passed is this computer's. A date is the proof of an older setup.
+    if !is_verified(&config) && !setup_note(computer, repo).contains_key("proof") {
         return fail(format!("sandbox is not verified in {CONFIG}; finish /pulsar:init first"));
     }
     if setup_unfinished(computer, repo) {

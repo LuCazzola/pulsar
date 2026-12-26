@@ -6,6 +6,27 @@ members = ["crates/*", "tests/contract"]
 exclude = ["crates/.claude"]
 resolver = "3"
 
+# The version of pulsar is in this file: each crate takes it from here. `scripts/publish.sh` sets it, and a test fails
+# when another place names another one.
+[workspace.package]
+version = "0.4.0"
+
+# The crates of this repository, each with that version.
+[workspace.dependencies]
+contract = { path = "tests/contract", version = "0.0.0" }
+base = { path = "crates/base", version = "0.4.0" }
+desk = { path = "crates/desk", version = "0.4.0" }
+github = { path = "crates/github", version = "0.4.0" }
+guard = { path = "crates/guard", version = "0.4.0" }
+jobs = { path = "crates/jobs", version = "0.4.0" }
+page = { path = "crates/page", version = "0.4.0" }
+repository = { path = "crates/repository", version = "0.4.0" }
+requests = { path = "crates/requests", version = "0.4.0" }
+run = { path = "crates/run", version = "0.4.0" }
+session = { path = "crates/session", version = "0.4.0" }
+setup = { path = "crates/setup", version = "0.4.0" }
+talk = { path = "crates/talk", version = "0.4.0" }
+
 [workspace.lints.rust]
 unsafe_code = "forbid"
 

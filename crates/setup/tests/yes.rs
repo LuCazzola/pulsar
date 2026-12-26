@@ -1,10 +1,12 @@
 //! A yes counts once, for one hour, and only for the text that was shown.
+#[path = "../../base/tests/shared/mod.rs"]
+mod shared;
+
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use base::Computer;
-use base::systemd::Systemd;
 use serde_json::{Value, json};
 use setup::plan::Number;
 use setup::yes::{answered, ask};
@@ -21,8 +23,7 @@ impl Place {
     fn new() -> Place {
         let folder = tempfile::tempdir().expect("a folder");
         let at = folder.path();
-        let timer = Systemd { units: at.join("units"), live: false };
-        let computer = Computer::at(at, at.join("state"), at.join("config"), timer, Vec::new());
+        let computer = shared::computer(at, at);
         let place = Place { computer, number: Number::of(PLAN).expect("a number"), folder };
         fs::create_dir_all(place.plans()).expect("a folder");
         fs::write(place.plans().join(format!("{PLAN}.json")), json!({"text": "the plan"}).to_string()).expect("a plan");

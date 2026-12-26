@@ -1,8 +1,11 @@
 //! What each request does, on a computer in a folder of its own and with a stand-in for `gh`, that of the crate `github`.
 //!
 //! Programs come from the PATH of a process, so a look is this test program once more, with the variable `CHILD`.
+#[path = "../../base/tests/shared/mod.rs"]
+mod shared;
+
+use shared::{account, computer, owner, stand_in};
 use std::fs::{self, File};
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 use std::sync::Arc;
@@ -10,7 +13,6 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use base::repository::Clone as Cached;
-use base::systemd::Systemd;
 use base::{Computer, Fault, files, sync};
 use github::{Gh, Policy};
 use guard::trust::Account;
@@ -26,14 +28,6 @@ const FOLDER: &str = "acme/demo/requests/";
 const CONFIG: &str = "version = \"0.3.22\"\n[identity]\ngithub_app = \"pulsar-acme-demo\"\n[sandbox]\nbash_sandbox = true\n\
                       allowed_domains = [\"github.com\"]\ndeny_read = [\"~\"]\nverified = \"2026-12-24\"\n[schedule]\ntimezone = \"Europe/Rome\"\n\
                       [trust]\npeople = [\"bob:2\"]\ncontrol = [\"carol:3\"]\n[budget]\ndaily_usd = 5\n";
-
-fn account(login: &str, id: u32, kind: &str) -> Value {
-    json!({"login": login, "id": id, "type": kind})
-}
-
-fn owner() -> Value {
-    account("acme", 1, "User")
-}
 
 fn hours(from_now: i64) -> String {
     (Timestamp::now() + SignedDuration::from_hours(from_now)).strftime("%Y-%m-%dT%H:%M:%SZ").to_string()
@@ -59,14 +53,6 @@ fn sent(request: &Value) -> Value {
     letter(request["id"].as_str().expect("an id"), &request.to_string(), &owner())
 }
 
-/// The script that starts the stand-in for `gh`, which Cargo builds with the tests, for a test in `home`.
-fn gh(home: &std::path::Path) -> String {
-    let tests = std::env::current_exe().expect("this program");
-    let program = tests.ancestors().map(|folder| folder.join("examples").join("gh-of-requests")).find(|program| program.is_file());
-    let program = program.expect("the stand-in: `cargo test` builds it, and `--test` alone does not");
-    format!("STAND_IN_HOME='{}' exec '{}' \"$@\"\n", home.display(), program.display())
-}
-
 struct Place(tempfile::TempDir);
 
 /// How a look ended: the paths that go, and whether GitHub changed.
@@ -77,7 +63,7 @@ impl Place {
         let place = Place(tempfile::tempdir().expect("a folder"));
         let hub = place.at("demo.git").display().to_string();
         place.write("home/.gitconfig", &format!("[url \"{hub}\"]\n\tinsteadOf = {URL}\n[user]\n\tname = acme\n\temail = a@example.com\n"));
-        place.program("bin/gh", &format!("#!/bin/sh\n{}", gh(place.0.path())));
+        place.program("bin/gh", &stand_in("gh-of-requests", place.0.path()));
         place.program("state/bin/pulsar", &format!("#!/bin/sh\nprintf '%s|' \"$@\" >> '{}'\n", place.at("started").display()));
         place.write("state/setup/demo.json", r#"{"ready": "2026-12-24"}"#);
         for (name, can) in [("planner", "plan"), ("builder", "code"), ("runner", "code")] {
@@ -116,8 +102,7 @@ impl Place {
     }
 
     fn program(&self, name: &str, text: &str) {
-        self.write(name, text);
-        fs::set_permissions(self.at(name), fs::Permissions::from_mode(0o755)).expect("a program can start");
+        shared::program(&self.at(name), text);
     }
 
     fn text(&self, name: &str) -> String {
@@ -159,7 +144,7 @@ impl Place {
 
     /// A program on this computer, with nothing of the session around the test.
     fn command(&self, program: impl AsRef<std::ffi::OsStr>) -> Command {
-        let path = format!("{}:{}", self.at("bin").display(), std::env::var("PATH").expect("a PATH"));
+        let path = shared::path_with(&self.at("bin"));
         let mut command = Command::new(program);
         command.env_clear().envs([("PATH", path.as_str()), ("GIT_CONFIG_NOSYSTEM", "1"), ("PULSAR_NO_SYSTEMCTL", "1")]);
         command.envs([("PULSAR_FETCH_RETRIES", ""), ("PULSAR_NO_PAGE_CHECK", "1"), ("PYTHONDONTWRITEBYTECODE", "1"), ("TZ", "UTC")]);
@@ -1013,8 +998,7 @@ fn a_planner_starts_after_the_quiet_time_and_only_when_nothing_holds_it() {
     lock.try_lock().expect("a free lock");
     waits("the planner works");
     lock.unlock().expect("the planner is done"); // a close alone leaves it held by a child of another case
-    let units = Systemd { units: place.at("units"), live: false };
-    let ledger = Computer::at(&place.at("home"), place.at("state"), place.at("config"), units, vec![]);
+    let ledger = computer(&place.at("home"), place.0.path());
     let spent = run::spend::Ledger::of(&ledger, "demo").begin("builder", "", Duration::from_secs(60)).expect("a line");
     run::spend::Ledger::of(&ledger, "demo").end(spent, Some(9.0)).expect("its cost");
     waits("the budget is spent");

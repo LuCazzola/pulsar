@@ -6,7 +6,7 @@ use base::lines::WORK_STATES;
 use base::ordered::{Json, Ordered};
 use base::programs::{ASK, git, git_far};
 use base::repository::{COLLECT, CONFIG, Clone, collection};
-use base::sync::is_verified;
+use base::sync::is_linked;
 use base::team::CONSTELLATIONS;
 use base::version::Version;
 use base::{Computer, Fault, Result, Table, fail, files, github, local, routines, tables, team};
@@ -114,7 +114,7 @@ impl<'a> Project<'a> {
     /// `config.toml` of the default branch with its text, when the setup's files are there: then nothing in the repository is left to do.
     pub fn installed(&self) -> Option<(&Table, &str)> {
         let there = self.there()?;
-        is_verified(&there.config).then_some((&there.config, &there.text))
+        is_linked(&there.config).then_some((&there.config, &there.text))
     }
 
     pub fn has_azimuth(&self) -> bool {

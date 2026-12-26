@@ -1,15 +1,16 @@
 //! Whose word counts for a review, what waits for whom, and what the lists leave to others.
 //!
 //! `gh` comes from the PATH of a process, so a look is this test program once more, with the variable `CHILD`.
+#[path = "../../base/tests/shared/mod.rs"]
+mod shared;
+
+use shared::{mallory, once_more, owner, path_with, write};
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use base::repository::Clone;
-use base::systemd::Systemd;
 use base::{Computer, Table};
 use github::Session;
 use github::asking::runner;
@@ -23,19 +24,6 @@ const APP: &str = "pulsar-x[bot]";
 const SHA: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const REPO: &str = "/repos/acme/demo";
 
-fn write(path: &Path, text: &str) {
-    fs::create_dir_all(path.parent().expect("a folder")).expect("a folder");
-    fs::write(path, text).expect("a file");
-}
-
-/// The script that starts the stand-in for `gh`, which Cargo builds with the tests, for a test in `home`.
-fn stand_in(home: &Path) -> String {
-    let tests = std::env::current_exe().expect("this program");
-    let program = tests.ancestors().map(|folder| folder.join("examples").join("gh-of-github")).find(|program| program.is_file());
-    let program = program.expect("the stand-in: `cargo test` builds it, and `--test` alone does not");
-    format!("#!/bin/sh\nSTAND_IN_HOME='{}' exec '{}' \"$@\"\n", home.display(), program.display())
-}
-
 /// In the test's own process: start it once more with the stand-in for `gh`, and give None. There: the folder.
 fn child(name: &str) -> Option<PathBuf> {
     if let Some(at) = std::env::var_os("CHILD") {
@@ -43,13 +31,11 @@ fn child(name: &str) -> Option<PathBuf> {
     }
     let folder = tempfile::tempdir().expect("a folder");
     let gh = folder.path().join("bin/gh");
-    write(&gh, &stand_in(folder.path()));
-    fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).expect("it can start");
-    let path = format!("{}:{}", folder.path().join("bin").display(), std::env::var("PATH").expect("a PATH"));
-    let mut again = Command::new(std::env::current_exe().expect("this program"));
-    let done = again.args([name, "--exact", "--nocapture"]).env("CHILD", folder.path()).env("PATH", path).output().expect("it starts");
-    let said = String::from_utf8_lossy(&done.stdout);
-    assert!(done.status.success() && said.contains("1 passed"), "{said}{}", String::from_utf8_lossy(&done.stderr));
+    shared::program(&gh, shared::stand_in("gh-of-github", folder.path()));
+    let path = path_with(&folder.path().join("bin"));
+    once_more(name, |again| {
+        again.env("CHILD", folder.path()).env("PATH", path);
+    });
     None
 }
 
@@ -58,19 +44,11 @@ fn answers(at: &Path, all: &[(String, Value)]) {
     table.insert(format!("GET {REPO}"), json!({"id": 10, "owner": owner(), "default_branch": "main"}));
     table.insert("GET user".into(), owner());
     table.extend(all.iter().cloned());
-    write(&at.join("answers.json"), &Value::Object(table).to_string());
-}
-
-fn owner() -> Value {
-    json!({"login": "acme", "id": 1, "type": "User"})
+    write(&at.join("answers.json"), Value::Object(table).to_string());
 }
 
 fn app() -> Value {
     json!({"login": APP, "id": 7, "type": "Bot"})
-}
-
-fn mallory() -> Value {
-    json!({"login": "mallory", "id": 66, "type": "User"})
 }
 
 fn pull(number: u64, user: Value, branch: &str, from: u64) -> Value {
@@ -109,21 +87,14 @@ fn a_review_counts_from_the_reviewer_and_the_owner_alone() {
 /// A repository with these accepted settings, on a computer of its own.
 fn accepted(at: &Path) -> (Computer, Clone, String) {
     let folder = at.join("work");
-    write(&folder.join(".skills/pulsar/config.toml"), &format!("[identity]\ngithub_app = \"{}\"\n", APP.trim_end_matches("[bot]")));
-    let git = |args: &[&str]| {
-        let mut git = Command::new("git");
-        git.args(["-c", "user.name=x", "-c", "user.email=x@example.com"]).args(args).current_dir(&folder);
-        let ran = git.output().expect("git starts");
-        assert!(ran.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&ran.stderr));
-        String::from_utf8_lossy(&ran.stdout).trim().to_string()
-    };
+    write(&folder.join(".skills/pulsar/config.toml"), format!("[identity]\ngithub_app = \"{}\"\n", APP.trim_end_matches("[bot]")));
+    let git = |args: &[&str]| shared::git(&folder, args);
     git(&["init", "-q"]);
     git(&["add", ".skills"]);
     git(&["commit", "-q", "-m", "x"]);
     let commit = git(&["rev-parse", "HEAD"]);
-    let timer = Systemd { units: at.join("units"), live: false };
-    let computer = Computer::at(&at.join("home"), at.join("state"), at.join("config"), timer, Vec::new());
-    write(&computer.state.join("setup/demo.accepted.json"), &json!({"commit": commit, "settings": {}}).to_string());
+    let computer = shared::computer(&at.join("home"), at);
+    write(&computer.state.join("setup/demo.accepted.json"), json!({"commit": commit, "settings": {}}).to_string());
     (computer, Clone { repo: "demo".into(), folder, default: "main".into() }, commit)
 }
 
@@ -162,7 +133,7 @@ fn the_lists_leave_out_what_others_hold() {
     let Some(at) = child("the_lists_leave_out_what_others_hold") else { return };
     let beside = at.join("run");
     fs::create_dir_all(beside.join("work")).expect("a folder");
-    write(&beside.join("session.json"), &json!({"agent": "builder", "tag": "night 1", "can": "code"}).to_string());
+    write(&beside.join("session.json"), json!({"agent": "builder", "tag": "night 1", "can": "code"}).to_string());
     runner::open(&beside).expect("served");
     let issue = |number: u64| {
         json!({"number": number, "node_id": format!("I_{number}"), "title": format!("task {number}"), "user": owner(),

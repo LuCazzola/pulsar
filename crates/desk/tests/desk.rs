@@ -1916,3 +1916,250 @@ fn after_a_lost_lock_nothing_goes_to_github() {
         assert_eq!(stage.tip(&branch), first);
     }
 }
+
+/// What GitHub has of the tasks: #9 whose pull request merges, and those that wait. Each is blocked by a comment of the app.
+struct Tasks {
+    stage: Stage,
+    pull: Work,
+}
+
+const COMMIT: &str = "1234567890abcdef1234567890abcdef12345678";
+
+impl Tasks {
+    /// #12 waits for #9 alone, #13 for #9 and #14, and #14 is open.
+    fn new() -> Tasks {
+        let stage = Stage::new();
+        let pull = approved(&stage, 9);
+        let tasks = Tasks { stage, pull };
+        tasks.stage.answers("/issues/14", issue_of(14, bot(), &[], "open"));
+        tasks.open(&[issue_of(9, bot(), &["in-review", "bug"], "open"), blocked(12), blocked(13), issue_of(14, bot(), &[], "open")]);
+        tasks.says(12, bot(), "Blocked by #9. Was: ready-for-agent.");
+        tasks.says(13, bot(), "Blocked by #9, #14. Was: ready-for-agent.");
+        tasks.stage.answers("/issues/9/events", json!([]));
+        let put = "PUT /repos/acme/demo/pulls/9/merge";
+        tasks.stage.github.answer(put, 200, json!({"merged": true, "sha": COMMIT}));
+        tasks.open_pull("Fixes #9: the list");
+        tasks
+    }
+
+    fn open(&self, issues: &[Value]) {
+        self.stage.answers("/issues", json!(issues));
+    }
+
+    fn says(&self, number: u64, user: Value, text: &str) {
+        let one = json!({"node_id": "C", "user": user, "body": text, "created_at": "2026-01-02T00:00:00Z"});
+        self.stage.answers(&format!("/issues/{number}/comments"), json!([one]));
+    }
+
+    fn pull_json(&self, body: &str, state: &str, merged_at: Option<&str>) -> Value {
+        let pull = &self.pull;
+        json!({"number": 9, "node_id": "P_9", "title": "x", "user": pull.user, "state": state, "draft": false, "body": body,
+               "mergeable": true, "changed_files": 1, "merged": merged_at.is_some(), "merged_at": merged_at, "merge_commit_sha": COMMIT,
+               "head": {"ref": pull.branch, "sha": pull.sha, "repo": {"id": pull.from}}, "base": {"ref": pull.base, "repo": {"id": 10}}})
+    }
+
+    fn open_pull(&self, body: &str) {
+        self.stage.pulls(&[&self.pull]);
+        let one = self.pull_json(body, "open", None);
+        self.stage.answers("/pulls/9", one.clone());
+        self.stage.answers("/pulls", json!([one]));
+    }
+
+    /// The owner merged it, or somebody closed it.
+    fn ended(&self, merged: bool) {
+        let one = self.pull_json("Fixes #9: the list", "closed", merged.then_some("2026-01-03T00:00:00Z"));
+        self.stage.answers("/pulls", json!([one]));
+    }
+
+    fn pass(&self) -> Vec<String> {
+        after::close_merged(&self.stage.session("builder", "code").project())
+    }
+
+    /// The comments of the runner on a task. #9 is the pull request's number too, so the reviewer's comment is there.
+    fn comments(&self, number: u64) -> Vec<Value> {
+        let mut said = self.stage.sent("POST", &format!("/issues/{number}/comments"));
+        said.retain(|one| !one["body"].as_str().expect("a text").starts_with("**"));
+        said
+    }
+
+    fn closed(&self) -> Vec<Value> {
+        self.stage.sent("PATCH", "/issues/9")
+    }
+
+    /// No issue changed and no comment was written there.
+    fn untouched(&self) -> bool {
+        [9, 12, 13]
+            .iter()
+            .all(|number| self.stage.sent("PATCH", &format!("/issues/{number}")).is_empty() && self.comments(*number).is_empty())
+    }
+
+    /// #9 is closed with its comment, #12 is ready and #13 waits for #14.
+    fn closed_and_freed(&self) {
+        assert_eq!(self.closed(), [json!({"state": "closed", "state_reason": "completed", "labels": ["bug"]})]);
+        let comments = self.comments(9);
+        assert_eq!(comments, [json!({"body": "#9 is merged as `1234567890`, so this task is closed."})]);
+        assert_eq!(self.stage.sent("PATCH", "/issues/12"), [json!({"labels": ["ready-for-agent"]})]);
+        assert!(self.stage.sent("PATCH", "/issues/13").is_empty());
+    }
+}
+
+fn issue_of(number: u64, user: Value, labels: &[&str], state: &str) -> Value {
+    let labels: Vec<Value> = labels.iter().map(|name| json!({ "name": name })).collect();
+    json!({"number": number, "node_id": format!("I_{number}"), "title": "x", "user": user, "state": state, "labels": labels,
+           "milestone": null, "assignees": [], "body": ""})
+}
+
+fn blocked(number: u64) -> Value {
+    issue_of(number, bot(), &["blocked"], "open")
+}
+
+const FREED: [&str; 2] = ["#9 closed: #9 merged", "#12 is ready: #9 closed"];
+
+#[test]
+fn a_verdict_that_merges_closes_the_task_and_frees_what_waited_for_it_alone() {
+    let tasks = Tasks::new();
+    let said = tasks.stage.session("reviewer", "review").approves(&tasks.pull).expect("a verdict");
+    assert_eq!(said, format!("#9 merged: the reviewer had approved it; {}", FREED.join("; ")));
+    tasks.closed_and_freed();
+}
+
+#[test]
+fn the_merge_after_a_pass_closes_the_task_too() {
+    let tasks = Tasks::new();
+    let session = tasks.stage.session("builder", "code");
+    let line = format!("#9 merged: the reviewer had approved it; {}", FREED.join("; "));
+    assert_eq!(after::merge_approved(&session.project()), [line]);
+    tasks.closed_and_freed();
+}
+
+#[test]
+fn a_merge_by_the_owner_closes_the_task_after_a_pass() {
+    let tasks = Tasks::new();
+    tasks.ended(true);
+    assert_eq!(tasks.pass(), FREED);
+    tasks.closed_and_freed();
+}
+
+/// Each has the same branch name and first line as the honest one.
+#[test]
+fn only_a_merged_pull_request_of_the_app_into_the_target_closes_a_task() {
+    let mut tasks = Tasks::new();
+    let honest = tasks.pull.clone();
+    for pull in [
+        Work { user: owner(), ..honest.clone() },
+        Work { user: stranger(), ..honest.clone() },
+        Work { from: 11, ..honest.clone() },
+        Work { base: "agents/pulsar/other".into(), ..honest.clone() },
+    ] {
+        tasks.pull = pull;
+        tasks.ended(true);
+        assert!(tasks.pass().is_empty());
+        assert!(tasks.untouched(), "{} from {}", tasks.pull.base, tasks.pull.from);
+    }
+    tasks.pull = honest;
+    tasks.ended(false);
+    assert!(tasks.pass().is_empty() && tasks.untouched(), "closed without a merge");
+    tasks.ended(true);
+    assert_eq!(tasks.pass(), FREED);
+}
+
+#[test]
+fn a_strangers_task_stays_open_and_a_strangers_line_frees_nothing() {
+    let tasks = Tasks::new();
+    tasks.ended(true);
+    tasks.open(&[issue_of(9, stranger(), &["in-review"], "open"), blocked(12)]);
+    assert!(tasks.pass().is_empty() && tasks.untouched());
+    // #9 was closed by hand, and only a stranger says that #12 waited for it.
+    tasks.open(&[blocked(12)]);
+    tasks.says(12, stranger(), "Blocked by #9.");
+    assert!(tasks.pass().is_empty() && tasks.untouched());
+    tasks.says(12, bot(), "Blocked by #9. Was: ready-for-agent.");
+    assert_eq!(tasks.pass(), ["#12 is ready: #9 closed"]);
+}
+
+/// GitHub names the author of a comment after somebody else changed it.
+#[test]
+fn a_changed_comment_frees_nothing_by_itself() {
+    let tasks = Tasks::new();
+    tasks.ended(true);
+    tasks.open(&[blocked(12)]);
+    let one = json!({"node_id": "C", "user": bot(), "body": "Blocked by #9.", "created_at": "2026-01-02T00:00:00Z",
+                     "updated_at": "2026-01-02T01:00:00Z"});
+    tasks.stage.answers("/issues/12/comments", json!([one]));
+    assert!(tasks.pass().is_empty() && tasks.untouched());
+}
+
+#[test]
+fn a_close_that_github_did_not_answer_comes_after_the_next_pass_and_comments_once() {
+    let tasks = Tasks::new();
+    let patch = "PATCH /repos/acme/demo/issues/9";
+    tasks.stage.github.answer(patch, 500, json!({"message": "down"}));
+    let said = tasks.stage.session("reviewer", "review").approves(&tasks.pull).expect("the merge did not fail");
+    assert!(said.starts_with("#9 merged: the reviewer had approved it; #9 was not closed: "), "{said}");
+    assert!(tasks.stage.sent("PATCH", "/issues/12").is_empty(), "#9 is still open");
+    tasks.stage.github.answer(patch, 200, json!({}));
+    tasks.says(9, bot(), "#9 is merged as `1234567890`, so this task is closed.");
+    tasks.ended(true);
+    assert_eq!(tasks.pass(), FREED);
+    assert_eq!(tasks.comments(9).len(), 1);
+}
+
+#[test]
+fn an_issue_that_a_person_opened_again_after_the_merge_stays_open() {
+    let tasks = Tasks::new();
+    tasks.ended(true);
+    let reopened = |at: &str| tasks.stage.answers("/issues/9/events", json!([{"event": "reopened", "created_at": at}]));
+    reopened("2026-01-04T00:00:00Z");
+    assert!(tasks.pass().is_empty() && tasks.untouched());
+    reopened("2026-01-01T00:00:00Z");
+    assert_eq!(tasks.pass(), FREED, "one that was opened again before the merge closes");
+}
+
+#[test]
+fn a_text_that_names_another_issue_closes_nothing_and_the_run_says_so() {
+    let tasks = Tasks::new();
+    tasks.open_pull("Fixes #5: the list");
+    let said = tasks.stage.session("reviewer", "review").approves(&tasks.pull).expect("a verdict");
+    assert!(said.contains("#9 stays open") && tasks.untouched(), "{said}");
+}
+
+#[test]
+fn a_pause_closes_and_frees_nothing() {
+    let tasks = Tasks::new();
+    tasks.ended(true);
+    let session = tasks.stage.session("builder", "code");
+    pause::put(&session.computer, "demo").expect("a pause");
+    assert!(after::close_merged(&session.project()).is_empty() && tasks.untouched());
+    pause::lift(&session.computer, "demo", true).expect("its end");
+    assert_eq!(after::close_merged(&session.project()), FREED);
+}
+
+/// The runner freed #12 once, and the owner holds it again by hand: no pass frees it.
+#[test]
+fn a_task_that_is_held_again_by_hand_stays_held_after_the_next_pass() {
+    let tasks = Tasks::new();
+    tasks.ended(true);
+    tasks.open(&[blocked(12)]);
+    let said = |user: Value, text: &str, at: u32| json!({"node_id": format!("C{at}"), "user": user, "body": text, "created_at": format!("2026-01-02T00:00:0{at}Z")});
+    let comments =
+        [said(bot(), "Blocked by #9. Was: ready-for-agent.", 1), said(bot(), "Unblocked: #9 closed.", 2), said(owner(), "Not yet.", 3)];
+    tasks.stage.answers("/issues/12/comments", json!(comments));
+    assert!(tasks.pass().is_empty() && tasks.untouched(), "it was freed again");
+}
+
+/// The label moves before the comment. When the comment does not arrive, the issue is no longer blocked, so no later pass
+/// looks at it, and the pass says that it was cut.
+#[test]
+fn a_release_whose_comment_was_lost_does_no_harm_at_the_next_pass() {
+    let tasks = Tasks::new();
+    tasks.ended(true);
+    tasks.open(&[blocked(12)]);
+    let post = "POST /repos/acme/demo/issues/12/comments";
+    tasks.stage.github.answer(post, 500, json!({"message": "down"}));
+    let said = tasks.pass();
+    assert!(said.len() == 1 && said[0].starts_with("waiting tasks were not looked at: "), "{said:?}");
+    assert_eq!(tasks.stage.sent("PATCH", "/issues/12"), [json!({"labels": ["ready-for-agent"]})]);
+    tasks.open(&[issue_of(12, bot(), &["ready-for-agent"], "open")]);
+    assert!(tasks.pass().is_empty());
+    assert_eq!(tasks.stage.sent("PATCH", "/issues/12").len(), 1, "it was moved twice");
+}

@@ -2,6 +2,10 @@
 //! its own, with a stand-in for `gh` and local repositories in place of GitHub.
 //!
 //! Programs come from the PATH of a process, so what runs `gh` is this test program once more, with the variable `CHILD`.
+#[path = "../../base/tests/shared/mod.rs"]
+mod shared;
+
+use shared::{account, mallory, owner, program};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -52,20 +56,8 @@ if head:
 print(json.dumps(found))
 "#;
 
-fn account(login: &str, id: u32, kind: &str) -> Value {
-    json!({"login": login, "id": id, "type": kind})
-}
-
-fn owner() -> Value {
-    account("acme", 1, "User")
-}
-
 fn bot() -> Value {
     account(BOT, 4242, "Bot")
-}
-
-fn mallory() -> Value {
-    account("mallory", 66, "User")
 }
 
 fn sha_of(letter: char) -> String {
@@ -102,11 +94,8 @@ impl World {
                  [user]\n\tname = acme\n\temail = a@example.com\n"
             ),
         );
-        world.write("bin/gh", GH);
-        world.write("state/bin/pulsar", "#!/bin/sh\n");
-        for program in ["bin/gh", "state/bin/pulsar"] {
-            fs::set_permissions(world.at(program), fs::Permissions::from_mode(0o755)).expect("a program");
-        }
+        program(&world.at("bin/gh"), GH);
+        program(&world.at("state/bin/pulsar"), "#!/bin/sh\n");
         world.write("state/setup/demo.json", r#"{"ready": "2026-12-24"}"#);
         world.write(
             "config/demo/agents/builder.md",
@@ -143,7 +132,7 @@ impl World {
     }
 
     fn command(&self, program: impl AsRef<std::ffi::OsStr>) -> Command {
-        let path = format!("{}:{}", self.path("bin"), std::env::var("PATH").expect("a PATH"));
+        let path = shared::path_with(Path::new(&self.path("bin")));
         let mut command = Command::new(program);
         command.env_clear().envs([("PATH", path.as_str()), ("GIT_CONFIG_NOSYSTEM", "1"), ("PULSAR_NO_SYSTEMCTL", "1")]);
         command.envs([("PULSAR_FETCH_RETRIES", ""), ("PULSAR_NO_PAGE_CHECK", "1"), ("PYTHONDONTWRITEBYTECODE", "1"), ("TZ", "UTC")]);

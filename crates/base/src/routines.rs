@@ -159,6 +159,11 @@ pub fn address_of(computer: &Computer, repo: &str) -> Result<String> {
         return Ok(here);
     }
     let known = of(computer, repo).first().map(|routine| routine.text("url").to_string());
+    // A setup whose checks failed has no routine yet, and the page shows why.
+    let known = known.or_else(|| {
+        let note = crate::files::note(&computer.state.join("setup").join(format!("{repo}.json")));
+        note.get("url").and_then(serde_json::Value::as_str).map(str::to_string)
+    });
     known.ok_or_else(|| Fault::new(format!("this computer does not know '{repo}': run this in the folder of the repository")))
 }
 

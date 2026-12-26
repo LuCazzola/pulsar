@@ -59,6 +59,7 @@ pub fn check(asked: &Asked, given: &Given) -> Result<Next> {
         unwritten: false,
         splits: Vec::new(),
         unseen: written::Unseen::default(),
+        line: written::Line::default(),
     };
     let answer = match &asked.call {
         Call::Command(command) => session.command(command),
@@ -124,6 +125,7 @@ struct Session<'a> {
     splits: Vec<String>,
     /// The words of the command at hand that are not written out.
     unseen: written::Unseen,
+    line: written::Line,
 }
 
 /// `labels[]=note`, without quotes too: the parser takes its `[]` for a pattern of file names, and no shell does, because no
@@ -352,6 +354,7 @@ impl Session<'_> {
                 self.report(&part.input.join("\n"))?;
             }
         }
+        self.line = written::Line::of(&parts);
         for part in &parts {
             for (name, args) in pulsar_calls(&part.words) {
                 if OWNER_COMMANDS.contains(&name) {
@@ -362,6 +365,7 @@ impl Session<'_> {
                 }
             }
             self.typed = part.input.join("\n");
+            self.line.onward = part.goes_on;
             // A word with an expansion or a pattern of file names. Without quotes the shell can make several words of it.
             let hidden: Vec<usize> = part.hidden.iter().copied().filter(|at| !is_a_label(&part.words[*at])).collect();
             // `xargs` and `parallel` add words that no rule sees.

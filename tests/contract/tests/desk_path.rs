@@ -1,5 +1,5 @@
 //! The way that passes: from the claim of an issue to the merge of the commit that the reviewer read.
-use contract::github::bot;
+use contract::github::{bot, owner, stranger};
 use contract::stage::{Pull, TARGET, config, does};
 use contract::{Stage, world};
 use serde_json::json;
@@ -109,4 +109,24 @@ push
         assert_eq!((form.trim_end(), said.lines().count()), (wanted, lines.len()), "{said}");
         assert!(said.lines().zip(lines).all(|(line, wanted)| line.contains(wanted)), "{form}: {said}");
     }
+}
+
+/// The runner writes `Unblocked:` when it frees an issue. That ends the block: a person who holds the issue again by hand
+/// names no blocker, and it stays held. A new line about blockers counts again, and a stranger's `Unblocked:` is nothing.
+#[test]
+fn a_block_that_a_person_sets_again_by_hand_is_not_released() {
+    let stage = Stage::new(world!(&config()));
+    let held: Vec<_> = (5..=7).map(|number| stage.issue(number, bot(), &["blocked"])).collect();
+    stage.world.github.answer("GET /repos/acme/demo/issues", 200, json!(held));
+    let mut blocker = stage.issue(1, bot(), &[]);
+    blocker["state"] = json!("closed");
+    stage.world.github.answer("GET /repos/acme/demo/issues/1", 200, blocker);
+    let (waits, freed) = ("Blocked by #1. Was: ready-for-agent.", "Unblocked: #1 closed.");
+    stage.comments(5, &[(bot(), waits), (bot(), freed), (owner(), "Hold this one for now.")]);
+    stage.comments(6, &[(bot(), waits), (bot(), freed), (owner(), waits)]);
+    stage.comments(7, &[(bot(), waits), (stranger(), freed)]);
+    let ran = stage.world.pulsar(&["unblock"]);
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    let moved = |number: u64| stage.sent("PATCH", &format!("/issues/{number}")).len();
+    assert_eq!((moved(5), moved(6), moved(7)), (0, 1, 1), "{ran:?}");
 }

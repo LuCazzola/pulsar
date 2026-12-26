@@ -2,7 +2,7 @@
 use std::io::Read;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
+use std::process::{ExitCode, Stdio};
 use std::sync::LazyLock;
 
 use ::setup::accept::{self, Asked};
@@ -14,7 +14,7 @@ use base::computer::{in_session_of_an_agent, variable};
 use base::ordered::{Json, Ordered};
 use base::programs::{command, end_of};
 use base::text::{pattern, plain_line, quoted};
-use base::{Computer, Fault, Result, claude_code, fail, files};
+use base::{Computer, Fault, Result, claude_code, fail, files, trouble};
 use page::connect;
 use regex::Regex;
 use rustix::fs::Mode;
@@ -172,14 +172,17 @@ fn look_where_installers_put() -> Result<()> {
 }
 
 /// The person at this terminal, as the gates need them.
-struct AtTerminal<'a>(&'a Computer);
+struct AtTerminal<'a> {
+    computer: &'a Computer,
+    folder: &'a Path,
+}
 
 impl Person for AtTerminal<'_> {
     fn offer(&self, why: &str, command: &[String]) -> bool {
         let Some((program, words)) = command.split_first().filter(|_| crate::at_terminal()) else { return false };
         let mut why = why.chars();
         let why = why.next().map_or_else(String::new, |first| first.to_uppercase().chain(why).collect());
-        self.0.tell(format!("\n{why}:\n\n{}\n", gates::shown(command)));
+        self.computer.tell(format!("\n{why}:\n\n{}\n", gates::shown(command)));
         if !says_yes("Run it now?") {
             return false;
         }
@@ -191,7 +194,7 @@ impl Person for AtTerminal<'_> {
     fn make_app(&self, repo: &str) -> Result<()> {
         // With nobody to press the buttons, the gate says that it is theirs.
         if crate::at_terminal() || terminal::browser().is_some() {
-            crate::app::app(self.0, repo, None)?;
+            crate::app::app(self.computer, repo, None)?;
         }
         Ok(())
     }
@@ -199,6 +202,44 @@ impl Person for AtTerminal<'_> {
     fn open_page(&self, address: &str) {
         terminal::open_here(address);
     }
+
+    fn last_question(&self) -> Option<bool> {
+        // A person who has the page was asked before: the repository just goes on it.
+        if !state_repo(self.computer).is_empty() || !crate::at_terminal() {
+            return None;
+        }
+        let full = new_state_repo(self.folder)?;
+        let question = format!(
+            "\nThe control page shows what the agents do, and takes your answers, on your phone too.\nWhat it shows is in a \
+             PRIVATE repository on GitHub, {full}. Set it up now?"
+        );
+        Some(says_yes(&question))
+    }
+}
+
+/// The state repository of the control page of this computer, "" when it has no page.
+fn state_repo(computer: &Computer) -> String {
+    connect::after_connect(computer).map(|setup| setup.state_repo().to_string()).unwrap_or_default()
+}
+
+fn new_state_repo(folder: &Path) -> Option<String> {
+    let me = base::github::ask(folder, "user").ok()?;
+    Some(format!("{}/pulsar-state", me["login"].as_str()?))
+}
+
+fn page_on(computer: &Computer, repo: &str) -> bool {
+    connect::after_connect(computer).is_ok_and(|setup| setup.shows(repo))
+}
+
+/// Put the repository on the control page, after the timers are made or the checks failed. It asks nothing: the person
+/// may be gone.
+fn connect_page(person: &AtTerminal, repo: &str, wants_page: bool) {
+    let computer = person.computer;
+    let there = Some(state_repo(computer)).filter(|full| !full.is_empty());
+    let wanted = if wants_page { new_state_repo(person.folder) } else { None };
+    let Some(full) = there.or(wanted).filter(|_| !page_on(computer, repo)) else { return };
+    let program = computer.installed().display().to_string();
+    let _ = command(&program, &["page", "--repo", repo, "--create", &full], Some(person.folder)).stdin(Stdio::null()).status();
 }
 
 /// The exit code: 0 all pass, 3 the person's turn, 1 a fault.
@@ -246,7 +287,7 @@ pub fn apply(computer: &Computer, folder: &Path, asked: Option<&Apply>) -> Resul
     }
     let persons = persons_umask();
     computer.keep_private();
-    let person = AtTerminal(computer);
+    let person = AtTerminal { computer, folder };
     if asked.is_none() {
         gates::prepare(&person);
     }
@@ -275,11 +316,22 @@ pub fn apply(computer: &Computer, folder: &Path, asked: Option<&Apply>) -> Resul
         project = Project::of(computer, folder)?;
     }
     project.refuse_other_version()?;
-    let (repo, root) = (project.repo.clone(), project.root().to_path_buf());
-    let states = gates::walk(&mut Setup::new(project, persons)?, Some(&person));
-    if states.iter().all(|(_, state)| *state == State::Pass) {
+    let repo = project.repo.clone();
+    let mut setup = Setup::new(project, persons)?;
+    let states = gates::walk(&mut setup, Some(&person));
+    let passed = states.iter().all(|(_, state)| *state == State::Pass);
+    // Passed also with no session, such as when the settings are those of an earlier proof again.
+    if states.iter().any(|(name, state)| *name == "verify" && *state == State::Pass) {
+        trouble::note(computer, &repo, gates::TROUBLE, "", None)?;
+    }
+    // Asked here when no gate had to ask: nobody was told that they can go.
+    let wants_page = if passed { setup.ask_last(&person)? } else { setup.wants_page() };
+    if passed || !trouble::under(computer, &repo, gates::TROUBLE).is_empty() {
+        connect_page(&person, &repo, wants_page);
+    }
+    if passed {
         let code = finish(computer, &states);
-        last_steps(computer, &repo, &root)?;
+        last_steps(computer, &repo)?;
         return Ok(code);
     }
     Ok(finish(computer, &states))
@@ -320,8 +372,8 @@ fn says_the_person(computer: &Computer, project: &Project, number: &Number, plan
     }
 }
 
-/// After the last gate, in a terminal: the skills, then the control page. Neither holds the agents up.
-fn last_steps(computer: &Computer, repo: &str, root: &Path) -> Result<()> {
+/// After the last gate, in a terminal: the skills, and where the first milestone is written. Neither holds the agents up.
+fn last_steps(computer: &Computer, repo: &str) -> Result<()> {
     let agent = agent::named("")?;
     let commands = agent.skill_commands();
     if !commands.is_empty() && claude_code::plugin_folders(computer).is_empty() {
@@ -337,26 +389,7 @@ fn last_steps(computer: &Computer, repo: &str, root: &Path) -> Result<()> {
             format!("note  {} did not take pulsar's skills. Run: {}", agent.name(), all.join(" && "))
         });
     }
-    let page_on = || {
-        connect::after_connect(computer)
-            .is_ok_and(|setup| setup.0.get("repos").and_then(Value::as_array).is_some_and(|all| all.iter().any(|one| one == repo)))
-    };
-    if !page_on()
-        && crate::at_terminal()
-        && let Ok(me) = base::github::ask(root, "user")
-        && let Some(login) = me["login"].as_str()
-    {
-        let full = format!("{login}/pulsar-state");
-        let question = format!(
-            "\nThe control page shows what the agents do, and takes your answers, on your phone too.\nWhat it shows is in a \
-             PRIVATE repository on GitHub, {full}. Set it up now?"
-        );
-        if says_yes(&question) {
-            let program = computer.installed().display().to_string();
-            let _ = command(&program, &["page", "--repo", repo, "--create", &full], Some(root)).status();
-        }
-    }
-    let first = if page_on() { "on the page, at Work, then New. Or" } else { "`pulsar page` sets up the page for it. Or" };
+    let first = if page_on(computer, repo) { "on the page, at Work, then New. Or" } else { "`pulsar page` sets up the page for it. Or" };
     computer.tell(format!("\nThe agents work on milestones only. Write the first one: {first} in {}: `/pulsar:milestone`", agent.name()));
     Ok(())
 }

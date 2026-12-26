@@ -1,5 +1,7 @@
 //! `pulsar place`: what the person does once for each place, in a terminal. No agent session gets past [`mine`].
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::Read;
 use std::time::Duration;
 
 use base::text::plain_line;
@@ -7,14 +9,16 @@ use base::{Computer, Fault, Result, fail, files};
 use clap::{Args, Subcommand, ValueEnum};
 use jobs::names::{is_open, words_of};
 use jobs::place::{self, Kind, New, NewBox, NewLimits, Nickname, Place, Private};
-use jobs::reach::Trouble;
+use jobs::reach::{Trouble, Way};
 use jobs::store::State;
 use jobs::there::{self, Seen, There};
-use jobs::{step, store, trial};
+use jobs::{real, step, store, trial};
+use rustix::termios::{LocalModes, OptionalActions, SpecialCodeIndex, Termios, tcgetattr, tcsetattr};
 
 /// Between two looks at the test, from the first to the longest. A cluster is asked once a minute.
 const LOOKS: [Duration; 2] = [Duration::from_millis(100), Duration::from_secs(2)];
 const CLUSTER_LOOK: Duration = Duration::from_secs(60);
+const CTRL_C: u8 = 3;
 
 #[derive(Subcommand)]
 pub enum Action {
@@ -32,6 +36,15 @@ pub enum Action {
         /// Test with this image, not the first one
         #[arg(long, default_value = "")]
         image: String,
+        /// Also run real jobs: to a result, with a cut line, with a stop. It prints a report to paste
+        #[arg(long)]
+        real: bool,
+        /// With --real: the seconds for which the line is cut
+        #[arg(long, default_value_t = 30, requires = "real", value_parser = clap::value_parser!(u64).range(1..=600))]
+        cut: u64,
+        /// With --real: the minutes that each job may wait for its turn
+        #[arg(long, default_value_t = 60, requires = "real", value_parser = clap::value_parser!(u64).range(1..=10_000))]
+        wait: u64,
     },
     /// Sign in: ssh asks its questions here
     Login { name: String },
@@ -105,7 +118,11 @@ pub fn place(computer: &Computer, action: Action) -> Result<()> {
     match action {
         Action::List => list(computer),
         Action::Add(new) => add(computer, *new),
-        Action::Test { name, gpus, image } => test(computer, &read(computer, &name)?, gpus, &image),
+        Action::Test { name, gpus, image, real: false, .. } => test(computer, &read(computer, &name)?, gpus, &image),
+        Action::Test { name, gpus, image, cut, wait, .. } => {
+            let (cut, wait) = (Duration::from_secs(cut), Duration::from_secs(60 * wait));
+            real_test(computer, &read(computer, &name)?, real::Options { gpus, image, cut, wait })
+        }
         Action::Login { name } => login(computer, &read(computer, &name)?),
         Action::Remove { name } => remove(computer, &name),
     }
@@ -198,6 +215,86 @@ fn look(there: &There) -> Result<Seen> {
     })
 }
 
+/// The image that was named, or the first one of the file. "" for a place with none.
+fn image_of<'a>(place: &'a Place, image: &'a str) -> Result<&'a str> {
+    let images: Vec<&str> = place.images().keys().map(String::as_str).collect();
+    if !image.is_empty() && !images.contains(&image) {
+        let known = if images.is_empty() { "none".into() } else { images.join(", ") };
+        return fail(format!("no image `{image}` in the file: {known}"));
+    }
+    Ok(if image.is_empty() { images.first().copied().unwrap_or("") } else { image })
+}
+
+/// The terminal gives Ctrl-C as a key while this lives. As a signal it would end the program, and leave a job running.
+struct Keys(Termios);
+
+impl Keys {
+    fn new() -> Result<Keys> {
+        let set = || {
+            let before = tcgetattr(std::io::stdin())?;
+            let mut now = before.clone();
+            now.local_modes -= LocalModes::ECHO | LocalModes::ICANON | LocalModes::ISIG;
+            // A read gives what is there, and waits for nothing.
+            now.special_codes[SpecialCodeIndex::VMIN] = 0;
+            now.special_codes[SpecialCodeIndex::VTIME] = 0;
+            tcsetattr(std::io::stdin(), OptionalActions::Now, &now)?;
+            Ok(Keys(before))
+        };
+        set().map_err(|error: rustix::io::Errno| Fault::new(format!("the terminal cannot be set: {error}")))
+    }
+}
+
+impl Drop for Keys {
+    fn drop(&mut self) {
+        let _ = tcsetattr(std::io::stdin(), OptionalActions::Now, &self.0); // a terminal that is gone needs nothing
+    }
+}
+
+struct AtTerminal<'a> {
+    computer: &'a Computer,
+    keys: RefCell<Option<Keys>>,
+    presses: Cell<u32>,
+}
+
+impl real::Person for AtTerminal<'_> {
+    fn tell(&self, line: String) {
+        self.computer.tell(line);
+    }
+
+    fn presses(&self) -> u32 {
+        let mut typed = [0; 64];
+        if self.keys.borrow().is_some() {
+            let count = std::io::stdin().lock().read(&mut typed).unwrap_or(0);
+            let pressed = typed[..count].iter().filter(|key| **key == CTRL_C).count();
+            self.presses.set(self.presses.get() + u32::try_from(pressed).unwrap_or(0));
+        }
+        self.presses.get()
+    }
+
+    fn sign_in(&self, way: &Way) -> Result<bool> {
+        self.presses(); // what was typed so far is not for `ssh`
+        self.keys.replace(None);
+        let signed = way.sign_in();
+        self.keys.replace(Some(Keys::new()?));
+        signed
+    }
+}
+
+/// All steps of the real test, and the report that the person pastes.
+fn real_test(computer: &Computer, place: &Place, mut options: real::Options) -> Result<()> {
+    options.image = image_of(place, &options.image)?.to_string();
+    let there = There::new(computer, place);
+    let report = {
+        let person = AtTerminal { computer, keys: RefCell::new(Some(Keys::new()?)), presses: Cell::new(0) };
+        real::run(&there, &person, &options)
+    };
+    computer.tell(format!("\n--- report ---\n{}--- end of report ---", report.text()));
+    if !report.passed() {
+        return fail(format!("{} did not pass the real test", place.name()));
+    }
+    Ok(())
+}
+
 /// Run the test job, and say what the box holds back.
 fn test(computer: &Computer, place: &Place, gpus: usize, image: &str) -> Result<()> {
     let (name, there) = (place.name(), There::new(computer, place));
@@ -214,18 +311,13 @@ fn test(computer: &Computer, place: &Place, gpus: usize, image: &str) -> Result<
     if !open.is_empty() {
         computer.tell(format!("these private words are too short or too usual to hide: {}", open.join(", ")));
     }
-    let images: Vec<&str> = place.images().keys().map(String::as_str).collect();
-    if !image.is_empty() && !images.contains(&image) {
-        let known = if images.is_empty() { "none".into() } else { images.join(", ") };
-        return fail(format!("no image `{image}` in the file: {known}"));
-    }
-    let image = if image.is_empty() { images.first().copied().unwrap_or("") } else { image };
+    let image = image_of(place, image)?;
     let mut job = trial::begin(&there, &seen, gpus, image)?;
     let waits = ". It waits in the queue of the cluster: Ctrl-C leaves it to the timer, and `pulsar place list` shows the result";
     computer.tell(format!("the test {} is on its way{}", job.id, if place.kind() == Kind::Slurm { waits } else { "" }));
     let [mut pause, longest] = LOOKS;
     while job.state.is_active() {
-        let now = step::pass_over_test(computer, &job.id)?;
+        let now = step::pass_over(computer, &job.id)?;
         if now.note != job.note && now.state.is_active() {
             let note = if now.note.is_empty() { String::new() } else { format!(": {}", now.note) };
             computer.tell(format!("  {}{note}", now.state.name()));

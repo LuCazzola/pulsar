@@ -55,6 +55,16 @@ pub fn problems(computer: &Computer, routine: &Routine) -> Vec<String> {
     found
 }
 
+/// Whether a constellation may start. When something is against it, that is recorded.
+pub(crate) fn may_start(computer: &Computer, routine: &Routine) -> Result<bool> {
+    let problems = problems(computer, routine);
+    if problems.is_empty() {
+        return Ok(true);
+    }
+    refuse(computer, routine, &problems)?;
+    Ok(false)
+}
+
 /// Record why something did not start, where `pulsar logs` shows it: no stop is silent.
 pub fn refuse(computer: &Computer, routine: &Routine, problems: &[String]) -> Result<()> {
     refuse_as(computer, routine, problems, Outcome::PreflightFailed)
@@ -63,7 +73,12 @@ pub fn refuse(computer: &Computer, routine: &Routine, problems: &[String]) -> Re
 /// The same for a start that something else than a fault held back.
 pub(crate) fn refuse_as(computer: &Computer, routine: &Routine, problems: &[String], outcome: Outcome) -> Result<()> {
     problems.iter().for_each(|problem| computer.warn(format!("not started: {problem}")));
-    runs::write_stop(computer, routine.id(), problems, outcome)?;
+    stopped(computer, routine, problems, outcome)
+}
+
+/// Write why something stopped, and bring that to the control page.
+pub(crate) fn stopped(computer: &Computer, routine: &Routine, why: &[String], outcome: Outcome) -> Result<()> {
+    runs::write_stop(computer, routine.id(), why, outcome)?;
     show_on_the_page(computer, routine.repo());
     Ok(())
 }

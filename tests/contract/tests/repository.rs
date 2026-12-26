@@ -313,7 +313,7 @@ fn the_age_hook_names_an_old_runner_where_pulsar_is_used() {
     assert_eq!(hook(&[]), "", "no runner is installed");
     world.write("state/bin/pulsar", "# pulsar\nVERSION = \"0.1.9\"\n");
     let said: Value = serde_json::from_str(&hook(&[])).expect("one JSON object");
-    assert!(said["systemMessage"].as_str().is_some_and(|line| line.contains("0.1.9") && line.contains("/pulsar:init")), "{said}");
+    assert!(said["systemMessage"].as_str().is_some_and(|line| line.contains("0.1.9") && line.contains("`pulsar update`")), "{said}");
     assert_eq!(hook(&[("PULSAR_CAN", "code")]), "", "a session of an agent");
     let elsewhere = world.path("home").display().to_string();
     assert_eq!(hook(&[("CLAUDE_PROJECT_DIR", &elsewhere)]), "", "a project without pulsar");
