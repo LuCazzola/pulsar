@@ -157,7 +157,7 @@ pub fn attack_numbers(body: &str) -> Vec<u64> {
     found
 }
 
-/// Whether a verdict names what fails, in a line `Fails: <n>`, `Fails: check <first words>` or
+/// Whether a verdict names what fails, in a line `Fails: <n>` (or `<n>, <m>`), `Fails: check <first words>` or
 /// `Fails: the last release refused <what>`.
 pub fn names_a_failure(verdict: &str, body: &str) -> bool {
     let numbers = attack_numbers(body);
@@ -169,8 +169,11 @@ pub fn names_a_failure(verdict: &str, body: &str) -> bool {
     );
     verdict.lines().filter_map(|line| pattern!(r"(?i)^[\s>-]*\*{0,2}Fails:\*{0,2}\s*(.+)$").captures(line)).any(|found| {
         let what = found[1].trim().trim_end_matches('.');
-        if let Ok(number) = what.parse::<u64>() {
-            return numbers.contains(&number);
+        // One number or a list of them, and then nothing, or other words after `.` or `:`.
+        let listed = pattern!(r"(?i)^(\d+(?:(?:\s*,\s*and\s+|\s*,\s*|\s+and\s+)\d+)*)(?:\s*$|[.:]\s)").captures(what);
+        if let Some(listed) = listed {
+            let mut named = listed[1].split(|one: char| !one.is_ascii_digit()).filter(|one| !one.is_empty());
+            return named.all(|one| one.parse().is_ok_and(|number| numbers.contains(&number)));
         }
         let lower = what.to_lowercase();
         if let Some(words) = lower.strip_prefix("check ") {
@@ -227,6 +230,13 @@ mod tests {
             ("It fails on 2.", false),
         ] {
             assert_eq!(names_a_failure(verdict, body), fine, "{verdict}");
+        }
+        let three = "**Attack cases:**\n1. a\n2. b\n3. c";
+        for what in ["1, 2", "1 and 3", "1, 2 and 3", "1, 2, and 3", "2. A read passes", "2: a read passes"] {
+            assert!(names_a_failure(&format!("Fails: {what}"), three), "{what}");
+        }
+        for what in ["7", "1, 7", "1 and 7", "2 of 5 cases", "2.5", "1, 2 of them", "nothing"] {
+            assert!(!names_a_failure(&format!("Fails: {what}"), three), "{what}");
         }
         assert!(has_attacks("## Attack cases\n\nx") && !has_attacks("Attack cases are listed."));
         assert!(attack_numbers("## Attack cases\n\nA write is refused.\n").is_empty());
