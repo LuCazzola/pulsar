@@ -258,6 +258,7 @@ impl Attempt<'_> {
         let time = left.map_or(own, |left| left.min(own));
         let ends = SignedDuration::try_from(time).and_then(|time| now.checked_add(time));
         let command_minutes = command_minutes(&settings, COMMAND);
+        env.set("PULSAR_COMMAND_MINUTES", command_minutes.to_string()); // a loop refuses a try that is longer
         // What a run adds to the prompt: what the person prefers, and the branches of the goals.
         let branches = goals.branches(computer, &clone, routine, matches!(role, Role::Code | Role::Plan));
         let extra = [self.start.preference.words.as_str(), branches.as_str()].into_iter().filter(|words| !words.is_empty());
