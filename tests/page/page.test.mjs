@@ -408,6 +408,12 @@ function moreLocks() {
   });
 
   it('the only request about a merge is "not now"', t => notNow(t, site));
+  it('a merge that can wait for its goal has a button for it', async t => {
+    const options = [{text: 'OK', effect: 'You merge it.'}, {text: 'Not now', effect: 'It waits.'}, {text: 'Not until the goal is done', effect: 'Pulsar asks then.'}];
+    const page = await signed(t, {at: site, github: new GitHub(state({asks: [{...merge, options}]}))});
+    await page.press('Not until the goal is done');
+    assert.deepEqual(await sent(page), {do: 'answer', ask: 'merge-3', value: 'later', head: merge.head});
+  });
 
   it('a new computer shows nothing and gets nothing before the yes', async t => {
     const page = await signed(t), {github} = page, at = `me.${'b'.repeat(32)}/app`;

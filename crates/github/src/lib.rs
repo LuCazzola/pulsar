@@ -26,6 +26,7 @@ pub mod blocks;
 pub mod collection;
 pub mod data;
 pub mod download;
+pub mod due;
 pub mod gh;
 pub mod labels;
 pub mod lines;

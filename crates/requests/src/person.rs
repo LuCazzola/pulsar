@@ -1,17 +1,19 @@
 //! The words of a person, and the planner that takes them: the answer to a question, a question about something in the report, and
-//! "not now" to the question about a merge. A comment goes out with the login of this computer's `gh`, never with the app's, so
+//! "not now" or "later" to the question about a merge. A comment goes out with the login of this computer's `gh`, never with the app's, so
 //! GitHub's author data says who wrote it, and the agents decide by it as for any comment.
 use base::repository::Clone as Cached;
 use base::text::json;
 use base::{Computer, Result, consent, files, pause, routines};
 use github::data::{self, Issue, Pull};
+use github::due::{About, changes_in};
 use github::labels::Labels;
 use github::trust::Whose;
 use github::writers::comments_of;
 use github::writing::quiet;
-use github::{Gh, Policy, blocks, waiting};
+use github::{Gh, Policy, blocks, milestones, waiting};
 use jiff::Timestamp;
 use run::spend::{Budget, Ledger};
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::No;
@@ -19,6 +21,11 @@ use crate::shape::{Item, Number, Question};
 
 /// Several answers in a row start one planner: so many seconds after the last one.
 const QUIET: f64 = 60.0;
+
+#[derive(Deserialize)]
+struct Commit {
+    sha: String,
+}
 
 /// The repository, as one request of a person finds it.
 pub(crate) struct Person<'a> {
@@ -34,7 +41,7 @@ impl Person<'_> {
     /// `head` is what the person saw. `checkout` has the names of the labels.
     pub fn answer(&self, checkout: &std::path::Path, ask: &Question, value: &str, head: &str) -> Result<String, No> {
         let number = match ask {
-            Question::Merge(number) => return self.not_now(*number, value, head),
+            Question::Merge(number) => return self.about_a_merge(checkout, *number, value, head),
             Question::Issue(number) => *number,
         };
         let found: Value = self.gh.get(&format!("/issues/{number}"))?;
@@ -65,21 +72,49 @@ impl Person<'_> {
         Ok(format!("Your answer is on #{number}. {}", self.planner_takes_it()?))
     }
 
-    /// A no is kept until there is new work. A yes is never taken from the page: what reaches the default branch is merged by the
-    /// person, on GitHub, with the person's own login there.
-    fn not_now(&self, number: Number, value: &str, head: &str) -> Result<String, No> {
-        if value != "no" {
+    /// "Not now" counts until there is new work, and "later" until the goal is done. A yes is never taken from the page: what
+    /// reaches the default branch is merged by the person, on GitHub, with the person's own login there.
+    fn about_a_merge(&self, checkout: &std::path::Path, number: Number, value: &str, head: &str) -> Result<String, No> {
+        if value != "no" && value != "later" {
             return No::because(format!("Pulsar never merges into the default branch. Open #{number} on GitHub and merge it there."));
         }
         let pull: Pull = self.gh.get(&format!("/pulls/{number}"))?;
         if pull.head.sha != head {
             return No::because(format!("#{number} has newer work than you saw. Look at it again."));
         }
+        if value == "later" {
+            return self.until_done(checkout, &pull);
+        }
         let file = self.computer.state.join("page").join(self.repo).join("declined.json");
         let mut declined = files::note(&file);
         declined.insert(number.to_string(), pull.head.sha.into());
         files::write_whole(&file, &json(&declined))?;
         Ok(format!("#{number} stays open. Pulsar asks again when it has new work."))
+    }
+
+    /// Write into each unfinished goal that asks at each change that it asks when it is done.
+    fn until_done(&self, checkout: &std::path::Path, pull: &Pull) -> Result<String, No> {
+        if self.policy.whose(pull) != Whose::Collection {
+            return No::because(format!("#{} is not the agents' collected work.", pull.number));
+        }
+        let inside: Vec<Commit> = self.gh.all(&format!("/pulls/{}/commits", pull.number))?;
+        let inside = inside.into_iter().map(|commit| commit.sha).collect();
+        let about = About {
+            computer: self.computer,
+            repo: self.repo,
+            gh: &self.gh,
+            default: &pull.base.branch,
+            target: &pull.head.branch,
+            waits: &Labels::of(checkout)?.name("ready-for-human"),
+        };
+        let due = about.due(&changes_in(&self.gh, self.policy, &inside)?)?;
+        if due.later.is_empty() {
+            return No::because("No open goal here asks at each change, so there is nothing to put off.".to_string());
+        }
+        for (milestone, _) in &due.later {
+            milestones::ask_when_done(self.computer, &self.gh, *milestone)?;
+        }
+        Ok("Pulsar asks again when the goal is done.".to_string())
     }
 
     /// The person's question about something in the report, as a comment there. An agent replies. `at` is a second of a clip.

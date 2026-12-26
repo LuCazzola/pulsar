@@ -167,6 +167,19 @@ pub(crate) fn rewritten(computer: &Computer, before: &data::Milestone, new: &str
     Ok(kept(new, &counted(computer, None, before)?))
 }
 
+/// The text of a milestone with `Ask: goal done`, and with the other choices that count: none that a session wrote.
+pub(crate) fn when_done(computer: &Computer, before: &data::Milestone) -> Result<String> {
+    let counted = counted(computer, None, before)?;
+    let mut chosen: Vec<&str> = counted.lines().filter(|line| !line.starts_with("Ask:")).collect();
+    chosen.push("Ask: goal done");
+    let text = before.description.as_deref().unwrap_or("").replace("\r\n", "\n");
+    let mut body: Vec<&str> = text.lines().collect();
+    while body.last().is_some_and(|line| line.trim().is_empty() || is_choice(line.trim_end())) {
+        body.pop();
+    }
+    Ok(format!("{}\n\n{}", body.join("\n"), chosen.join("\n")))
+}
+
 /// GitHub took the person's text, so its choices count: the one way to vouch for them. A rank or a day that the person sets
 /// does not, because the text that GitHub answers then can hold a line of a session.
 pub(crate) fn vouch(computer: &Computer, made: &data::Milestone) -> Result<()> {
@@ -400,6 +413,17 @@ mod tests {
         }
         assert!(Collection::of("agents/pulsar/main", "agents/pulsar/main").is_err(), "also when the default branch is under it");
         assert!(Collection::of("agents/pulsar/main", "").is_err(), "it is not known what the default branch is");
+    }
+
+    #[test]
+    fn a_question_that_is_put_off_keeps_the_other_choices() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let computer = computer(folder.path());
+        let before = goal("A goal.\r\n\r\nBranch: agents/pulsar/rust\r\nAsk: each change\r\nRank: 2\r\n");
+        assert_eq!(when_done(&computer, &before), Ok("A goal.\n\nBranch: agents/pulsar/rust\nAsk: goal done".to_string()));
+        let session = start(&computer, OLD);
+        assert_eq!(when_done(&computer, &goal(EVIL)), Ok("A goal.\n\nAsk: goal done".to_string()), "no choice of a session");
+        session.end(&computer, &[goal(OLD)]).expect("over");
     }
 
     #[test]

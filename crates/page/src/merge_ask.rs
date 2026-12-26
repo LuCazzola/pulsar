@@ -5,9 +5,10 @@ use std::sync::LazyLock;
 
 use base::repository::Clone;
 use base::text::{cut, pattern};
-use base::{Result, Table, tables};
+use base::{Computer, Result, Table, tables};
 use github::collection::{Collected, Word};
 use github::data::Pull;
+use github::due::{About, Due, Named, changes_in};
 use github::gh::quoted;
 use github::reviews::{Checks, REVIEW, review_of};
 use github::{Gh, Policy};
@@ -22,6 +23,9 @@ const WORDS_OF_NAMES: usize = 70;
 
 /// What the question is made from.
 pub struct Asker<'a> {
+    pub computer: &'a Computer,
+    /// The label of a task that waits for the person.
+    pub waits: &'a str,
     pub clone: &'a Clone,
     pub gh: &'a Gh,
     pub policy: &'a Policy,
@@ -52,21 +56,26 @@ impl Asker<'_> {
             return Ok(None);
         }
         let inside: BTreeSet<String> = gh.all::<Commit>(&format!("{path}/commits"))?.into_iter().map(|commit| commit.sha).collect();
-        let closed = format!("/pulls?state=closed&base={}&sort=updated&direction=desc&per_page=100", quoted(&pull.head.branch));
-        let mut changes: Vec<Pull> = gh.get(&closed)?;
-        let is_inside = |one: &Pull| one.merge_commit_sha.as_ref().is_some_and(|sha| inside.contains(sha));
-        changes.retain(|one| one.merged_at.is_some() && is_inside(one) && self.policy.trusts(one.user.as_ref()));
+        let changes = changes_in(gh, self.policy, &inside)?;
+        let about =
+            About { computer: self.computer, repo: &self.clone.repo, gh, default: main, target: &pull.head.branch, waits: self.waits };
+        let due = about.due(&changes)?;
+        if !due.now {
+            return Ok(None);
+        }
 
         let count = changes.len();
-        let mut context = vec![match count {
+        let mut context: Vec<String> = due.done.iter().map(|goal| format!("The goal \"{}\" is done.", goal.title)).collect();
+        context.push(match count {
             0 => format!(
                 "The agents' branch has {} commits in {} files that {main} does not have.",
                 pull.commits.unwrap_or(0),
                 pull.changed_files.unwrap_or(0)
             ),
             _ => format!("The agents finished {count} change{} since your last merge into {main}.", if count == 1 { "" } else { "s" }),
-        }];
+        });
         context.extend(names_of(&changes));
+        context.extend(of_goals(&due));
         let passed = if checks == Checks::Success { "All checks of this commit passed" } else { "No check ran on this commit" };
         context.push(format!("{passed} on GitHub."));
         context.extend(self.look_yourself(main, sha));
@@ -86,12 +95,22 @@ impl Asker<'_> {
             1 => "this change".into(),
             _ => format!("all {count} changes"),
         };
+        let title = match &due.done[..] {
+            [goal] => format!("Merge the goal \"{}\" into {main}?", goal.title),
+            _ => format!("Merge the agents' work into {main}?"),
+        };
+        let mut options = vec![
+            json!({"text": "Yes, merge", "effect": format!("You press Merge on GitHub. {main} gets {gets}. The next tasks start from it.")}),
+            json!({"text": "Not now", "effect": format!("{main} stays as it is. Pulsar asks again when there is new work.")}),
+        ];
+        if !due.later.is_empty() {
+            let names: Vec<String> = due.later.iter().map(|(_, title)| format!("\"{title}\"")).collect();
+            let effect = format!("Pulsar writes it into {}, and asks when the last task there is closed.", names.join(" and "));
+            options.push(json!({"text": "Not until the goal is done", "effect": effect}));
+        }
         Ok(Some(json!({
-            "id": format!("merge-{number}"), "kind": "merge", "title": format!("Merge the agents' work into {main}?"), "context": context,
-            "options": [
-                {"text": "Yes, merge", "effect": format!("You press Merge on GitHub. {main} gets {gets}. The next tasks start from it.")},
-                {"text": "Not now", "effect": format!("{main} stays as it is. Pulsar asks again when there is new work.")},
-            ],
+            "id": format!("merge-{number}"), "kind": "merge", "title": title, "context": context,
+            "options": options,
             "best": 0, "url": pull.html_url, "asked": iso_or_empty(pull.created_at.as_deref().unwrap_or("")), "head": sha, "media": null,
         })))
     }
@@ -125,6 +144,20 @@ impl Asker<'_> {
     }
 }
 
+/// What the question says of the goals: the unfinished ones in it, and what waits for the person.
+fn of_goals(due: &Due) -> Vec<String> {
+    let has = |goal: &Named| {
+        let changes = if goal.changes == 1 { "change" } else { "changes" };
+        format!("The goal \"{}\" is not done, and {} {changes} of it are in it too.", goal.title, goal.changes)
+    };
+    let mut said: Vec<String> = if due.done.is_empty() { Vec::new() } else { due.unfinished.iter().map(has).collect() };
+    if !due.waiting.is_empty() {
+        let numbers: Vec<String> = due.waiting.iter().map(|number| format!("#{number}")).collect();
+        said.push(format!("These tasks of it wait for you, and are not in it: {}.", numbers.join(", ")));
+    }
+    said
+}
+
 /// The names of the changes, as many as a person reads.
 fn names_of(changes: &[Pull]) -> Option<String> {
     let name = |pull: &Pull| {
@@ -143,4 +176,24 @@ fn names_of(changes: &[Pull]) -> Option<String> {
     let told = if shown == 0 { first } else { names[..shown].join(". ") };
     let more = names.len() - shown.max(1);
     Some(format!("New: {told}.{}", if more > 0 { format!(" And {more} more.") } else { String::new() }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_question_names_the_unfinished_goals_in_it_and_what_waits() {
+        let named = |title: &str, changes| Named { title: title.into(), changes };
+        let due = Due { done: vec![named("Export", 1)], unfinished: vec![named("Import", 2)], waiting: vec![5], ..Due::default() };
+        assert_eq!(
+            of_goals(&due),
+            [
+                "The goal \"Import\" is not done, and 2 changes of it are in it too.",
+                "These tasks of it wait for you, and are not in it: #5."
+            ]
+        );
+        let due = Due { done: Vec::new(), ..due };
+        assert!(!of_goals(&due).iter().any(|line| line.contains("Import")), "without a finished goal the list of changes says it");
+    }
 }

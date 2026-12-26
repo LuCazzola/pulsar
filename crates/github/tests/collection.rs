@@ -214,6 +214,7 @@ impl Place {
             (format!("GET {REPO}/pulls"), json!(pulls)),
             (format!("POST {REPO}/pulls"), ours),
             (format!("GET {REPO}/activity"), json!(self.record)),
+            (format!("GET {REPO}/milestones"), json!([])),
             (format!("POST {REPO}/statuses/{head}"), json!({})),
             (format!("GET {REPO}/commits/{head}/statuses"), json!([])),
             (format!("GET {REPO}/commits/{head}/status"), json!({"statuses": []})),
@@ -627,6 +628,33 @@ fn one_pull_request_is_opened_for_each_branch_that_is_ahead() {
     place.git(&["push", "-q", "-f", "origin", &format!("{ahead}:refs/heads/{other}")]);
     let opened = place.rust().calls().iter().filter(|call| call.ends_with("/pulls")).count();
     assert_eq!(opened, 2, "both are ahead now");
+}
+
+#[test]
+fn the_pull_request_opens_only_when_a_goal_asks_and_an_open_one_stays() {
+    let mut place = Place::new();
+    let head = place.head();
+    place.closed[0]["body"] = "Fixes #4: x".into();
+    let goal = json!([{"number": 3, "title": "Export", "state": "open", "html_url": ""}]);
+    let task = |state: &str| json!([{"number": 4, "node_id": "I", "title": "x", "state": state, "labels": [], "user": app(), "milestone": goal[0]}]);
+    place.answers.insert(format!("GET {REPO}/milestones"), goal.clone());
+    place.answers.insert(format!("GET {REPO}/issues"), task("open"));
+    place.answers.insert(format!("GET {REPO}/pulls"), json!(place.closed));
+    let seen = place.rust();
+    assert_eq!((seen.why.as_str(), seen.calls()), ("nothing to do", Vec::new()), "not before the goal is done");
+
+    let open = json!([place.closed[0], pull(20, owner(), MAIN, "main", &head)]);
+    place.answers.insert(format!("GET {REPO}/pulls"), open);
+    let word = format!("POST repos/acme/demo/statuses/{head}");
+    assert_eq!(place.rust().calls(), [word.clone()], "one from before stays open");
+
+    place.answers.insert(format!("GET {REPO}/pulls"), json!(place.closed));
+    place.answers.insert(format!("GET {REPO}/issues"), task("closed"));
+    assert_eq!(place.rust().calls(), ["POST repos/acme/demo/pulls", &word]);
+
+    place.answers.insert(format!("GET {REPO}/milestones"), json!({"status": 502}));
+    let seen = place.rust();
+    assert!(seen.why.starts_with("fault: ") && seen.writes.is_empty(), "{seen:?}");
 }
 
 #[test]

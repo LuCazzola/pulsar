@@ -3,7 +3,9 @@
 use std::path::{Path, PathBuf};
 
 use contract::github::{bot, owner};
-use contract::page::{Page, Phone, STATE_REPOSITORY, at_terminal, comments, files_with, hours, is_owners, misfits, noted, written};
+use contract::page::{
+    Page, Phone, STATE_REPOSITORY, at_terminal, comments, files_with, hours, is_owners, issue, misfits, noted, pull, written,
+};
 use contract::{Ran, World, json_file, world};
 use serde_json::{Value, json};
 
@@ -1366,4 +1368,113 @@ fn a_milestone_is_written_from_a_whole_file_only() {
     let calls: Vec<String> =
         written(&world).into_iter().filter(|(_, body)| body["title"] == "Export works").map(|(call, _)| call).collect();
     assert_eq!(calls, ["POST /milestones", "PATCH /milestones/3"]);
+}
+
+// --- when the question about a merge comes ------------------------------------
+
+/// GitHub with one goal, "Export the list": #4 is its merged task, #6 its other one. `ask` is its line `Ask:`, "" for none.
+fn goal(world: &World, ask: &str, sixth: (&str, &[&str])) {
+    let serve = |path: &str, body: Value| world.github.answer(&format!("GET /repos/acme/demo{path}"), 200, body);
+    let milestone = json!({"number": 3, "id": 3, "title": "Export the list", "state": "open", "open_issues": 1, "closed_issues": 1,
+                           "description": format!("A goal.\n\n{ask}"), "html_url": "https://github.com/acme/demo/milestone/3"});
+    serve("/milestones", json!([milestone]));
+    serve("/milestones/3", milestone.clone());
+    world.github.answer("PATCH /repos/acme/demo/milestones/3", 200, milestone);
+    let task = |number: u64, state: &str, labels: &[&str]| {
+        let mut task = issue(number, owner(), "A task", labels);
+        task["state"] = json!(state);
+        task["milestone"] = json!({"number": 3, "title": "Export the list"});
+        serve(&format!("/issues/{number}"), task.clone());
+        task
+    };
+    serve("/issues", json!([task(4, "closed", &[]), task(6, sixth.0, sixth.1)]));
+}
+
+/// The question about the merge, as the page has it after a new look.
+fn merge_question(page: &Page) -> Option<Value> {
+    let done = page.publish();
+    assert_eq!(done.code, Some(0), "{done:?}");
+    page.question("merge-20")
+}
+
+#[test]
+fn a_goal_is_asked_about_when_its_last_task_is_closed_and_never_before() {
+    let mut world = world!();
+    world.with_work();
+    let page = world.with_page();
+    let world = page.world;
+    goal(world, "", ("open", &[]));
+    assert_eq!(merge_question(&page), None, "a repository that sets nothing waits for the end of the goal");
+
+    goal(world, "", ("closed", &[]));
+    let asked = merge_question(&page).expect("the goal is done");
+    assert_eq!(asked["title"], "Merge the goal \"Export the list\" into main?");
+    assert!(asked["context"].to_string().contains("The list opens in one second"), "what is new in it: {asked}");
+    assert_eq!(asked["options"].as_array().map(Vec::len), Some(2), "{asked}");
+
+    goal(world, "", ("open", &[]));
+    assert_eq!(merge_question(&page), None, "a new task takes the question away");
+
+    goal(world, "", ("open", &["ready-for-human"]));
+    let asked = merge_question(&page).expect("what waits for the person holds nothing back");
+    assert!(asked["context"].to_string().contains("wait for you, and are not in it: #6."), "{asked}");
+
+    goal(world, "Ask: never", ("closed", &[]));
+    assert_eq!(merge_question(&page), None);
+
+    goal(world, "Ask: sometimes", ("closed", &[]));
+    assert_eq!(merge_question(&page), None);
+    assert!(page.troubles().iter().any(|text| text.contains("cannot say whether to ask about #20")), "{:?}", page.troubles());
+
+    goal(world, "", ("closed", &[]));
+    world.github.answer("GET /repos/acme/demo/milestones", 500, json!({}));
+    assert_eq!(merge_question(&page), None, "nothing is asked without an answer of GitHub");
+}
+
+#[test]
+fn a_question_that_is_put_off_is_written_into_the_goal_by_the_person_only() {
+    let mut world = world!();
+    world.with_work();
+    let page = world.with_page();
+    let world = page.world;
+    goal(world, "Ask: each change", ("open", &[]));
+    let asked = merge_question(&page).expect("each change is asked about");
+    assert_eq!(asked["options"][2]["text"], "Not until the goal is done", "{asked}");
+    let head = asked["head"].clone();
+    let written = || world.github.requests().iter().filter(|one| one.method == "PATCH" && one.path.ends_with("/milestones/3")).count();
+
+    // A stranger's words are no answer, and neither is another value. No yes is taken from the page.
+    let stranger = comments(&[(contract::github::stranger(), "Not until the goal is done")]);
+    world.github.answer("GET /repos/acme/demo/issues/20/comments", 200, stranger);
+    for value in ["yes", "maybe", "Not until the goal is done"] {
+        page.refuses("answer", json!({"ask": "merge-20", "value": value, "head": head}));
+    }
+    assert_eq!(written(), 0);
+    assert!(merge_question(&page).is_some());
+
+    page.does("answer", json!({"ask": "merge-20", "value": "later", "head": head}));
+    let sent = world.github.requests().into_iter().rfind(|one| one.method == "PATCH" && one.path.ends_with("/milestones/3"));
+    let sent = sent.expect("the milestone was written");
+    assert!(is_owners(&sent) && sent.body["description"] == "A goal.\n\nAsk: goal done", "{}", sent.body);
+
+    // GitHub has it now, so also a computer that did not get the answer asks nothing.
+    goal(world, "Ask: goal done", ("open", &[]));
+    let other = page.other_computer();
+    assert_eq!(merge_question(&other), None);
+    for merged in 1..=10 {
+        let head = json!({"head": {"ref": "agents/pulsar/main", "sha": format!("{:040x}", 100 + merged), "repo": {"id": 10}}});
+        world.github.answer("GET /repos/acme/demo/pulls/20", 200, pull(20, owner(), "agents/pulsar/main", "main", head));
+        assert_eq!(merge_question(&page), None, "merge {merged}");
+    }
+    goal(world, "Ask: goal done", ("closed", &[]));
+    assert!(merge_question(&page).is_some(), "the end of the goal asks");
+
+    // A closed goal takes no choice.
+    let closed =
+        json!({"number": 3, "id": 3, "title": "Export the list", "state": "closed", "description": "Ask: each change", "html_url": ""});
+    world.github.answer("GET /repos/acme/demo/milestones", 200, json!([closed]));
+    let head = merge_question(&page).expect("work of a closed goal is asked about")["head"].clone();
+    let before = written();
+    page.refuses("answer", json!({"ask": "merge-20", "value": "later", "head": head}));
+    assert_eq!(written(), before);
 }

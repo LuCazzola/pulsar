@@ -5,6 +5,7 @@
 //! into another collection branch, by [`Collected::carry`].
 use std::collections::BTreeSet;
 
+use base::lines::labels;
 use base::repository::{Clone as Cached, collection};
 use base::text::plain_line;
 use base::{Computer, Fault, Result, Table, consent, fail, github, pause, routines, tables};
@@ -14,7 +15,9 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::data::{self, Issue, Pull};
+use crate::due::{About, changes_in};
 use crate::gh::quoted;
+use crate::labels::Labels;
 use crate::reviews::{Checks, MergeRules, REVIEW, checks_of, is_approved, last_review};
 use crate::trust::Whose;
 use crate::way::Collection;
@@ -112,7 +115,7 @@ impl Collected<'_> {
         if pause::on(self.computer, &self.clone.repo) { fail("pulsar is paused") } else { what(&self.gh) }
     }
 
-    /// None when the branch has nothing that the default branch lacks.
+    /// None when the branch has nothing that the default branch lacks, and while no pull request is open and no question is due.
     fn keep_one(&self, target: &str) -> Result<Option<Word>> {
         let (branch, default) = (format!("refs/remotes/origin/{target}"), &self.clone.default);
         if !self.clone.has(&branch) || self.git(&["rev-list", "-n1", &format!("{}..{branch}", self.clone.main())])?.is_empty() {
@@ -131,9 +134,21 @@ impl Collected<'_> {
         }
         let pull = match ours.into_iter().next() {
             Some(pull) => pull,
+            None if !self.is_due(target)? => return Ok(None),
             None => data::read(self.write(|gh| gh.post("/pulls", &self.request(target)))?, "/pulls")?,
         };
         self.vouch(&pull).map(Some)
+    }
+
+    /// Whether a goal asks now for the work on this branch.
+    fn is_due(&self, target: &str) -> Result<bool> {
+        let range = format!("{}..refs/remotes/origin/{target}", self.clone.main());
+        let inside = self.git(&["rev-list", &range])?.lines().map(str::to_string).collect();
+        let azimuth = self.clone.text(".skills/azimuth/azimuth.toml")?;
+        let waits = Labels::noted(&labels(azimuth.as_deref())).name("ready-for-human").to_string();
+        let (repo, default) = (&self.clone.repo, &self.clone.default);
+        let about = About { computer: self.computer, repo, gh: &self.gh, default, target, waits: &waits };
+        Ok(about.due(&changes_in(&self.gh, &self.policy, &inside)?)?.now)
     }
 
     fn request(&self, target: &str) -> Value {
