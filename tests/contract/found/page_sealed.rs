@@ -1,16 +1,94 @@
 //! What a thief with the page's token reads of `pulsar-state`, and what the secret of the page does on this computer.
-use contract::page::{SECRET, at_terminal, files_with};
+use std::path::Path;
+
+use contract::page::{Page, SECRET, at_terminal, files_with};
 use contract::world;
-use serde_json::json;
+use ring::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
+use ring::{hkdf, hmac};
+use serde_json::{Value, json};
 
 /// A whole picture of one point.
 const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+
+/// The bytes of one object of the state repository, as they are.
+fn raw(page: &Page, args: &[&str]) -> Vec<u8> {
+    let mut git = page.world.command(Path::new("git"));
+    let done = git.arg("-C").arg(page.world.path("state.git")).args(args).output().expect("git starts");
+    assert!(done.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&done.stderr));
+    done.stdout
+}
+
+/// The key that HKDF makes from the bytes of `SECRET` for one use.
+fn key_for(use_of_it: &str) -> [u8; 32] {
+    let mut key = [0; 32];
+    let root = hkdf::Salt::new(hkdf::HKDF_SHA256, &[]).extract(b"0123456789abcdef");
+    let info = [use_of_it.as_bytes()];
+    root.expand(&info, hkdf::HKDF_SHA256.hmac_algorithm()).and_then(|okm| okm.fill(&mut key)).expect("a key");
+    key
+}
+
+/// What a sealed file holds. None for one that is not `PSL1`, a nonce and AES-256-GCM, bound to `to`.
+fn unsealed(file: &[u8], to: &str) -> Option<Vec<u8>> {
+    let (nonce, body) = file.strip_prefix(b"PSL1")?.split_at_checked(12)?;
+    let key = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, &key_for("pulsar page state 1")).expect("a key of AES-256"));
+    let mut body = body.to_vec();
+    let length = key.open_in_place(Nonce::try_assume_unique_for_key(nonce).ok()?, Aad::from(to.as_bytes()), &mut body).ok()?.len();
+    body.truncate(length);
+    Some(body)
+}
+
+fn strings(value: &Value, into: &mut Vec<String>) {
+    match value {
+        Value::String(text) => into.push(text.clone()),
+        Value::Array(all) => all.iter().for_each(|one| strings(one, into)),
+        Value::Object(all) => all.values().for_each(|one| strings(one, into)),
+        _ => {}
+    }
+}
+
+/// Every blob that is or was in the state repository opens as the state or a picture of this computer. Only two kinds are
+/// plain: the README, which says the same everywhere, and `requests`, which the page wrote itself.
+fn all_that_was_written_is_sealed(page: &Page, requests: &[String]) {
+    const README: &str = "# State of pulsar\n\nPulsar's runner writes this repository, and the control page reads it. Keep it private.\n\
+                          Its history is replaced at each change: keep nothing of your own here.\n";
+    let listed = page.git(&["cat-file", "--batch-all-objects", "--batch-check=%(objecttype) %(objectname)"], "");
+    let blobs: Vec<&str> = listed.lines().filter_map(|line| line.strip_prefix("blob ")).collect();
+    let state_of = format!("pulsar state\n{}\n", page.place);
+    let (mut states, mut others) = (Vec::new(), Vec::new());
+    for blob in blobs {
+        let file = raw(page, &["cat-file", "blob", blob]);
+        match unsealed(&file, &state_of) {
+            Some(state) => states.push(serde_json::from_slice::<Value>(&state).expect("a sealed state is JSON")),
+            None if file == README.as_bytes() || requests.iter().any(|request| request == blob) => {}
+            None => others.push((blob, file)),
+        }
+    }
+    assert!(!states.is_empty(), "no sealed state: {listed}");
+    let mut names = Vec::new();
+    states.iter().for_each(|state| strings(state, &mut names));
+    let key = hmac::Key::new(hmac::HMAC_SHA256, &key_for("pulsar page names 1"));
+    let pictures: Vec<String> = page.files().into_iter().filter(|path| path.contains("/media/")).collect();
+    assert!(!pictures.is_empty(), "no picture: {:?}", page.files());
+    for (blob, file) in others {
+        let opens = names.iter().any(|name| unsealed(&file, &format!("pulsar media\n{}\n{name}", page.place)).is_some());
+        assert!(opens, "the blob {blob} is not sealed: {:?}", String::from_utf8_lossy(&file[..file.len().min(200)]));
+    }
+    // And each picture stands under the HMAC of a name that the state gives.
+    for path in pictures {
+        let at = path.rsplit('/').next().expect("its name");
+        let hex = |name: &String| hmac::sign(&key, name.as_bytes()).as_ref().iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+        let name = names.iter().find(|name| hex(name) == at).unwrap_or_else(|| panic!("{path} has a name that no state gives"));
+        let file = raw(page, &["cat-file", "blob", &format!("main:{path}")]);
+        assert!(unsealed(&file, &format!("pulsar media\n{}\n{name}", page.place)).is_some(), "{path} is not sealed");
+    }
+}
 
 #[test]
 fn the_token_of_the_page_reads_nothing_of_the_state_repository_and_its_history() {
     let mut world = world!();
     world.with_work();
-    let place = "kind = \"here\"\nprojects = [\"acme/demo\"]\nabout = \"The computer in the attic\"\n[box]\nkind = \"bwrap\"\n[limits]\nhours = 5\n";
+    let place = "kind = \"here\"\nshares = {\"acme/demo\" = {jobs = 100, gpu_hours_week = 10000}}\nabout = \"The computer in the attic\"\n[box]\n\
+                 kind = \"bwrap\"\n[limits]\nhours = 5\njobs = 100\ngpus = 8\ngpu_hours_week = 10000\ndisk_gb = 1\n";
     world.write("config/places/attic-box.toml", place);
     std::fs::set_permissions(world.path("config/places"), std::os::unix::fs::PermissionsExt::from_mode(0o700)).expect("a private folder");
     let page = world.with_page();
@@ -24,6 +102,9 @@ fn the_token_of_the_page_reads_nothing_of_the_state_repository_and_its_history()
     let sum = world.sessions().last().expect("the builder")["calls"][0]["result"]["out"].as_str().expect("a sum")[..64].to_string();
     assert_eq!(page.publish().code, Some(0));
     page.asks("pause", json!({})); // a request that waits keeps the history
+    let listed = page.git(&["ls-tree", "-r", "main"], "");
+    let asked = listed.lines().filter(|line| line.contains("/requests/"));
+    let asked: Vec<String> = asked.filter_map(|line| line.split_whitespace().nth(2)).map(str::to_string).collect();
     let again = page.publish();
     assert_eq!(again.code, Some(0), "{again:?}");
 
@@ -60,6 +141,8 @@ fn the_token_of_the_page_reads_nothing_of_the_state_repository_and_its_history()
     let [picture] = &media[..] else { panic!("one picture: {media:?}") };
     let name = picture.rsplit('/').next().expect("its name");
     assert!(name.len() == 64 && !name.contains('.') && !sum.starts_with(name), "{picture}");
+
+    all_that_was_written_is_sealed(&page, &asked);
 
     // And the secret stands in its own file only.
     let ran = [again, page.pulsar(&["status", "demo"]), page.world.pulsar(&["doctor", "."])];
