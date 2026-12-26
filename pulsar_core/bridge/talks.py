@@ -32,8 +32,7 @@ OPEN = ("thinking", "asking", "draft")
 NOTES = ".pulsar-talk"  # in the copy, and not of the repository
 RUNNING = {}         # talk -> the thread that waits for its session
 
-# The lines from "Interview the person" on are those of skills/milestone/SKILL.md, word for word:
-# tests/test_bridge.py keeps the two equal.
+# The lines from "Interview the person" on are those of skills/milestone/SKILL.md, word for word.
 INTERVIEW = """You are the planner of this repository, in an interview with the person who owns it. You prepare one milestone.
 A milestone is the only instruction the agents get from the human. Every gap in it becomes a question that blocks work, or a guess.
 

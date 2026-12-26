@@ -1,4 +1,4 @@
-"""A headless Chrome for test_page.py, spoken to over a pipe. Standard library only."""
+"""A headless Chrome for the suite of the sign-in, spoken to over a pipe. Standard library only."""
 import base64
 import http.server
 import json

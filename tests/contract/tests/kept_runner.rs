@@ -1,4 +1,4 @@
-//! Checks of the former `tests/test_runner.sh` that no other case covered: what a run refuses, waits for and tells,
+//! Checks of the former shell suite of the runner that no other case covered: what a run refuses, waits for and tells,
 //! and the workflow that posts the status on the owner's own pull requests.
 use std::fs;
 use std::os::unix::fs::symlink;
@@ -408,4 +408,15 @@ fn the_owners_workflow_runs_for_no_fork_and_no_branch_of_the_agents() {
         assert!(rule.contains(part), "{rule}");
     }
     assert!(!rule.contains("||"), "{rule}");
+}
+
+#[test]
+fn a_working_copy_borrows_no_objects() {
+    let world = zoe();
+    world.plays("zoe", json!([{"report": "nothing to do"}]));
+    let ran = world.pulsar(&["run", "demo-zoe"]);
+    let [session] = &world.sessions()[..] else { panic!("one session: {ran:?}") };
+    let copy = Path::new(session["work"].as_str().expect("the working copy"));
+    assert!(copy.join(".git/HEAD").is_file(), "{session:#}");
+    assert!(!copy.join(".git/objects/info/alternates").exists(), "it reads from a repository outside: {ran:?}");
 }

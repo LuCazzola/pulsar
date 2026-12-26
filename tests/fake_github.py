@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A stand-in for GitHub's API, for the tests of the agents' app in test_runner.sh.
+"""A stand-in for GitHub's API, for the tests of the agents' app and the runner.
 
 Usage: fake_github.py <folder>. The folder holds app.pub (the app's public key) and client
 (its Client ID). The server writes its port to <folder>/port and one line per request to

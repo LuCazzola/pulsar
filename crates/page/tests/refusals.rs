@@ -1,4 +1,4 @@
-//! What the page refuses and tells, as `tests/test_bridge.py` and `tests/test_report.py` expect it, on a computer in a folder of
+//! What the page refuses and tells, as the Python program had it, on a computer in a folder of
 //! its own, with a stand-in for `gh` and local repositories in place of GitHub.
 //!
 //! Programs come from the PATH of a process, so what runs `gh` is this test program once more, with the variable `CHILD`.

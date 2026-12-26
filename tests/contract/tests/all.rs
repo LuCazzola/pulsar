@@ -10,6 +10,7 @@ mod desk_path;
 mod github;
 mod held;
 mod isolation;
+mod kept_lines;
 mod kept_runner;
 mod kept_setup;
 mod kept_steady;
