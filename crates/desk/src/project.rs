@@ -1,13 +1,15 @@
 //! One repository, as the runner knows it: what it is given, and for one act, what GitHub says now.
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 use base::repository::Clone as Cached;
 use base::text::pattern;
-use base::{Computer, Fault, Result, Routine, Table, fail, pause};
+use base::{Computer, Fault, Result, Routine, Table, fail, files, pause};
 use github::app::Bot;
-use github::data::Pull;
+use github::data::{Issue, Pull};
 use github::reviews::MergeRules;
 use github::trust::Whose;
+use github::way::Way;
 use github::{Asks, Policy};
 use jobs::asked::Asker;
 use serde::Deserialize;
@@ -79,8 +81,62 @@ pub(crate) struct Now<'a> {
 }
 
 impl Now<'_> {
+    /// The branch of the constellation: where a task goes whose milestone chooses none.
     pub fn target(&self) -> Result<Target> {
         Target::of(self.project.routine.text("target"), &self.clone.default)
+    }
+
+    /// The branch that collects a task. A task keeps the one that it started with, which the runner noted. Else its
+    /// milestone's choice wins over the constellation's. A branch that names no issue has no milestone.
+    pub fn target_of(&self, issue: Option<u64>) -> Result<Target> {
+        // A session without a constellation merges nowhere, also not by a choice of a milestone.
+        let usual = self.target()?;
+        let Some(issue) = issue else { return Ok(usual) };
+        match self.started_at(issue)? {
+            Some(noted) => Ok(noted),
+            None => self.chosen_for(&self.hands.github().get(&format!("/issues/{issue}"))?),
+        }
+    }
+
+    /// The same for an issue that is read already.
+    pub fn target_for(&self, issue: &Issue) -> Result<Target> {
+        match self.started_at(issue.number)? {
+            Some(noted) => Ok(noted),
+            None => self.chosen_for(issue),
+        }
+    }
+
+    /// Where a task started, when it did.
+    pub fn started_at(&self, issue: u64) -> Result<Option<Target>> {
+        let noted = files::text(&self.started(issue))?;
+        noted.map(|branch| Target::of(branch.trim(), &self.clone.default)).transpose()
+    }
+
+    fn chosen_for(&self, issue: &Issue) -> Result<Target> {
+        let usual = self.target()?;
+        let Some(milestone) = &issue.milestone else { return Ok(usual) };
+        let way = Way::of(milestone, &self.clone.default).map_err(|fault| {
+            let number = issue.number;
+            fault.after(format!(
+                "the milestone of #{number} cannot be read, so its tasks wait. Only the human changes it: ask with `pulsar ask`"
+            ))
+        })?;
+        way.collect.map_or(Ok(usual), |chosen| Target::of(chosen.branch(), &self.clone.default))
+    }
+
+    /// Note the branch of a task that starts, once. A later change of the milestone counts for later tasks only.
+    pub fn start(&self, issue: u64, target: &Target) -> Result<()> {
+        let note = self.started(issue);
+        if files::text(&note)?.is_some() { Ok(()) } else { files::write_private(&note, target.branch()) }
+    }
+
+    /// Forget it, when the task is closed: one that is opened again starts anew.
+    pub fn end(&self, issue: u64) {
+        let _ = std::fs::remove_file(self.started(issue));
+    }
+
+    fn started(&self, issue: u64) -> PathBuf {
+        self.project.computer.state.join("goals").join(self.project.routine.repo()).join(issue.to_string())
     }
 
     /// The commit of a branch on GitHub, "" when it is not there.
@@ -189,7 +245,7 @@ impl Now<'_> {
         }
         // The status lets a pull request merge wherever it goes, and the default branch takes it too. So it counts for the
         // agents' own target only. A person's pull request may go anywhere, but nothing merges it there.
-        let target = self.target()?;
+        let target = self.target_of(whole_task(&pull.head.branch))?;
         if (whose == Whose::Agent || doing == "merging it") && pull.base.branch != target.branch() {
             return fail(format!(
                 "#{number} goes into another branch, and this session merges into `{}` only: {doing} is refused. Leave it open, and name it \
@@ -228,6 +284,11 @@ pub(crate) fn not_pushed(branch: &str, why: NotPushed) -> Fault {
 pub(crate) fn issue_of(branch: &str) -> Result<Option<u64>> {
     let number = pattern(r"/issue-([0-9]+)").captures(branch).map(|found| found[1].to_string());
     number.map(|number| number.parse().map_err(|_| Fault::new(format!("there is no issue #{number}")))).transpose()
+}
+
+/// The issue whose branch decides where a pull request of this branch goes.
+pub(crate) fn whole_task(branch: &str) -> Option<u64> {
+    issue_of(branch).ok().flatten()
 }
 
 /// The issue of a branch that has no other words: `agents/pulsar/<agent>/issue-<n>`.

@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use crate::after::close;
 use crate::commits::{Commits, protected};
 use crate::desk::no;
-use crate::project::{Now, issue_of};
+use crate::project::{Now, issue_of, whole_task};
 use crate::{Desk, Name};
 
 /// A second try after a cut line comes soon.
@@ -249,11 +249,12 @@ fn why_unchecked(now: &Now, sha: &str) -> Result<Option<&'static str>> {
 /// Merge one pull request that the reviewer approved. Only an agent's, into the target of its constellation, and only at the
 /// commit that was approved: a push in between stops it.
 pub(crate) fn merge_one(now: &Now, number: u64) -> Result<Merging> {
-    let (github, target) = (now.hands.github(), now.target()?);
+    let github = now.hands.github();
+    let mut pull: Pull = github.get(&format!("/pulls/{number}"))?;
+    let target = now.target_of(whole_task(&pull.head.branch))?;
     if now.merges.branches.iter().any(|branch| branch == target.branch()) {
         return Ok(Merging::Left);
     }
-    let mut pull: Pull = github.get(&format!("/pulls/{number}"))?;
     let sha = &pull.head.sha;
     let is_ours = now.policy.whose(&pull) == Whose::Agent && pull.base.branch == target.branch();
     if pull.number != number || !is_ours || pull.draft || pull.state != "open" {

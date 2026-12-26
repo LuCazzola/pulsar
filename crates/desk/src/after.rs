@@ -2,6 +2,7 @@
 use std::collections::BTreeSet;
 
 use base::lines::labels;
+use base::repository::collection;
 use base::text::{cut, pattern};
 use base::{Fault, Result};
 use github::Asks;
@@ -13,7 +14,7 @@ use guard::trust::Standing;
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::project::{Now, PREFIX, issue_of};
+use crate::project::{Now, PREFIX, whole_task};
 use crate::review::{Merging, merge_one};
 use crate::{Locks, Project};
 
@@ -26,8 +27,10 @@ pub fn merge_approved(project: &Project) -> Vec<String> {
     }
     let mut each = || -> Result<()> {
         let now = project.open()?;
-        let Ok(target) = now.target() else { return Ok(()) };
-        for pull in now.open_pulls()?.iter().filter(|pull| pull.base.branch == target.branch()) {
+        if now.target().is_err() {
+            return Ok(());
+        }
+        for pull in now.open_pulls()?.iter() {
             if project.is_paused() {
                 return Ok(());
             }
@@ -75,11 +78,13 @@ pub fn close_merged(project: &Project) -> Vec<String> {
 /// The same for these merged pull requests. GitHub closes nothing itself: `Fixes #<n>` counts on the default branch only.
 /// `just_now`: the runner merged them in this act, so nobody can have opened their issues again since.
 pub(crate) fn close(now: &Now, merged: &[Pull], just_now: bool) -> Result<Vec<String>> {
-    let target = now.target()?;
+    let usual = now.target()?;
+    // Only a branch that can collect work ends a task. Whether it is the task's own is asked below.
     let tasks: Vec<(&Pull, u64)> = merged
         .iter()
-        .filter(|pull| now.policy.whose(pull) == Whose::Agent && pull.base.branch == target.branch())
-        .filter_map(|pull| Some((pull, issue_of(&pull.head.branch).ok()??)))
+        .filter(|pull| now.policy.whose(pull) == Whose::Agent)
+        .filter(|pull| collection(&pull.base.branch) || pull.base.branch == usual.branch())
+        .filter_map(|pull| Some((pull, whole_task(&pull.head.branch)?)))
         .collect();
     let mut lines = Vec::new();
     if tasks.is_empty() || now.project.is_paused() {
@@ -92,11 +97,23 @@ pub(crate) fn close(now: &Now, merged: &[Pull], just_now: bool) -> Result<Vec<St
     let mut ended = BTreeSet::new();
     for (pull, number) in tasks {
         let Some(issue) = open.iter().find(|issue| issue.number == number) else {
-            ended.insert(number);
+            // Closed already. What waits for it is freed, when this is where it went.
+            if pull.base.branch == now.started_at(number)?.as_ref().unwrap_or(&usual).branch() {
+                ended.insert(number);
+                now.end(number);
+            }
             continue;
         };
         if issue.pull_request.is_some() || !now.policy.trusts(issue.user.as_ref()) || ended.contains(&number) {
             continue;
+        }
+        match now.target_for(issue) {
+            Ok(target) if target.branch() == pull.base.branch => {}
+            Ok(_) => continue,
+            Err(fault) => {
+                lines.push(format!("#{number} was not closed: {}", cut(fault.first_line(), 160)));
+                continue;
+            }
         }
         if !pattern(&format!(r"^Fixes #{number}: \S")).is_match(pull.body.as_deref().unwrap_or("")) {
             let (by, branch) = (pull.number, &pull.head.branch);
@@ -105,6 +122,7 @@ pub(crate) fn close(now: &Now, merged: &[Pull], just_now: bool) -> Result<Vec<St
         }
         match close_one(now, pull, issue, &labels, just_now) {
             Ok(true) => {
+                now.end(number);
                 lines.push(format!("#{number} closed: #{} merged", pull.number));
                 ended.insert(number);
             }
