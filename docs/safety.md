@@ -40,6 +40,9 @@ A [job](jobs.md) is a command that an agent wrote. It can run on another compute
 | One fixed program | Each command to another computer is the same few words. Values go on standard input, quoted. No text of an agent is in a command line outside the box. |
 | Fixed options of `ssh` | An unknown computer, a forwarded agent or port, and a question that nobody answers. |
 | The box | A job sees its own folder, the data that you named (read-only), the system's programs or its image, and its GPUs. It does not see the home folder, other jobs, logins or the variables of the user. It has no network. A folder that you name for data or programs is refused when it leads to one of these, also through a link. |
+| Five limits | A place that lacks a limit on jobs, hours, GPUs, GPU hours a week or disk takes no job. A record of a job that is damaged never makes room: while one lies there, no place takes a job. Each computer counts for itself, so two computers with the same place can each use its limits in full. |
+| Your command for each repository | A repository takes nothing from a place before `pulsar place allow`, at a terminal, gave it a share. No file of a repository and no request of a session names one. |
+| The network by your hand | `network = true` counts only after you typed the nickname, for the file as it is now. |
 | The test | No place takes a job before a test job failed to get out of its box. A change of the way in, the box or the data needs a new test. Pulsar looks at the file again just before each start. A job that runs already goes on. |
 | What comes back | Links, devices, names that lead out and too much data are left out. No file can be started, and the runner starts none. |
 | Names | The host, addresses, the user, the account and the folders are taken out before an agent, an issue or the page reads a text. The words of an error of this computer go to its own log alone. Agent sessions cannot open the folders of the jobs here. |
