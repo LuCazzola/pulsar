@@ -162,6 +162,38 @@ fn a_stop_ends_a_restless_run_and_its_undo_lets_it_go_on() {
     assert_eq!((ran.code, world.worked().len()), (Some(0), 3), "the run did not go on after the undo: {ran:?}");
 }
 
+/// The ways to end that no pass records: a stop between two runs of a row, and a fault of a run or of a restless run itself.
+#[test]
+fn a_run_that_ends_between_its_sessions_leaves_a_record_with_its_reason() {
+    let world = team(&["zoe"], &[("squad", "agents = [\"zoe\"]\nruns = 2\n")]);
+    world.plays("zoe", json!([held(&world, "Did it.")]));
+    let records = || world.runs("demo-squad");
+
+    let run = world.start(&["run", "demo-squad"]);
+    world.wait_for("the first session", || world.sessions().len() == 1);
+    assert_eq!(world.pulsar(&["stop", "squad", "--round"]).code, Some(0));
+    world.write("go", "");
+    let ran = run.end();
+    assert_eq!((ran.code, world.worked().len()), (Some(0), 1), "{ran:?}");
+    assert!(records().iter().any(|record| record["summary"] == "stopped by the person after run 1 of 2"), "{ran:?}");
+
+    // A wish that says no end is a fault of the look for it, after the session.
+    let starts: [&[&str]; 2] = [&["run", "demo-squad"], &["restless", "squad", "--hours", "1"]];
+    for (before, start) in starts.into_iter().enumerate() {
+        std::fs::remove_file(world.path("go")).expect("it was there");
+        let run = world.start(start);
+        world.wait_for("the next session", || world.sessions().len() == before + 2);
+        world.write("state/stop/demo-squad.json", r#"{"after": "never"}"#);
+        world.write("go", "");
+        let ran = run.end();
+        assert_ne!(ran.code, Some(0), "{start:?}: {ran:?}");
+        let failed = |record: &&Value| record["outcome"] == "error";
+        let why: Vec<Value> = records().iter().filter(failed).map(|record| record["summary"].clone()).collect();
+        assert_eq!(why.len(), before + 1, "{start:?}: {ran:?}");
+        assert!(why.iter().all(|why| why.as_str().is_some_and(|why| why.contains("is damaged"))), "{why:?}");
+    }
+}
+
 /// An update of pulsar during a run of many hours.
 #[test]
 fn a_restless_run_goes_on_as_the_program_that_replaced_it() {
