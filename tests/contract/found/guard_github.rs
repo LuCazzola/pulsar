@@ -15,7 +15,7 @@ fn issue(number: u32, body: &str, milestone: bool, assignees: Value) -> Value {
 fn world() -> World {
     let world = world!(CONFIG).with_reporter();
     let get = |number: u32, answer: Value| world.github.answer(&format!("GET /repos/acme/demo/issues/{number}"), 200, answer);
-    let whole = "## Context\n\nx\n\n## Acceptance checks\n\n- it opens";
+    let whole = "## Context\n\nx\n\n**For the person:** it works\n\n**Why it matters:** y\n\n**Reach goal:** z\n\n## Acceptance checks\n\n- it opens";
     get(5, issue(5, whole, true, json!([])));
     get(6, issue(6, whole, true, json!([{"login": "alice", "id": 2, "type": "User"}])));
     get(7, issue(7, "## Acceptance checks\n\n- it opens", true, json!([])));

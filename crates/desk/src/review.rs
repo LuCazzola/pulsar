@@ -10,7 +10,7 @@ use github::reviews::{Checks, REVIEW, approval, checks_of, is_approved};
 use github::trust::Whose;
 use github::way;
 use github::writing::calls_nobody;
-use github::{Asks, Session, reading};
+use github::{Asks, Policy, Session, reading};
 use guard::note::{Note, Role, beside};
 use guard::notebook::{self, Entry};
 use guard::session::runner as memory;
@@ -103,7 +103,7 @@ impl Desk<'_> {
         } else if conflict {
             format!("{}\n\n{}", take_in(&pull.base.branch), body.trim())
         } else {
-            if rounds_before(now, number, sha)? > 0 && !names_a_rule(body) {
+            if rounds_before(now.hands.github(), &now.policy, number, sha)? > 0 && !names_a_rule(body) {
                 return fail(HOW_TO_NAME_THE_RULE);
             }
             format!("{}\n\n{SENT_BACK}{sha} -->", body.trim())
@@ -279,9 +279,9 @@ fn is_behind_its_approval(now: &Now, number: u64, pull: &Pull) -> Result<bool> {
 
 /// How often a verdict sent this pull request back, before the commit that is read now. The comments of the agents name the
 /// commits, also those that a later push dropped, and GitHub says which of them a verdict failed.
-fn rounds_before(now: &Now, number: u64, head: &str) -> Result<usize> {
-    let comments: Vec<Comment> = now.hands.github().all(&format!("/issues/{number}/comments"))?;
-    let ours = comments.iter().filter(|one| now.policy.standing(one.user.as_ref()) == Some(Standing::Agents));
+pub(crate) fn rounds_before(github: &impl Asks, policy: &Policy, number: u64, head: &str) -> Result<usize> {
+    let comments: Vec<Comment> = github.all(&format!("/issues/{number}/comments"))?;
+    let ours = comments.iter().filter(|one| policy.standing(one.user.as_ref()) == Some(Standing::Agents));
     let named: BTreeSet<&str> = ours
         .flat_map(|one| one.text().split(SENT_BACK).skip(1))
         .filter_map(|rest| rest.split_once(" -->").map(|(sha, _)| sha))
@@ -289,7 +289,7 @@ fn rounds_before(now: &Now, number: u64, head: &str) -> Result<usize> {
         .collect();
     let mut rounds = 0;
     for sha in named {
-        let posted: Vec<Status> = now.hands.github().all(&format!("/commits/{sha}/statuses"))?;
+        let posted: Vec<Status> = github.all(&format!("/commits/{sha}/statuses"))?;
         rounds += usize::from(posted.iter().any(|status| status.context == REVIEW && status.state == "failure"));
     }
     Ok(rounds)
