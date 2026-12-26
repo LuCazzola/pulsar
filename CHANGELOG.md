@@ -27,7 +27,7 @@ Sessions and setups:
 
 - `[sandbox] deny_read` on a folder above your home, such as `/home`, did not hide your home from the setup command.
 - Keys in variables reached sessions and setups, such as `DOCKER_AUTH_CONFIG`, `GITHUBTOKEN` or an address with a login in it.
-- A setup or a session could leave a file that claims 1 TB, and pulsar read it for a very long time.
+- A setup or a session could leave a huge file, and pulsar took all of it into memory, with no limit.
 - A setup could make git read the objects of another folder of your computer.
 - `pulsar verify` gave your `GIT_ASKPASS`, `SSH_ASKPASS`, `GIT_SSH_COMMAND` and desktop bus to the setup command and to the session of its checks.
 - A session of an agent could start `pulsar install` and `pulsar update` from a copy of the program.
@@ -72,7 +72,9 @@ Stricter:
 - The setup refuses a `[protect] paths` rule that no run takes, such as `src/**`.
 - A commit that puts a file that only you merge back to its text on the default branch waits for you too.
 - `hook setup-consent` refuses input that it cannot read and that names the start of a setup.
-- `doctor` fails, and no longer passes, what GitHub gives no answer on. It finds a changed program without `--plugin`.
+- When GitHub gives no answer, `doctor` now fails three items that it passed: who is trusted, who controls pulsar, and whether the owner's workflow knows the app.
+- `doctor` finds a changed program without `--plugin`.
+- The setup replaces no plain file that stands in the place of the installed program. It stops, and names `pulsar install`.
 - `page` takes no token of a phone when GitHub cannot say what it may do.
 - A damaged `seen.json` stops the requests of the page. A request with a time more than 15 minutes ahead is refused.
 - A damaged note of a run or of a planned stop ends `status` and `stop`, and names the file.
@@ -90,6 +92,8 @@ Other behaviour:
 - `sync` writes a damaged routine file again.
 - `team save` writes nothing when an agent lacks `model` or `effort`.
 - `setup plan` changes nothing on this computer. It ends with the reason when `config.toml` on the default branch is not valid TOML.
+- When GitHub does not say who can push to a protected default branch, `doctor` notes that it does not know whether one person can change it alone. 0.3.22 left the line out.
+- `doctor` notes a file in the state repository that is not pulsar's, and names it. 0.3.22 passed it.
 - At a terminal, the setup looks for programs in `~/.local/bin` too, also when your `PATH` lacks it.
 - `PULSAR_PREFLIGHT=off` no longer switches off the preflight of `run`.
 - When a pause for an alarm cannot be written, the run still says who changed the default branch.
