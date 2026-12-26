@@ -49,19 +49,19 @@ pub fn begin(there: &There, seen: &Seen, gpus: usize, image: &str) -> Result<Job
         told: true,
         ..Job::default()
     };
-    let code = code()?;
+    let code = tar_of("here", &[])?;
     store::prepare(there.computer(), &job, |file| std::fs::write(file, code).map_err(|error| Fault::at(file, error)))?;
     store::queue(there.computer(), &job)?;
     Ok(job)
 }
 
-/// The code of a test: the empty file `here`.
-fn code() -> Result<Vec<u8>> {
+/// The code of a job of pulsar's own: one file.
+pub(crate) fn tar_of(name: &str, content: &[u8]) -> Result<Vec<u8>> {
     let mut head = tar::Header::new_ustar();
     head.set_mode(0o644);
-    head.set_size(0);
+    head.set_size(content.len() as u64);
     let mut tar = tar::Builder::new(Vec::new());
-    tar.append_data(&mut head, "here", std::io::empty())
+    tar.append_data(&mut head, name, content)
         .and_then(|()| tar.into_inner())
         .map_err(|error| Fault::new(format!("the code of the test was not packed: {error}")))
 }

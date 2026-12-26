@@ -108,6 +108,10 @@ pub struct Job {
     /// The digest of the place that this job tests, "" for each other job.
     #[serde(default)]
     pub test: String,
+    /// Whether the person at the terminal started it, for the real test of a place. It goes to the place it names, whatever
+    /// projects that one serves.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub real: bool,
     /// Whether a session or a person waits for its end.
     #[serde(default)]
     pub waited_for: bool,
