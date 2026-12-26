@@ -47,7 +47,7 @@ The runner writes to GitHub for you: `pulsar push` (your checked-out branch; `--
 **Pull request**, one per issue, once checks pass. Fill the repository's template from what you ran. The body has:
 
 - `Fixes #<n>: <what fixed it>` as its first line.
-- `For the person: <one plain sentence>`.
+- `For the person: <one plain sentence>`. Here and below, 20 words a sentence at most (`{pulsar}/WRITING.md`).
 - `## Before and after`, or `No effect claimed: <why>`.
 
 A change to the check commands or to `.skills/azimuth/RULES.md` goes alone, with the label `ci`.
