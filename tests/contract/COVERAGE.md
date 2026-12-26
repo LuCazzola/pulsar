@@ -39,6 +39,7 @@ One line for each command of `pulsar --help`, the hidden ones too, and for each 
 | `verdict` | `desk_path::an_issue_goes_from_its_claim_to_its_merge`, `desk::an_approval_is_for_an_agents_work_that_passed_and_was_read`, `desk::a_decision_is_typed_by_the_reviewer`, `desk::nothing_goes_to_github_in_a_pause` |
 | `notebook` | `desk::a_question_is_answered_after_its_plan_and_one_challenge` |
 | `challenge` | `desk::a_question_is_answered_after_its_plan_and_one_challenge` |
+| `loop` | `loops::a_loop_keeps_a_better_try_on_the_branch_and_ends_by_a_stop_and_a_pause`. The tries themselves have their cases in `crates/github/src/loops/tests.rs` |
 | `runs` | `desk::runs_show_no_title_and_nothing_of_a_fork` |
 | `merge` | `desk::a_merge_is_typed_by_the_reviewer`, `desk::an_approval_holds_for_one_commit_and_one_target`, `desk::an_approval_by_somebody_else_merges_nothing`, `desk::nothing_goes_to_github_in_a_pause` |
 | `drop` | `desk::a_branch_with_unmerged_work_is_not_dropped`, `desk::nothing_goes_to_github_in_a_pause` |

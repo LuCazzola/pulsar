@@ -617,7 +617,7 @@ impl Session<'_> {
             return Ok(());
         }
         let book = self.book(number.trim_matches(['\'', '"', '#']))?;
-        if !book.iter().any(|entry| matches!(entry, Entry::Try { .. })) {
+        if !book.iter().any(|entry| matches!(entry, Entry::Try { .. } | Entry::Loop)) {
             return refuse("nothing in the notebook shows this result: `pulsar notebook <n> --try <file>` first");
         }
         if book.contains(&Entry::Points) {

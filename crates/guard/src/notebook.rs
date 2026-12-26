@@ -11,6 +11,8 @@ pub enum Entry {
     Try {
         failed: bool,
     },
+    /// The tries of a loop on one number.
+    Loop,
     /// The points of the one who tried to break the result.
     Points,
     Answer,
@@ -26,11 +28,12 @@ pub const PARTS: [&str; 6] = ["Question", "Known", "Experiment", "Compared with"
 impl Entry {
     /// The entry that a text is, by its heading.
     pub fn in_text(text: &str) -> Option<Entry> {
-        let found = pattern!(r"(?m)^### (Experiment|Try|Points against the result|Answer)\b(.*)$").captures(text)?;
+        let found = pattern!(r"(?m)^### (Experiment|Try|Loop tries|Points against the result|Answer)\b(.*)$").captures(text)?;
         Some(match &found[1] {
             "Experiment" => Entry::Experiment,
             "Try" => Entry::Try { failed: found[2].contains("failed") },
             "Answer" => Entry::Answer,
+            "Loop tries" => Entry::Loop,
             _ => Entry::Points,
         })
     }
@@ -103,6 +106,9 @@ mod tests {
         assert_eq!(tries(&entries(&comments, &policy), None), (3, 0), "a stranger's word changes no count");
         comments.push(by("own", 1, "User", "Go on."));
         assert_eq!(why_no_work(&entries(&comments, &policy), None), None);
+        comments.push(agent("### Loop tries\n\n| 1 | crashed |"));
+        assert_eq!(entries(&comments, &policy).last(), Some(&Entry::Loop));
+        assert_eq!(tries(&entries(&comments, &policy), None), (0, 3), "a try of a loop is no try of the question");
         comments.push(agent("### Points against the result\n\n- 5 runs"));
         assert_eq!(entries(&comments, &policy).last(), Some(&Entry::Points));
     }

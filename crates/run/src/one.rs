@@ -258,6 +258,7 @@ impl Attempt<'_> {
         let time = left.map_or(own, |left| left.min(own));
         let ends = SignedDuration::try_from(time).and_then(|time| now.checked_add(time));
         let command_minutes = command_minutes(&settings, COMMAND);
+        env.set("PULSAR_COMMAND_MINUTES", command_minutes.to_string()); // a loop refuses a try that is longer
         let prompt = Prompt {
             goes_on: place.goes_on(),
             routine,

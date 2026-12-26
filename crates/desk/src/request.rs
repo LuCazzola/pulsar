@@ -54,6 +54,8 @@ pub enum Request {
     },
     /// What others work on.
     Held {},
+    /// Whether a pause or a planned stop is there, which ends a loop.
+    Goes {},
     /// The end of the log of each failed job of a run of the CI.
     Log {
         run: u64,
@@ -104,7 +106,7 @@ impl Request {
 
     /// Whether each session may ask it, whatever its role is: it only reads, or holds a lock.
     pub fn is_for_all(&self) -> bool {
-        matches!(self, Request::Take { .. } | Request::Held {} | Request::Log { .. })
+        matches!(self, Request::Take { .. } | Request::Held {} | Request::Goes {} | Request::Log { .. })
     }
 }
 

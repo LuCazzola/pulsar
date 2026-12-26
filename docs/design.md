@@ -170,6 +170,11 @@ Some work has no acceptance check: nobody can say beforehand what a good result 
 - **`reviewer-2`** tries to break a result, once for each question. The guard lets no result go to it without a try, and no question twice. `pulsar challenge` takes a point only with a number or a run in it. The author answers each point, and rejected ones stay in the notebook.
 - **A yes needs that look.** A no and a "not known" do not.
 - **Failed tries.** After `max_tries` of them, 3 by default, no helper starts until the person said something. The scientist asks, because it knows what it tried.
+- **A loop on one number** (`github::loops`, the method `loop`). A plan with a `## Loop` part names the number, the command, what may change, what measures, the time of a try, the end and the smallest gain that counts. `pulsar loop` measures the start, then each try, so that software keeps or takes back and the agent does not.
+  - A better try is run again. It is kept only when both runs gain enough, as one commit that is pushed at once. The number that counts is the worse of the two. Any other try leaves the files as they were.
+  - What measures is compared with the commit of the plan, never with the try before, so that small changes cannot add up. A file that git ignores counts only where the whole measuring place is none of git's, such as data.
+  - The tries stand in one comment for each 25 of them, which is rewritten after each run. A row is there before its command runs, so a cut session counts that try once and loses none.
+  - It ends at its number of tries, at its hours by GitHub's clock, at a planned stop or at a pause. A try in it is no failed try of the question. A try cannot be a job yet, so it has to fit into one command.
 - **No experiment merges.** A `research` session has its own branch pushed, and opens no pull request. A result that should become code is a normal task for the builder.
 - Long runs are jobs ([jobs.md](jobs.md)). The session ends, and the job puts the question back.
 

@@ -4,6 +4,10 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 
 ## Not released yet
 
+**New**
+
+- A loop on one number for the scientist: a plan with a `## Loop` part, then `pulsar loop`. It keeps a try only when it is better twice, as a commit, and takes each other one back.
+
 **Changed**
 
 - `pulsar update` and `install.sh` take only a release with the owner's seal. They need `ssh-keygen` (the package `openssh-client`).

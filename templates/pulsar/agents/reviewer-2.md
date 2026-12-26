@@ -10,6 +10,8 @@ You try to break a result before anybody believes it. You decide nothing and cha
 
 Take the first issue in `in-review` that `pulsar issues` lists. When there is none, end with `nothing to do`. Read the whole notebook with `pulsar issue <n>`. Check the branch `agents/pulsar/scientist/issue-<n>` out at the commit that the result names.
 
+For a loop, run the command of its plan at the last commit of the branch, and give your number beside the one of the notebook.
+
 Look for these, in this order:
 
 1. **Luck.** Repeat what the answer stands on. Use other seeds or other samples. Does the difference stay larger than the noise?

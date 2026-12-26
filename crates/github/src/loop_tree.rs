@@ -1,0 +1,193 @@
+//! The working copy of a loop: what a try changed, whether what measures is as it was, and the way back.
+use std::collections::BTreeSet;
+use std::fs;
+use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+use std::path::Path;
+
+use base::programs::{self, answer_to, command, must};
+use base::{Fault, Result, fail};
+
+use crate::loop_form::{Form, covers};
+
+/// A path that differs from the index or from `HEAD`.
+pub struct Change {
+    pub path: String,
+    /// Git does not have it yet.
+    new: bool,
+}
+
+pub struct Tree<'a>(pub &'a Path);
+
+impl Tree<'_> {
+    fn git(&self, args: &[&str]) -> Result<Vec<u8>> {
+        // A changed mode and a link count, whatever the settings of this copy say.
+        let all = [&["-c", "core.fileMode=true", "-c", "core.symlinks=true", "-c", "core.quotePath=false"][..], args].concat();
+        let said = programs::git(self.0, &all);
+        if !said.ok {
+            return fail(format!("`git {}` failed: {}", args.join(" "), said.err));
+        }
+        Ok(said.out)
+    }
+
+    /// The names of an answer whose lines end with a null byte.
+    fn names(&self, args: &[&str]) -> Result<Vec<String>> {
+        let out = self.git(args)?;
+        let text = |one: &[u8]| String::from_utf8(one.to_vec()).map_err(|_| Fault::new("a file has a name that is no text"));
+        out.split(|byte| *byte == 0).filter(|one| !one.is_empty()).map(text).collect()
+    }
+
+    fn one(&self, args: &[&str]) -> Result<String> {
+        Ok(String::from_utf8_lossy(&self.git(args)?).trim().to_string())
+    }
+
+    pub fn head(&self) -> Result<String> {
+        self.one(&["rev-parse", "HEAD"])
+    }
+
+    pub fn subject(&self) -> Result<String> {
+        self.one(&["log", "-1", "--format=%s"])
+    }
+
+    pub fn parent(&self) -> Result<String> {
+        self.one(&["rev-parse", "HEAD^"])
+    }
+
+    /// The sandbox of a session puts empty, locked files where a program could look for its settings. They are nobody's change.
+    fn is_placeholder(&self, path: &str) -> bool {
+        let Ok(about) = fs::symlink_metadata(self.0.join(path)) else { return false };
+        let locked = about.is_file() && about.len() == 0 && about.permissions().mode() & 0o222 == 0;
+        path.starts_with(".claude/") || about.file_type().is_char_device() || locked
+    }
+
+    /// All that is not as `HEAD` has it. `form` says which paths the loop looks at in any case.
+    pub fn changes(&self, form: &Form) -> Result<Vec<Change>> {
+        // Such a mark would hide a change from git.
+        let hidden = self
+            .names(&["ls-files", "-v", "-z"])?
+            .into_iter()
+            .find(|line| line.starts_with(|sign: char| sign.is_lowercase() || sign == 'S'));
+        if let Some(line) = hidden {
+            return fail(format!("`{}` is marked so that git does not look at it: `git update-index` takes the mark away", &line[2..]));
+        }
+        let named = |path: &str| form.change.iter().chain(&form.measures).any(|place| covers(place, path));
+        let status = self.names(&["status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames"])?;
+        let all = status.iter().filter_map(|line| Some(Change { new: line.starts_with("??"), path: line.get(3..)?.to_string() }));
+        Ok(all.filter(|change| !change.new || named(&change.path) || !self.is_placeholder(&change.path)).collect())
+    }
+
+    /// Why these changes are no try, or nothing.
+    pub fn refuse(&self, form: &Form, changes: &[Change], measured: &str) -> Result<()> {
+        let listed = |all: Vec<&Change>| all.iter().take(5).map(|one| format!("`{}`", one.path)).collect::<Vec<_>>().join(", ");
+        let measuring: Vec<&Change> = changes.iter().filter(|one| form.measures.iter().any(|place| covers(place, &one.path))).collect();
+        if !measuring.is_empty() || self.measured(&form.measures)? != measured {
+            let what = if measuring.is_empty() { "their data".to_string() } else { listed(measuring) };
+            return fail(format!(
+                "this try changes what measures it, as compared with the plan: {what}. Take that change back. Another way to measure is a \
+                 new plan, with a new start"
+            ));
+        }
+        let unnamed: Vec<&Change> = changes.iter().filter(|one| !form.change.iter().any(|place| covers(place, &one.path))).collect();
+        if !unnamed.is_empty() {
+            return fail(format!("this try changes files that the plan does not name: {}. Take them back", listed(unnamed)));
+        }
+        let links: Vec<&Change> = changes.iter().filter(|one| self.0.join(&one.path).is_symlink()).collect();
+        if !links.is_empty() {
+            return fail(format!("a try makes no link: {}", listed(links)));
+        }
+        if changes.is_empty() {
+            return fail("nothing changed, so there is nothing to try");
+        }
+        Ok(())
+    }
+
+    /// One id for the names, contents, modes and links of what measures. A file that git ignores counts only where the whole
+    /// place is none of git's, such as data beside the code.
+    pub fn measured(&self, places: &[String]) -> Result<String> {
+        let mut all = BTreeSet::new();
+        let mut lines = Vec::new();
+        for place in places {
+            for above in Path::new(place).ancestors().skip(1).filter(|above| !above.as_os_str().is_empty()) {
+                if self.0.join(above).is_symlink() {
+                    lines.push(format!("link above {place}"));
+                }
+            }
+            if self.names(&["ls-files", "-z", "--", place])?.is_empty() {
+                self.walk(place, &mut all)?;
+            } else {
+                all.extend(self.names(&["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", place])?);
+            }
+        }
+        let mut files = Vec::new();
+        for name in &all {
+            if name.contains('\n') {
+                return fail("a file of what measures has a line break in its name");
+            }
+            let path = self.0.join(name);
+            match fs::symlink_metadata(&path) {
+                Ok(about) if about.is_symlink() => {
+                    let to = fs::read_link(&path).map_err(|error| Fault::at(&path, error))?;
+                    lines.push(format!("link {name} {}", to.display()));
+                }
+                Ok(about) if about.is_file() => files.push((name, about.permissions().mode() & 0o111 != 0)),
+                Ok(_) => lines.push(format!("other {name}")),
+                Err(_) => lines.push(format!("gone {name}")),
+            }
+        }
+        if !files.is_empty() {
+            let input: String = files.iter().map(|(name, _)| format!("{name}\n")).collect();
+            let ids = self.hash(&["hash-object", "--no-filters", "--stdin-paths"], &input)?;
+            lines.extend(files.iter().zip(ids.lines()).map(|((name, runs), id)| format!("file {name} {runs} {id}")));
+        }
+        self.hash(&["hash-object", "--stdin"], &lines.join("\n"))
+    }
+
+    fn walk(&self, name: &str, all: &mut BTreeSet<String>) -> Result<()> {
+        let path = self.0.join(name);
+        if !fs::symlink_metadata(&path).is_ok_and(|about| about.is_dir()) {
+            all.insert(name.to_string());
+            return Ok(());
+        }
+        for entry in fs::read_dir(&path).map_err(|error| Fault::at(&path, error))? {
+            let entry = entry.map_err(|error| Fault::at(&path, error))?;
+            let below = entry.file_name().into_string().map_err(|_| Fault::at(&path, "holds a name that is no text"))?;
+            self.walk(&format!("{name}/{below}"), all)?;
+        }
+        Ok(())
+    }
+
+    fn hash(&self, args: &[&str], input: &str) -> Result<String> {
+        let said = answer_to(command("git", args, Some(self.0)), input, None);
+        must(said, "git hash-object")
+    }
+
+    /// Put these changes into the index, and name the tree that it then holds: the content of the try.
+    pub fn candidate(&self, changes: &[Change]) -> Result<String> {
+        let paths: Vec<&str> = changes.iter().map(|one| one.path.as_str()).collect();
+        self.git(&[&["--literal-pathspecs", "add", "-A", "-f", "--"][..], &paths].concat())?;
+        self.one(&["write-tree"])
+    }
+
+    /// Make the files those of this tree or commit. What git ignores stays.
+    pub fn restore(&self, tree: &str, form: &Form) -> Result<()> {
+        self.git(&["read-tree", tree])?;
+        let _ = programs::git(self.0, &["update-index", "-q", "--refresh"]); // its exit code says that files differ
+        for path in self.names(&["diff-files", "--name-only", "-z"])? {
+            self.git(&["checkout-index", "-f", "--", &path])?;
+        }
+        for path in self.names(&["ls-files", "-z", "--others", "--exclude-standard"])? {
+            let named = form.change.iter().any(|place| covers(place, &path));
+            if named || !self.is_placeholder(&path) {
+                let file = self.0.join(&path);
+                fs::remove_file(&file).map_err(|error| Fault::at(&file, error))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Commit this tree on the branch, with no hook of the copy, which could change what was measured.
+    pub fn commit(&self, tree: &str, message: &str) -> Result<String> {
+        let commit = self.one(&["commit-tree", tree, "-p", "HEAD", "-m", message])?;
+        self.git(&["update-ref", "-m", "pulsar loop", "HEAD", &commit])?;
+        Ok(commit)
+    }
+}

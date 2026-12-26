@@ -33,7 +33,7 @@ macro_rules! files_of_the_program {
 const OWN: &[(&str, &str, &str)] = files_of_the_program! {
     "agents": "builder.md" "gardener.md" "planner.md" "reviewer-2.md" "reviewer.md" "scientist.md";
     "constellations": "bug-squad.toml" "code-gardeners.toml" "dev-squad.toml" "dream-team.toml" "research-lab.toml" "task-radar.toml";
-    "methods": "elephant-goldfish.md" "lion.md";
+    "methods": "elephant-goldfish.md" "lion.md" "loop.md";
 };
 
 /// What each session reads of pulsar. A person can have another form of the first three for one project.
