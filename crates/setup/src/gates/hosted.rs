@@ -194,7 +194,7 @@ pub fn wait_for_merge(setup: &mut Setup, person: &dyn Person) -> Result<(), Stop
     if let Some(pull) = pull.as_ref().filter(|_| !wait.is_zero()) {
         setup.computer.tell(format!("wait  merge the pull request: {}\n      The setup goes on by itself after it.", address(pull)));
         person.open_page(&address(pull));
-        person.last_question();
+        setup.ask_last(person)?;
     }
     let start = Instant::now();
     while start.elapsed() < wait {

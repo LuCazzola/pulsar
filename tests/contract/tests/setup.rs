@@ -239,7 +239,7 @@ fn checks_that_fail_after_the_merge_start_nothing_and_say_why() {
     assert_eq!(ran.code, Some(1), "{ran:?}");
     assert!(!ran.lines_with(&["FAIL", "verify"]).is_empty() && !traces(&world).3, "{ran:?}");
     assert_ne!(world.pulsar(&["sync"]).code, Some(0));
-    let why = "the checks failed on the merged commit";
+    let why = "the checks failed on the merged commit, so no agent starts";
     let status = world.pulsar(&["status", "demo"]);
     assert!(status.code == Some(0) && status.out.contains(why), "{status:?}");
     let noted = fs::read_to_string(world.path("state/page/demo/trouble.json")).expect("what the page shows");
@@ -265,6 +265,54 @@ fn checks_that_fail_show_on_the_page_of_a_new_repository() {
     assert_eq!(ran.code, Some(1), "{}", ran.out);
     assert!(!ran.out.contains("Set it up now?") && ran.out.contains("the state is written"), "{}", ran.out);
     assert_eq!(contract::json_file(&page)["repos"], json!(["demo"]));
+}
+
+/// The terminal closes during the checks. The next run has one again, and asks nothing about the page: the answer holds.
+#[test]
+fn the_answer_about_the_page_holds_after_a_closed_terminal() {
+    for (answer, on_page) in [("n", false), ("y", true)] {
+        let world = world!().before_setup();
+        world.hosts_state();
+        world.github.hosted(|page| page.about = Some(json!({"id": 20, "full_name": "acme/pulsar-state", "private": true})));
+        slow_checks(&world);
+        assert_eq!(world.at_terminal(&["setup"], "y\n").code, Some(3));
+        world.merge_setup();
+        let run = world.start_at_terminal(&["setup", "apply"], &format!("{answer}\n"));
+        world.wait_for("the check", || world.path("started").is_file());
+        drop(run); // the terminal closes
+        world.write("go", "");
+        let next = at_terminal_meanwhile(&world, &["setup", "apply"], &[], || {});
+        assert_eq!(next.code, Some(0), "{}", next.out);
+        assert!(!next.out.contains("Set it up now?"), "asked again after {answer}: {}", next.out);
+        assert_eq!(world.path("config/page.json").is_file(), on_page, "{answer}: {}", next.out);
+    }
+}
+
+/// The note of a failed check goes as soon as the checks count as passed again, also when no session had to run for that.
+#[test]
+fn the_note_of_a_failed_check_goes_when_the_old_proof_fits_again() {
+    let world = finished();
+    let file = ".skills/pulsar/config.toml";
+    let bare = world.path("demo.git").display().to_string();
+    let good = format!("{}\n", world.git(&["-C", &bare, "show", &format!("main:{file}")], ""));
+    let bad = good.replace("make test", "false");
+    assert_ne!(good, bad, "the settings name the check");
+    let takes = |settings: &str| {
+        world.git(&["fetch", "-q", "origin"], "");
+        world.git(&["checkout", "-q", "-B", "main", "origin/main"], "");
+        world.merge(ACME, &[(file, settings)]);
+        assert_eq!(world.at_terminal(&["accept", "demo"], "y\n").code, Some(0));
+        world.pulsar(&["setup", "apply"])
+    };
+    let failed = takes(&bad);
+    assert_eq!(failed.code, Some(1), "{failed:?}");
+    let status = world.pulsar(&["status", "demo"]);
+    assert!(status.out.contains("the checks failed on the merged commit"), "{status:?}");
+    assert!(!status.out.contains("no agent starts"), "the timers are there: {status:?}");
+    let repaired = takes(&good);
+    assert_eq!(repaired.code, Some(0), "{repaired:?}");
+    let status = world.pulsar(&["status", "demo"]);
+    assert!(!status.out.contains("the checks failed"), "{status:?}");
 }
 
 #[test]

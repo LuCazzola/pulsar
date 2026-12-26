@@ -54,7 +54,7 @@ fn limits_for(minutes: u64, ci_runs: bool) -> Value {
 }
 
 /// The key of the note that says why the checks failed, for `pulsar status` and the page.
-const TROUBLE: &str = "setup";
+pub const TROUBLE: &str = "setup";
 
 /// Reached only when the pull request is merged and its settings are accepted here. It runs the accepted commit only, and not
 /// what the person has open.
@@ -68,7 +68,7 @@ pub fn run_verify(setup: &mut Setup, person: &dyn Person) -> Result<(), Stop> {
     let accepted = consent::head_of(clone)?;
     must(clone.git(&["worktree", "add", "-q", "--detach", &copy.display().to_string(), &accepted]), "git worktree add")?;
     setup.record.save([("url", Json::Text(setup.project.url.clone()))])?;
-    person.last_question();
+    setup.ask_last(person)?;
     setup.computer.tell(
         "      You can go now. The checks of the merged commit run in real sessions, then the timers are made. If this terminal \
          closes, run `pulsar setup` again.",
@@ -85,14 +85,16 @@ pub fn run_verify(setup: &mut Setup, person: &dyn Person) -> Result<(), Stop> {
         let fails = if fails.is_empty() { &said[said.len().saturating_sub(6)..] } else { &fails[..fails.len().min(12)] };
         let fails: Vec<String> = fails.iter().map(|line| plain_line(line)).collect();
         let first = fails.first().map_or("no reason was said", String::as_str);
-        let said = format!("The setup: the checks failed on the merged commit, so no agent starts. {first}. Run `pulsar setup` again");
+        // With timers from before, the agents go on with the commit that passed.
+        let timers = !routines::of(setup.computer, &setup.project.repo).is_empty();
+        let so = if timers { "" } else { ", so no agent starts" };
+        let said = format!("The setup: the checks failed on the merged commit{so}. {first}. Run `pulsar setup` again");
         trouble::note(setup.computer, &setup.project.repo, TROUBLE, &said, None)?;
         return Err(Stop::missing(format!("`pulsar verify` failed:\n{}", fails.join("\n"))));
     }
     static TOOK: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?m)^the checks take .*check_minutes = (\d+)"));
     let minutes: u64 = TOOK.captures(&out).and_then(|found| found[1].parse().ok()).unwrap_or(0);
     let today = Zoned::now().date().to_string();
-    trouble::note(setup.computer, &setup.project.repo, TROUBLE, "", None)?;
     let ci_runs = setup.answer("ci")["runs_checks"] == true;
     let proof = json!({"of": before, "on": today, "minutes": minutes});
     setup.record.save([("proof", kept(&proof)), ("limits", kept(&limits_for(minutes, ci_runs)))])?;

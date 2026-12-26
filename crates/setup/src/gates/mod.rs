@@ -11,6 +11,9 @@ mod files;
 mod hosted;
 mod last;
 
+pub use last::TROUBLE;
+
+use base::ordered::Json;
 use base::repository::{CONFIG, Clone};
 use base::sync::is_linked;
 use base::text::{plain_line, quoted};
@@ -91,9 +94,9 @@ pub trait Person {
     fn make_app(&self, repo: &str) -> Result<()>;
     /// Open a page where they see it, when they can see one here.
     fn open_page(&self, address: &str);
-    /// What is still to ask them. It comes before the wait for their merge, and before they hear that they can go: after
-    /// that, nothing asks.
-    fn last_question(&self);
+    /// Whether they want the control page, when that is still to ask: None when there is nothing to ask. It comes before
+    /// the wait for their merge, and before they hear that they can go: after that, nothing asks.
+    fn last_question(&self) -> Option<bool>;
 }
 
 /// What a gate needs before it can be looked at.
@@ -240,6 +243,21 @@ impl<'a> Setup<'a> {
         let computer = project.computer;
         let record = Record::of(computer, &project.repo)?;
         Ok(Setup { computer, project, record, clone: None, umask })
+    }
+
+    /// Ask the last question, once for each setup: the record keeps the answer, so a run after a closed terminal asks
+    /// nothing again. The answer, false before one.
+    pub fn ask_last(&mut self, person: &dyn Person) -> Result<bool> {
+        if !self.record.get("page").is_boolean()
+            && let Some(wanted) = person.last_question()
+        {
+            self.record.save([("page", Json::Switch(wanted))])?;
+        }
+        Ok(self.wants_page())
+    }
+
+    pub fn wants_page(&self) -> bool {
+        self.record.get("page") == true
     }
 
     fn clone(&mut self) -> Result<&Clone> {

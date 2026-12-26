@@ -1,5 +1,4 @@
 //! `pulsar setup`: the plan, the person's yes, the walk through the gates, and the hook of the plugin that asks the person about the plan before it starts.
-use std::cell::Cell;
 use std::io::Read;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -176,8 +175,6 @@ fn look_where_installers_put() -> Result<()> {
 struct AtTerminal<'a> {
     computer: &'a Computer,
     folder: &'a Path,
-    /// Their answer about the control page, once they were asked.
-    wants_page: Cell<Option<bool>>,
 }
 
 impl Person for AtTerminal<'_> {
@@ -206,17 +203,17 @@ impl Person for AtTerminal<'_> {
         terminal::open_here(address);
     }
 
-    fn last_question(&self) {
+    fn last_question(&self) -> Option<bool> {
         // A person who has the page was asked before: the repository just goes on it.
-        if self.wants_page.get().is_some() || !state_repo(self.computer).is_empty() || !crate::at_terminal() {
-            return;
+        if !state_repo(self.computer).is_empty() || !crate::at_terminal() {
+            return None;
         }
-        let Some(full) = new_state_repo(self.folder) else { return };
+        let full = new_state_repo(self.folder)?;
         let question = format!(
             "\nThe control page shows what the agents do, and takes your answers, on your phone too.\nWhat it shows is in a \
              PRIVATE repository on GitHub, {full}. Set it up now?"
         );
-        self.wants_page.set(Some(says_yes(&question)));
+        Some(says_yes(&question))
     }
 }
 
@@ -236,10 +233,10 @@ fn page_on(computer: &Computer, repo: &str) -> bool {
 
 /// Put the repository on the control page, after the timers are made or the checks failed. It asks nothing: the person
 /// may be gone.
-fn connect_page(person: &AtTerminal, repo: &str) {
+fn connect_page(person: &AtTerminal, repo: &str, wants_page: bool) {
     let computer = person.computer;
     let there = Some(state_repo(computer)).filter(|full| !full.is_empty());
-    let wanted = if person.wants_page.get() == Some(true) { new_state_repo(person.folder) } else { None };
+    let wanted = if wants_page { new_state_repo(person.folder) } else { None };
     let Some(full) = there.or(wanted).filter(|_| !page_on(computer, repo)) else { return };
     let program = computer.installed().display().to_string();
     let _ = command(&program, &["page", "--repo", repo, "--create", &full], Some(person.folder)).stdin(Stdio::null()).status();
@@ -290,7 +287,7 @@ pub fn apply(computer: &Computer, folder: &Path, asked: Option<&Apply>) -> Resul
     }
     let persons = persons_umask();
     computer.keep_private();
-    let person = AtTerminal { computer, folder, wants_page: Cell::new(None) };
+    let person = AtTerminal { computer, folder };
     if asked.is_none() {
         gates::prepare(&person);
     }
@@ -320,14 +317,17 @@ pub fn apply(computer: &Computer, folder: &Path, asked: Option<&Apply>) -> Resul
     }
     project.refuse_other_version()?;
     let repo = project.repo.clone();
-    let states = gates::walk(&mut Setup::new(project, persons)?, Some(&person));
+    let mut setup = Setup::new(project, persons)?;
+    let states = gates::walk(&mut setup, Some(&person));
     let passed = states.iter().all(|(_, state)| *state == State::Pass);
-    if passed {
-        // Asked here when no gate had to ask: nobody was told that they can go.
-        person.last_question();
+    // Passed also with no session, such as when the settings are those of an earlier proof again.
+    if states.iter().any(|(name, state)| *name == "verify" && *state == State::Pass) {
+        trouble::note(computer, &repo, gates::TROUBLE, "", None)?;
     }
-    if passed || !trouble::under(computer, &repo, "setup").is_empty() {
-        connect_page(&person, &repo);
+    // Asked here when no gate had to ask: nobody was told that they can go.
+    let wants_page = if passed { setup.ask_last(&person)? } else { setup.wants_page() };
+    if passed || !trouble::under(computer, &repo, gates::TROUBLE).is_empty() {
+        connect_page(&person, &repo, wants_page);
     }
     if passed {
         let code = finish(computer, &states);
