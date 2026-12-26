@@ -807,7 +807,7 @@ impl Session<'_> {
         } else if !call.fields.is_empty() {
             return refuse(HOW_TO_SEND);
         } else {
-            let read = serde_json::from_str::<Value>(&self.settled(&call.input)?).ok().filter(Value::is_object);
+            let read = serde_json::from_str::<Value>(&self.text(&call.input)?).ok().filter(Value::is_object);
             let Some(read) = read else { return refuse(HOW_TO_SEND) };
             read
         };
@@ -817,7 +817,9 @@ impl Session<'_> {
             Value::String(named) => Some(named.clone()),
             other => Some(other.to_string()),
         });
-        let (mut unread, mut changing) = (false, false);
+        let mut unread = false;
+        // What a file of `--input` holds now still counts: a text from it that queues is not sent.
+        let mut changing = !call.input.is_empty() && self.may_change(&call.input);
         let body = match field("body") {
             Some(value) => Some(match value.strip_prefix('@') {
                 Some(file) => {

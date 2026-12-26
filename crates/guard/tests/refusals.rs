@@ -776,8 +776,7 @@ fn a_file_that_the_command_can_change_is_not_judged_by_what_it_holds_now() {
     let mut run = with_a_goal("- Finish line: closed", json!({"can": "plan"}));
     run.write("good.md", "**Attack cases:**\n1. a write\n\nProves: app export writes\n");
     run.write("bad.md", "**Attack cases:** a write is refused.");
-    run.write("good.json", "{\"body\": \"**Attack cases:**\\n1. a write\"}");
-    run.write("list.json", "{\"body\": \"**Attack cases:**\\n1. a write\"}");
+    run.write("good.json", "{\"labels\": [\"afk\"], \"body\": \"**Attack cases:**\\n1. a write\"}");
     let edit = "gh issue edit 5 --body-file good.md";
     let changed = [
         format!("cp bad.md good.md && {edit}"),
@@ -786,13 +785,13 @@ fn a_file_that_the_command_can_change_is_not_judged_by_what_it_holds_now() {
         format!("cat bad.md > good.md; {edit}"),
         format!("cat bad.md | tee good.md; {edit}"),
         format!("python3 -c 'open(\"good.md\", \"w\")' && {edit}"),
-        format!("cp bad.md good.md; gh issue edit 5 --body-file=good.md"),
+        "cp bad.md good.md; gh issue edit 5 --body-file=good.md".into(),
         format!("{edit} > good.md"),
         format!("{edit} & cp bad.md good.md"),
         format!("for i in 1 2; do {edit}; cp bad.md good.md; done"),
         format!("(cp bad.md good.md) && {edit}"),
         format!("cp bad.md good.md <(true) && {edit}"),
-        format!("cp bad.md good.md && gh issue edit 5 -F good.md"),
+        "cp bad.md good.md && gh issue edit 5 -F good.md".into(),
         "cp bad.md good.md && gh api -X PATCH repos/acme/demo/issues/5 -F body=@good.md".into(),
         "cp bad.md good.md && gh issue create -t x --label afk --body-file good.md".into(),
         "cp bad.md good.md && gh issue create -t x --body-file good.md -m 3".into(),
