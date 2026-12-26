@@ -93,6 +93,32 @@ impl Unseen {
     }
 }
 
+/// Programs of [`RERUN`] that also run what comes to them as their input: a shell on the other side, or their own commands.
+const RUN_THEIR_INPUT: [&str; 6] = ["ssh", "su", "runuser", "sg", "script", "tmux"];
+/// What makes the shell on the other side of `ssh` read a word in another way than the guard reads it here.
+const SPLITS: [char; 16] = [' ', '\t', '\n', '"', '\'', '\\', '$', '`', ';', '&', '|', '<', '>', '(', '{', '*'];
+
+/// Refuse a program that runs its input when the call writes a `gh` or a script into that input.
+pub fn fed_a_call(parts: &[Part], line: &Line) -> Result {
+    let runs_its_input = |part: &Part| {
+        let is_one = |(at, word): (usize, &String)| RUN_THEIR_INPUT.contains(&base(word)) && !carried(&part.words, at, line);
+        part.words.iter().enumerate().any(is_one)
+    };
+    for (at, part) in parts.iter().enumerate().filter(|(_, part)| runs_its_input(part)) {
+        // What stands in front of it in the same pipe.
+        let upstream = parts[..at].iter().rev().take_while(|before| before.goes_on);
+        let printed = upstream.clone().flat_map(|before| {
+            let prints = names(&before.words).0.into_iter().find(|name| ["echo", "printf", "jq"].contains(&base(&before.words[*name])));
+            prints.map_or(&[][..], |name| &before.words[name + 1..])
+        });
+        let inputs = upstream.flat_map(|before| &before.input).chain(&part.input);
+        if names_a_call(inputs.chain(printed)) {
+            return refuse(ALONE);
+        }
+    }
+    Ok(())
+}
+
 /// What all the commands of one line do, for a setting that lasts beyond its own command.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Line {
@@ -273,6 +299,11 @@ fn runs_a_text_with_a_call(words: &[String]) -> bool {
     let (mut again, mut handed, mut env) = (false, false, false);
     for (at, word) in words.iter().enumerate() {
         let reads = only_reads(words, at);
+        // `ssh` joins its words with a blank, and the shell there reads the line again: `ssh host gh issue 'view 6'`.
+        let behind = &words[at + 1..];
+        if base(word) == "ssh" && !reads && names_a_call(behind.iter()) && behind.iter().any(|word| word.contains(SPLITS)) {
+            return true;
+        }
         env |= base(word) == "env" && !reads;
         // `env -S <text>`, also as `-iS<text>` and `--split-string=<text>`.
         let split = env && (word.starts_with("--s") || word.starts_with('-') && !word.starts_with("--") && word.contains('S'));
