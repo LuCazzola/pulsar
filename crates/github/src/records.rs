@@ -59,6 +59,13 @@ pub fn blockers(text: &str) -> Option<(Option<Vec<u64>>, String)> {
     Some((issues, last.get(2).map_or("", |state| state.as_str()).to_string()))
 }
 
+/// Whether a comment says that a block ended, as `pulsar unblock` and the runner write it. It ends each line about
+/// blockers that came before it, so that an issue that somebody holds again by hand stays held.
+pub fn ends_a_block(text: &str) -> bool {
+    static LINE: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?m)^Unblocked: (?:#\d+(?:, )?)+ closed\."));
+    LINE.is_match(text)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -85,5 +92,7 @@ mod tests {
         assert_eq!(blockers("Blocked by #1.\nBlocked by job ab12. Was: in-progress."), Some((None, "in-progress".into())));
         assert_eq!(blockers("It is Blocked by #1."), None);
         assert_eq!(blockers("- **Blocked by:** #1"), None);
+        assert!(ends_a_block("Unblocked: #1, #22 closed."));
+        assert!(!ends_a_block("Unblocked by the owner: #307 is merged.") && !ends_a_block("It says Unblocked: #1 closed."));
     }
 }

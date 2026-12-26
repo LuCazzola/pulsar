@@ -175,7 +175,7 @@ Some work has no acceptance check: nobody can say beforehand what a good result 
 
 ## From a milestone to a merge
 
-Milestones go by the owner's ranking: a line `Rank: 2` at the end of the milestone's text, set on the page. `pulsar issues` lists the tasks in that order, and the prompt names it. Without a rank, they go by due date. A task is an issue that moves through azimuth's work states: `ready-for-agent`, `in-progress`, `in-review`, then merged. The side states are `changes-requested`, `blocked` and `ready-for-human`.
+Milestones go by the owner's ranking: a line `Rank: 2` at the end of the milestone's text, set on the page. `pulsar issues` lists the tasks in that order, and the prompt names it. Without a rank, they go by due date. A task is an issue that moves through azimuth's work states: `ready-for-agent`, `in-progress`, `in-review`, then merged. The side states are `changes-requested`, `blocked` and `ready-for-human`. A block begins with the label and a line `Blocked by #<n>.`, and the runner or `pulsar unblock` ends it with a comment `Unblocked:` when each blocker is closed. A block that a person sets again by hand, with no new line, is theirs to end.
 
 | Role (`can`) | May | Agents |
 |---|---|---|

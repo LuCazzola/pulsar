@@ -2275,3 +2275,33 @@ fn a_goals_task_that_github_did_not_free_is_freed_after_the_next_pass() {
     tasks.open(&[blocked(12)]);
     assert_eq!(tasks.pass(), ["#12 is ready: #9 closed"]);
 }
+
+/// The runner freed #12 once, and the owner holds it again by hand: no pass frees it.
+#[test]
+fn a_task_that_is_held_again_by_hand_stays_held_after_the_next_pass() {
+    let tasks = Tasks::new();
+    tasks.ended(true);
+    tasks.open(&[blocked(12)]);
+    let said = |user: Value, text: &str, at: u32| json!({"node_id": format!("C{at}"), "user": user, "body": text, "created_at": format!("2026-01-02T00:00:0{at}Z")});
+    let comments =
+        [said(bot(), "Blocked by #9. Was: ready-for-agent.", 1), said(bot(), "Unblocked: #9 closed.", 2), said(owner(), "Not yet.", 3)];
+    tasks.stage.answers("/issues/12/comments", json!(comments));
+    assert!(tasks.pass().is_empty() && tasks.untouched(), "it was freed again");
+}
+
+/// The label moves before the comment. When the comment does not arrive, the issue is no longer blocked, so no later pass
+/// looks at it, and the pass says that it was cut.
+#[test]
+fn a_release_whose_comment_was_lost_does_no_harm_at_the_next_pass() {
+    let tasks = Tasks::new();
+    tasks.ended(true);
+    tasks.open(&[blocked(12)]);
+    let post = "POST /repos/acme/demo/issues/12/comments";
+    tasks.stage.github.answer(post, 500, json!({"message": "down"}));
+    let said = tasks.pass();
+    assert!(said.len() == 1 && said[0].starts_with("waiting tasks were not looked at: "), "{said:?}");
+    assert_eq!(tasks.stage.sent("PATCH", "/issues/12"), [json!({"labels": ["ready-for-agent"]})]);
+    tasks.open(&[issue_of(12, bot(), &["ready-for-agent"], "open")]);
+    assert!(tasks.pass().is_empty());
+    assert_eq!(tasks.stage.sent("PATCH", "/issues/12").len(), 1, "it was moved twice");
+}
