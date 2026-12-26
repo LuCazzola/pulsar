@@ -95,7 +95,7 @@ async function poll() {
       if (mine !== turn) return;
       app.unread = unread;
       // A computer whose state no longer opens may have another secret: it then does nothing of what this device asks.
-      app.waiting.filter(p => p.repo === app.repo && p.phase !== 'failed' && unread.some(u => u.kind === 'sealed' && u.at === p.at)).forEach(p => {
+      app.waiting.filter(p => p.repo === app.repo && ['held', 'unsent'].includes(p.phase) && unread.some(u => u.kind === 'sealed' && u.at === p.at)).forEach(p => {
         clearTimeout(p.timer); Object.assign(p, {phase: 'failed', unread: true, text: UNDONE});
       });
       if (faults.some(e => e.kind === 'missing')) app.looked = 0;  // a computer was taken off

@@ -129,6 +129,13 @@ pub fn connect(computer: &Computer, wish: &Wish, person: &Person) -> Result<Conn
     let own = format!(".{}/", Identity::here(computer)?.id);
     let mut others = state.sealed_states(&before)?;
     others.retain(|(place, _)| !place.contains(&own));
+    // One that another computer replaced is given up first, so that the person is asked for the new one.
+    if let Some(old) = Secret::read(computer)?
+        && let Some(note) = before.files.get(&old.keys().note_path())
+        && old.keys().says_changed(&state.read(Some(note))?)
+    {
+        Secret::give_up(computer)?;
+    }
     let (secret, is_new) = secret::of_the_page(computer, &others, person.code)?;
     let name = name_it(computer, wish.name, &state, &before, &secret.keys(), person)?;
     person.passed("the name of this computer on the page", &name);
@@ -201,9 +208,10 @@ pub fn new_secret(computer: &Computer, person: &Person) -> Result<Setup> {
     let shown = Setup::read(computer)?.filter(|setup| !setup.repos().is_empty());
     let Some(mut setup) = shown else { return fail("the control page is not set up here: run `pulsar page`") };
     let old = Secret::need(computer)?;
+    let late = publish::change_secret(computer, &setup, &old, &Secret::new()?)?;
     setup.0.insert("sign_in_needed".into(), true.into());
     setup.write(computer)?;
-    for late in publish::change_secret(computer, &setup, &old, &Secret::new()?)? {
+    for late in late {
         (person.hears)(&format!("note  the new secret holds, and this state is written later: {late}"));
     }
     person.passed("the page has a new secret", "no device and no request from before it does anything here");

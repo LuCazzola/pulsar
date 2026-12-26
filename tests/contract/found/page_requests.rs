@@ -172,7 +172,14 @@ fn with_the_token_of_the_page_alone_no_request_is_done() {
     let (id, text) = fresh();
     is_refused(&page, "sealed before the change", &id, page.sealed(&place, &id, &text));
 
-    // Nor on a computer that still has the old secret: it reads the note, gives the secret up and asks for the new one.
+    // A computer that still has the old secret, and has not looked yet, is asked for the new code at `pulsar page`.
+    assert_eq!(page.other_computer().publish().code, Some(0)); // one that has the new secret
+    std::fs::write(&key, format!("{SECRET}\n")).expect("the old secret");
+    let other = page.pulsar(&["page", "--repo", "demo", "--name", "Lyra"]);
+    assert!(other.code != Some(0) && format!("{other:?}").contains("needs its code"), "{other:?}");
+    assert_eq!(secret(), "changed");
+
+    // Nor does one do what the old secret orders: it reads the note, gives the secret up and asks for the new one.
     std::fs::write(&key, format!("{SECRET}\n")).expect("the old secret");
     let (id, text) = fresh();
     page.push_bytes(&owner(), &[(page.place_of(&id), page.sealed(&place, &id, &text))]);
