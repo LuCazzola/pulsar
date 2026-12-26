@@ -1,4 +1,4 @@
-//! `cargo run -q -p pulsar --example count`: the lines of code, of tests and of comments of each crate, and in total.
+//! `cargo run -q --example count -p pulsar`: the lines of code, of tests and of comments of each crate, and in total.
 //! A folder of crates as the only word counts that one, so an older commit can be counted too.
 #[path = "../tests/size/source.rs"]
 mod source;
