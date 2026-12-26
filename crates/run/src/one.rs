@@ -416,7 +416,8 @@ impl Attempt<'_> {
         if cut.is_none() && not_kept.is_empty() {
             let _ = fs::remove_dir_all(around.join(scratch::TASKS));
         }
-        let summary = not_kept.into_iter().chain([summary]).collect::<Vec<_>>().join("\n");
+        // The report comes first: its first line says whether the session could work, and the record of the run shows it.
+        let summary = [summary].into_iter().chain(not_kept).collect::<Vec<_>>().join("\n");
         match place.end(computer, routine, cut) {
             Ok(dropped) => record.around.dropped = dropped,
             Err(fault) => computer.warn(format!("what the session left is not put in order: {fault}")),

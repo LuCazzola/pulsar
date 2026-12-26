@@ -4,21 +4,23 @@
 //! the working copy that the sandbox opens from the start. At the end of the session the runner keeps what is there then.
 //! All that a session wrote is material of an attacker: both copies go through open folders only, follow no link, and take
 //! plain files with one name and folders, and nothing else.
+use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{self, ErrorKind, Read};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
-use base::text::{ascii_json, plain_line};
+use base::text::{ascii_json, hex, plain_line};
 use base::{Computer, Fault, Result, files};
+use ring::digest::{Context, SHA256};
 use serde_json::{Value, json};
 
 use crate::folder::{Folder, Stands};
 
 /// Beside the working copy: the folders of the tasks of the session, one for each, by its number.
 pub const TASKS: &str = "tasks";
-/// Also there, where no session writes: which of them the runner brought in.
+/// Also there, where no session writes: which of them the runner brought in, each with the digest of what it held then.
 const BROUGHT: &str = "scratch.json";
 /// The most files and folders of one task, and how deep they go.
 const ENTRIES: u64 = 100_000;
@@ -64,7 +66,7 @@ impl Scratch {
         let broken = |error: io::Error| Fault::at(&there, error);
         let tasks = Folder::at(&Scratch::make(&self.around)?).map_err(broken)?;
         let mut brought = self.brought();
-        if !brought.contains(&task) {
+        if !brought.contains_key(&task) {
             tasks.remove(&name).map_err(broken)?;
             tasks.make(&name).map_err(broken)?;
             if self.reopened(task) != Some(reopened) {
@@ -77,8 +79,8 @@ impl Scratch {
                 Err(error) if error.kind() == ErrorKind::NotFound => {}
                 Err(error) => return Err(Fault::at(&self.store, error)),
             }
-            brought.push(task);
-            files::write_whole(&self.around.join(BROUGHT), &ascii_json(&json!({"tasks": brought})))?;
+            brought.insert(task, tasks.inner(&name).and_then(|folder| digest(&folder)).map_err(broken)?);
+            self.note_brought(&brought)?;
         }
         let seen = measure(&tasks.inner(&name).map_err(broken)?).map_err(broken)?;
         let full = format!("{} of {}", size(seen.bytes), size(self.limit));
@@ -87,10 +89,11 @@ impl Scratch {
         Ok(format!("The scratch folder of #{task} is {}: {full}.{empty}{over}", there.display()))
     }
 
-    /// Keep what the session left, for each task that it was brought. One line for each that was not kept.
+    /// Keep what the session changed, of each task that it was brought. One line for each that was not kept, and for each
+    /// that replaced what another session kept meanwhile.
     pub fn keep(&self) -> Vec<String> {
         let kept = |task: u64| self.keep_one(task).unwrap_or_else(|fault| Some(format!("not kept: {}", fault.first_line())));
-        self.brought().into_iter().filter_map(|task| Some(format!("scratch folder of #{task}: {}", kept(task)?))).collect()
+        self.brought().into_keys().filter_map(|task| Some(format!("scratch folder of #{task}: {}", kept(task)?))).collect()
     }
 
     fn keep_one(&self, task: u64) -> Result<Option<String>> {
@@ -116,9 +119,27 @@ impl Scratch {
             store.remove(&part).map_err(lost)?;
             return Err(broken(error));
         }
+        // A folder that the session only read is not written back: another one can have kept newer work since.
+        let mine = store.inner(&part).and_then(|folder| digest(&folder)).map_err(lost)?;
+        let mut brought = self.brought();
+        let had = brought.get(&task).cloned().unwrap_or_default();
+        if mine == had {
+            store.remove(&part).map_err(lost)?;
+            return Ok(None);
+        }
+        let stored = match store.inner(&name) {
+            Ok(kept) => digest(&kept).map_err(lost)?,
+            Err(error) if error.kind() == ErrorKind::NotFound => nothing(),
+            Err(error) => return Err(lost(error)),
+        };
+        let replaced = stored != had && stored != mine;
         store.remove(&name).map_err(lost)?;
         fs::rename(self.store.join(&part), self.store.join(&name)).map_err(lost)?;
-        Ok(None)
+        // A session that goes on after a cut starts from what it kept now.
+        brought.insert(task, mine);
+        self.note_brought(&brought)?;
+        let words = "another session kept something for this task after this one got the folder: this one replaced it";
+        Ok(replaced.then(|| words.into()))
     }
 
     /// Forget the folders of the tasks that are not in `open`.
@@ -156,9 +177,14 @@ impl Scratch {
         files::note(&self.note_of(task)).get("reopened").and_then(Value::as_u64)
     }
 
-    fn brought(&self) -> Vec<u64> {
+    fn brought(&self) -> BTreeMap<u64, String> {
         let note = files::note(&self.around.join(BROUGHT));
-        note.get("tasks").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_u64).collect()
+        let tasks = note.get("tasks").and_then(Value::as_object).into_iter().flatten();
+        tasks.filter_map(|(task, had)| Some((task.parse().ok()?, had.as_str()?.to_string()))).collect()
+    }
+
+    fn note_brought(&self, brought: &BTreeMap<u64, String>) -> Result<()> {
+        files::write_whole(&self.around.join(BROUGHT), &ascii_json(&json!({"tasks": brought})))
     }
 
     fn too_much(&self, seen: &Seen) -> String {
@@ -227,6 +253,50 @@ fn measure(folder: &Folder) -> io::Result<Seen> {
     let mut seen = Seen::new(u64::MAX);
     walk(folder, Path::new(""), 0, &mut seen)?;
     Ok(seen)
+}
+
+/// The digest of an empty folder.
+fn nothing() -> String {
+    hex(Context::new(&SHA256).finish().as_ref())
+}
+
+/// One word for all that a folder holds: the names, the files and whether each can run. Only a folder that [`copy`] filled,
+/// or one in the store, is asked: no session writes there.
+fn digest(folder: &Folder) -> io::Result<String> {
+    fn walk(folder: &Folder, at: &Path, all: &mut Context) -> io::Result<()> {
+        for name in folder.names()? {
+            let path = at.join(&name);
+            let bytes = path.as_os_str().as_encoded_bytes();
+            let stands = folder.stands(&name)?;
+            let kind: &[u8] = match stands {
+                Stands::Folder => b"d",
+                Stands::File(..) => b"f",
+                _ => continue,
+            };
+            all.update(kind);
+            all.update(&(bytes.len() as u64).to_le_bytes());
+            all.update(bytes);
+            if stands == Stands::Folder {
+                walk(&folder.inner(&name)?, &path, all)?;
+                continue;
+            }
+            let mut file = folder.open(&name)?;
+            let runs = file.metadata()?.mode() & 0o100 != 0;
+            let (mut one, mut part) = (Context::new(&SHA256), [0; 1 << 16]);
+            loop {
+                match file.read(&mut part)? {
+                    0 => break,
+                    read => one.update(&part[..read]),
+                }
+            }
+            all.update(&[u8::from(runs)]);
+            all.update(one.finish().as_ref());
+        }
+        Ok(())
+    }
+    let mut all = Context::new(&SHA256);
+    walk(folder, Path::new(""), &mut all)?;
+    Ok(hex(all.finish().as_ref()))
 }
 
 /// Copy into an empty folder. A link, a second name of a file, a device, a pipe and a socket are left out.
@@ -401,5 +471,50 @@ mod tests {
         assert!(first.bring(5, 0).expect("asked again").contains("nothing of it is kept"));
         assert_eq!(made.read("state/scratch/demo/5/small").as_deref(), Some("kept"));
         assert!(!made.at("state/scratch/demo/5/large").exists());
+    }
+
+    #[test]
+    fn a_session_that_only_read_takes_nothing_from_a_later_one() {
+        let made = Made::new();
+        let first = made.run("one", 1000);
+        first.bring(5, 0).expect("it comes");
+        fs::write(made.at("one/tasks/5/note"), "round 1").expect("a file");
+        assert!(first.keep().is_empty());
+        let reviewer = made.run("reviewer", 1000);
+        reviewer.bring(5, 0).expect("it comes");
+        let rework = made.run("rework", 1000);
+        rework.bring(5, 0).expect("it comes");
+        fs::write(made.at("rework/tasks/5/note"), "round 2").expect("a file");
+        assert!(rework.keep().is_empty());
+        assert!(reviewer.keep().is_empty());
+        made.run("next", 1000).bring(5, 0).expect("it comes");
+        assert_eq!(made.read("next/tasks/5/note").as_deref(), Some("round 2"));
+    }
+
+    #[test]
+    fn a_change_that_replaces_what_another_session_kept_is_said() {
+        let made = Made::new();
+        let (one, other) = (made.run("one", 1000), made.run("other", 1000));
+        one.bring(5, 0).expect("it comes");
+        other.bring(5, 0).expect("it comes");
+        fs::write(made.at("one/tasks/5/note"), "of one").expect("a file");
+        assert!(one.keep().is_empty());
+        fs::write(made.at("other/tasks/5/note"), "of two").expect("a file");
+        let said = other.keep();
+        assert!(said.len() == 1 && said[0].starts_with("scratch folder of #5: ") && said[0].contains("replaced"), "{said:?}");
+        assert_eq!(made.read("state/scratch/demo/5/note").as_deref(), Some("of two"));
+    }
+
+    /// A cut session goes on in the same run: what it kept at the cut is its own, and no other session's.
+    #[test]
+    fn a_session_that_goes_on_after_a_cut_replaces_its_own_without_a_word() {
+        let made = Made::new();
+        let first = made.run("one", 1000);
+        first.bring(5, 0).expect("it comes");
+        for text in ["before the cut", "after it, same"] {
+            fs::write(made.at("one/tasks/5/note"), text).expect("a file");
+            assert!(first.keep().is_empty());
+            assert_eq!(made.read("state/scratch/demo/5/note").as_deref(), Some(text));
+        }
     }
 }

@@ -96,6 +96,24 @@ fn the_next_session_on_a_task_finds_its_scratch_folder() {
     assert!(!kept.exists(), "the folder of a closed task stays");
 }
 
+/// A folder that is not kept is said in the record, and never in the place of the report's first line: it says why a session
+/// could not work.
+#[test]
+fn a_blocked_session_says_why_also_when_its_folder_is_not_kept() {
+    let stage = Stage::new(world!(&config().replace("[limits]\n", "[limits]\nscratch_gb = 0.000001\n")));
+    stage.issue(5, bot(), &["ready-for-agent"]);
+    stage.world.github.answer("GET /repos/acme/demo/issues/5/events", 200, json!([]));
+    let claims = format!("git switch -q -c agents/pulsar/builder/issue-5 --no-track origin/{TARGET} && pulsar push");
+    let fills = "head -c 2000 /dev/zero > \"$PULSAR_SCRATCH/5/large\"";
+    let call = |command: &str| json!({"tool": "Bash", "input": {"command": command}});
+    stage.world.plays("builder", json!([{"calls": [call(&claims), call(fills)], "report": "blocked: gh has no login."}]));
+    let ran = stage.world.pulsar(&["run", "demo-builder"]);
+    let record = stage.world.runs("demo-builder").pop().expect("a record");
+    let summary = record["summary"].as_str().expect("a summary");
+    assert!(summary.starts_with("blocked: gh has no login.\n"), "{summary}\n{ran:?}");
+    assert!(summary.contains("\nscratch folder of #5: It holds 2 kB"), "{summary}");
+}
+
 /// In the first half of its time a session takes a next task. The one before needs its pull request first, and the branch of a
 /// rework has one already.
 #[test]
