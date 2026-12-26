@@ -4,6 +4,7 @@
 //! ```text
 //! state.git/              the state repository on GitHub, `acme/pulsar-state`
 //! config/page.json        what `pulsar page` leaves when the page is set up
+//! config/page.key         and the secret that seals what the computers write. An older pulsar reads no such file
 //! state-<name>/           PULSAR_HOME of another computer of the same person
 //! ```
 use std::cell::Cell;
@@ -13,6 +14,8 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use ring::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
+use ring::{hkdf, hmac};
 use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
 use serde_json::{Value, json};
 
@@ -21,6 +24,34 @@ use crate::world::{LIMIT, Running};
 use crate::{Ran, World, json_file, program};
 
 pub const STATE_REPOSITORY: &str = "acme/pulsar-state";
+/// The person's secret of the page, as `page.key` holds it: the 16 bytes of `SECRET_BYTES` as letters, with their check.
+pub const SECRET: &str = "82SM6ETN8NV5GG3TE7K88T57ESMYHP";
+const SECRET_BYTES: &[u8; 16] = b"0123456789abcdef";
+
+// --- the seal ------------------------------------------------------------------
+
+/// What the page reads in the `state.json` of the folder `place`: AES-256-GCM, with a key that HKDF makes from the secret.
+/// The file begins with `PSL1` and the nonce, and is bound to its kind and its folder. A plain one, of an older pulsar,
+/// is read as it is.
+pub fn opened(place: &str, file: &[u8]) -> Vec<u8> {
+    let Some(sealed) = file.strip_prefix(b"PSL1") else { return file.to_vec() };
+    let key = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, &key_for("pulsar page state 1")).expect("a key of AES-256"));
+    let (nonce, body) = sealed.split_at(12);
+    let mut body = body.to_vec();
+    let nonce = Nonce::try_assume_unique_for_key(nonce).expect("a nonce");
+    let to = format!("pulsar state\n{place}\n");
+    let length = key.open_in_place(nonce, Aad::from(to.as_bytes()), &mut body).expect("the secret of the page opens the state").len();
+    body.truncate(length);
+    body
+}
+
+fn key_for(use_of_it: &str) -> [u8; 32] {
+    let mut key = [0; 32];
+    let root = hkdf::Salt::new(hkdf::HKDF_SHA256, &[]).extract(SECRET_BYTES);
+    let info = [use_of_it.as_bytes()];
+    root.expand(&info, hkdf::HKDF_SHA256.hmac_algorithm()).and_then(|okm| okm.fill(&mut key)).expect("a key");
+    key
+}
 
 // --- GitHub's part ------------------------------------------------------------
 
@@ -163,6 +194,7 @@ impl World {
         self.hosts_state();
         self.github.hosted(|page| page.about = Some(json!({"id": 20, "full_name": STATE_REPOSITORY, "private": true})));
         self.write("config/page.json", &json!({"state_repo": STATE_REPOSITORY, "repos": ["demo"]}).to_string());
+        self.write("config/page.key", &format!("{SECRET}\n"));
         self.team();
         Page::on(self, "state", 'a', "Vega")
     }
@@ -294,8 +326,31 @@ impl<'world> Page<'world> {
 
     /// The state of this computer as the page reads it.
     pub fn state(&self) -> Value {
-        let text = self.git(&["show", &format!("main:{}/state.json", self.place)], "");
-        serde_json::from_str(&text).expect("state.json is JSON")
+        self.state_at(&self.place)
+    }
+
+    /// The state in the folder `place`, of this computer or another one of the person.
+    pub fn state_at(&self, place: &str) -> Value {
+        let bare = self.world.path("state.git");
+        let mut git = self.world.command(Path::new("git"));
+        let shown = git.arg("-C").arg(bare).args(["show", &format!("main:{place}/state.json")]).output().expect("git starts");
+        assert!(shown.status.success(), "{}", String::from_utf8_lossy(&shown.stderr));
+        serde_json::from_slice(&opened(place, &shown.stdout)).expect("state.json is JSON")
+    }
+
+    /// The path of the picture that the state calls `name`. Beside a sealed state it has a name that says nothing: the
+    /// HMAC of its name.
+    pub fn picture(&self, name: &str) -> String {
+        let bare = self.world.path("state.git");
+        let mut git = self.world.command(Path::new("git"));
+        let state = git.arg("-C").arg(bare).args(["show", &format!("main:{}/state.json", self.place)]).output().expect("git starts");
+        let there = if state.stdout.starts_with(b"PSL1") {
+            let key = hmac::Key::new(hmac::HMAC_SHA256, &key_for("pulsar page names 1"));
+            hmac::sign(&key, name.as_bytes()).as_ref().iter().map(|byte| format!("{byte:02x}")).collect()
+        } else {
+            name.to_string()
+        };
+        format!("{}/media/{there}", self.place)
     }
 
     /// `who` pushes one commit with these files. GitHub notes who it was.
