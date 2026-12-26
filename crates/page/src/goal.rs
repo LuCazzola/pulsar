@@ -5,15 +5,16 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use base::repository::Clone;
-use base::{Computer, Result, consent, limit, lines, pause, routines};
+use base::{Computer, Fault, Result, consent, limit, lines, pause, routines};
 use desk::locks::Name;
 use github::data::{Issue, Milestone, Pull};
 use github::reviews::{Checks, MergeRules, review_of};
 use github::trust::Whose;
-use github::unblock::last_word;
+use github::unblock::waits_for;
 use github::way;
 use github::writers::comments_of;
 use github::{Gh, Policy};
+use guard::trust::{Account, Written};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use session::agent;
@@ -50,6 +51,8 @@ pub enum Cause {
     Circle,
     Chain,
     Review,
+    /// A task is blocked, and no release can read by what.
+    Unread,
     /// No task of the goal is ready, and none of the causes above holds.
     Idle,
 }
@@ -65,6 +68,8 @@ struct Node {
     /// The open issues that it waits for, and since when.
     by: Vec<u64>,
     since: Option<String>,
+    /// It is blocked, and no release can read by what.
+    unread: bool,
 }
 
 /// What the sentence is made from.
@@ -130,6 +135,9 @@ fn decide(facts: &Facts) -> Found {
     if let Some((number, node)) = mine().find(|(_, node)| JUDGED.contains(&node.state.as_str())) {
         let what = if node.state == "in-review" { "reviews" } else { "reworks" };
         return Found { issue: Some(number), ..Found::new(Cause::Review, format!("waits: nobody {what} #{number}")) };
+    }
+    if let Some((number, _)) = mine().find(|(_, node)| node.unread) {
+        return Found::new(Cause::Unread, format!("waits: the blocker of #{number} cannot be read"));
     }
     Found::new(Cause::Idle, "waits: no task of it is ready".into())
 }
@@ -212,6 +220,8 @@ pub(crate) struct Blocked {
     updated: String,
     by: Vec<u64>,
     since: Option<String>,
+    /// None in a note of an older version: the comments are then read again.
+    unread: Option<bool>,
 }
 
 pub(crate) type Blocks = BTreeMap<u64, Blocked>;
@@ -263,6 +273,7 @@ impl Seen<'_> {
                 let blocked = self.blocked(issue, blocks.get(&number))?;
                 node.by = blocked.by.iter().copied().filter(|one| open.contains_key(one)).collect();
                 node.since.clone_from(&blocked.since);
+                node.unread = blocked.unread == Some(true);
                 next.extend(&node.by);
                 kept.insert(number, blocked);
             }
@@ -290,15 +301,23 @@ impl Seen<'_> {
     /// What the newest word of a trusted person or of the agents says about the blockers.
     fn blocked(&self, issue: &Issue, before: Option<&Blocked>) -> Result<Blocked> {
         let updated = issue.updated_at.clone().unwrap_or_default();
-        if let Some(before) = before.filter(|one| !updated.is_empty() && one.updated == updated) {
+        if let Some(before) = before.filter(|one| !updated.is_empty() && one.updated == updated && one.unread.is_some()) {
             return Ok(before.clone());
         }
-        let comments = comments_of(self.gh, issue.number)?;
-        let (by, since) = match last_word(&comments, self.policy) {
-            Some((comment, Some((Some(by), _)))) => (by, iso(comment.when())),
-            _ => (Vec::new(), None),
+        // A release takes no word on an issue that a stranger changed.
+        let nobody = Account::default();
+        let written = Written { number: issue.number, id: &issue.node_id, author: issue.user.as_ref().unwrap_or(&nobody) };
+        let changed = self.policy.trust.each_changed_by(self.gh, &[written]).map_err(Fault::new)?;
+        let (by, since, unread) = if changed.iter().any(|one| one.stranger.is_some()) {
+            (Vec::new(), None, true)
+        } else {
+            match waits_for(&comments_of(self.gh, issue.number)?, self.policy) {
+                Ok((comment, (Some(by), _))) => (by, iso(comment.when()), false),
+                Ok((_, (None, _))) => (Vec::new(), None, false),
+                Err(_) => (Vec::new(), None, true),
+            }
         };
-        Ok(Blocked { updated, by, since })
+        Ok(Blocked { updated, by, since, unread: Some(unread) })
     }
 
     /// Which pull requests of these issues somebody reviews, and which only the person merges.
@@ -380,7 +399,7 @@ mod tests {
     fn facts(all: &[(u64, &str, &[u64])]) -> Facts {
         let node = |&(number, state, by): &(u64, &str, &[u64])| {
             let since = (!by.is_empty()).then(|| at(u8::try_from(number % 28).unwrap_or(0) + 1)).flatten();
-            (number, Node { state: state.into(), free: true, by: by.to_vec(), since, held: false })
+            (number, Node { state: state.into(), free: true, by: by.to_vec(), since, ..Node::default() })
         };
         let goal = all.iter().map(|one| one.0).filter(|number| *number < 100).collect();
         Facts { goal, nodes: all.iter().map(node).collect(), ..Facts::default() }
@@ -411,6 +430,11 @@ mod tests {
         assert_eq!((review.words, review.issue), ("waits: nobody reviews #4".into(), Some(4)));
         assert_eq!(said(&facts(&[(5, "changes-requested", &[])])).1, "waits: nobody reworks #5");
         assert_eq!(said(&facts(&[(5, "idea", &[])])).0, Cause::Idle);
+        let mut held = facts(&[(5, "blocked", &[]), (6, "ready-for-human", &[])]);
+        held.nodes.entry(5).and_modify(|node| node.unread = true);
+        assert_eq!(said(&held), (Cause::Unread, "waits: the blocker of #5 cannot be read".into()));
+        held.asks.insert(6, (at(9), "question".into()));
+        assert_eq!(said(&held).0, Cause::You);
     }
 
     #[test]

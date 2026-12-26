@@ -80,6 +80,20 @@ fn a_stranger_changes_nothing_in_the_sentence_and_no_title_is_in_it() {
 }
 
 #[test]
+fn a_task_whose_blocker_cannot_be_read_is_named() {
+    let mut world = world!();
+    world.with_work();
+    serve(&world, "/issues", json!([task(7, bot(), "A shorter list", "blocked")]));
+    serve(&world, "/issues/7/comments", comments(&[(owner(), "- **Blocked by:** #5")]));
+    let page = world.with_page();
+    page.look();
+    let goal = goal_of(&page);
+    let text = "Export the list waits: the blocker of #7 cannot be read.";
+    assert_eq!((&goal["cause"], &goal["text"]), (&json!("unread"), &json!(text)), "{goal:#}");
+    assert!(status(&page).contains(text), "{}", status(&page));
+}
+
+#[test]
 fn without_an_answer_of_github_the_sentence_stays_and_says_that_it_is_old() {
     let mut world = world!();
     world.with_work();

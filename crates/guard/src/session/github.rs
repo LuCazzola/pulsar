@@ -3,7 +3,7 @@ use serde_json::Value;
 
 use super::api::Api;
 use super::{Doing, Session, first_number, is_number};
-use crate::note::{Role, WORK_STATES};
+use crate::note::{Label, Role, WORK_STATES};
 use crate::running::{GIT_VALUES, is_assignment, is_time, subcommand};
 use crate::shell::{base, names};
 use crate::strict::{self, Chosen};
@@ -43,6 +43,8 @@ const HUMAN: &str = "ready-for-human";
 const HOW_TO_SEND: &str = "the guard reads what a call sends to an issue, and this input cannot be read or is no JSON object. Write it to \
     a file in a command before this one and name it with `--input <file>` and no field beside it, or send fields only, such as \
     `-F milestone=<n>`";
+const HOW_TO_GIVE_A_TEXT: &str = "a new text of a task in the queue needs a text that the guard can read, and a pipe or a file that is not \
+     there gives none: write it out in quotes or as a here-document, or name a file, with `--body-file <file>` or `-F body=@<file>`";
 const HOW_TO_QUEUE_A_NEW_ONE: &str = "a new task that enters the queue at once needs a text that the guard can read: write it out in \
     quotes, or name a file that is there, with `--body-file <file>` or `-F body=@<file>`";
 /// The options of `gh issue edit` whose value can look like the number of an issue.
@@ -69,6 +71,8 @@ struct Change {
     numbers: Vec<String>,
     milestone: Option<String>,
     body: Option<String>,
+    /// The text comes from a pipe or a file, and nothing of it could be read.
+    unread: bool,
     /// It gives a label of the queue.
     queues: bool,
 }
@@ -564,11 +568,10 @@ impl Session<'_> {
         let sent = if call.input.is_empty() { String::new() } else { self.text(&call.input)? };
         let body: Value = serde_json::from_str(&sent).unwrap_or_default();
         let given = self.sent_labels(call, &body)?;
-        let labels: Vec<&str> = given.iter().map(String::as_str).collect();
         // `issues`, `issues/5` or `issues/5/labels`: what gives an issue its state.
         let moves = !call.deletes() && pattern!(r"^issues(/[^/?]+(/labels)?)?(\?|$)").is_match(tail);
         let human = self.note.labels_of(&[HUMAN]);
-        if moves && human.iter().any(|label| labels.iter().any(|value| value.contains(label)) || sent.contains(&format!("\"{label}\""))) {
+        if moves && human.iter().any(|label| given.iter().any(|value| value.holds(label)) || label.is_quoted_in(&sent)) {
             return refuse(HOW_TO_ASK);
         }
         if tail.starts_with("issues/comments/") {
@@ -596,8 +599,8 @@ impl Session<'_> {
             no_mention(body[key].as_str().unwrap_or(""))?;
         }
         let Some(rest) = tail.strip_prefix("issues") else { return Ok(()) };
-        let taken = rest.split_once("/labels/").map(|(_, label)| unquoted(label.split('?').next().unwrap_or("")));
-        self.by_script(labels.iter().copied().chain(taken.as_deref()))?;
+        let taken = rest.split_once("/labels/").map(|(_, label)| Label::of(&unquoted(label.split('?').next().unwrap_or(""))));
+        self.by_script(given.iter().chain(&taken))?;
         let Some(number) = pattern!(r"^/([^/?]+)").captures(rest).map(|found| found[1].to_string()) else { return Ok(()) };
         self.trusted_issue(&number, Doing::Writing)?;
         // By the call as it is written: the command can change a file or a variable before `gh` reads it, and a word that the
@@ -617,21 +620,23 @@ impl Session<'_> {
         }
         let gets = MOVES.map(|states| {
             let wanted = self.note.labels_of(states);
-            let mut values = call.fields.iter().map(|(_, value)| value.as_str()).chain(labels.iter().copied());
-            values.any(|value| wanted.iter().any(|label| value.contains(label)))
+            // A title and a text give no label.
+            let fields = call.fields.iter().filter(|(key, _)| key != "body" && key != "title");
+            let mut values = fields.map(|(_, value)| Label::of(value)).chain(given.iter().cloned());
+            values.any(|value| wanted.iter().any(|label| value.holds(label)))
         });
         self.moved(&number, gets)
     }
 
     /// Each label that a call of `gh api` sends, as GitHub gets it: from a field, from the file of a field, or from the body.
-    fn sent_labels(&self, call: &Api, body: &Value) -> Result<Vec<String>> {
+    fn sent_labels(&self, call: &Api, body: &Value) -> Result<Vec<Label>> {
         let mut given = Vec::new();
         for (_, value) in call.fields.iter().filter(|(key, _)| key.starts_with("labels")) {
             let file = value.strip_prefix('@').map(|file| self.text(file)).transpose()?.unwrap_or_default();
-            given.push(if file.is_empty() { value.clone() } else { file.trim().to_string() });
+            given.push(Label::of(if file.is_empty() { value } else { &file }));
         }
         let in_body = body.as_array().or_else(|| body["labels"].as_array()).into_iter().flatten();
-        given.extend(in_body.filter_map(|one| one.as_str().or_else(|| one["name"].as_str())).map(str::to_string));
+        given.extend(in_body.filter_map(|one| one.as_str().or_else(|| one["name"].as_str())).map(Label::of));
         Ok(given)
     }
 
@@ -702,15 +707,15 @@ impl Session<'_> {
 
     /// The labels that `gh issue edit` and `gh issue create` give.
     fn gh_labels(&mut self, edit: Option<&[String]>, create: Option<&[String]>) -> Result {
-        let names = |rest: Option<&[String]>, options: &[&str]| -> Vec<String> {
+        let names = |rest: Option<&[String]>, options: &[&str]| -> Vec<Label> {
             let values = rest.map(|rest| option(rest, options)).unwrap_or_default();
-            values.into_iter().flat_map(|value| value.split(',')).map(|name| name.trim().to_string()).collect()
+            values.into_iter().flat_map(|value| value.split(',')).map(Label::of).collect()
         };
         let mut given = names(edit, &["--add-label", "--label", "-l"]);
         given.extend(names(create, &["--add-label", "--label", "-l"]));
         let gone = names(edit, &["--remove-label"]);
-        self.by_script(given.iter().chain(&gone).map(String::as_str))?;
-        if self.note.labels_of(&[HUMAN]).iter().any(|label| given.iter().any(|name| name == label)) {
+        self.by_script(given.iter().chain(&gone))?;
+        if self.note.labels_of(&[HUMAN]).iter().any(|label| given.contains(label)) {
             return refuse(HOW_TO_ASK);
         }
         let Some(edit) = edit else { return Ok(()) };
@@ -718,7 +723,7 @@ impl Session<'_> {
             return refuse(HOW_TO_WRITE_OUT);
         }
         let added = names(Some(edit), &["--add-label"]);
-        let gets = MOVES.map(|states| self.note.labels_of(states).iter().any(|label| added.iter().any(|name| name == label)));
+        let gets = MOVES.map(|states| self.note.labels_of(states).iter().any(|label| added.contains(label)));
         for number in edited(edit)? {
             self.moved(&number, gets)?;
         }
@@ -744,7 +749,7 @@ impl Session<'_> {
     // --- the state of an issue ---
 
     /// With azimuth one script moves an issue: a label by hand leaves the issue in two states.
-    fn by_script<'b>(&self, mut labels: impl Iterator<Item = &'b str>) -> Result {
+    fn by_script<'b>(&self, mut labels: impl Iterator<Item = &'b Label>) -> Result {
         let states = self.note.labels_of(&WORK_STATES);
         if self.note.azimuth && labels.any(|label| states.contains(label)) {
             return refuse(
@@ -767,15 +772,16 @@ impl Session<'_> {
             let Some(rest) = gh(words, &["issue", verb]).filter(|rest| !wants_help(rest)) else { continue };
             let milestone = option(rest, &["-m", "--milestone"]).last().map(ToString::to_string);
             let file = option(rest, &["-F", "--body-file"]).last().map(|file| self.text(file)).transpose()?;
+            let unread = file.as_deref() == Some("");
             let mut body = file.or_else(|| option(rest, &["-b", "--body"]).last().map(ToString::to_string));
             // A new issue without a text, or with one that `gh` takes from a template or a saved try, has none that is read here.
             if verb == "create" && (body.is_none() || !option(rest, &["--recover"]).is_empty()) {
                 body = Some(String::new());
             }
             let labels: &[&str] = if verb == "edit" { &["--add-label"] } else { &["--label", "-l"] };
-            let queues = self.queues(option(rest, labels).into_iter().flat_map(|value| value.split(',')));
+            let queues = self.queues(option(rest, labels).into_iter().flat_map(|value| value.split(',')).map(Label::of));
             let numbers = if verb == "edit" { edited(rest)? } else { Vec::new() };
-            changes.push(Change { numbers, milestone, body, queues });
+            changes.push(Change { numbers, milestone, body, unread, queues });
         }
         for change in changes {
             self.judge(change)?;
@@ -802,27 +808,31 @@ impl Session<'_> {
             Value::String(named) => Some(named.clone()),
             other => Some(other.to_string()),
         });
+        let mut unread = false;
         let body = match field("body") {
             Some(value) => Some(match value.strip_prefix('@') {
-                Some(file) => self.text(file)?,
+                Some(file) => {
+                    let read = self.text(file)?;
+                    unread = read.is_empty();
+                    read
+                }
                 None => value.to_string(),
             }),
             None => sent["body"].as_str().map(str::to_string),
         };
-        let queues = self.queues(self.sent_labels(call, &sent)?.iter().map(String::as_str));
+        let queues = self.queues(self.sent_labels(call, &sent)?.into_iter());
         let numbers = found.get(1).map(|number| number.as_str().to_string()).into_iter().collect();
-        Ok(Some(Change { numbers, milestone, body, queues }))
+        Ok(Some(Change { numbers, milestone, body, unread, queues }))
     }
 
     /// Whether one of these labels puts a task into the queue.
-    fn queues<'b>(&self, mut labels: impl Iterator<Item = &'b str>) -> bool {
+    fn queues(&self, mut labels: impl Iterator<Item = Label>) -> bool {
         let queue = self.note.labels_of(&["ready-for-agent", "in-progress"]);
-        // GitHub does not tell `AFK` from `afk`.
-        labels.any(|label| queue.iter().any(|one| one.eq_ignore_ascii_case(label.trim())))
+        labels.any(|label| queue.contains(&label))
     }
 
     fn judge(&mut self, change: Change) -> Result {
-        let Change { numbers, milestone, body, queues } = change;
+        let Change { numbers, milestone, body, unread, queues } = change;
         let milestone = milestone.map(|one| one.trim_matches(['\'', '"']).to_string()).filter(|one| !["", "null"].contains(&one.as_str()));
         if numbers.is_empty() {
             if let Some(milestone) = &milestone {
@@ -839,14 +849,19 @@ impl Session<'_> {
             if let Some(milestone) = &milestone {
                 self.joins(Some(number), milestone, body.clone())?;
             }
-            // Without a new text, the move itself asks about the text on GitHub.
-            if let Some(body) = body.as_deref().filter(|_| queues) {
-                let now = match &milestone {
-                    Some(named) => Some(named.clone()),
-                    None => self.issue_milestone(&self.get(&format!("/issues/{}", number.trim_matches(['\'', '"', '#'])))?),
-                };
-                self.lists_its_attacks(number, body, now.as_deref())?;
+            // Without a new text, the move itself asks about the text on GitHub. A new one is asked about when the call puts
+            // the task into the queue, or finds it there.
+            let Some(body) = body.as_deref().filter(|body| unread || strict::has_attacks(body)) else { continue };
+            let found = self.get(&format!("/issues/{}", number.trim_matches(['\'', '"', '#'])))?;
+            let has = found["labels"].as_array().into_iter().flatten().filter_map(|one| one["name"].as_str());
+            if !queues && !self.queues(has.map(Label::of)) {
+                continue;
             }
+            if unread {
+                return refuse(HOW_TO_GIVE_A_TEXT);
+            }
+            let now = milestone.clone().or_else(|| self.issue_milestone(&found));
+            self.lists_its_attacks(number, body, now.as_deref())?;
         }
         Ok(())
     }
@@ -921,8 +936,10 @@ impl Session<'_> {
         let body = found["body"].as_str().unwrap_or("");
         let mut lacks = Vec::new();
         // A chore that the runner collects says less: it is no task of its own.
-        let names: Vec<&str> = found["labels"].as_array().into_iter().flatten().filter_map(|one| one["name"].as_str()).collect();
-        let chore = names.contains(&"chore") && !names.iter().any(|name| ["Prio:CRITICAL", "Prio:HIGH"].contains(name));
+        let names = found["labels"].as_array().into_iter().flatten().filter_map(|one| one["name"].as_str());
+        let names: Vec<Label> = names.map(Label::of).collect();
+        let chore =
+            names.contains(&Label::of("chore")) && !["Prio:CRITICAL", "Prio:HIGH"].iter().any(|one| names.contains(&Label::of(one)));
         if own && !pattern!(r"(?im)^\W*Context\b").is_match(body) {
             lacks.push("the section \"Context\"");
         }
