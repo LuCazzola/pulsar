@@ -3,8 +3,8 @@
 //! These cases fail on the day when Python does it too. Then they move to `tests/held.rs`.
 use std::path::Path;
 
-use contract::world::CONFIG;
-use contract::{World, program, world, world_with_boxes};
+use contract::world::{CONFIG, folder_for_boxes};
+use contract::{World, program, world};
 
 fn python() -> bool {
     program::is_python()
@@ -106,16 +106,14 @@ fn a_setup_that_leaves_a_file_too_large_to_read_starts_no_session() {
 }
 
 /// The person hides a folder above their home folder, such as the one of all homes. The setup command does not see in it.
-#[test]
-fn a_folder_above_the_home_folder_is_hidden_from_the_setup() {
-    if !program::box_for("boxes::a_folder_above_the_home_folder_is_hidden_from_the_setup") {
-        return;
-    }
-    // Every folder of a case with boxes lies in this one, so it is above the home folder of the case.
-    let above = env!("CARGO_TARGET_TMPDIR");
+/// The case has its folder where one with boxes has it, when cargo's folder for tests is `place`.
+fn hidden_above_the_home_folder(place: &str) {
+    // Every folder of such a case lies in this one, so it is above the home folder of the case.
+    let above = folder_for_boxes(place);
     let settings = setup_of("cat ../../../../../beside > seen.txt; ls ~ >/dev/null && echo built > built.txt", true)
-        .replace("deny_read = [\"~\"]", &format!("deny_read = [\"~\", \"{above}\"]"));
-    let world = world_with_boxes!(&settings).with_reporter();
+        .replace("deny_read = [\"~\"]", &format!("deny_read = [\"~\", \"{}\"]", above.display()));
+    let world = World::with_boxes(place, env!("CARGO_BIN_EXE_stand-in"), &settings).with_reporter();
+    assert!(world.path("home").starts_with(&above), "{} does not hide the home folder", above.display());
     world.write("beside", "of a neighbour");
     assert_eq!(world.pulsar(&["sync"]).code, Some(0));
     let ran = world.pulsar(&["run", "demo-reporter"]);
@@ -125,6 +123,22 @@ fn a_folder_above_the_home_folder_is_hidden_from_the_setup() {
     let read = |name: &str| std::fs::read_to_string(work.join(name)).unwrap_or_default();
     assert_eq!(read("built.txt"), "built\n", "the box is of no use: {ran:?}");
     assert_eq!(read("seen.txt"), if python() { "of a neighbour" } else { "" });
+}
+
+#[test]
+fn a_folder_above_the_home_folder_is_hidden_from_the_setup() {
+    if program::box_for("boxes::a_folder_above_the_home_folder_is_hidden_from_the_setup") {
+        hidden_above_the_home_folder(env!("CARGO_TARGET_TMPDIR"));
+    }
+}
+
+/// The same with cargo's folder under `/tmp`, as in a checkout there, wherever this checkout is.
+#[test]
+fn a_folder_above_the_home_folder_is_hidden_from_the_setup_of_a_checkout_under_tmp() {
+    if program::box_for("boxes::a_folder_above_the_home_folder_is_hidden_from_the_setup_of_a_checkout_under_tmp") {
+        let under_tmp = tempfile::tempdir_in("/tmp").expect("a folder under /tmp");
+        hidden_above_the_home_folder(under_tmp.path().to_str().expect("its name is text"));
+    }
 }
 
 /// What a place says beside its answer goes to a file on this disk, and a question can take hours. The Python program has
