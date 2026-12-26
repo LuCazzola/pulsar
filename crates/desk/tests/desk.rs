@@ -826,6 +826,108 @@ fn a_decision_is_typed_by_the_reviewer_and_counts_once() {
     reviewer.refused(&verdict(&good, false), "nobody typed this decision");
 }
 
+/// A comment as GitHub has it, from long ago.
+fn comment_of(user: Value, body: &str) -> Value {
+    json!({"node_id": "C", "user": user, "body": body, "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z",
+           "submitted_at": null, "path": null})
+}
+
+/// From the second time, a verdict that sends back names the general rule. The rounds are what GitHub says of the verdicts.
+#[test]
+fn a_second_send_back_names_the_rule_that_is_broken() {
+    let stage = Stage::new();
+    let first = stage.finished(9);
+    stage.pulls(&[&first]);
+    let reviewer = stage.session("reviewer", "review");
+    reviewer.types("verdict", 9, false, &[&first.sha]);
+    assert_eq!(reviewer.does(&verdict(&first, false)), "#9 is sent back");
+    let said = stage.sent("POST", "/issues/9/comments").remove(0)["body"].as_str().expect("its text").to_string();
+    let status = stage.sent("POST", &format!("/statuses/{}", first.sha)).remove(0);
+
+    // A push drops the commit that was sent back, and the round stays.
+    let second = Work { sha: stage.on_github(&first.branch, "src/again.py"), ..first.clone() };
+    stage.pulls(&[&second]);
+    let failed = format!("/commits/{}/statuses", first.sha);
+    stage.answers(&failed, json!([status]));
+    stage.answers("/issues/9/comments", json!([comment_of(bot(), &said)]));
+    let plain = verdict(&second, false);
+    reviewer.types("verdict", 9, false, &[&second.sha]);
+    reviewer.refused(&plain, "general rule");
+    for empty in ["## General rule", "## General rule\n\n## Else\nx", "the general rule is x"] {
+        let mut without = plain.clone();
+        without["body"] = json!(empty);
+        reviewer.types("verdict", 9, false, &[&second.sha]);
+        reviewer.refused(&without, "general rule");
+    }
+
+    // A stranger's comment counts for nothing, and neither does one that names a commit that no verdict failed.
+    let count = |comments: Value, statuses: Value| {
+        stage.answers("/issues/9/comments", comments);
+        stage.answers(&failed, statuses);
+        reviewer.types("verdict", 9, false, &[&second.sha]);
+    };
+    count(json!([comment_of(json!({"login": "mallory", "id": 666, "type": "User"}), &said)]), json!([status]));
+    assert_eq!(reviewer.does(&plain), "#9 is sent back");
+    count(json!([comment_of(bot(), &said)]), json!([]));
+    assert_eq!(reviewer.does(&plain), "#9 is sent back");
+    count(json!([comment_of(bot(), &said)]), json!([status]));
+    let mut named = plain.clone();
+    named["body"] = json!("1. It fails.\n\n## General rule\n\nEach empty input is refused.");
+    assert_eq!(reviewer.does(&named), "#9 is sent back");
+}
+
+#[test]
+fn a_conflict_after_the_approval_is_no_review_round() {
+    let stage = Stage::new();
+    let held = Work { mergeable: false, ..approved(&stage, 9) };
+    let approval = stage.sent("POST", &format!("/statuses/{}", held.sha)).remove(0);
+    stage.pulls(&[&held]);
+    let mut status = approval;
+    status["creator"] = bot();
+    stage.answers(&format!("/commits/{}/statuses", held.sha), json!([status]));
+    let reviewer = stage.session("reviewer", "review");
+    reviewer.types("verdict", 9, false, &[&held.sha]);
+    let said = reviewer.does(&verdict(&held, false));
+    assert!(said.contains("take") && said.contains("no review round"), "{said}");
+    // The commit is decided: the failed status ends the approval, and no marker counts it.
+    let ended = stage.sent("POST", &format!("/statuses/{}", held.sha)).pop().expect("a status");
+    assert_eq!((&ended["state"], &ended["context"]), (&json!("failure"), &json!("pulsar/review")), "{ended}");
+    let comment = stage.sent("POST", "/issues/9/comments").pop().expect("a comment")["body"].to_string();
+    assert!(comment.contains("Take the target in") && !comment.contains("pulsar-sent-back"), "{comment}");
+    assert_eq!(stage.sent("PATCH", "/issues/9").pop(), Some(json!({"labels": ["changes-requested"]})));
+
+    // The next send-back is the first round, so it needs no rule.
+    let mut newest = ended;
+    newest["creator"] = bot();
+    stage.answers(&format!("/commits/{}/statuses", held.sha), json!([newest, status]));
+    stage.answers("/issues/9/comments", json!([comment_of(bot(), &comment)]));
+    let next = Work { mergeable: true, sha: stage.on_github(&held.branch, "src/again.py"), ..held };
+    stage.pulls(&[&next]);
+    reviewer.types("verdict", 9, false, &[&next.sha]);
+    assert_eq!(reviewer.does(&verdict(&next, false)), "#9 is sent back");
+}
+
+/// What the reviewer sends back does not merge later, also when the text came with a conflict.
+#[test]
+fn a_send_back_with_a_conflict_ends_the_approval() {
+    let stage = Stage::new();
+    let held = Work { mergeable: false, ..approved(&stage, 9) };
+    let mut status = stage.sent("POST", &format!("/statuses/{}", held.sha)).remove(0);
+    status["creator"] = bot();
+    stage.pulls(&[&held]);
+    let statuses = format!("/commits/{}/statuses", held.sha);
+    stage.answers(&statuses, json!([status]));
+    let reviewer = stage.session("reviewer", "review");
+    reviewer.types("verdict", 9, false, &[&held.sha]);
+    reviewer.does(&verdict(&held, false));
+    let mut ended = stage.sent("POST", &format!("/statuses/{}", held.sha)).pop().expect("a status");
+    ended["creator"] = bot();
+    stage.answers(&statuses, json!([ended, status]));
+    stage.pulls(&[&Work { mergeable: true, ..held }]);
+    let said = after::merge_approved(&reviewer.project());
+    assert!(!said.iter().any(|line| line.contains("merged")), "{said:?}");
+}
+
 /// Its work was approved while GitHub could not merge it. Then GitHub can, and the case changes something else.
 fn approved(stage: &Stage, number: u64) -> Work {
     let held = Work { mergeable: false, ..stage.finished(number) };
@@ -2021,6 +2123,14 @@ fn a_verdict_that_merges_closes_the_task_and_frees_what_waited_for_it_alone() {
     let said = tasks.stage.session("reviewer", "review").approves(&tasks.pull).expect("a verdict");
     assert_eq!(said, format!("#9 merged: the reviewer had approved it; {}", FREED.join("; ")));
     tasks.closed_and_freed();
+}
+
+#[test]
+fn a_fault_right_after_a_merge_is_told_and_the_merge_counts() {
+    let tasks = Tasks::new();
+    tasks.stage.github.answer("GET /repos/acme/demo/issues", 500, json!({"message": "boom"}));
+    let said = tasks.stage.session("reviewer", "review").approves(&tasks.pull).expect("a verdict");
+    assert!(said.starts_with("#9 merged: the reviewer had approved it; its task was not closed now: ") && said.contains("boom"), "{said}");
 }
 
 #[test]
