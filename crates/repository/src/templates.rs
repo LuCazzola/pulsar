@@ -80,8 +80,9 @@ mod tests {
     #[test]
     fn the_lock_knows_the_templates_of_today() {
         for template in [WORKFLOW, SECTION] {
-            let why = "run `python3 scripts/compare.py --record`, or the next version takes an untouched file for a changed one";
-            assert!(untouched(template, template.text), "{} changed: {why}", template.name);
+            let (name, today) = (template.name, mark(template.text));
+            let why = "or the next version takes an untouched file for a changed one";
+            assert!(untouched(template, template.text), "{name} changed: add \"{today}\" to it in templates.lock.json, {why}");
         }
     }
 }
