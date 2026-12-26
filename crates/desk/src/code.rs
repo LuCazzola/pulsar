@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use crate::commits::{Commits, is_whole, protected};
 use crate::hands::NotPushed;
-use crate::project::{Now, PREFIX, issue_of, not_pushed};
+use crate::project::{Now, PREFIX, issue_of, not_pushed, whole_task};
 use crate::request::Request;
 use crate::{Desk, Name};
 
@@ -45,7 +45,12 @@ impl Desk<'_> {
                 pull.number, pull.head.sha
             ));
         }
-        self.lock(now, Name::Pull(pull.number)).map(|()| String::new())
+        self.lock(now, Name::Pull(pull.number))?;
+        // The reviewer reads what the builder put there.
+        if let Some(issue) = whole_task(&pull.head.branch) {
+            self.scratch_of(now, issue);
+        }
+        Ok(String::new())
     }
 
     /// What other agents work on, here and on other computers, as `{"issue-5": "who"}`.

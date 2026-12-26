@@ -11,7 +11,9 @@ use std::time::Duration;
 
 use base::text::{pattern, slug};
 use base::{Fault, Result, fail, pause, routines, runs};
+use github::Asks;
 use github::asking::{ANSWERS, runner};
+use github::data::Issue;
 use guard::note::Role;
 use guard::{Refused, session::runner as memory};
 use jobs::asked;
@@ -38,7 +40,16 @@ pub struct Desk<'a> {
     /// The login test of `pulsar verify`, and no session that works.
     trial: bool,
     seen: BTreeSet<String>,
+    /// Brings the scratch folder of a task to the session, by the task and how often it was opened again.
+    scratch: Option<Box<Bring<'a>>>,
+    /// What the answer to the present request also says.
+    also: Vec<String>,
+    /// The tasks that the present request claimed.
+    claimed: Vec<u64>,
 }
+
+/// It answers where the folder is, and how full.
+pub type Bring<'a> = dyn FnMut(u64, u64) -> Result<String> + Send + 'a;
 
 impl<'a> Desk<'a> {
     /// Open it before the session starts: what one that was cut left behind is not done now.
@@ -49,13 +60,49 @@ impl<'a> Desk<'a> {
         runner::open(work.parent().ok_or_else(|| Fault::at(work, "has no folder above it"))?)?;
         let mine = format!("{PREFIX}{}/", slug(routine.agent().unwrap_or(routine.id())));
         let seen = runner::waiting(work).into_iter().collect();
-        Ok(Desk { project, work, can, mine, locks, asked_for: None, trial: false, seen })
+        Ok(Desk {
+            project,
+            work,
+            can,
+            mine,
+            locks,
+            asked_for: None,
+            trial: false,
+            seen,
+            scratch: None,
+            also: Vec::new(),
+            claimed: Vec::new(),
+        })
     }
 
     /// `pulsar review <n>`: it works in the person's own pause too, but it merges nothing then.
     pub fn asked_for(mut self, pull: u64) -> Desk<'a> {
         self.asked_for = Some(pull);
         self
+    }
+
+    /// The session has a scratch folder for each task.
+    pub fn with_scratch(mut self, bring: Box<Bring<'a>>) -> Desk<'a> {
+        self.scratch = Some(bring);
+        self
+    }
+
+    /// Bring the folder of a task that the session has now. A task of a stranger gets none. A fault is said, and ends nothing.
+    pub(crate) fn scratch_of(&mut self, now: &Now, task: u64) {
+        let Some(bring) = self.scratch.as_mut() else { return };
+        let mut come = || {
+            let github = now.hands.github();
+            let issue: Issue = github.get(&format!("/issues/{task}"))?;
+            if issue.pull_request.is_some() || !now.policy.trusts(issue.user.as_ref()) {
+                return Ok(None);
+            }
+            let events: Vec<Value> = github.all(&format!("/issues/{task}/events"))?;
+            bring(task, events.iter().filter(|one| one["event"] == "reopened").count() as u64).map(Some)
+        };
+        match come() {
+            Ok(said) => self.also.extend(said),
+            Err(fault) => self.also.push(format!("#{task} has no scratch folder now: {}", fault.first_line())),
+        }
     }
 
     /// The login test of `pulsar verify`: it asks what others hold, and for one push that changes nothing.
@@ -102,10 +149,20 @@ impl<'a> Desk<'a> {
             if !self.seen.insert(name.clone()) {
                 continue;
             }
+            self.also.clear();
+            self.claimed.clear();
             let done = catch_unwind(AssertUnwindSafe(|| self.answer(&name)));
             let done =
                 done.unwrap_or_else(|_| fail("the runner has a fault of its own. Look at GitHub before you try again: it may be done"));
-            let (ok, text) = done.map_or_else(|fault| (false, fault.to_string()), |text| (true, text));
+            let (ok, mut text) = done.map_or_else(|fault| (false, fault.to_string()), |text| (true, text));
+            for task in std::mem::take(&mut self.claimed) {
+                if ok && let Ok(now) = self.project.open() {
+                    self.scratch_of(&now, task);
+                }
+            }
+            for more in self.also.drain(..).filter(|_| ok) {
+                text = if text.is_empty() { more } else { format!("{text}\n{more}") };
+            }
             // A full disk ends no later request.
             if let Err(fault) = runner::answer(self.beside(), &name, ok, &text) {
                 self.warn(&fault.to_string());
@@ -232,7 +289,9 @@ impl<'a> Desk<'a> {
         memory::trusted_issue(self.work, now.hands.github(), issue, true).map_err(no)?;
         now.not_begun(&self.mine, issue)?;
         self.lock(now, Name::Issue(issue))?;
-        memory::count_task(self.work, now.hands.github(), issue).map_err(no)
+        let new = memory::count_task(self.work, now.hands.github(), issue).map_err(no)?;
+        self.claimed.push(issue);
+        Ok(new)
     }
 }
 

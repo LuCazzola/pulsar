@@ -54,6 +54,48 @@ fn an_issue_goes_from_its_claim_to_its_merge() {
     assert_eq!(stage.tip(mine), "", "the merged branch is still there");
 }
 
+/// What a session puts into the scratch folder of its task is there for the next one, also for another agent. A link there
+/// brings nothing with it, and git sees nothing of the folder.
+#[test]
+fn the_next_session_on_a_task_finds_its_scratch_folder() {
+    let stage = Stage::new(world!(&config()));
+    stage.issue(5, bot(), &["ready-for-agent"]);
+    stage.world.github.answer("GET /repos/acme/demo/issues/5/events", 200, json!([]));
+    let mine = "agents/pulsar/builder/issue-5";
+    let claims = format!("git switch -q -c {mine} --no-track origin/{TARGET} && pulsar push");
+    let works = "echo 'x = 1' > list.py && git add list.py && git commit -q -m list && pulsar push";
+    let keeps = "echo measured > \"$PULSAR_SCRATCH/5/note\" && ln -s /etc/hostname \"$PULSAR_SCRATCH/5/link\" && git status --porcelain";
+    let said = stage.session("builder", vec![does(claims), does(keeps), does(works), does("git rev-parse HEAD")]);
+    assert!(said[0].contains("The scratch folder of #5 is ") && said[0].contains("0 kB of 2.0 GB. It is empty"), "{}", said[0]);
+    assert_eq!(said[1].trim(), "", "git sees the folder");
+    let sha = said[3].trim().to_string();
+
+    let open = stage.issue(5, bot(), &["in-review"]);
+    stage.world.github.answer("GET /repos/acme/demo/issues", 200, json!([open]));
+    let pull = Pull {
+        number: 9,
+        branch: mine.into(),
+        sha: sha.clone(),
+        base: TARGET.into(),
+        user: bot(),
+        from: 10,
+        mergeable: true,
+        check: "success",
+    };
+    stage.pulls(&[&pull]);
+    let finds = does("cat \"$PULSAR_SCRATCH/5/note\" && ls \"$PULSAR_SCRATCH/5\"");
+    let said = stage.session("reviewer", vec![stage.reads(&sha), finds]);
+    assert_eq!(said[1].trim(), "measured\nnote");
+
+    // The task is closed, so the next start takes the folder away.
+    let kept = stage.world.path("state/scratch/demo/5");
+    assert!(kept.join("note").is_file(), "{}", kept.display());
+    stage.world.github.answer("GET /repos/acme/demo/issues", 200, json!([]));
+    stage.pulls(&[]);
+    stage.session("builder", vec![does("true")]);
+    assert!(!kept.exists(), "the folder of a closed task stays");
+}
+
 /// In the first half of its time a session takes a next task. The one before needs its pull request first, and the branch of a
 /// rework has one already.
 #[test]
