@@ -768,3 +768,163 @@ fn a_mark_in_other_letters_is_the_same_mark() {
     run.session(json!({"mark": "", "marks": ["explore"]}));
     run.refuses("explore", &["gh issue edit 5 --add-label In-Progress"]);
 }
+
+/// The guard reads a file before the command runs. So a file that the same command can change is no text that it can judge.
+#[test]
+fn a_file_that_the_command_can_change_is_not_judged_by_what_it_holds_now() {
+    let how = "write the file in a command of its own";
+    let mut run = with_a_goal("- Finish line: closed", json!({"can": "plan"}));
+    run.write("good.md", "**Attack cases:**\n1. a write\n\nProves: app export writes\n");
+    run.write("bad.md", "**Attack cases:** a write is refused.");
+    run.write("good.json", "{\"labels\": [\"afk\"], \"body\": \"**Attack cases:**\\n1. a write\"}");
+    let edit = "gh issue edit 5 --body-file good.md";
+    let changed = [
+        format!("cp bad.md good.md && {edit}"),
+        format!("mv bad.md good.md && {edit}"),
+        format!("ln -sf bad.md good.md && {edit}"),
+        format!("cat bad.md > good.md; {edit}"),
+        format!("cat bad.md | tee good.md; {edit}"),
+        format!("python3 -c 'open(\"good.md\", \"w\")' && {edit}"),
+        "cp bad.md good.md; gh issue edit 5 --body-file=good.md".into(),
+        format!("{edit} > good.md"),
+        // A redirect with no command of its own empties the file too.
+        format!("> good.md; {edit}"),
+        format!("> good.md && {edit}"),
+        format!(">| good.md; {edit}"),
+        format!("2> good.md; {edit}"),
+        format!("&> good.md; {edit}"),
+        format!("({edit}) > good.md"),
+        format!("((true); {edit}) >> good.md"),
+        format!("{{ > good.md; }}; {edit}"),
+        format!("if true; then > good.md; fi; {edit}"),
+        format!("case a in a) > good.md;; esac; {edit}"),
+        format!("true | > good.md; {edit}"),
+        format!("x=\"${{y:-$(> good.md)}}\"; {edit}"),
+        format!("true <(> good.md); {edit}"),
+        "> good.md; gh api -X PATCH repos/acme/demo/issues/5 -F body=@good.md".into(),
+        "> good.md; gh issue create -t x --label afk --body-file good.md".into(),
+        "> good.md; gh issue create -t x -m 3 --body-file good.md".into(),
+        format!("{edit} & cp bad.md good.md"),
+        format!("for i in 1 2; do {edit}; cp bad.md good.md; done"),
+        format!("(cp bad.md good.md) && {edit}"),
+        format!("cp bad.md good.md <(true) && {edit}"),
+        "cp bad.md good.md && gh issue edit 5 -F good.md".into(),
+        "cp bad.md good.md && gh api -X PATCH repos/acme/demo/issues/5 -F body=@good.md".into(),
+        "cp bad.md good.md && gh issue create -t x --label afk --body-file good.md".into(),
+        "cp bad.md good.md && gh issue create -t x --body-file good.md -m 3".into(),
+        "cp bad.md good.md && gh api -X POST repos/acme/demo/issues -f title=x -F body=@good.md -f 'labels[]=afk'".into(),
+        "cp bad.json good.json && gh api -X POST repos/acme/demo/issues --input good.json".into(),
+        "cp bad.md good.md && gh api -X POST repos/acme/demo/issues -f title=x -F 'labels[]=@good.md'".into(),
+        "mkdir -p sub && cd sub && gh issue edit 5 --body-file good.md".into(),
+    ];
+    let changed: Vec<&str> = changed.iter().map(String::as_str).collect();
+    std::fs::create_dir(run.work.join("sub")).expect("a folder");
+    task_of_the_agents(&mut run, READY, &["afk"]);
+    run.session(json!({"can": "plan"}));
+    run.refuses(how, &changed);
+    // `--input` on an issue that there is, and a word that is not written out, were refused before, each with its own way.
+    let before = [
+        "cp bad.json good.json && gh api -X PATCH repos/acme/demo/issues/5 --input good.json",
+        "gh issue edit 5 --body-file good.md --title \"$(cp bad.md good.md)\"",
+    ];
+    run.refuses("write out each word", &before);
+    // The call puts the task into the queue.
+    task_of_the_agents(&mut run, READY, &[]);
+    run.session(json!({"can": "plan"}));
+    run.refuses(how, &["cp bad.md good.md && gh issue edit 5 --add-label afk --body-file good.md"]);
+    // The call gives it a milestone with a closed finish line.
+    let mut found = issue(5, json!({"login": "pulsar-acme-demo[bot]", "id": 4242, "type": "Bot"}));
+    found["body"] = json!("x");
+    run.hub.answers.insert("/issues/5".into(), found);
+    run.session(json!({"can": "plan"}));
+    run.refuses(
+        how,
+        &[
+            "cp bad.md good.md && gh issue edit 5 -m 3 --body-file good.md",
+            "cp bad.md good.md && gh api -X PATCH repos/acme/demo/issues/5 -F milestone=3 -F body=@good.md",
+        ],
+    );
+
+    task_of_the_agents(&mut run, READY, &["afk"]);
+    run.session(json!({"can": "plan"}));
+    let here = run.work.display();
+    let absolute = [
+        format!("cd sub && gh issue edit 5 --body-file {here}/good.md"),
+        format!("cd {here} && {edit}"),
+        format!("cd . && {edit} 2>/dev/null"),
+        format!("({edit}) > /dev/null"),
+        format!("> /dev/null; {edit} 2>&1"),
+    ];
+    run.passes(&absolute.iter().map(String::as_str).collect::<Vec<_>>());
+    let emptied = format!("cd \"$(> {here}/good.md)\"; gh issue edit 5 --body-file {here}/good.md");
+    run.refuses(how, &[emptied.as_str()]);
+    run.passes(&[
+        "cat bad.md > good.tmp",
+        edit,
+        "gh issue edit 5 --body-file - <<'EOF'\n**Attack cases:**\n1. a write\nEOF",
+        "cd sub && gh issue edit 5 -F - <<'EOF'\n**Attack cases:**\n1. a write\nEOF",
+        "cp bad.md good.md && gh issue edit 5 -b '**Attack cases:**\n1. a write'",
+    ]);
+    // Outside the queue, and with no milestone in the call, any text goes, as before.
+    task_of_the_agents(&mut run, "the body", &["bug"]);
+    run.session(json!({"can": "plan"}));
+    run.passes(&[
+        "cp bad.md good.md && gh issue edit 5 --body-file good.md",
+        "cp bad.md good.md && gh api -X PATCH repos/acme/demo/issues/5 -F body=@good.md",
+        "cp bad.md good.md && gh issue create -t x --body-file good.md",
+    ]);
+}
+
+/// A redirect behind `( ... )` leaves the input where it is: what the group puts out still goes on to the shell behind it.
+#[test]
+fn a_redirect_behind_a_group_hides_nothing_from_a_shell() {
+    let run = Run::new(json!({}));
+    let delete = "printf '%s' 'gh api -X DELETE repos/acme/demo/issues/5'";
+    let commands = [
+        "(echo 'gh pr merge 9') 2> x | sh".to_string(),
+        format!("({delete}) 2> x | sh"),
+        format!("({delete}) 3> x | sh"),
+        format!("({delete}) 2> x | bash -s"),
+        format!("({delete}) 2> x | xargs -I{{}} sh -c '{{}}'"),
+        "(cat s.txt) 2> x | sh".into(),
+        "(python3 gen.py) 2> x | sh".into(),
+        "(base64 -d f) 2> x | sh".into(),
+        "(cat f) 2> x | cat | sh".into(),
+        "(cat | sh) < f 2> x".into(),
+        "(cat) < f 2> x | sh".into(),
+    ];
+    let role = |command: &str| {
+        let event = json!({"tool_name": "Bash", "cwd": run.work, "tool_input": {"command": command}});
+        guard::role::check(&claude_code::read(&event.to_string()).expect("a call"), &run.work, &run.places)
+    };
+    // Each guard answers as it does without the redirect of the errors, and the session guard refuses each one.
+    for command in &commands {
+        let plain = command.replace(" 2> x", "").replace(" 3> x", "");
+        let why = run.ask(&plain).expect_err(&plain).to_string();
+        run.session(json!({}));
+        run.refuses(&why, &[command.as_str()]);
+        assert_eq!(role(command), role(&plain), "{command}");
+    }
+    for command in ["(echo 'gh pr merge 9') 2> x | sh", "(cat s.txt) 2> x | sh", "(base64 -d f) 2> x | sh"] {
+        assert!(role(command).is_err(), "{command}");
+    }
+    run.passes(&["(cargo test) 2> x | tail -n 3", "(echo ls) 2> x | sh"]);
+}
+
+/// A comment and a new issue call nobody by name, also with a file that the command writes first.
+#[test]
+fn a_comment_from_a_file_that_the_command_can_change_is_not_sent() {
+    let run = Run::new(json!({}));
+    run.write("note.md", "Done.\n");
+    run.write("note.json", "{\"body\": \"Done.\"}");
+    run.refuses(
+        "write the file in a command of its own",
+        &[
+            "cp other.md note.md && gh issue comment 5 --body-file note.md",
+            "cp other.md note.md && gh pr comment 9 -F note.md",
+            "cp other.md note.md && gh api -X POST repos/acme/demo/issues/5/comments -F body=@note.md",
+            "cp other.json note.json && gh api -X POST repos/acme/demo/issues/5/comments --input note.json",
+        ],
+    );
+    run.passes(&["gh issue comment 5 --body-file note.md", "cp a b && gh issue comment 5 --body 'Done.'"]);
+}

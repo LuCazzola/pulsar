@@ -79,6 +79,8 @@ fn with<T>(work: &Path, github: &dyn GitHub, act: impl FnOnce(&mut Session) -> R
         splits: Vec::new(),
         unseen: Default::default(),
         line: Default::default(),
+        beside: false,
+        moved: false,
     };
     let answer = act(&mut session);
     held.memory = session.memory;
