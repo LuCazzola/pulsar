@@ -4,8 +4,12 @@ use std::fs::File;
 use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
+
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use rustix::io::Errno;
+use rustix::process::{Pid, PidfdFlags, pidfd_open};
 
 use crate::{Result, fail};
 
@@ -86,27 +90,51 @@ fn run(mut command: Command, stdin: Stdio, input: &[u8], seconds: Option<u64>) -
     let status = match seconds {
         None => child.wait().ok(),
         Some(seconds) => {
-            let (end, mut pause) = (Instant::now() + Duration::from_secs(seconds), Duration::from_millis(1));
-            loop {
-                match child.try_wait() {
-                    Ok(None) if Instant::now() < end => {
-                        std::thread::sleep(pause);
-                        pause = (pause * 2).min(Duration::from_millis(20));
-                    }
-                    Ok(None) => {
-                        let _ = child.kill();
-                        let _ = child.wait();
-                        // What it started can still hold the pipes, so nobody waits for them.
-                        return Said { err: format!("no end after {} minutes, so it was stopped", seconds / 60), ..Said::default() };
-                    }
-                    Ok(done) => break done,
-                    Err(_) => break None,
+            match ends_by(&mut child, Instant::now() + Duration::from_secs(seconds)) {
+                Ok(None) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    // What it started can still hold the pipes, so nobody waits for them.
+                    return Said { err: format!("no end after {} minutes, so it was stopped", seconds / 60), ..Said::default() };
                 }
+                Ok(done) => done,
+                Err(_) => None,
             }
         }
     };
     let err = String::from_utf8_lossy(&err.join().unwrap_or_default()).trim().to_string();
     Said { ok: status.is_some_and(|status| status.success()), out: out.join().unwrap_or_default(), err }
+}
+
+/// Wait until `child` ends, and until `end` at the latest. None when it still runs then.
+///
+/// The caller wakes when the child ends. A look every few milliseconds would add up: pulsar starts many short programs.
+pub fn ends_by(child: &mut Child, end: Instant) -> std::io::Result<Option<ExitStatus>> {
+    // A handle of the process, which is ready to read when it ends. Linux before 5.3 has none, and a box can refuse it.
+    let mut handle = pidfd_open(Pid::from_child(child), PidfdFlags::empty()).ok();
+    let mut pause = Duration::from_millis(1);
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(Some(status));
+        }
+        let left = end.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Ok(None);
+        }
+        let waited = handle.as_ref().map(|handle| {
+            let timeout = Timespec::try_from(left).ok(); // none only for a time that no clock reaches
+            poll(&mut [PollFd::new(handle, PollFlags::IN)], timeout.as_ref())
+        });
+        match waited {
+            Some(Ok(_) | Err(Errno::INTR)) => {}
+            // No handle, or one that nothing can wait on: look now and then.
+            Some(Err(_)) | None => {
+                handle = None;
+                std::thread::sleep(pause.min(left));
+                pause = (pause * 2).min(Duration::from_millis(20));
+            }
+        }
+    }
 }
 
 /// What git answers in a folder, also when it fails.
@@ -138,5 +166,18 @@ mod tests {
         let long = "words ".repeat(100_000);
         assert_eq!(answer_to(command("cat", &[], None), &long, Some(30)).out, long.as_bytes());
         assert!(!end_of(command("no-such-program", &[], None), None).ok);
+    }
+
+    #[test]
+    fn a_wait_ends_with_the_child_or_at_its_time() {
+        let mut child = command("sleep", &["30"], None).spawn().expect("sleep starts");
+        let begin = Instant::now();
+        let waited = ends_by(&mut child, begin + Duration::from_millis(200)).expect("a child of this test");
+        assert!(waited.is_none() && begin.elapsed() >= Duration::from_millis(200), "{waited:?}");
+        child.kill().expect("it still runs");
+        let waited = ends_by(&mut child, Instant::now() + Duration::from_secs(30)).expect("a child of this test");
+        assert!(waited.is_some_and(|status| !status.success()), "{waited:?}");
+        // Also for one that has ended already, and at a time that has passed.
+        assert!(ends_by(&mut child, begin).expect("a child of this test").is_some());
     }
 }
