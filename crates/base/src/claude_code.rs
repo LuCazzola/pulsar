@@ -14,8 +14,6 @@ pub const ID: &str = "claude-code";
 pub const NAME: &str = "Claude Code";
 /// What a person calls its login.
 pub const ACCOUNT_WORD: &str = "Claude account";
-/// How a work branch begins that it names by itself.
-pub const BRANCHES: &str = "claude/";
 /// The variable that names its configuration folder.
 pub const ACCOUNT: &str = "CLAUDE_CONFIG_DIR";
 /// Lowest first.
