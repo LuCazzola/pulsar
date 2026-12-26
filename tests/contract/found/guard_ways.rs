@@ -114,6 +114,53 @@ fn a_label_or_a_ref_in_a_file_is_read_like_one_in_the_call() {
     ]);
 }
 
+/// #383: a task gets its place in the queue for the text that the guard read, so no other call of the line changes that text.
+#[test]
+fn a_queued_task_gets_no_text_that_was_not_judged() {
+    let world = world();
+    let issue = |number: u32, labels: &[&str]| {
+        let labels: Vec<Value> = labels.iter().map(|name| json!({ "name": name })).collect();
+        json!({"number": number, "node_id": "I_5", "title": "A task", "body": "Do something.\n\n## Acceptance checks\n\nIt works.",
+               "state": "open", "labels": labels, "assignees": [], "user": {"login": "acme", "id": 1, "type": "User"}, "milestone": null})
+    };
+    world.github.answer("GET /repos/acme/demo/issues/5", 200, issue(5, &[]));
+    world.github.answer("GET /repos/acme/demo/issues/7", 200, issue(7, &[]));
+    let session = Session::of(&world);
+    let good = "## Attack cases\n\n1. a write is refused\n";
+    let bad = "**Attack cases:** a write is refused.\n";
+    session.write("good.md", good);
+    session.write("bad.md", bad);
+    session.write("sub/good.md", bad);
+    let new = "gh issue edit 5 -b '**Attack cases:** a write is refused.'";
+    let queue = "gh issue edit 5 --add-label ready-for-agent";
+    let cases = [
+        format!("{new} && {queue}"),
+        format!("{queue} && {new}"),
+        format!("gh issue edit 5 --body-file bad.md && {queue}"),
+        format!("{new} && gh api repos/acme/demo/issues/5/labels -f 'labels[]=ready-for-agent'"),
+        format!("gh api -X PATCH repos/acme/demo/issues/5 -F body=@bad.md && {queue}"),
+    ];
+    let mut table: Vec<(Answer, &str)> = cases.iter().map(|command| (Refused, command.as_str())).collect();
+    table.extend([
+        (Passes, new),
+        (Passes, queue),
+        (Passes, "gh issue edit 5 --add-label note && gh issue edit 7 --add-label note"),
+        (Passes, "env -C sub git status"),
+    ]);
+    session.with_role("code").check_commands(&table);
+
+    world.github.answer("GET /repos/acme/demo/issues/5", 200, issue(5, &["ready-for-agent"]));
+    session.check_commands(&[
+        (Refused, "env -C sub gh issue edit 5 --body-file good.md"),
+        (Refused, "env -Csub gh issue edit 5 --body-file good.md"),
+        (Refused, "env --chdir=sub gh issue edit 5 --body-file good.md"),
+        (Refused, "env -iC sub gh issue edit 5 --body-file good.md"),
+        (Refused, "env -C sub bash -c 'gh issue edit 5 --body-file good.md'"),
+        (Passes, "gh issue edit 5 --body-file good.md"),
+        (Passes, "env -C sub git status"),
+    ]);
+}
+
 /// The review of #210: a value in a word of its own, behind a long option, is not the program that runs.
 #[test]
 fn a_long_option_with_its_value_hides_no_program() {

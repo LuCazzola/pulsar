@@ -62,6 +62,8 @@ pub fn check(asked: &Asked, given: &Given) -> Result<Next> {
         line: written::Line::default(),
         beside: false,
         moved: false,
+        queued: Vec::new(),
+        unqueued: Vec::new(),
     };
     let answer = match &asked.call {
         Call::Command(command) => session.command(command),
@@ -130,8 +132,18 @@ struct Session<'a> {
     line: written::Line,
     /// Something in the command at hand, besides its own words, can change a file before `gh` reads it.
     beside: bool,
-    /// A `cd` of the line can put the command at hand in another folder than the one that the guard reads from.
+    /// A `cd` or `env -C` of the line can put the command at hand in another folder than the one that the guard reads from.
     moved: bool,
+    /// The issues that a call of the line puts into the queue.
+    queued: Vec<u64>,
+    /// New texts of issues that are not in the queue on GitHub.
+    unqueued: Vec<github::NewText>,
+}
+
+/// Whether `env` can run its command in another folder, with `-C` or `--chdir`, also behind other options of the same word.
+fn moves_by_env(words: &[String]) -> bool {
+    let env = shell::names(words).0.into_iter().find(|at| base(&words[*at]) == "env");
+    env.is_some_and(|env| words[env + 1..].iter().any(|word| pattern!(r"^(--c|-[A-Za-z0-9]*C)").is_match(word)))
 }
 
 /// `labels[]=note`, without quotes too: the parser takes its `[]` for a pattern of file names, and no shell does, because no
@@ -193,11 +205,12 @@ const OWNER_COMMANDS: [&str; 19] = [
 const BESIDE_A_DECISION: [&str; 7] = ["cd", "cat", "echo", "printf", "mkdir", "head", "tail"];
 const HOW_TO_SETTLE: &str = "the guard reads this file before the command runs, so the command must not change it first: write the \
     file in a command of its own, then send it in the next one, with nothing beside the call but a `cd`. After a `cd` to another folder, \
-    name the file by its whole path. A here-document that goes straight into the call passes too";
+    or behind `env -C`, name the file by its whole path. A here-document that goes straight into the call passes too";
 const ANOTHER_NAME: &str = "this line gives a function or an alias the name of a program that only reads or prints, such as `echo` or \
     `cat`. The guard would then not see what runs: give the function or the alias another name";
-const THE_TABLE: &str = "`BASH_ALIASES` is Bash's table of aliases, and a name in it can hide what really runs: leave the call out, \
-    and give a command a function or an alias with a name of its own. `grep` and `echo` can name the table";
+const THE_TABLE: &str = "`BASH_ALIASES` and `BASH_CMDS` are Bash's tables of aliases and of program paths, and a name in one can \
+    hide what really runs: leave the write out, and give a command a function or an alias with a name of its own. `grep` and `echo` \
+    can name the tables";
 /// With the disk almost full, a session may still look, delete, commit, push and record.
 const SMALL_COMMANDS: [&str; 14] = ["rm", "du", "df", "ls", "find", "cat", "cd", "echo", "grep", "head", "tail", "date", "gh", "git"];
 
@@ -383,7 +396,7 @@ impl Session<'_> {
             [to] => self.given.places.from(&self.cwd, to).is_ok_and(|to| tidy(&to) == self.cwd),
             _ => false,
         };
-        self.moved = parts.iter().any(|part| is_cd(part) && !stays(part));
+        self.moved = parts.iter().any(|part| is_cd(part) && !stays(part) || moves_by_env(&part.words));
         for (at, part) in parts.iter().enumerate() {
             self.beside = writes(part) || parts.iter().enumerate().any(|(other, one)| other != at && !is_cd(one));
             for (name, args) in pulsar_calls(&part.words) {
@@ -396,7 +409,7 @@ impl Session<'_> {
             }
             self.typed = part.input.join("\n");
             self.line.onward = part.goes_on;
-            if written::writes_the_alias_table(part, &self.line) {
+            if written::writes_a_name_table(part, &self.line) {
                 return refuse(THE_TABLE);
             }
             // A word with an expansion or a pattern of file names. Without quotes the shell can make several words of it.
@@ -409,6 +422,7 @@ impl Session<'_> {
             self.unseen = written::Unseen { several: part.several.clone(), hidden };
             self.on_github(&part.words)?;
         }
+        self.queued_texts()?;
         Ok(())
     }
 
