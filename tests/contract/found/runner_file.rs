@@ -1,8 +1,6 @@
 //! Found by the comparison with the Python tests (#228): the setup installed its program over a file that it did not make.
 use std::fs;
 
-use contract::program;
-
 use crate::setup::finished;
 
 /// The program that each timer starts is a plain file: somebody put another one there, or changed it. The setup leaves it, and
@@ -11,12 +9,12 @@ use crate::setup::finished;
 fn a_file_that_no_install_made_is_not_replaced() {
     let world = finished();
     let installed = world.path("state/bin/pulsar");
-    let mine = "VERSION = \"99.0.0\"\n# mine\n"; // Python reads the version in the file
+    let mine = "VERSION = \"99.0.0\"\n# mine\n";
     fs::remove_file(&installed).expect("the installed program");
     world.write("state/bin/pulsar", mine);
     let ran = world.pulsar(&["setup", "apply"]);
     assert_eq!(fs::read_to_string(&installed).ok().as_deref(), Some(mine), "the file was replaced: {ran:?}");
-    let says = if program::is_python() { "newer than this plugin" } else { "`pulsar install` did not put it there" };
+    let says = "`pulsar install` did not put it there";
     assert_eq!((ran.code, ran.lines_with(&["you   runner: ", says]).len()), (Some(3), 1), "{ran:?}");
 
     // The person replaces it, and the setup goes on. A program that is not there comes back by itself.

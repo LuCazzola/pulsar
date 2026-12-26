@@ -1,6 +1,5 @@
 //! A computer that holds a state: what a person reads of it, what a file of it looks like, and what they hear of one with a
-//! wrong form, or of settings that somebody else changed. The fixed answers in `fixed/` were recorded from pulsar in Python.
-use std::collections::BTreeMap;
+//! wrong form, or of settings that somebody else changed. The fixed answers in `fixed/` were recorded from pulsar 0.3.22.
 
 use contract::world::{BOB, CONFIG};
 use contract::{Ran, World, json_file, program, world};
@@ -102,46 +101,18 @@ fn a_person_reads_a_state_folder_of_0_3_22() {
     assert_eq!(json_file(&accepted), before);
 }
 
-/// What `doctor` says of each item: `pass`, `FAIL` or `note`.
-fn words(text: &str) -> BTreeMap<String, String> {
-    let line = |line: &str| {
-        let (word, rest) = line.split_once("  ").filter(|(word, _)| ["pass", "FAIL", "note"].contains(word))?;
-        Some((rest.split_once(": ").map_or(rest, |(item, _)| item).to_string(), word.to_string()))
-    };
-    text.lines().filter_map(line).collect()
-}
-
-/// The answer is that of the Rust program. Python says other things after an item, so its items and their words are
-/// compared, but for the known differences that `COVERAGE.md` names.
+/// The known differences from the answer of 0.3.22 are those that `COVERAGE.md` names.
 #[test]
 fn doctor_of_a_state_folder_of_0_3_22_has_a_fixed_answer() {
-    const PYTHON_ALONE: [&str; 6] = [
-        "`claude` on the PATH",
-        "`bwrap` on the PATH",
-        "`socat` on the PATH",
-        "the agents' Claude account is logged in",
-        "pulsar's own guard is there for each session",
-        "agent sessions start without connectors",
-    ];
-    const RUST_ALONE: &str = "Claude Code is ready";
-    const OF_THIS_VERSION: &str = "the repository's pulsar files are of this version";
     let world = world!();
     contract::earlier::state_of_0_3_22(&world);
     let ran = world.pulsar(&["doctor", "."]);
     assert_eq!(ran.code, Some(1), "{ran:?}");
-    if !program::is_python() {
-        contract::fixed(&world, "state-0.3.22/doctor.txt", &ran.out);
-        return;
-    }
-    let (mut ours, mut wanted) = (words(&ran.out), words(&contract::answer("state-0.3.22/doctor.txt")));
-    PYTHON_ALONE.iter().for_each(|item| assert_eq!(ours.remove(*item).as_deref(), Some("pass"), "{item}: {ran:?}"));
-    assert_eq!(wanted.remove(RUST_ALONE).as_deref(), Some("pass"));
-    assert_eq!([&mut ours, &mut wanted].map(|all| all.remove(OF_THIS_VERSION).expect("a line")), ["pass", "note"]);
-    assert_eq!(ours, wanted, "{ran:?}");
+    contract::fixed(&world, "state-0.3.22/doctor.txt", &ran.out);
 }
 
-/// Before 0.3.19 `dev-squad` was `dev-cycle` or `nightly-dev`. Known difference: Python takes an old name for the new one, and
-/// the Rust program knows it no more than any other word. It says so where it meets one.
+/// Before 0.3.19 `dev-squad` was `dev-cycle` or `nightly-dev`. The program knows such a name no more
+/// than any other word, and says so where it meets one.
 #[test]
 fn the_rust_program_knows_no_old_name_of_a_constellation() {
     // Side by side, because each one makes several worlds. A panic in one fails the case.
@@ -153,26 +124,23 @@ fn the_rust_program_knows_no_old_name_of_a_constellation() {
 }
 
 fn old_name(old: &str) {
-    let strict = !program::is_python();
     let squad = "state/routines/demo-dev-squad.json";
     let note = format!("demo.toml sets the constellation '{old}', and there is none of that name");
     for line in ["removed = true", "enabled = false", "[constellations.OLD.agents.builder]\nmodel = \"haiku\""] {
         let world = world!();
         world.write("config/demo.toml", &format!("[constellations.{old}]\n{}\n", line.replace("OLD", old)));
         let said = done(world.pulsar(&["sync"]));
-        assert_eq!(said.contains(&note), strict, "{line}: {said}");
+        assert!(said.contains(&note), "{line}: {said}");
         if line != "removed = true" {
-            assert_eq!(json_file(&world.path(squad))["enabled"], strict || !line.starts_with("enabled"), "{line}");
+            assert_eq!(json_file(&world.path(squad))["enabled"], true, "{line}");
             continue;
         }
-        assert_eq!(world.path(squad).exists(), strict, "{said}");
-        if strict {
-            // Nothing was removed, so nothing comes back, and the name is free.
-            let ran = world.pulsar(&["constellation", "back", old]);
-            assert!(ran.code == Some(1) && ran.err.contains(&format!("there is no constellation '{old}' here")), "{ran:?}");
-            done(world.pulsar(&["constellation", "add", old, "builder"]));
-            assert!(world.path(&format!("state/routines/demo-{old}.json")).exists() && world.path(squad).exists());
-        }
+        assert!(world.path(squad).exists(), "{said}");
+        // Nothing was removed, so nothing comes back, and the name is free.
+        let ran = world.pulsar(&["constellation", "back", old]);
+        assert!(ran.code == Some(1) && ran.err.contains(&format!("there is no constellation '{old}' here")), "{ran:?}");
+        done(world.pulsar(&["constellation", "add", old, "builder"]));
+        assert!(world.path(&format!("state/routines/demo-{old}.json")).exists() && world.path(squad).exists());
     }
 
     let world = world!();
@@ -186,7 +154,7 @@ fn old_name(old: &str) {
         (&["constellation", "back", old], unknown),
     ] {
         let ran = world.pulsar(args);
-        assert_eq!((ran.code, ran.err.contains(&says)), (Some(i32::from(strict)), strict), "{args:?}: {ran:?}");
+        assert_eq!((ran.code, ran.err.contains(&says)), (Some(1), true), "{args:?}: {ran:?}");
     }
 
     // A file of the person makes a constellation of its name, whatever that name is. It takes no other one's place.
@@ -194,7 +162,7 @@ fn old_name(old: &str) {
     world.write(&format!("config/demo/constellations/{old}.toml"), "description = \"Mine.\"\nagents = [\"builder\"]\n");
     done(world.pulsar(&["sync"]));
     assert_eq!(json_file(&world.path(&format!("state/routines/{id}.json")))["description"], "Mine.");
-    assert_eq!(world.path(squad).exists(), strict);
+    assert!(world.path(squad).exists());
 }
 
 /// Bob merges what decides what runs here. Nothing of it reaches this computer.
@@ -218,13 +186,11 @@ fn sync_refuses_settings_that_somebody_else_merged() {
     done(world.pulsar(&["sync"])); // they are again what this computer accepted
 }
 
-/// The person hears which file is wrong. Python ends some of these with a traceback, so it is asked for no more than an end
-/// that is no success.
+/// The person hears which file is wrong.
 #[test]
 fn a_file_with_a_wrong_form_is_named() {
     let world = team();
     done(world.pulsar(&["sync"]));
-    let strict = !program::is_python();
     let run = "state/runs/demo-squad/20261223-070000/meta.json";
     for (file, text, command) in [
         ("config/demo.toml", "[agents.zoe\n", "sync"),
@@ -246,18 +212,14 @@ fn a_file_with_a_wrong_form_is_named() {
         let before = std::fs::read_to_string(&path).ok();
         world.write(file, text);
         let ran = world.pulsar(&command.split(' ').collect::<Vec<_>>());
-        assert_ne!(ran.code, Some(0), "{file} {text}: {ran:?}");
-        if strict {
-            let name = path.file_name().expect("a name").to_string_lossy().into_owned();
-            assert!(ran.code == Some(1) && ran.err.contains(&name) && !ran.err.contains("panicked"), "{file} {text}: {ran:?}");
-        }
+        let name = path.file_name().expect("a name").to_string_lossy().into_owned();
+        assert!(ran.code == Some(1) && ran.err.contains(&name) && !ran.err.contains("panicked"), "{file} {text}: {ran:?}");
         before.map_or_else(|| std::fs::remove_file(&path).expect("it was written"), |before| world.write(file, &before));
     }
     // A damaged routine holds up nothing but itself. The next sync writes it again.
     world.write("state/routines/demo-squad.json", "[]");
     let ran = world.pulsar(&["list"]);
     assert!(ran.code == Some(0) && ran.err.contains("demo-squad.json") && ran.out.contains("demo-zoe"), "{ran:?}");
-    // Known difference: Python says that, and its `sync` ends at the damaged file.
     let (synced, listed) = (world.pulsar(&["sync"]), world.pulsar(&["list"]));
-    assert_eq!(synced.code == Some(0) && listed.out.contains("demo-squad"), strict, "{synced:?}");
+    assert!(synced.code == Some(0) && listed.out.contains("demo-squad"), "{synced:?}");
 }

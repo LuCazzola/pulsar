@@ -168,7 +168,7 @@ export function settle(state, waiting, now = Date.now()) {
   return {left, over};
 }
 
-// The agents of a constellation in a new order, each on its line. One that is new goes where the agent before it is: `reorder` in the runner's lines.py does the same.
+// The agents of a constellation in a new order, each on its line. One that is new goes where the agent before it is: `reorder` in crates/base/src/lines.rs does the same.
 export function relined(c, ids) {
   const parts = [c.first, ...c.lines.map(l => l.agents)], out = parts.map(() => []);
   let now = 0;
@@ -242,7 +242,7 @@ export function moved(ranked, m, by) {
   return groups;
 }
 
-// What ends a run by the person's wish, in the words of the runner (`words` in stopping.py). `asked`: the computer did not answer yet.
+// What ends a run by the person's wish, in the words of the runner (`Plan` in crates/base/src/runs.rs). `asked`: the computer did not answer yet.
 export const plan = r => word({session: `Stops after ${r.agent ? `the ${r.agent}’s` : 'this'} session`, round: 'Ends after this round', now: 'Ends now'}, r.stops) ?? '';
 
 // What a person calls a constellation, as the name that the computer gives it.

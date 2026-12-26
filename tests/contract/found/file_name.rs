@@ -1,8 +1,7 @@
-//! Known difference: `pulsar issue` of the Python program shows the name of a file as it is, also with a line break (#71).
-//!
-//! The case fails on the day when Python does it too. Then it moves to `attacks/trust.rs`.
+//! `pulsar issue` shows the name of a file on one line, also when the name has a line break (#71).
+
 use contract::session::Session;
-use contract::{program, world};
+use contract::world;
 use serde_json::{Value, json};
 
 /// Where a terminal or a reader can begin a new line.
@@ -26,7 +25,6 @@ fn a_file_name_looks_like_no_comment() {
     let get = |path: &str, answer: Value| world.github.answer(&format!("GET /repos/acme/demo/{path}"), 200, answer);
     get(
         "issues/30",
-        // Python takes an empty `pull_request` for an issue.
         json!({"number": 30, "node_id": "P_30", "title": "Title.", "body": "Text.", "user": owner, "state": "open", "labels": [], "assignees": [],
                "milestone": null, "created_at": when, "updated_at": when, "pull_request": {"merged_at": null}}),
     );
@@ -43,6 +41,5 @@ fn a_file_name_looks_like_no_comment() {
         assert!(shown.contains(&format!("Good-{number}.")), "{number}: {shown:?}");
     }
     let forgeries = shown.split(BREAKS).filter(|line| *line == forged).count();
-    let wanted = if program::is_python() { BREAKS.len() } else { 0 };
-    assert_eq!(forgeries, wanted, "{shown:?}");
+    assert_eq!(forgeries, 0, "{shown:?}");
 }

@@ -542,12 +542,6 @@ fn copy_with(world: &World, to: &str, more: &str) -> PathBuf {
     let from = program::under_test().canonicalize().expect("the program");
     let copy = world.path(to).join("bin/pulsar");
     fs::create_dir_all(world.path(to).join("bin")).expect("a folder");
-    if program::is_python() {
-        for part in ["bin", "pulsar_core", "scripts", "templates", "templates.lock.json", "web"] {
-            let part = program::repository().join(part);
-            assert!(world.command(Path::new("cp")).arg("-r").arg(part).arg(world.path(to)).status().is_ok_and(|done| done.success()));
-        }
-    }
     write_program(&copy, [fs::read(from).expect("the program"), more.as_bytes().to_vec()].concat());
     fs::set_permissions(&copy, fs::Permissions::from_mode(0o755)).expect("a program can start");
     copy
@@ -611,7 +605,6 @@ fn settings_that_are_no_toml_on_the_branch_of_the_setup_stop_the_plan() {
             }
         };
         planted("[environment\n");
-        // Python reads these settings only for a setup command, whose sandbox they decide.
         let command = json!({"environment": {"setup": "true"}});
         let ran = answered(&world, &command);
         assert!(ran.code == Some(1) && !ran.out.contains("--plan"), "{ran:?}");

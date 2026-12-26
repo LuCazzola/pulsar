@@ -1,5 +1,5 @@
 //! No session goes on without its runner: nothing would hold its time, its budget or its login.
-use contract::{program, world};
+use contract::world;
 use serde_json::json;
 
 /// What a program in the session does: it takes no signal, writes down its number, and stops the runner, which started the
@@ -25,8 +25,5 @@ fn leaves_nothing(signal: &str) {
 #[test]
 fn a_runner_that_is_stopped_leaves_no_program_of_its_session() {
     leaves_nothing("TERM");
-    // Python takes no step when it is killed, so only the coding agent ends with it there.
-    if !program::is_python() {
-        leaves_nothing("KILL");
-    }
+    leaves_nothing("KILL");
 }
