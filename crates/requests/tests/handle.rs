@@ -1283,6 +1283,23 @@ fn a_silent_github_a_long_look_and_an_open_talk_hold_up_no_act_that_stays_here()
     println!("20 pauses, in ms: {times:?}");
 }
 
+/// Who changed the settings is in GitHub's record alone. So a change that was fetched and not yet taken is taken by no act here.
+#[test]
+fn a_setting_is_refused_while_the_fetched_settings_of_the_repository_wait_for_github() {
+    let place = Place::new();
+    place.write("work/.skills/pulsar/config.toml", &CONFIG.replace("daily_usd = 5", "daily_usd = 50"));
+    for args in [&["commit", "-qam", "more"][..], &["push", "-q", "origin", "main"]] {
+        said(place.command("git").args(args).current_dir(place.at("work")).output().expect("git starts"));
+    }
+    let cache = place.at("state/repos/demo/base");
+    said(place.command("git").args(["fetch", "-q", "origin"]).current_dir(cache).output().expect("git starts"));
+    let _silent = place.silent_github(false);
+    let set = request("set", json!({"constellation": "nightly", "agent": null, "key": "on", "value": false}));
+    let (ok, said, millis) = place.local(&[set]).remove(0);
+    assert!(!ok && said.contains("the next look at GitHub says by whom"), "{said}");
+    assert!(millis <= 1000, "{millis} ms");
+}
+
 #[test]
 fn an_act_that_needs_github_says_that_it_does_not_answer_and_changes_nothing() {
     let place = Place::new();

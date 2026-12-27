@@ -39,7 +39,7 @@ pub struct Desk<'a> {
 }
 
 /// What a person hears of a request that began and has no end.
-const STOPPED: &str = "The computer stopped during this request. Look at the state before you send it again.";
+pub(crate) const STOPPED: &str = "The computer stopped during this request. Look at the state before you send it again.";
 /// Who sent a request at this computer, where GitHub is not asked for the name.
 pub(crate) const HERE: &str = "this computer";
 

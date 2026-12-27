@@ -16,7 +16,7 @@ use serde_json::Value;
 use talk::Talks;
 
 use crate::book::Outcome;
-use crate::handle::{Claim, HERE, outcome};
+use crate::handle::{Claim, HERE, STOPPED, outcome};
 use crate::page_loop::{offer, waits};
 use crate::shape::{Act, Id, Prefer};
 use crate::{Desk, No, Request};
@@ -49,10 +49,7 @@ pub fn local_request(computer: &Computer, repo: &str, body: &[u8]) -> Result<Str
     match claim {
         Claim::Done => before(&here, repo, &id),
         Claim::Running => No::because("This request runs already. Its result comes in Last requests."),
-        Claim::Stopped(claim) => {
-            let why = "The computer stopped during this request. Look at the state before you send it again.";
-            at.end(&id, request.kind, claim, HERE, No::because(why))
-        }
+        Claim::Stopped(claim) => at.end(&id, request.kind, claim, HERE, No::because(STOPPED)),
         Claim::New(claim) if needs_github(&request.act) => at.with_github(id, request, claim),
         Claim::New(claim) => {
             let (end, _) = at.on(&Policy::default(), |desk| desk.run(&request, HERE));
