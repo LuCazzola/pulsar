@@ -1,6 +1,6 @@
 //! What `pulsar list`, `logs` and `status` show.
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use base::repository::Clone;
@@ -262,6 +262,9 @@ fn constellation(computer: &Computer, routine: &Routine, name: &str) -> Result<(
             routine.id()
         ));
     }
+    if let Some(why) = why_not_started(computer, routine)? {
+        computer.tell(format!("  its last run did not start: {why}. When that is repaired: `pulsar run {}`", routine.id()));
+    }
     let lines = routine.lines();
     if !lines.is_empty() {
         let mark = |mark: &str| if mark.is_empty() { String::new() } else { format!(", for tasks with the label {mark}") };
@@ -295,17 +298,28 @@ fn constellation(computer: &Computer, routine: &Routine, name: &str) -> Result<(
     Ok(())
 }
 
-/// The folder of the last run, when nothing runs and it has no record. A full disk is the usual reason: nothing else can
-/// say it then, since that note could not be written either.
+/// Why the last run did not start, when nothing runs now. A run that starts takes it away.
+fn why_not_started(computer: &Computer, routine: &Routine) -> Result<Option<String>> {
+    let Some(last) = runs::last(computer, routine.id())? else { return Ok(None) };
+    if last.text("outcome") != "preflight-failed" || runs::active(computer, routine)?.is_some() {
+        return Ok(None);
+    }
+    let why = last.text("summary").lines().next().unwrap_or("");
+    Ok((!why.is_empty()).then(|| plain_line(why).trim_end_matches('.').to_string()))
+}
+
+/// The folder of the last run, when nothing runs and it holds nothing. The record of a run of a constellation is all that its
+/// folder holds, so this one could not be written. A full disk is the usual reason, and then no other note can say it.
 fn no_record(computer: &Computer, routine: &Routine) -> Result<Option<PathBuf>> {
     let Some(folder) = runs::of(computer, routine.id()).pop() else { return Ok(None) };
-    if runs::record(&folder)?.is_some() || runs::active(computer, routine)?.is_some() {
+    let empty = |folder: &Path| std::fs::read_dir(folder).is_ok_and(|mut inside| inside.next().is_none());
+    if !empty(&folder) || runs::active(computer, routine)?.is_some() {
         return Ok(None);
     }
     // A run that just began holds this lock before it has its note.
     let free = files::lock(computer, &format!("{}.lock", routine.id()), false)?.is_some();
     // It can have ended with its record since the first look.
-    Ok((free && runs::record(&folder)?.is_none()).then_some(folder))
+    Ok((free && empty(&folder)).then_some(folder))
 }
 
 /// What of a repository binds the agents of everybody.

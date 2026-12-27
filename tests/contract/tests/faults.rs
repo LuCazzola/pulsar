@@ -1,5 +1,8 @@
-//! What breaks at night, when nobody looks: the clock jumps, and two computers reach for one task (#486).
+//! What breaks at night, when nobody looks: a full disk, a GitHub that never answers, a clock that jumps and two computers
+//! that reach for one task (#486).
 use std::fs;
+use std::net::TcpListener;
+use std::time::{Duration, Instant};
 
 use contract::github::bot;
 use contract::stage::{TARGET, config, does};
@@ -181,4 +184,35 @@ fn a_disk_that_fills_in_the_middle_of_a_run_loses_no_file_and_is_told_until_a_ru
     assert_eq!((next.code, world.worked().len()), (Some(0), 3), "{next:?}");
     let status = world.pulsar(&["status"]);
     assert!(!status.out.contains("left no record"), "{status:?}");
+}
+
+/// GitHub takes the connection of the runner's own request and never answers. The request ends after 30 seconds, which is
+/// most of the time of this case. `gh` and `git` have longer times, of 2 and 30 minutes, which no case can wait for.
+///
+/// Covers: run
+#[test]
+fn a_github_that_never_answers_the_runner_starts_no_session_and_is_told() {
+    let mut world = world!();
+    world.agent("zoe", "code");
+    world.constellation("squad", "agents = [\"zoe\"]\n");
+    world.sync();
+    world.plays("zoe", json!([idle()]));
+    // It takes connections into its queue, and nothing reads them.
+    let silent = TcpListener::bind("127.0.0.1:0").expect("a port of this computer");
+    let real = world.github.url();
+    world.set("PULSAR_GITHUB_API", &format!("http://{}", silent.local_addr().expect("its address")));
+    let begin = Instant::now();
+    let ran = world.pulsar(&["run", "demo-squad"]);
+    assert!(begin.elapsed() < Duration::from_secs(45), "{:?}: {ran:?}", begin.elapsed());
+    assert!(ran.code != Some(0) && world.sessions().is_empty(), "a session started blind: {ran:?}");
+    world.set("PULSAR_GITHUB_API", &real); // so that `status` waits for nothing
+    let status = world.pulsar(&["status"]);
+    let [line] = &status.lines_with(&["GitHub could not be reached"])[..] else { panic!("one line: {status:?}") };
+    assert!(line.contains("`pulsar run demo-squad`"), "{line}");
+
+    // GitHub is back.
+    let next = world.pulsar(&["run", "demo-squad"]);
+    assert_eq!((next.code, world.worked().len()), (Some(0), 1), "{next:?}");
+    let status = world.pulsar(&["status"]);
+    assert!(!status.out.contains("GitHub could not be reached"), "{status:?}");
 }
