@@ -37,6 +37,7 @@ fn each_kind() -> Vec<(&'static str, Value)> {
         ("milestone-due", json!({"number": 3, "due": "2099-03-01"})),
         ("talk-start", json!({"talk": talk, "about": "new", "wish": "words-of-a-thief"})),
         ("talk-answer", json!({"talk": talk, "count": 0, "value": "words-of-a-thief"})),
+        ("milestone-way", json!({"number": 3, "branch": "agents/pulsar/thief", "next": "", "ask": "never"})),
         ("talk-create", json!({"talk": talk})),
         ("talk-cancel", json!({"talk": talk})),
         ("ask-about", json!({"item": "pull-30", "text": "words-of-a-thief", "at": null})),

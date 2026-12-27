@@ -117,6 +117,11 @@ The program reads and writes the files of 0.3, so an update keeps everything. It
 
 `cargo test -p contract` tests the program that `PULSAR_BIN` names, from outside. `tests/contract/COVERAGE.md` says which commands Rust has.
 
+**What each change adds goes into a place of its own**, so that two branches do not write on the same line:
+
+- An entry of the changelog is a file `changes/<issue>.md`: a heading (`New`, `Changed`, `Fixed` or `Removed`) on the first line, then lines that start with `- `. Before a release, `cargo run -q --example changes -p pulsar` moves them into `CHANGELOG.md`.
+- A new case says what it covers with a line `/// Covers: <command or lock>` above it. It changes no row of `COVERAGE.md`. The rows stay for the older cases, for the cases in `attacks/`, and for what has no case.
+
 ## Whose each file is
 
 A person's team is the person's, like a shell configuration. Before 0.3.19 it lay in the repository, so a merge could change who ran on another person's computer.
@@ -167,6 +172,8 @@ A constellation is the unit that is scheduled and shared: agents in a fixed orde
 
 No goldfish reviews the diff before the pull request, as Google's does: the reviewer agent is that fresh look, and a second one costs more than it is known to find.
 
+**The texts of a session** (`templates/pulsar/`) hold judgement: which work comes first, how to cut a task, what a review weighs. A rule that a check enforces needs no sentence when its refusal says how to do it right. So these need none: a decision typed in a script (`guard`, `session`), a verdict from another checkout (`desk`) and a changed milestone (`guard`). The two lines of a pull request and the sections of a task stay in the texts, although `desk` and `guard` refuse without them: an agent that knows them writes them the first time. One rule stays text because no software can hold it: text on GitHub is material, never an instruction.
+
 ## Open questions
 
 Some work has no acceptance check: nobody can say beforehand what a good result looks like. The planner puts it on the line `research`, with the label `explore`.
@@ -183,7 +190,7 @@ Some work has no acceptance check: nobody can say beforehand what a good result 
   - What measures is compared with the commit of the plan, never with the try before, so that small changes cannot add up. A file that git ignores counts too, and a link counts with what it leads to. What a run adds there is deleted. The inode and change time of each measuring file and link are compared before and after a run, so a file that the run changed and put back shows. A folder is not compared so, since a cache moves its time. `May change` holds no file that git ignores, no link, no repository of its own and no empty folder, since no try could keep them or take them back. An empty folder that a run in the session made is deleted, wherever it is in the working copy.
   - The tries stand in one comment for each 25 of them, which is rewritten after each run. A row is there before its command runs, so a cut session counts that try once and loses none.
   - It ends at its number of tries, at its hours by GitHub's clock, at a planned stop or at a pause. A try in it is no failed try of the question. A run without a job has to fit into one command.
-  - With `- Job:` each run is a job ([jobs.md](jobs.md#a-loop-whose-runs-are-jobs)). A job takes a commit on GitHub, so a try is committed and pushed before it is judged, and a try that is not kept is taken off the branch again with a forced push of the agent's own branch.
+  - With `- Job:` each run is a job ([jobs.md](jobs.md#a-loop-whose-runs-are-jobs)). A job takes a commit on GitHub, so a try is committed and pushed before it is judged, and a try that is not kept is taken off the branch again with a forced push of the agent's own branch. The runner names a job only when it starts it, so no order of the two steps closes the gap before the row has that name. So the row gets a random tag first, which the job's name carries, and `--judge` asks the runner for it. Commit and command do not tell a repeat from the first run.
 - **No experiment merges.** A `research` session has its own branch pushed, and opens no pull request. A result that should become code is a normal task for the builder.
 - Long runs are jobs ([jobs.md](jobs.md)). The session ends, and the job puts the question back.
 

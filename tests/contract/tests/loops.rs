@@ -88,7 +88,8 @@ fn job_ends(stage: &Stage, jobs: usize) {
     let all = || {
         let folders = std::fs::read_dir(stage.world.path("state/jobs")).into_iter().flatten().flatten();
         let files = folders.map(|entry| entry.path().join("job.json")).filter(|path| path.is_file());
-        files.map(|path| json_file(&path)).filter(|job| job["name"] == "loop of #5").collect::<Vec<_>>()
+        let of_the_loop = |job: &Value| job["name"].as_str().is_some_and(|name| name.starts_with("loop of #5 ["));
+        files.map(|path| json_file(&path)).filter(of_the_loop).collect::<Vec<_>>()
     };
     stage.world.wait_for("the end of the job", || {
         stage.world.pulsar(&["job-look"]);
@@ -134,17 +135,24 @@ fn a_loop_whose_runs_are_jobs_goes_on_over_sessions() {
         let change = format!("in:echo {model} > model.txt");
         session(&stage, &[go_on.clone(), change, format!("pulsar loop 5 --try 'to {model}'")])[2].clone()
     };
-    let said = judge(&table(1));
+    // The notebook of a session that ended after its job started: the text before the one that names the job.
+    let unnamed = |id: u64| {
+        let sent = stage.sent("PATCH", &format!("/issues/comments/{id}"));
+        let text = sent.iter().rev().nth(1).and_then(|body| body["body"].as_str()).expect("an earlier text").to_string();
+        assert!(text.contains("| running job ~"), "{text}");
+        text
+    };
+    let said = judge(&unnamed(1));
     assert!(said.contains("the start is 1"), "{said}");
 
     let said = attempt(&table(0), "3");
     assert!(said.contains("try 1: job j"), "{said}");
     let candidate = stage.tip(MINE);
     job_ends(&stage, 2);
-    let said = judge(&table(0));
+    let said = judge(&unnamed(0));
     assert!(said.contains("try 1: 3. The repeat: job j"), "{said}");
     job_ends(&stage, 3);
-    let said = judge(&table(0));
+    let said = judge(&unnamed(0));
     assert!(said.contains(&format!("kept as {candidate}")), "{said}");
     assert_eq!(stage.tip(MINE), candidate);
 

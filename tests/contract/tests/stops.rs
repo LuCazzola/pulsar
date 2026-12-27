@@ -362,6 +362,7 @@ fn handed(session: &Value) -> bool {
     told
 }
 
+/// Covers: `run`
 #[test]
 fn a_refused_start_keeps_what_a_cut_session_left_for_the_next() {
     let limits = |world: &World| world.path("state/limits");
@@ -411,6 +412,7 @@ fn a_refused_start_keeps_what_a_cut_session_left_for_the_next() {
     }
 }
 
+/// Covers: `run`
 #[test]
 fn a_session_with_the_hand_over_that_is_cut_goes_on_itself() {
     let world = cut_world(COMMITS, vec![json!({"error": true}), json!({})]);
@@ -424,6 +426,7 @@ fn a_session_with_the_hand_over_that_is_cut_goes_on_itself() {
     assert!(!world.path(CUT).exists());
 }
 
+/// Covers: `run`
 #[test]
 fn a_refused_start_hands_over_no_copy_that_is_unsafe_or_gone() {
     // The cut session changed a protected file itself: nothing of its copy is read, at this try or a later one.

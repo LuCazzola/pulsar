@@ -127,6 +127,7 @@ In a terminal, in the repo's folder. `pulsar --help` lists the rest.
 | Command | Does |
 |---|---|
 | `pulsar status`, `pulsar list` | The settings in use; every constellation with its next start |
+| `pulsar milestone way <number>` | Changes the branch of a goal, where it goes next, and when you are asked to merge |
 | `pulsar set <name>.<key> <value>` | Changes a setting on this computer only, such as `builder.model opus` or `dev-squad.enabled off` |
 | `pulsar constellation add <name> <agent>…` | Makes a constellation on this computer only. `agents`, `remove` and `back` too. The page does the same |
 | `pulsar team save <file>`, `take <file>` | Puts your own agents, teams and methods in one file for a colleague; takes theirs, after you read it |

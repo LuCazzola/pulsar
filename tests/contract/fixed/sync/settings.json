@@ -55,9 +55,9 @@
   },
   {
     "from": "repository",
-    "repository": "claude-opus-5-5",
+    "repository": "claude-opus-5-6",
     "setting": "bug-squad.builder.model",
-    "value": "claude-opus-5-5"
+    "value": "claude-opus-5-6"
   },
   {
     "from": "repository",
@@ -97,9 +97,9 @@
   },
   {
     "from": "repository",
-    "repository": "claude-opus-5-5",
+    "repository": "claude-opus-5-6",
     "setting": "bug-squad.reviewer.model",
-    "value": "claude-opus-5-5"
+    "value": "claude-opus-5-6"
   },
   {
     "from": "repository",
@@ -187,9 +187,9 @@
   },
   {
     "from": "repository",
-    "repository": "claude-opus-5-5",
+    "repository": "claude-opus-5-6",
     "setting": "code-gardeners.gardener.model",
-    "value": "claude-opus-5-5"
+    "value": "claude-opus-5-6"
   },
   {
     "from": "repository",
@@ -229,9 +229,9 @@
   },
   {
     "from": "repository",
-    "repository": "claude-opus-5-5",
+    "repository": "claude-opus-5-6",
     "setting": "code-gardeners.reviewer.model",
-    "value": "claude-opus-5-5"
+    "value": "claude-opus-5-6"
   },
   {
     "from": "repository",
@@ -319,9 +319,9 @@
   },
   {
     "from": "repository",
-    "repository": "claude-opus-5-5",
+    "repository": "claude-opus-5-6",
     "setting": "dev-squad.planner.model",
-    "value": "claude-opus-5-5"
+    "value": "claude-opus-5-6"
   },
   {
     "from": "repository",
@@ -361,9 +361,9 @@
   },
   {
     "from": "repository",
-    "repository": "claude-opus-5-5",
+    "repository": "claude-opus-5-6",
     "setting": "dev-squad.builder.model",
-    "value": "claude-opus-5-5"
+    "value": "claude-opus-5-6"
   },
   {
     "from": "repository",
@@ -403,9 +403,9 @@
   },
   {
     "from": "repository",
-    "repository": "claude-opus-5-5",
+    "repository": "claude-opus-5-6",
     "setting": "dev-squad.reviewer.model",
-    "value": "claude-opus-5-5"
+    "value": "claude-opus-5-6"
   },
   {
     "from": "repository",
@@ -493,9 +493,9 @@
   },
   {
     "from": "repository",
-    "repository": "claude-opus-5-5",
+    "repository": "claude-opus-5-6",
     "setting": "dream-team.planner.model",
-    "value": "claude-opus-5-5"
+    "value": "claude-opus-5-6"
   },
   {
     "from": "repository",
@@ -535,9 +535,9 @@
   },
   {
     "from": "repository",
-    "repository": "claude-opus-5-5",
+    "repository": "claude-opus-5-6",
     "setting": "dream-team.builder.model",
-    "value": "claude-opus-5-5"
+    "value": "claude-opus-5-6"
   },
   {
     "from": "repository",
@@ -577,9 +577,9 @@
   },
   {
     "from": "repository",
-    "repository": "claude-opus-5-5",
+    "repository": "claude-opus-5-6",
     "setting": "dream-team.reviewer.model",
-    "value": "claude-opus-5-5"
+    "value": "claude-opus-5-6"
   },
   {
     "from": "repository",
@@ -619,9 +619,9 @@
   },
   {
     "from": "repository",
-    "repository": "claude-opus-5-5",
+    "repository": "claude-opus-5-6",
     "setting": "dream-team.scientist.model",
-    "value": "claude-opus-5-5"
+    "value": "claude-opus-5-6"
   },
   {
     "from": "repository",
@@ -661,9 +661,9 @@
   },
   {
     "from": "repository",
-    "repository": "claude-opus-5-5",
+    "repository": "claude-opus-5-6",
     "setting": "dream-team.reviewer-2.model",
-    "value": "claude-opus-5-5"
+    "value": "claude-opus-5-6"
   },
   {
     "from": "repository",
@@ -751,9 +751,9 @@
   },
   {
     "from": "repository",
-    "repository": "claude-opus-5-5",
+    "repository": "claude-opus-5-6",
     "setting": "research-lab.planner.model",
-    "value": "claude-opus-5-5"
+    "value": "claude-opus-5-6"
   },
   {
     "from": "repository",
@@ -793,9 +793,9 @@
   },
   {
     "from": "repository",
-    "repository": "claude-opus-5-5",
+    "repository": "claude-opus-5-6",
     "setting": "research-lab.scientist.model",
-    "value": "claude-opus-5-5"
+    "value": "claude-opus-5-6"
   },
   {
     "from": "repository",
@@ -835,9 +835,9 @@
   },
   {
     "from": "repository",
-    "repository": "claude-opus-5-5",
+    "repository": "claude-opus-5-6",
     "setting": "research-lab.reviewer-2.model",
-    "value": "claude-opus-5-5"
+    "value": "claude-opus-5-6"
   },
   {
     "from": "repository",
@@ -1067,9 +1067,9 @@
   },
   {
     "from": "repository",
-    "repository": "claude-opus-5-5",
+    "repository": "claude-opus-5-6",
     "setting": "task-radar.planner.model",
-    "value": "claude-opus-5-5"
+    "value": "claude-opus-5-6"
   },
   {
     "from": "repository",

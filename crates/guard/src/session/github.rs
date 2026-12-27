@@ -79,6 +79,15 @@ struct Change {
     queues: bool,
 }
 
+/// A text that a call gives an issue, as far as the attack cases ask.
+pub(super) struct NewText {
+    number: String,
+    body: String,
+    unread: bool,
+    changing: bool,
+    milestone: Option<String>,
+}
+
 /// Each issue that `gh issue edit` names, and never none. A word that is no option, no value of one and no issue can name
 /// an issue in a way that no rule reads, so it is refused.
 fn edited(rest: &[String]) -> Result<Vec<String>> {
@@ -870,17 +879,35 @@ impl Session<'_> {
             let Some(body) = body.as_deref().filter(|body| unread || changing || strict::has_attacks(body)) else { continue };
             let found = self.get(&format!("/issues/{}", number.trim_matches(['\'', '"', '#'])))?;
             let has = found["labels"].as_array().into_iter().flatten().filter_map(|one| one["name"].as_str());
-            if !queues && !self.queues(has.map(Label::of)) {
-                continue;
+            let milestone = milestone.clone().or_else(|| self.issue_milestone(&found));
+            let text = NewText { number: number.clone(), body: body.into(), unread, changing, milestone };
+            if queues || self.queues(has.map(Label::of)) {
+                self.judge_text(&text)?;
+            } else {
+                self.unqueued.push(text);
             }
-            if changing {
-                return refuse(HOW_TO_SETTLE);
+        }
+        Ok(())
+    }
+
+    /// A new text of a task that is in the queue, or that goes there.
+    fn judge_text(&mut self, text: &NewText) -> Result {
+        if text.changing {
+            return refuse(HOW_TO_SETTLE);
+        }
+        if text.unread {
+            return refuse(HOW_TO_GIVE_A_TEXT);
+        }
+        self.lists_its_attacks(&text.number, &text.body, text.milestone.as_deref())
+    }
+
+    /// A call that queues an issue is judged by the text that GitHub has before the line runs. So a text that another call of
+    /// the line gives the same issue is judged like one of a queued task, in either order.
+    pub(super) fn queued_texts(&mut self) -> Result {
+        for text in std::mem::take(&mut self.unqueued) {
+            if text.number.trim_matches(['\'', '"', '#']).parse().is_ok_and(|number| self.queued.contains(&number)) {
+                self.judge_text(&text)?;
             }
-            if unread {
-                return refuse(HOW_TO_GIVE_A_TEXT);
-            }
-            let now = milestone.clone().or_else(|| self.issue_milestone(&found));
-            self.lists_its_attacks(number, body, now.as_deref())?;
         }
         Ok(())
     }
@@ -1068,6 +1095,7 @@ impl Session<'_> {
     fn moved(&mut self, number: &str, gets: [bool; 4]) -> Result {
         let [queues, readies, takes, reviews] = gets;
         if queues {
+            self.queued.extend(number.trim_matches(['\'', '"', '#']).parse::<u64>());
             self.trusted_issue(number, Doing::Queueing)?;
         }
         if readies {
