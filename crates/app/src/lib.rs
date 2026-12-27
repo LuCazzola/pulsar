@@ -23,6 +23,7 @@ use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use base::computer::PersonsUmask;
 use base::door::secret;
 use base::text::sha256;
 use base::{Computer, Fault, Result, fail, files};
@@ -163,7 +164,9 @@ pub fn start(computer: &Computer, program: &Path, words: &[&str]) -> Result<u16>
     // In a group of its own, so it goes on when this program or its terminal ends.
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
     command.args(words).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    command.spawn().map_err(|error| Fault::at(program, format!("the app did not start: {error}")))?;
+    // The app reads the person's umask for its own, such as for the checkout of a link. It closes it before it writes.
+    let started = PersonsUmask::of_this_start().lend(|| command.spawn());
+    started.map_err(|error| Fault::at(program, format!("the app did not start: {error}")))?;
     let end = Instant::now() + START_TIME;
     while Instant::now() < end {
         // The new app writes its port after it has its lock. Only then is the lock looked at, so no look takes it first.
