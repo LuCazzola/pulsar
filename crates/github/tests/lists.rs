@@ -224,7 +224,9 @@ fn a_check_that_a_strangers_pull_request_started_counts_for_nothing() {
         run(3, "pull_request", owner(), fork),
         run(4, "pull_request", mallory(), here.clone()),
         run(5, "pull_request_target", mallory(), Value::Null),
-        run(6, "pull_request_target", owner(), here),
+        run(6, "pull_request_target", owner(), here.clone()),
+        // The agents' push to the branch of a stranger's pull request: GitHub names the pusher, not who opened it.
+        run(7, "pull_request", app(), here),
     ]);
     for (checks, said) in [
         (vec![check(2, "success")], Checks::None),
@@ -232,6 +234,9 @@ fn a_check_that_a_strangers_pull_request_started_counts_for_nothing() {
         (vec![check(4, "failure"), check(5, "failure")], Checks::None),
         (vec![check(1, "failure"), check(2, "success")], Checks::Failure),
         (vec![check(6, "failure")], Checks::Failure),
+        // The known limit of docs/safety.md: such a run cannot be told from the agents' own, so it counts.
+        (vec![check(7, "success")], Checks::Success),
+        (vec![check(7, "failure")], Checks::Failure),
         // A check of another program belongs to no run, and counts as ever.
         (vec![check(9, "failure")], Checks::Failure),
     ] {

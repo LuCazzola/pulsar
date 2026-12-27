@@ -60,7 +60,8 @@ pub fn checks_of(github: &impl Asks, sha: &str) -> Result<Checks> {
     checks(github, None, sha)
 }
 
-/// The same, and those that a stranger's pull request between two branches of this repository started say nothing either.
+/// The same, and those that a stranger started with a pull request between two branches of this repository say nothing either:
+/// its opening, and each later event of theirs. After a push of the agents such a pull request's checks count.
 pub fn checks_for(github: &impl Asks, policy: &Policy, sha: &str) -> Result<Checks> {
     checks(github, Some(policy), sha)
 }
@@ -78,6 +79,10 @@ fn checks(github: &impl Asks, policy: Option<&Policy>, sha: &str) -> Result<Chec
 
 /// The check suites of the workflow runs that a pull request from a fork, or one of a stranger, started on this commit.
 /// Such a pull request can stand on any branch, so GitHub runs other checks for it than for the agents' own.
+///
+/// The limit: a run names who caused its event, not who opened its pull request. A push to the branch of a stranger's
+/// pull request between two branches here starts a run whose actor is the pusher, and it counts. The run's list of pull
+/// requests holds each one on that head, so it does not tell which one started it.
 fn strange_suites(github: &impl Asks, policy: Option<&Policy>, sha: &str) -> Result<BTreeSet<u64>> {
     #[derive(Deserialize)]
     struct Repo {
