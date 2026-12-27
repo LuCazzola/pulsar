@@ -96,12 +96,11 @@ impl Screen {
             *held(&self.work) = Some(Work { act, lines: Vec::new(), ok: None });
             let slot = self.work.clone();
             scope.spawn(move || {
-                let hear = |line| {
+                let mut hear = |line| {
                     if let Some(work) = held(&slot).as_mut() {
                         work.lines.push(line);
                     }
                 };
-                let mut hear = hear;
                 let done = pulsar.change_version(act, &mut hear);
                 let ok = done.is_ok();
                 if let Err(fault) = done {
