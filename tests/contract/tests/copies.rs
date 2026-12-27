@@ -448,7 +448,7 @@ echo $n > task-$n.txt && git add task-$n.txt && git commit -q -m task && pulsar 
     let claims = || stage.locks().iter().filter(|lock| lock.contains("/issue-")).count();
     for round in 1..=2 {
         runs = together(world, runs, &["go-1", "go-2"], || {
-            let mut missing = without_session(world, &agents, round as usize);
+            let mut missing = without_session(world, &agents, round);
             if claims() != 3 {
                 missing.push(format!("a task for each copy: {} of 3 are claimed", claims()));
             }
