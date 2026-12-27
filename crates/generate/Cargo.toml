@@ -8,6 +8,7 @@ publish = false
 
 [dev-dependencies]
 base = { workspace = true }
+contract = { workspace = true }
 desk = { workspace = true }
 github = { workspace = true }
 guard = { workspace = true }

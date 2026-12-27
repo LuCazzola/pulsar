@@ -306,18 +306,19 @@ fn raw(port: u16, bytes: &[u8]) -> String {
     String::from_utf8_lossy(&answer).into_owned()
 }
 
-/// The requests with words of their own: the method, the address, the header that holds them, "" for the body, and good words.
-const OWN: [(&str, &str, &str, &str); 3] = [
-    ("POST", "/act", "X-Act", r#"{"act":"stop","job":"j0123abcd"}"#),
-    ("POST", "/repositories/accept", "X-Look", "0123456789abcdef"),
-    ("POST", "/request?repo=demo", "", r#"{"v":1,"do":"pause","id":"0b5f3d9a-1111-2222-3333-444455556666"}"#),
+/// The requests with words of their own: the method, the address, the header that holds them, "" for the body, good words, and
+/// the other headers that the request needs to reach their reader.
+const OWN: [(&str, &str, &str, &str, &str); 3] = [
+    ("POST", "/act", "X-Act", r#"{"act":"stop","job":"j0123abcd"}"#, ""),
+    ("POST", "/repositories/accept", "X-Look", "0123456789abcdef", "X-Branch: \r\n"),
+    ("POST", "/request?repo=demo", "", r#"{"v":1,"do":"pause","id":"0b5f3d9a-1111-2222-3333-444455556666"}"#, ""),
 ];
 
 /// Generated requests, as `crates/generate` breaks a good one. Without the session, each gets the one refusal or nothing.
 #[test]
 fn a_broken_request_gets_the_one_refusal_and_the_app_goes_on() {
-    let mut world = world!();
-    let app = opened(&mut world);
+    // With a linked repository: without one, `/request` ends before it reads its body.
+    let (_world, app) = linked();
     let port = app.port;
     let whole = |method: &str, address: &str, more: &str| format!("{method} {address} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{more}\r\n");
     let refusal = raw(port, whole("GET", "/state", "X-Session: wrong\r\n").as_bytes());
@@ -333,6 +334,23 @@ fn a_broken_request_gets_the_one_refusal_and_the_app_goes_on() {
             whole("POST", "/request?repo=demo", &format!("{with}Content-Length: 2\r\n")) + "{}",
         ]
     };
+    // A request of `OWN` with a valid session, and these bytes as its words.
+    let with_words = |own: usize, given: &[u8]| {
+        let (method, address, header, _, more) = OWN[own];
+        let session = format!("X-Session: {}\r\n{more}", app.session);
+        if header.is_empty() {
+            let head = format!("{session}Content-Length: {}\r\n", given.len());
+            [whole(method, address, &head).into_bytes(), given.to_vec()].concat()
+        } else {
+            let value: String = given.iter().map(|byte| format!("%{byte:02X}")).collect();
+            whole(method, address, &format!("{session}{header}: {value}\r\n")).into_bytes()
+        }
+    };
+    // Unbroken, each gets past every refusal. Else the broken ones would try nothing.
+    for (own, (_, address, _, good, _)) in OWN.iter().enumerate() {
+        let answer = raw(port, &with_words(own, good.as_bytes()));
+        assert!(answer.starts_with("HTTP/1.1 200 "), "{address} with good words: {answer}");
+    }
     let strange = goods("wrong");
     let number = |name: &str| std::env::var(name).ok().map(|value| value.parse::<u64>().expect("a number"));
     let (start, many) = (number("GENERATE_SEED").unwrap_or(1), 600);
@@ -345,17 +363,11 @@ fn a_broken_request_gets_the_one_refusal_and_the_app_goes_on() {
         let said = String::from_utf8_lossy(&input[..input.len().min(300)]).into_owned();
         assert!(answer.is_empty() || answer == refusal || page, "seed {seed}: {said:?} got {answer}");
         // With the session, a whole request reaches the reader of its words. So an empty answer is a fault, such as a panic.
-        let (method, address, header, good) = OWN[seed as usize % OWN.len()];
+        let own = seed as usize % OWN.len();
+        let (_, address, _, good, _) = OWN[own];
         let broken = hostile::broken(&mut seeded, good.as_bytes());
         let broken = &broken[..broken.len().min(2_000)];
-        let value: String = broken.iter().map(|byte| format!("%{byte:02X}")).collect();
-        let request = if header.is_empty() {
-            let head = format!("X-Session: {}\r\nContent-Length: {}\r\n", app.session, broken.len());
-            [whole(method, address, &head).into_bytes(), broken.to_vec()].concat()
-        } else {
-            whole(method, address, &format!("X-Session: {}\r\n{header}: {value}\r\n", app.session)).into_bytes()
-        };
-        let answer = raw(port, &request);
+        let answer = raw(port, &with_words(own, broken));
         let said = String::from_utf8_lossy(broken).into_owned();
         assert!(answer.starts_with("HTTP/1.1 "), "seed {seed}, {address} with {said:?}: no answer");
     }

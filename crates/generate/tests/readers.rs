@@ -7,10 +7,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, Permissions};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use base::Computer;
 use base::systemd::Systemd;
+use contract::GitHub;
+use contract::github::{CLIENT_ID, key};
+use desk::hands::Environment;
+use desk::{Hands, Locks, Moment, Name};
 use generate::hostile::{Case, Read};
+use github::api::Api;
 use jiff::Timestamp;
 use jiff::civil::date;
 use serde_json::{Value, json};
@@ -18,6 +24,7 @@ use serde_json::{Value, json};
 /// How many inputs the short run makes for a reader of bytes in memory, and for one that reads a file.
 const MEMORY_INPUTS: u64 = 3_000;
 const FILE_INPUTS: u64 = 600;
+const PROJECT: &str = "https://github.com/acme/demo.git";
 
 fn here(path: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join(path)
@@ -334,6 +341,60 @@ fn blocks_of_comments() {
     });
 }
 
+// --- locks on GitHub --------------------------------------------------------------
+
+/// Each input costs some calls of git, so a lock gets fewer than a reader of bytes.
+const LOCK_INPUTS: u64 = 40;
+
+/// The message of a lock is anybody's text, of any bytes. It is read as `Locks::held` does it: from a repository that stands
+/// for GitHub. Each lock is shown, by a short line of plain characters.
+fn lock_on_github() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let at = folder.path().to_path_buf();
+    let bare = at.join("github.git");
+    let settings = format!("[url \"{}\"]\n\tinsteadOf = {PROJECT}\n", bare.display());
+    fs::write(at.join("gitconfig"), settings).expect("a file");
+    fs::create_dir(&bare).expect("a folder");
+    let git = |folder: &Path, args: &[&str], input: &[u8]| {
+        let mut git = Command::new("git");
+        git.args(args).current_dir(folder);
+        let said = base::programs::answer_to(git, input, Some(60));
+        assert!(said.ok, "git {args:?}: {}", said.err);
+        said.text()
+    };
+    git(&bare, &["init", "-q", "--bare", "."], b"");
+    let tree = git(&bare, &["hash-object", "-t", "tree", "-w", "/dev/null"], b"");
+    for (file, text) in [("demo.app.env", format!("CLIENT_ID={CLIENT_ID}\n")), ("demo.app.pem", key().0.clone())] {
+        base::files::write_whole(&at.join("config").join(file), &text).expect("a file");
+    }
+    let timer = Systemd { units: at.join("units"), live: false };
+    let computer = Computer::at(&at, at.join("state"), at.join("config"), timer, vec![]);
+    let server = GitHub::start();
+    let env = [("PATH", std::env::var("PATH").expect("a PATH")), ("HOME", at.display().to_string())]
+        .into_iter()
+        .chain([("GIT_CONFIG_GLOBAL", at.join("gitconfig").display().to_string()), ("GIT_CONFIG_NOSYSTEM", "1".into())]);
+    let env = Environment::of(env.map(|(name, value)| (name.into(), value.into())));
+    let hands = Hands::with(&computer, "demo", PROJECT, Api::at(&server.url()), env).expect("a token");
+    let good =
+        r#"{"owner": "0123456789abcdef/demo-builder", "computer": "far", "at": "2026-03-01T10:00:00Z", "sign": "0123", "person": "o"}"#;
+    case("lock", &[good], LOCK_INPUTS, move |message| {
+        let _keep = (&folder, &server);
+        // A commit by hand: `git commit-tree` takes no message with a zero byte, and somebody else can write one.
+        let head = format!("tree {tree}\nauthor x <x@x> 0 +0000\ncommitter x <x@x> 0 +0000\n\n");
+        let commit = [head.as_bytes(), message].concat();
+        let sign = git(&bare, &["hash-object", "-t", "commit", "-w", "--literally", "--stdin"], &commit);
+        git(&bare, &["update-ref", "refs/pulsar/locks/issue-1", &sign], b"");
+        let locks = Locks::with_clock(&computer, "demo", "demo-reader", || Ok(Moment { wall: 0.0, running: 0.0, start: "first".into() }));
+        let held = locks.expect("the locks").held(&hands).expect("a lock that cannot be read stops no list");
+        let [one] = &held[..] else { panic!("one lock, and {held:?}") };
+        assert_eq!(one.name, Some(Name::Issue(1)));
+        let odd = |c: char| c.is_control() || matches!(c, '`' | '<' | '>' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+        assert!(!one.said.contains(odd), "{one:?}");
+        assert!(one.said.chars().count() < 200, "{one:?}");
+        Some(format!("{held:?}"))
+    });
+}
+
 // --- what an agent's session writes --------------------------------------------------
 
 fn requests_of_a_session() {
@@ -409,6 +470,7 @@ readers! {
     github_issue: "github/src/data.rs";
     milestone_text: "github/src/milestones.rs", "github/src/way.rs";
     blocks_of_comments: "github/src/blocks.rs";
+    lock_on_github: "desk/src/locks.rs";
     requests_of_a_session: "desk/src/request.rs";
     chart_of_an_agent: "page/src/chart.rs";
     hook_input: "guard/src/claude_code.rs";
@@ -458,7 +520,6 @@ const NO_CASE: &[&str] = &[
     "base/src/lines.rs",
     "base/src/places.rs",
     "base/src/repository.rs",
-    "desk/src/locks.rs",
     "github/src/api.rs",
     "github/src/asking.rs",
     "github/src/gh.rs",
