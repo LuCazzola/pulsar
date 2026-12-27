@@ -18,7 +18,7 @@ const item = (id, title, text, state, number, media = null, say = []) => ({id, t
 function project() {
   const agent = (id, more) => ({id, harness: 'spark', model: 'large', effort: 'high', method: '', methods: [], max_minutes: 60, max_tasks: 6, ...more});
   const builder = () => agent('builder', {max_minutes: 120, max_tasks: 3, method: 'lion', methods: ['lion', 'elephant-goldfish']});
-  const c = (id, does, schedule, agents, more) => ({id, does, on: true, by_hand: false, schedule, timezone: '', next: '', rounds: 1, loop: [], agents, running: null, ...more});
+  const c = (id, does, schedule, agents, more) => ({id, does, on: true, by_hand: false, schedule, timezone: '', next: '', rounds: 1, loop: [], agents, running: null, most: 4, copies: [], ...more});
   return {
     v: 1, written: ago(0), repo: 'example/tidepool', runner: '0.3.20', paused: false,
     available: {agents: [
@@ -39,7 +39,7 @@ function project() {
         context: ['The agent made the water darker, so that the curve is easy to read in the sun. You wanted to show it to three friends.', 'Their words decide if the dark water stays. Until then, the change is not in the app.']}],
     constellations: [
       c('dream-team', 'Builds what is clear, and answers what is open.', '*-*-* 22:30:00', [agent('planner', {max_minutes: 45, max_tasks: 8}), builder(), agent('reviewer', {model: 'small'}), agent('scientist', {max_minutes: 120, max_tasks: 1}), agent('reviewer-2', {harness: 'ember', model: 'e2', effort: 'deep'})],
-        {first: ['planner'], lines: [{id: 'build', mark: '', agents: ['builder', 'reviewer']}, {id: 'research', mark: 'explore', agents: ['scientist', 'reviewer-2']}], rounds: 3, running: {agent: 'builder', since: ago(24), does: 'Draws the tide curve on the map.', url: at + 'issues/27', branch: 'agents/pulsar/map', restless_until: new Date(Date.now() + 40 * 36e5).toISOString(), stops: ''}}),
+        {first: ['planner'], lines: [{id: 'build', mark: '', agents: ['builder', 'reviewer']}, {id: 'research', mark: 'explore', agents: ['scientist', 'reviewer-2']}], rounds: 3, running: {agent: 'builder', since: ago(24), does: 'Draws the tide curve on the map.', url: at + 'issues/27', branch: 'agents/pulsar/map', run: ago(200), restless_until: new Date(Date.now() + 40 * 36e5).toISOString(), stops: ''}}),
       c('task-radar', 'Reads your answers and queues the next tasks.', 'Mon..Fri *-*-* 13:00:00', [agent('planner')], {on: false}),
       c('code-gardeners', 'Keeps the repository healthy.', 'Sun *-*-* 05:00:00', [agent('gardener', {max_minutes: 90}), agent('reviewer')]),
       c('bug-squad', 'Builds and reviews now, without planning.', '', [builder(), agent('reviewer')], {on: false, by_hand: true, loop: ['builder', 'reviewer']})],

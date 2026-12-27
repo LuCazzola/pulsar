@@ -63,6 +63,30 @@ fn is_over(computer: &Computer, repo: &str, note: &Note) -> Result<bool> {
     Ok(!words.split(|byte| *byte == 0).any(|word| word == b"restless"))
 }
 
+/// How many of a constellation run at once at most, the original among them. The person alone sets it.
+pub fn most(computer: &Computer, repo: &str) -> Result<u64> {
+    Ok(local::read(computer, repo)?.copies.unwrap_or(USUAL))
+}
+
+/// The copies of `original` that ran here and are gone, as routines by which their history is read.
+pub fn ended(computer: &Computer, original: &Routine) -> Vec<Routine> {
+    let (repo, Some(name)) = (original.repo(), original.constellation()) else { return Vec::new() };
+    let gone = |letter: char| {
+        let new = format!("{name}-{letter}");
+        let id = id(repo, &new);
+        if routines::path_of(computer, &id).exists() || !runs::folder(computer, &id).is_dir() {
+            return None;
+        }
+        let mut table = original.0.clone();
+        table.insert("id".into(), id.into());
+        table.insert("constellation".into(), new.into());
+        table.insert("copy".into(), letter.to_string().into());
+        table.insert("schedule".into(), "".into());
+        Some(Routine(table))
+    };
+    ('b'..='z').filter_map(gone).collect()
+}
+
 /// The routines of a copy, made out of those of its original. Empty when the original is gone.
 fn made(computer: &Computer, repo: &str, note: &Note) -> Vec<Routine> {
     let Ok(original) = routines::load(computer, &id(repo, &note.constellation)) else { return Vec::new() };
@@ -170,7 +194,7 @@ pub fn begin(computer: &Computer, original: &Routine) -> Result<Begun> {
     let Some(name) = original.constellation() else { return fail(format!("'{}' is no constellation", original.id())) };
     let _alone = alone(computer, repo)?;
     refresh_alone(computer, repo)?;
-    let most = local::read(computer, repo)?.copies.unwrap_or(USUAL);
+    let most = most(computer, repo)?;
     let running = notes(computer, repo).iter().filter(|note| slug(&note.constellation) == slug(name)).count() as u64;
     if running + 1 >= most {
         return fail(format!(
