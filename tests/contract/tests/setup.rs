@@ -1198,3 +1198,22 @@ fn doctor_makes_no_timer_for_a_repository_that_is_not_on_the_page() {
     assert!(ran.out.contains("note  the control page: not set up here"), "{}", ran.out);
     assert!(!world.systemctl().iter().any(|told| told.contains("pulsar-page")), "{:?}", world.systemctl());
 }
+
+#[test]
+fn doctor_names_a_workflow_that_the_agents_start_and_that_uses_a_secret() {
+    let world = finished();
+    let workflow = |on: &str, secret: &str| format!("on:\n  {on}\njobs:\n  a:\n    env:\n      KEY: ${{{{ secrets.{secret} }}}}\n");
+    world.merge(
+        ACME,
+        &[
+            (".github/workflows/deploy.yml", &workflow("push:", "DEPLOY_KEY")),
+            (".github/workflows/own.yml", &workflow("push:\n    branches: [main]", "DEPLOY_KEY")),
+            (".github/workflows/token.yml", &workflow("push:", "GITHUB_TOKEN")),
+        ],
+    );
+    let ran = world.pulsar(&["doctor"]);
+    let named = ran.lines_with(&["use a secret"]);
+    let named = named.first().unwrap_or_else(|| panic!("no line: {}", ran.out));
+    assert!(named.starts_with("note") && named.contains("deploy.yml"), "{named}");
+    assert!(!named.contains("own.yml") && !named.contains("token.yml"), "{named}");
+}

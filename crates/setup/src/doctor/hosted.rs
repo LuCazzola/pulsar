@@ -1,4 +1,5 @@
 //! What GitHub holds: the locks on the branches, what a workflow may do, the locks of tasks, the labels.
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
@@ -171,6 +172,21 @@ impl Hub<'_> {
                 Err(fault) => report.note(item, not_known(&fault)),
             }
         }
+        // Said only when there is one. It stops nothing: the person decides what the secret is for.
+        match self.workflows_where(|text| starts_on_agents(text) && uses_a_secret(text)) {
+            Ok(found) if found.is_empty() => {}
+            found => report.note(
+                "workflows on the agents' branches that use a secret",
+                match found {
+                    Err(fault) => fault.to_string(),
+                    Ok(named) => format!(
+                        "{}. The agents' code runs there and can read the secret. Start it on your own branches only, or take the \
+                         secret out",
+                        named.join(", ")
+                    ),
+                },
+            ),
+        }
         let item = "workflows that ask for a login that writes";
         match self.writing_workflows() {
             Err(fault) => report.wrong(item, fault.to_string()),
@@ -187,12 +203,17 @@ impl Hub<'_> {
 
     /// The workflows of the default branch that ask for a login that writes code or statuses, but pulsar's own.
     fn writing_workflows(&self) -> Result<Vec<String>> {
+        self.workflows_where(asks_to_write)
+    }
+
+    /// The workflows of the default branch that `wanted` picks by their text, but pulsar's own.
+    fn workflows_where(&self, wanted: impl Fn(&str) -> bool) -> Result<Vec<String>> {
         let main = self.clone.main();
         let listed = self.clone.listed(&main)?;
         let mut asking = Vec::new();
         for (_, path) in listed.iter().filter(|(_, path)| path.starts_with(WORKFLOWS) && path != OWNERS) {
             let text = self.clone.show(&main, path).ok_or_else(|| Fault::new(format!("{} could not be read", plain_line(path))))?;
-            if asks_to_write(&String::from_utf8_lossy(&text)) {
+            if wanted(&String::from_utf8_lossy(&text)) {
                 asking.push(plain_line(&path[WORKFLOWS.len()..]));
             }
         }
@@ -364,12 +385,84 @@ fn who_push(all: &[Value]) -> usize {
     all.iter().filter(|one| one["permissions"]["push"] == true && one["type"] != "Bot").count()
 }
 
+/// A workflow without its comments.
+fn without_remarks(text: &str) -> Cow<'_, str> {
+    static REMARK: LazyLock<Regex> = LazyLock::new(|| pattern("(?m)#.*$"));
+    REMARK.replace_all(text, "")
+}
+
 /// Whether a workflow asks for a login that writes code, statuses or pull requests.
 fn asks_to_write(text: &str) -> bool {
-    static REMARK: LazyLock<Regex> = LazyLock::new(|| pattern("(?m)#.*$"));
     static WRITES: LazyLock<Regex> =
         LazyLock::new(|| pattern(r#"\b(contents|statuses|pull-requests)["']?\s*:\s*["']?write\b|\bpermissions\s*:\s*["']?write-all\b"#));
-    WRITES.is_match(&REMARK.replace_all(text, ""))
+    WRITES.is_match(&without_remarks(text))
+}
+
+/// Whether a workflow uses a secret other than the token that GitHub gives each run.
+fn uses_a_secret(text: &str) -> bool {
+    static SECRET: LazyLock<Regex> =
+        LazyLock::new(|| pattern(r"(?i)\bsecrets\s*(?:\.\s*([a-z_][a-z0-9_-]*)|\[\s*'([^']*)'|\[)|\bsecrets\s*:\s*inherit\b"));
+    let text = without_remarks(text);
+    SECRET.captures_iter(&text).any(|found| {
+        let name = found.get(1).or_else(|| found.get(2));
+        !name.is_some_and(|name| name.as_str().eq_ignore_ascii_case("GITHUB_TOKEN"))
+    })
+}
+
+/// Whether GitHub can start this workflow for a branch of the agents or their pull request. It reads the `on:` block by
+/// its indents, and in doubt says yes: only a list of branches that names none of theirs, or of tags alone, says no.
+fn starts_on_agents(text: &str) -> bool {
+    static ON: LazyLock<Regex> = LazyLock::new(|| pattern(r#"^["']?on["']?\s*:(.*)$"#));
+    static WORD: LazyLock<Regex> = LazyLock::new(|| pattern("[A-Za-z_]+"));
+    const OF_A_BRANCH: [&str; 6] = ["push", "pull_request", "pull_request_target", "create", "delete", "workflow_run"];
+    let text = without_remarks(text);
+    let mut lines = text.lines().filter(|line| !line.trim().is_empty());
+    let Some(first) = lines.by_ref().find_map(|line| ON.captures(line)) else { return false };
+    let inline = first.get(1).map_or("", |found| found.as_str());
+    if !inline.trim().is_empty() {
+        return WORD.find_iter(inline).any(|word| OF_A_BRANCH.contains(&word.as_str()));
+    }
+    // Each trigger with the lines under it.
+    let mut triggers: Vec<(&str, Vec<&str>)> = Vec::new();
+    let mut depth = None;
+    for line in lines.take_while(|line| line.starts_with([' ', '-'])) {
+        let indent = line.len() - line.trim_start().len();
+        if indent <= *depth.get_or_insert(indent) {
+            triggers.push((WORD.find(line).map_or("", |found| found.as_str()), Vec::new()));
+        } else if let Some((_, under)) = triggers.last_mut() {
+            under.push(line);
+        }
+    }
+    triggers.iter().any(|(trigger, under)| OF_A_BRANCH.contains(trigger) && reaches_agents(under))
+}
+
+/// Whether the filters of one trigger let a branch of the agents through.
+fn reaches_agents(under: &[&str]) -> bool {
+    static FILTER: LazyLock<Regex> = LazyLock::new(|| pattern(r"\b(branches-ignore|branches|tags)\s*:(.*)$"));
+    static NAME: LazyLock<Regex> = LazyLock::new(|| pattern(r#"[^\s,\[\]"']+"#));
+    let (mut branches, mut tags, mut listing) = (None::<Vec<&str>>, false, false);
+    for line in under {
+        if let Some(found) = FILTER.captures(line) {
+            let part = |at| found.get(at).map_or("", |one: regex::Match| one.as_str());
+            let (key, rest) = (part(1), part(2));
+            if key == "branches-ignore" {
+                return true;
+            }
+            tags |= key == "tags";
+            listing = key == "branches";
+            if listing {
+                branches.get_or_insert_default().extend(NAME.find_iter(rest).map(|one| one.as_str()));
+            }
+        } else if let Some(item) = line.trim_start().strip_prefix('-').filter(|_| listing) {
+            branches.get_or_insert_default().extend(NAME.find_iter(item).map(|one| one.as_str()));
+        } else {
+            listing = false;
+        }
+    }
+    match branches {
+        Some(names) => names.iter().any(|name| name.starts_with("agents") || name.starts_with(['*', '?', '['])),
+        None => !tags,
+    }
 }
 
 /// Whether GitHub starts the workflow that passes the owner's pull requests. By default a public repository starts none on
@@ -414,6 +507,35 @@ mod tests {
         }
         assert!(said_of_protection(Ok(Value::Null)).is_err());
         assert!(said_of_protection(Ok(json!({}))).is_ok_and(|found| found.is_some()));
+    }
+
+    #[test]
+    fn a_workflow_that_the_agents_start_and_that_uses_a_secret_is_told_apart() {
+        for on in [
+            "on: push",
+            "on: [workflow_dispatch, pull_request]",
+            "on:\n  push:\n",
+            "on:\n  pull_request:\n    paths: [src/**]\n",
+            "'on':\n  push:\n    branches: [main, 'agents/pulsar/*']\n",
+            "on:\n  push:\n    branches:\n      - main\n      - '**'\n",
+            "on:\n  push:\n    branches-ignore: [gh-pages]\n",
+        ] {
+            assert!(starts_on_agents(&format!("{on}\njobs: {{}}\n")), "{on}");
+        }
+        for on in [
+            "on: workflow_dispatch",
+            "on:\n  schedule:\n    - cron: '0 3 * * *'\n",
+            "on:\n  push:\n    tags: ['v*']\n",
+            "on:\n  push:\n    branches: [main]\n  pull_request:\n    branches:\n      - 'release/*'\n",
+        ] {
+            assert!(!starts_on_agents(&format!("{on}\njobs: {{}}\n")), "{on}");
+        }
+        for used in ["${{ secrets.DEPLOY }}", "${{ secrets['NPM'] }}", "secrets: inherit", "${{ secrets[matrix.name] }}"] {
+            assert!(uses_a_secret(used), "{used}");
+        }
+        for none in ["${{ secrets.GITHUB_TOKEN }}", "${{ secrets['github_token'] }}", "# secrets.DEPLOY", "no secrets here"] {
+            assert!(!uses_a_secret(none), "{none}");
+        }
     }
 
     #[test]
