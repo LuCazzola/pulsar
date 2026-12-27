@@ -115,3 +115,70 @@ fn ten_races() {
     }
     assert!(stage.locks().is_empty(), "a session that ended keeps no lock: {:?}", stage.locks());
 }
+
+/// The runner may make no file longer than nothing, from the middle of its session on: each later write of it fails, as on a
+/// full disk. The kernel says "File too large" then, and a full disk says "No space left on device". No case here fills a
+/// disk or needs root.
+fn run_that_cannot_write(world: &World) -> contract::Ran {
+    // The session finds the runner above itself. The signal that would end it at the limit is ignored from its start on, so a
+    // write fails instead, as it does on a full disk.
+    let fill = "p=$PPID; while [ \"$p\" -gt 1 ]; do tr '\\0' ' ' </proc/$p/cmdline | grep -q ' run demo-' && break; \
+                p=$(awk '/^PPid:/ {print $2}' /proc/$p/status); done; prlimit --pid $p --fsize=0:";
+    world.plays("zoe", json!([{"calls": [{"tool": "Bash", "input": {"command": fill}, "inside": true}], "report": "Did it."}]));
+    let mut run = world.command("sh".as_ref());
+    run.args(["-c", "trap '' XFSZ; exec \"$0\" \"$@\""]).arg(contract::program::under_test()).args(["run", "demo-squad"]);
+    let out = run.output().expect("a shell");
+    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+    contract::Ran { code: out.status.code(), out: text(&out.stdout), err: text(&out.stderr) }
+}
+
+/// Each file below `state/` with its text.
+fn state(folder: &std::path::Path, found: &mut std::collections::BTreeMap<std::path::PathBuf, Vec<u8>>) {
+    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+        let kind = entry.file_type().expect("its kind");
+        if kind.is_dir() && entry.file_name() != "work" && entry.file_name() != "repos" {
+            state(&entry.path(), found);
+        } else if kind.is_file() {
+            found.insert(entry.path(), fs::read(entry.path()).unwrap_or_default());
+        }
+    }
+}
+
+/// Covers: run
+#[test]
+fn a_disk_that_fills_in_the_middle_of_a_run_loses_no_file_and_is_told_until_a_run_works() {
+    let world = world!();
+    world.agent("zoe", "code");
+    world.constellation("squad", "agents = [\"zoe\"]\n");
+    world.sync();
+    world.plays("zoe", json!([idle()]));
+    world.pulsar(&["run", "demo-squad"]);
+    let mut before = Default::default();
+    state(&world.path("state"), &mut before);
+
+    let ran = run_that_cannot_write(&world);
+    assert!(ran.code != Some(0) && ran.err.contains("meta.json: File too large"), "{ran:?}");
+    // Each file of before is there and whole, and no part of a write stays behind.
+    let mut after = std::collections::BTreeMap::new();
+    state(&world.path("state"), &mut after);
+    for path in before.keys() {
+        assert!(after.contains_key(path), "{} is gone", path.display());
+    }
+    for (path, text) in &after {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        assert!(!name.starts_with(".") || name == ".lock", "a part of a write: {}", path.display());
+        if path.extension().is_some_and(|kind| kind == "json") {
+            assert!(serde_json::from_slice::<Value>(text).is_ok(), "{} is not whole", path.display());
+        }
+    }
+    let status = world.pulsar(&["status"]);
+    let [line] = &status.lines_with(&["left no record"])[..] else { panic!("one line: {status:?}") };
+    assert!(line.contains("state/runs/demo-squad/") && line.contains("free space, then `pulsar run demo-squad`"), "{line}");
+
+    // There is room again.
+    world.plays("zoe", json!([idle()]));
+    let next = world.pulsar(&["run", "demo-squad"]);
+    assert_eq!((next.code, world.worked().len()), (Some(0), 3), "{next:?}");
+    let status = world.pulsar(&["status"]);
+    assert!(!status.out.contains("left no record"), "{status:?}");
+}

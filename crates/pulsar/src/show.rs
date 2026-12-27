@@ -1,11 +1,12 @@
 //! What `pulsar list`, `logs` and `status` show.
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use base::repository::Clone;
 use base::routines::{self, Routine};
 use base::text::{cut, json, plain_line};
-use base::{Computer, Fault, Result, Table, limit, local, pause, runs, set, tables, trouble};
+use base::{Computer, Fault, Result, Table, files, limit, local, pause, runs, set, tables, trouble};
 use github::branches::{self, Look};
 use github::data::Milestone;
 use github::lines::marks;
@@ -254,6 +255,13 @@ fn constellation(computer: &Computer, routine: &Routine, name: &str) -> Result<(
         number(routine, "max_rounds"),
         if last == "never ran" { last } else { format!("last {last}") }
     ));
+    if let Some(folder) = no_record(computer, routine)? {
+        computer.tell(format!(
+            "  its last run left no record: see that the disk of {} has free space, then `pulsar run {}`",
+            folder.display(),
+            routine.id()
+        ));
+    }
     let lines = routine.lines();
     if !lines.is_empty() {
         let mark = |mark: &str| if mark.is_empty() { String::new() } else { format!(", for tasks with the label {mark}") };
@@ -285,6 +293,19 @@ fn constellation(computer: &Computer, routine: &Routine, name: &str) -> Result<(
         });
     }
     Ok(())
+}
+
+/// The folder of the last run, when nothing runs and it has no record. A full disk is the usual reason: nothing else can
+/// say it then, since that note could not be written either.
+fn no_record(computer: &Computer, routine: &Routine) -> Result<Option<PathBuf>> {
+    let Some(folder) = runs::of(computer, routine.id()).pop() else { return Ok(None) };
+    if runs::record(&folder)?.is_some() || runs::active(computer, routine)?.is_some() {
+        return Ok(None);
+    }
+    // A run that just began holds this lock before it has its note.
+    let free = files::lock(computer, &format!("{}.lock", routine.id()), false)?.is_some();
+    // It can have ended with its record since the first look.
+    Ok((free && runs::record(&folder)?.is_none()).then_some(folder))
 }
 
 /// What of a repository binds the agents of everybody.
