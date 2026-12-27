@@ -3,7 +3,7 @@ use base::constellations::{self, Action};
 use base::repository::Clone as Cached;
 use base::runs::{self, After};
 use base::text::first_written;
-use base::{Fault, Result, Routine, claude_code, pause, routines, set, tables, trouble};
+use base::{Fault, Result, Routine, claude_code, copies, pause, routines, set, tables, trouble};
 use github::{Gh, branches, data, lines, milestones};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
@@ -68,6 +68,8 @@ impl<'a> Actions<'a> {
             Act::Stop { constellation } => Ok(stop::plan(computer, &self.constellation(constellation)?, After::Session)?),
             Act::StopRound { constellation } => Ok(stop::plan(computer, &self.constellation(constellation)?, After::Round)?),
             Act::StopUndo { constellation } => Ok(stop::undo(computer, &self.constellation(constellation)?)?),
+            Act::Another { constellation, until, prefer, after } => self.another(constellation, *until, prefer, after),
+            Act::CopyStop { constellation, started, undo } => self.copy_stop(constellation, started, *undo),
             Act::ConstellationAdd { constellation, does, schedule, agents } => {
                 let add = Action::Add { agents: &texts(agents), description: does, schedule };
                 self.change(constellation, &add, "is there, on this computer.")
@@ -196,7 +198,66 @@ impl<'a> Actions<'a> {
     }
 
     fn restless(&self, name: &Name, until: Timestamp, prefer: &Prefer) -> Done {
-        let (routine, left) = (self.startable(name)?, until.duration_since(Timestamp::now()));
+        let routine = self.startable(name)?;
+        let words = self.restless_words(name, until, prefer)?;
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        routines::start_apart(self.desk.computer, &format!("restless-{}", routine.id()), &words)?;
+        Ok(format!("{name} runs until {}.", local(until)))
+    }
+
+    /// One more copy beside the runs that the person saw.
+    fn another(&self, name: &Name, until: Timestamp, prefer: &Prefer, after: &str) -> Done {
+        let (computer, repo) = (self.desk.computer, self.desk.repo);
+        let routine = self.constellation(name)?;
+        if routine.copy().is_some() {
+            return No::because(format!("{name} is a copy. Start one more of its original."));
+        }
+        if pause::on(computer, repo) {
+            return No::because("Pulsar is paused here. Resume it first.");
+        }
+        let mut starts = Vec::new();
+        for id in copies::running(computer, &routine) {
+            let Ok(one) = base::routines::load(computer, &id) else { continue };
+            starts.extend(runs::active(computer, &one)?.and_then(|note| runs::began(&note)));
+        }
+        if starts.is_empty() {
+            return No::because(format!("{name} does not run now. Switch on Restless to start it."));
+        }
+        if starts.iter().any(|start| start.as_str() > after) {
+            return No::because(format!("A copy of {name} started meanwhile. Look at it, then tap again for one more."));
+        }
+        let most = copies::most(computer, repo)?;
+        if starts.len() as u64 >= most {
+            return No::because(format!("{most} of {name} run at once at most. You change that on your computer."));
+        }
+        let mut words = self.restless_words(name, until, prefer)?;
+        words.push("--another".into());
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        // Its name says what the person saw: systemd refuses a second unit of this name, so two taps start one copy.
+        let seen: String = after.chars().filter(char::is_ascii_digit).collect();
+        if let Err(fault) = routines::start_apart(computer, &format!("another-{}-{seen}", routine.id()), &words) {
+            // What systemd says of a unit that is there, newer and older. Each other fault keeps its own words.
+            let there = ["was already loaded", "already exists"].iter().any(|said| fault.to_string().contains(said));
+            return if there { No::because(format!("A copy of {name} is starting already.")) } else { Err(fault.into()) };
+        }
+        Ok(format!("One more of {name} starts, until {}.", local(until)))
+    }
+
+    /// Stop the run that began at `started`, or take that stop back. Another run under the same name is left alone.
+    fn copy_stop(&self, name: &Name, started: &str, undo: bool) -> Done {
+        let computer = self.desk.computer;
+        let gone = || No(format!("That run of {name} has ended, so nothing changed."));
+        let routine = self.constellation(name).map_err(|_| gone())?;
+        let began = runs::active(computer, &routine)?.and_then(|note| runs::began(&note));
+        if began.as_deref() != Some(started) {
+            return Err(gone());
+        }
+        Ok(if undo { stop::undo(computer, &routine)? } else { stop::plan(computer, &routine, After::Session)? })
+    }
+
+    /// What `pulsar restless` is called with, after a look at the end that the person chose.
+    fn restless_words(&self, name: &Name, until: Timestamp, prefer: &Prefer) -> Result<Vec<String>, No> {
+        let left = until.duration_since(Timestamp::now());
         if left <= SignedDuration::ZERO {
             return No::because("That end is over already. Choose a later one.");
         }
@@ -211,9 +272,7 @@ impl<'a> Actions<'a> {
         };
         let hours = format!("{:.3}", left.as_secs_f64() / 3600.0);
         let words = ["restless", name, "--repo", self.desk.repo, "--hours", &hours];
-        let words: Vec<&str> = words.into_iter().chain(prefer.as_deref()).collect();
-        routines::start_apart(self.desk.computer, &format!("restless-{}", routine.id()), &words)?;
-        Ok(format!("{name} runs until {}.", until.to_zoned(TimeZone::system()).strftime("%d %B, %H:%M")))
+        Ok(words.into_iter().map(String::from).chain(prefer).collect())
     }
 
     fn title(&self, milestone: Number) -> Result<String> {
@@ -277,6 +336,10 @@ impl<'a> Actions<'a> {
         let answer = set::set(self.desk.computer, &change, &Offered(self.desk))?;
         Ok(answer.as_object().map(|answer| tables::table(answer, "also").clone()).unwrap_or_default())
     }
+}
+
+fn local(moment: Timestamp) -> String {
+    moment.to_zoned(TimeZone::system()).strftime("%d %B, %H:%M").to_string()
 }
 
 /// What `pulsar set` asks about a coding agent, from the offers of this computer.

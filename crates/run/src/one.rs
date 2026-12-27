@@ -354,7 +354,7 @@ impl Attempt<'_> {
         };
         let sets = base::local::STRICT.iter().filter_map(|(key, _)| Some((key.to_string(), routine.0.get(*key)?.as_str()?.to_string())));
         let strictness = goals.strictness(&sets.collect());
-        let handed = handover.map(|_| handed_over(why_not.as_deref().unwrap_or_default())).unwrap_or_default();
+        let handed = handover.as_ref().map(|_| handed_over(why_not.as_deref().unwrap_or_default())).unwrap_or_default();
         let preferred = self.start.preference.words.as_str();
         // The copies are those of the constellation that started this session.
         let squad = self.start.of.as_ref().filter(|_| role == Role::Plan).and_then(|(id, _)| routines::load(computer, id).ok());
@@ -433,6 +433,7 @@ impl Attempt<'_> {
         let end = while_it_works(&mut login, RENEWAL, || app.token(Api::here(), url, role), &mut desk, || fit.run(computer, &session));
         drop(login);
         let usd = end.as_ref().ok().and_then(End::cost_usd);
+        let never_started = matches!(end, Ok(End::NotStarted { .. }));
         // A conversation that did not start again is lost, unless the usage limit held it: that one comes back with time.
         let lost = place.goes_on() && matches!(end, Ok(End::NotStarted { spent: None, .. }));
         let limit = match &end {
@@ -467,8 +468,10 @@ impl Attempt<'_> {
                 Err(why) => computer.warn(format!("chores wait for the next planner: {why}")),
             }
         }
+        // A new session that never started heard nothing of the cut one before it: that one's note stays for the next.
+        let unheard = handover.filter(|_| never_started);
         // One answer for the note and for the locks: the next session needs both, or neither.
-        let cut = is_cut(how, lost).then(|| noted(desk.locks.mine()));
+        let cut = is_cut(how, lost || unheard.is_some()).then(|| noted(desk.locks.mine()));
         self.is_over(desk, cut.is_some());
         if let Err(fault) = ledger.end(spending, usd) {
             computer.warn(format!("the cost of the session is not noted, so it counts as one that told none: {fault}"));
@@ -486,6 +489,12 @@ impl Attempt<'_> {
         match place.end(computer, routine, cut) {
             Ok(dropped) => record.around.dropped = dropped,
             Err(fault) => computer.warn(format!("what the session left is not put in order: {fault}")),
+        }
+        // After `end`, which forgot it.
+        if let Some((before, _)) = unheard
+            && let Err(fault) = before.keep(computer, routine.id())
+        {
+            computer.warn(format!("what the cut session left is not kept for the next one: {fault}"));
         }
         Ok((how, summary))
     }

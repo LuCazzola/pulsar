@@ -25,6 +25,7 @@ install.sh                  the one command that installs all
 - `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked`, `cargo deny check`.
 - `cargo run -q --example count -p pulsar` counts the lines of each crate. A test fails for a `pub` item or a dependency that nothing uses.
 - `node --test tests/page/` tests the page alone: the sign-in, a question, a request, hostile data.
+- `node tests/page/quick.mjs` runs the browser cases with a stand-in, where no Chrome starts. It needs Node alone. It is an earlier look: the CI's Chrome stays the proof.
 - `node tests/page/suite.mjs` runs that, and the page together with the program. It needs Node, Cargo and Chrome, and fails when Chrome is missing or a case was skipped.
 - `tests/contract/COVERAGE.md` names the cases of each command and of each lock. `tests/contract/tests/coverage.rs` fails when a line is missing.
 - A case of the outside suite starts in a `World` of its own: a home, a repository, a GitHub and a coding agent. It never touches the person's files.
@@ -81,7 +82,7 @@ install.sh                  the one command that installs all
 
 **A release**
 
-- The version is in the `Cargo.toml` at the top. `CHANGELOG.md` gets its entry.
+- The version is in the `Cargo.toml` at the top. `cargo run -q --example changes -p pulsar` moves the entries of `changes/` into `CHANGELOG.md`.
 - The owner runs `sh scripts/publish.sh <version> <key file>`. It sets the version in the other places, tags, seals and publishes to both repositories.
 
 **The public site** is alone on the branch `gh-pages`: one static file and its `assets/`. A push publishes it. Look at it at phone, tablet and desktop width first. `assets/site-hero.png` is a picture of its top.

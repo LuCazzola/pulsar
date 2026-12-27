@@ -16,10 +16,20 @@ fn running(place: &Place) -> File {
     held
 }
 
+/// The run died: nobody holds its lock, and its process is gone. The test wrote the note, so it names the test itself,
+/// and becomes that of an earlier process with the same number.
+fn die(place: &Place, held: File) {
+    drop(held);
+    let path = place.computer.state.join(format!("active/{ID}.json"));
+    let mut note = files::object(&path).expect("it reads").expect("a note");
+    assert!(note.insert("born".into(), 0.into()).is_some(), "the note names its process");
+    place.write(&format!("state/active/{ID}.json"), &serde_json::to_string(&note).expect("json"));
+}
+
 fn note(waits: bool) -> Note {
     let started = "2026-12-24T23:00:00".to_string();
-    let way = Way::Restless { run: 1, until: "2026-12-25T07:30:00".into(), goal: String::new() };
-    Note { way, started: started.clone(), at_work: Some(AtWork { agent: "zoe".into(), since: started, waits }), waiting: None }
+    let way = Way::Restless { run: 1, until: "2026-12-25T07:30:00".into(), goal: String::new(), since: String::new(), prefer: vec![] };
+    Note { way, started: started.clone(), held: None, at_work: Some(AtWork { agent: "zoe".into(), since: started, waits }), waiting: None }
 }
 
 fn fault<T>(result: Result<T>) -> String {
@@ -51,7 +61,7 @@ fn a_stop_is_planned_taken_back_and_taken_by_the_run() {
     forget(computer, ID).expect("a new run begins");
     assert!(!ends(After::Round));
 
-    drop(held);
+    die(&place, held);
     assert!(fault(undo(computer, &squad)).starts_with("It is too late: the run of squad has ended."));
 }
 
@@ -128,7 +138,7 @@ fn no_record_takes_the_place_of_another() {
     assert_eq!(runs::of(computer, ID).len(), 8);
     assert_eq!(runs::last(computer, ID).expect("whole").expect("one").text("outcome"), "preflight-failed");
 
-    drop(running(&place)); // it died, and left its note
+    die(&place, running(&place)); // it left its note
     assert!(runs::active(computer, &place.squad()).expect("an answer").is_none());
     assert!(runs::active(computer, &place.squad()).expect("an answer").is_none());
     let all = runs::of(computer, ID);

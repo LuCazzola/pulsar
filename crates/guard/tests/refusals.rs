@@ -1025,3 +1025,32 @@ fn a_move_to_review_asks_github_for_the_open_pull_requests_and_one_commit() {
     assert_eq!(more, [PULLS, &statuses(SHA)], "{other:?}");
     assert_eq!(moved.len(), other.len() + 2, "{moved:?}");
 }
+
+/// Files from another branch start no task: the runner hears `files:<n>`, and decides by the state of the issue.
+#[test]
+fn a_checkout_of_files_is_no_start_of_a_task() {
+    let source = "origin/agents/pulsar/scientist/issue-8";
+    let take = format!("git checkout {source} -- tools/a.py");
+    let mut run = Run::new(json!({"max_tasks": 1, "started": minutes(-10), "ends": minutes(100)}));
+    for (number, state) in [(5, "open"), (8, "closed")] {
+        run.hub.answers.get_mut(&format!("/issues/{number}")).expect("an issue")["state"] = json!(state);
+    }
+    run.passes(&["python3 .skills/azimuth/tools/set_state.py 5 in-progress"]);
+    // #5 has no pull request yet. A closed issue's files do not wait for it.
+    assert_eq!(run.ask(&take).expect("files").starts, ["files:8"]);
+    // Everything that moves to the branch is a start, as ever.
+    for command in [
+        format!("git checkout {source}"),
+        format!("git checkout {source} --"),
+        "git checkout -b agents/pulsar/builder/issue-8 --".to_string(),
+        format!("git switch -c agents/pulsar/builder/issue-8 {source}"),
+    ] {
+        run.refuses("#5 has no pull request yet, so #8 waits", &[&command]);
+    }
+    // The files of an open issue start it, as before.
+    run.hub.answers.get_mut("/issues/8").expect("an issue")["state"] = json!("open");
+    run.refuses("#5 has no pull request yet, so #8 waits", &[&take]);
+    runner::opened(&run.work, 9, 5).expect("noted");
+    assert_eq!(run.ask(&take).expect("files").starts, ["files:8"]);
+    assert_eq!(run.ask(&format!("git checkout {source}")).expect("a branch").starts, ["8"]);
+}
