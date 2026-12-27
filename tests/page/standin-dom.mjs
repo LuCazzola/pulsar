@@ -99,8 +99,11 @@ const FIELDS = {
   form: ['id', 'class'], label: ['id', 'class', 'for'], fieldset: ['id', 'class'], optgroup: ['id', 'class', 'label'], datalist: ['id'],
 };
 const BARS = ['inert', 'contenteditable', 'popover', 'popovertarget', 'popovertargetaction', 'command', 'commandfor'];
-// The input types that `pattern` and `readonly` speak of.
-const TYPED = ['text', 'search', 'url', 'tel', 'email', 'password'];
+// The types that `pattern` speaks of, those that `readonly` speaks of, and all that are known. Another one, such as email, has a check of its own
+// in a browser, so it is an error too.
+const TYPED = ['text', 'search', 'tel', 'password'];
+const LOCKABLE = [...TYPED, 'number', 'date', 'time', 'datetime-local'];
+const TYPES = {input: [...LOCKABLE, 'button', 'submit', 'hidden'], button: ['button', 'submit']};
 
 class Element extends Node {
   nodeType = 1; attributes = new Map(); #value = null; #checked = null; typed = false;
@@ -115,8 +118,9 @@ class Element extends Node {
   get nodeName() { return this.tagName; }
   get ownerSVGElement() { return this.namespaceURI === SVG ? this.parentElement?.closest('svg') ?? null : null; }
 
-  #put(name, value) { this.#judge(name); this.attributes.set(name, String(value)); this.ownerDocument.version++; }
-  #judge(name) {
+  #put(name, value) { this.#judge(name, String(value)); this.attributes.set(name, String(value)); this.ownerDocument.version++; }
+  #judge(name, value) {
+    if (name === 'type' && TYPES[this.localName]?.includes(value.toLowerCase()) === false) this.#unknown(`the type ${value} of <${this.localName}>`);
     const known = FIELDS[this.localName];
     if (known ? !known.includes(name) && !/^(aria|data)-/.test(name) : BARS.includes(name)) this.#unknown(`the attribute ${name} on <${this.localName}>`);
   }
@@ -156,7 +160,7 @@ class Element extends Node {
   get checked() { return this.#checked ?? this.hasAttribute('checked'); }
   set checked(yes) { this.#checked = !!yes; }
   // Whether a person cannot write here, so that the browser checks nothing.
-  get fixed() { return this.disabled || this.readOnly && (this.localName === 'textarea' || TYPED.includes(this.type)); }
+  get fixed() { return this.disabled || this.readOnly && (this.localName === 'textarea' || LOCKABLE.includes(this.type)); }
   checkValidity() {
     if (this.fixed) return true;
     const pattern = this.localName === 'input' && TYPED.includes(this.type) ? this.getAttribute('pattern') : null;
