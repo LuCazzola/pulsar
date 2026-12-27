@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, Scope};
 use std::time::{Duration, Instant};
 
+use base::computer::Hear;
 use base::door::{self, Door, Request, secret};
 use base::text::sha256;
 use base::{Computer, Fault, Result, files};
@@ -15,7 +16,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::places::{self, Lines};
-use crate::{Phones, Repos, accounts, drop_code, folder, name, notes, redeem, young};
+use crate::{Act, Item, Phones, Repos, accounts, drop_code, folder, itself, name, notes, redeem, young};
 
 /// The one page that each may see. It does not name pulsar, and holds no data.
 const START: &str = include_str!("../web/start.html");
@@ -66,6 +67,12 @@ pub trait Pulsar: Sync {
     fn refresh(&self, repo: &str);
     /// A file of the phone page, such as `js/main.js`.
     fn page_file(&self, name: &str) -> Option<Vec<u8>>;
+    /// The versions of the program, and what the last look for an update found. It asks nobody.
+    fn versions(&self) -> Value;
+    /// Look for an update, install it, or go back. It can take minutes. Each line goes to `hear` as soon as it is known.
+    fn change_version(&self, act: Act, hear: &Hear) -> Result<()>;
+    /// The health check of each linked repository. Each item goes to `hear` as soon as it is known.
+    fn health(&self, hear: &mut dyn FnMut(Item));
 }
 
 /// The longest body of a request: that of the longest request of the page.
@@ -91,8 +98,17 @@ pub fn serve(computer: &Computer, pulsar: &dyn Pulsar, version: &str, idle: Dura
     let door = Door::open().map_err(|error| Fault::new(format!("this computer opens no page: {error}")))?.with_bodies(BODY_MOST);
     files::write_private(&port, &door.port().to_string())?;
     let (working, work) = (Arc::new(AtomicUsize::new(0)), Arc::new(Mutex::new(None)));
-    let mut app =
-        App { computer, version, pulsar, host: door.host(), sessions: HashSet::new(), working: working.clone(), work: work.clone() };
+    let own = itself::Screen::default();
+    let mut app = App {
+        computer,
+        version,
+        pulsar,
+        host: door.host(),
+        sessions: HashSet::new(),
+        working: working.clone(),
+        work: work.clone(),
+        own: own.clone(),
+    };
     let (used, swept) = (std::cell::Cell::new(Instant::now()), std::cell::Cell::new(Instant::now()));
     // What waits for GitHub and a long act run beside the server, and the app ends only after them.
     thread::scope(|scope| {
@@ -108,8 +124,8 @@ pub fn serve(computer: &Computer, pulsar: &dyn Pulsar, version: &str, idle: Dura
                         }
                     }
                 }
-                // What waits for GitHub, a test that runs and a link are not cut off by the end of the app.
-                used.get().elapsed() >= idle && working.load(Ordering::SeqCst) == 0 && !busy(&work) && !pulsar.linking()
+                // What waits for GitHub, a test that runs, a link and an act on pulsar are not cut off by the end of the app.
+                used.get().elapsed() >= idle && working.load(Ordering::SeqCst) == 0 && !busy(&work) && !own.busy() && !pulsar.linking()
             },
             |asked, stream| {
                 if app.answer(scope, asked, stream) {
@@ -157,6 +173,8 @@ struct App<'a> {
     /// How many requests are answered beside the server now.
     working: Arc<AtomicUsize>,
     work: Slot,
+    /// The acts of the screen Pulsar.
+    own: itself::Screen,
 }
 
 impl<'a> App<'a> {
@@ -194,17 +212,19 @@ impl<'a> App<'a> {
                     let done = match act {
                         Asked::Places(act) => self.act(scope, act),
                         Asked::Accounts(act) => accounts::done(self.computer, act),
+                        Asked::Pulsar(act) => self.own.act(scope, self.pulsar, act),
                     };
                     send(stream, "application/json", &done.to_string());
                     true
                 }
                 None => refuse(stream),
             },
-            ("GET", address @ ("/app.js" | "/app.css" | "/places" | "/accounts")) if here && self.has_session(&asked) => {
+            ("GET", address @ ("/app.js" | "/app.css" | "/places" | "/accounts" | "/pulsar")) if here && self.has_session(&asked) => {
                 match address {
                     "/app.js" => send(stream, "text/javascript", SCRIPT),
                     "/app.css" => send(stream, "text/css", &style()),
                     "/accounts" => send(stream, "application/json", &accounts::view(self.computer).to_string()),
+                    "/pulsar" => send(stream, "application/json", &self.own.view(self.pulsar).to_string()),
                     _ => send(stream, "application/json", &self.places().to_string()),
                 }
                 true
@@ -396,6 +416,7 @@ fn ended(lines: &Lines, done: Result<()>) -> Vec<String> {
 enum Asked {
     Places(places::Act),
     Accounts(accounts::Act),
+    Pulsar(Act),
 }
 
 /// The act of a request. It comes in a header, percent-encoded.

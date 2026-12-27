@@ -37,6 +37,12 @@ const ANSWERS = {
     others: [`/home/${LONG}-two`], meaning: 'On a subscription it is no bill.', today_usd: 1,
     spending: {rows: [{name: LONG, today: '$1.00 (an estimate: 3 told no cost)', week: '$2.00'}], budget: 'The budget of a day is $5.00.', today_usd: 1, budget_usd: 5},
     wait: {until: '27 December, 19:00', repos: [LONG]}}]},
+  '/pulsar': {running: '9.9.9', installed: '9.9.7', again: `/home/${LONG}${LONG}/bin/pulsar update --back`, back: '9.9.8',
+    account: `/home/${LONG}${LONG}${LONG}/.claude`,
+    found: {there: '10.0.0', newer: '11.0.0', news: ['new since 10.0.0:', `- ${LONG.repeat(8)}`]},
+    work: {title: 'Update', lines: [`$ ${LONG.repeat(8)}`], ok: false},
+    health: {running: false, items: [{repo: `acme/${LONG}${LONG}`, name: LONG.repeat(3), found: 'wrong', words: `run \`pulsar page\` for ${LONG.repeat(3)}`, repair: 'labels'},
+      {repo: LONG, name: 'git', found: 'good', words: '', repair: null}]}},
 };
 
 const SHOWN = `e => e.getBoundingClientRect().width && getComputedStyle(e).visibility !== 'hidden'`;
@@ -72,7 +78,7 @@ describe('the look of the local app', () => {
     folder = await mkdtemp(join(tmpdir(), 'pulsar-app-'));
     const parts = await Promise.all(['app.js', ...SCREENS.map(name => `screens/${name}.js`)].map(name => read(`crates/app/web/${name}`)));
     const stand = `window.get = window.post = async address => JSON.stringify(${JSON.stringify(ANSWERS)}[address]);
-window.call = async () => ({}); window.send = async () => ({ok: true, lines: []});\n`;
+window.call = async address => ({json: async () => JSON.parse(await window.get(address.split('?')[0]))}); window.send = async () => ({ok: true, lines: []});\n`;
     // As the program puts them together: the style of the page with no font, then the layout of the app.
     const page = (await read('web/page.css')).split('\n').filter(line => !line.startsWith('@font-face')).join('\n');
     const style = `${page}\n${await read('crates/app/web/app.css')}`;

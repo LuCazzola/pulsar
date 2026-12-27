@@ -80,15 +80,16 @@ async function tab(hash, stored = {}, net = {hang: [], down: false}) {
 }
 
 test('a code opens the app, with its version and a place for each screen', async () => {
-  const page = await tab('#code');
+  // The screen that the menu opens below gets no answer: only that it shows is checked here.
+  const page = await tab('#code', {}, {hang: ['/repositories/list', '/link'], down: false});
   assert.deepEqual(page.left, ['/'], 'the code stays in the address bar');
   const [top, menu, place] = page.app.children;
   assert.equal(page.title(), 'Pulsar');
   assert.equal(words(top), 'Pulsar version <b>9.9.9</b>', 'what the computer says is text');
   assert.deepEqual(menu.children.map(one => one.textContent), ['Needs you', 'Squads', 'Repositories', 'Phones', 'Places', 'Accounts', 'Pulsar', 'More']);
   assert.deepEqual(menu.children.map(one => one.className === 'later'), [false, false, false, false, true, true, true, false], 'four places and More');
-  menu.children[6].click();
-  assert.match(words(place), /^Pulsar This screen comes later\. .*pulsar update Copy$/);
+  menu.children[2].click();
+  assert.match(words(place), /^Repositories Link a repository /);
 });
 
 test('a tab that is loaded again keeps its session, and one with none asks nothing', async () => {
@@ -452,6 +453,118 @@ test('the squads of a repository blame the app, not GitHub, and say what to do',
   for (const words of ["app: 'The app does not answer'", "app: 'Open it again with its icon.'", "app: 'Not sent: the app does not answer. Open it again with its icon.'"]) {
     assert.ok(views.includes(words), words);
   }
+});
+
+// The screen Pulsar against answers of the form that the program gives.
+const VERSIONS = {
+  running: '1.0.0', installed: '1.0.0', back: '0.9.0', account: '/home/a/.claude',
+  found: {there: '1.0.0', newer: '1.1.0', news: ['new since 1.0.0:', '- <script>alert(1)</script> [more](javascript:alert(2))']},
+  work: {title: 'Update', lines: ['<img src=x onerror=alert(3)>'], ok: false},
+  health: {running: false, items: [
+    {repo: 'acme/demo', name: 'git', found: 'good', words: '', repair: null},
+    {repo: 'acme/demo', name: 'the labels', found: 'wrong', words: 'make them', repair: 'labels'},
+    {repo: 'acme/demo', name: 'the login', found: 'wrong', words: 'run `claude`', repair: null},
+  ]},
+};
+
+async function versions(shown) {
+  const screen = element('section'), sent = [];
+  const context = vm.createContext({setTimeout: () => 1, clearTimeout: () => {}});
+  context.window = {get: async () => JSON.stringify(shown), send: async act => (sent.push(act.act), {ok: true, started: true})};
+  context.document = {createElement: tag => Object.assign(element(tag), {focus() {}, isConnected: true})};
+  vm.runInContext(read('app.js') + read('screens/pulsar.js') + 'screens[0].show', context)(screen);
+  await later();
+  return {screen, sent, shown: () => words(screen), buttons: () => all(screen).filter(one => one.tag === 'button')};
+}
+
+test('the screen Pulsar shows the text of a stranger as text, and what is wrong first', async () => {
+  const page = await versions(VERSIONS);
+  const shown = page.shown();
+  for (const part of ['<script>alert(1)</script>', '[more](javascript:alert(2))', '<img src=x onerror=alert(3)>', 'It did not work.']) {
+    assert.ok(shown.includes(part), part);
+  }
+  assert.ok(!all(page.screen).some(one => ['a', 'script', 'img'].includes(one.tag)), 'a text became markup');
+  assert.ok(shown.indexOf('Wrong: the labels') < shown.indexOf('Wrong: the login'));
+  assert.ok(shown.indexOf('Wrong: the login') < shown.indexOf('Good: git'), 'a good item stands before a wrong one');
+  assert.ok(page.buttons().every(one => one.attributes['aria-label']), 'a button with no name');
+  assert.deepEqual(page.buttons().map(one => one.textContent),
+    ['Look for an update', 'Update to 1.1.0', 'Go back to 0.9.0', 'Run the health check', 'Repair']);
+  page.buttons()[1].click();
+  await later();
+  assert.deepEqual(page.sent, ['update']);
+});
+
+test('the screen Pulsar has the look of the others: buttons in a group, a command with Copy, no raw signs', async () => {
+  const page = await versions({...VERSIONS, installed: '0.9.0', again: '/home/a/bin/pulsar update --back'});
+  const nodes = all(page.screen);
+  const grouped = nodes.filter(one => one.className === 'act').flatMap(one => one.children);
+  for (const one of page.buttons().filter(one => one.textContent !== 'Copy')) assert.ok(grouped.includes(one), one.textContent);
+  const boxed = nodes.filter(one => one.className === 'cmd').map(words);
+  assert.deepEqual(boxed, ['/home/a/bin/pulsar update --back Copy']);
+  assert.match(page.shown(), /run claude/);
+  assert.ok(!nodes.some(one => !['pre', 'code'].includes(one.tag) && one.textContent.includes('`')), 'a raw sign shows');
+  const newer = await versions({...VERSIONS, installed: '1.1.0'});
+  assert.match(newer.shown(), /run pulsar open to use it/);
+});
+
+test('with no version before, there is no button to go back, and a line says why', async () => {
+  const page = await versions({...VERSIONS, back: null, installed: '1.1.0', found: null, work: null, health: null});
+  assert.ok(!page.buttons().some(one => one.textContent.startsWith('Go back')));
+  assert.match(page.shown(), /there is no way back/);
+  assert.match(page.shown(), /This app runs version 1\.0\.0\. Version 1\.1\.0 is installed\./);
+});
+
+// The screen Pulsar with a document that knows where the keyboard is: a removed or a disabled control does not have it.
+async function acting(after) {
+  const body = element('body'), document = {body, activeElement: body}, timers = [];
+  const make = tag => {
+    const made = Object.assign(element(tag), {isConnected: true});
+    made.getAttribute = name => made.attributes[name];
+    made.focus = () => { if (!made.disabled) document.activeElement = made; };
+    made.replaceChildren = (...more) => {
+      if (made.children.some(one => one.contains(document.activeElement))) document.activeElement = body;
+      made.children = more;
+    };
+    return made;
+  };
+  document.createElement = make;
+  let shown = {...VERSIONS, work: null, health: null};
+  const context = vm.createContext({setTimeout: act => timers.push(act), clearTimeout: () => {}, document});
+  context.window = {get: async () => JSON.stringify(shown), send: async () => { shown = {...shown, ...after}; return {ok: true, started: true}; }};
+  const screen = make('section');
+  vm.runInContext(read('app.js') + read('screens/pulsar.js') + 'screens[0].show', context)(screen);
+  await later();
+  const named = label => all(screen).find(one => one.tag === 'button' && one.attributes['aria-label'] === label);
+  return {
+    document, named,
+    press: async label => { named(label).focus(); named(label).click(); await later(); },
+    ends: async done => { shown = {...shown, ...done}; timers.shift()(); await later(); },
+    region: () => all(screen).find(one => one === document.activeElement && one.attributes['aria-live'] === 'polite'),
+  };
+}
+const RUNS = {work: {title: 'Look for an update', lines: ['on its way'], ok: null}};
+const DONE = {work: {...RUNS.work, ok: true}};
+
+test('the end of an act of the screen Pulsar takes the keyboard from nowhere to what the act said', async () => {
+  const page = await acting(RUNS);
+  await page.press('Look for an update');
+  await page.ends(DONE);
+  assert.match(words(page.region()), /Look for an update on its way Done\./);
+});
+
+test('the end of an act of the screen Pulsar leaves the keyboard where the person put it', async () => {
+  const page = await acting(RUNS);
+  await page.press('Look for an update');
+  page.named('Run the health check').focus();
+  await page.ends(DONE);
+  assert.equal(page.document.activeElement, page.named('Run the health check'));
+});
+
+test('the end of the health check takes the keyboard from nowhere to its count', async () => {
+  const page = await acting({health: {running: true, items: []}});
+  await page.press('Run the health check');
+  await page.ends({health: {running: false, items: []}});
+  assert.match(words(page.region()), /No repository is linked/);
 });
 
 test('one trouble of a repository is one row: what is wrong first, then its buttons, with no raw signs', async () => {

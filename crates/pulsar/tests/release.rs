@@ -70,7 +70,9 @@ fn the_look_and_take_of_a_test() {
         if let Ok(between) = std::env::var("TEST_BETWEEN") {
             assert!(Command::new("sh").args(["-c", &between]).status().expect("sh starts").success());
         }
-        base::install::take(&computer, &found, &github::download::file, &keys)
+        // The app hears the new program too.
+        let hear = std::env::var_os("TEST_HEAR_TAKE").map(|_| &mut words as &mut dyn FnMut(&str));
+        base::install::take(&computer, &found, &github::download::file, &keys, hear)
     });
     if let Err(fault) = done {
         eprintln!("pulsar: {fault}");
@@ -777,12 +779,23 @@ impl Here {
         here
     }
 
+    fn look_and_take_heard(&self) -> Output {
+        self.look_and_take_of(None, true)
+    }
+
     fn look_and_take(&self, between: Option<&str>) -> Output {
+        self.look_and_take_of(between, false)
+    }
+
+    fn look_and_take_of(&self, between: Option<&str>, heard: bool) -> Output {
         let path = format!("{}:/usr/bin:/bin", self.path("bin").display());
         let mut command = self.command(&std::env::current_exe().expect("this program"), &path);
         command.args(["--exact", "the_look_and_take_of_a_test", "--nocapture"]).env("TEST_LOOK_KEYS", &self.keys);
         if let Some(between) = between {
             command.env("TEST_BETWEEN", between);
+        }
+        if heard {
+            command.env("TEST_HEAR_TAKE", "1");
         }
         command.output().expect("it starts")
     }
@@ -1037,4 +1050,53 @@ fn a_take_refuses_another_release_than_the_one_that_the_look_found() {
     let done = here.look_and_take(Some(&format!("mv '{}' '{}'", waits.display(), there.display())));
     assert!(!done.status.success() && text(&done).contains("another release"), "{}", text(&done));
     assert_eq!(here.installed(), before);
+}
+
+/// What the app reads of the second half of an update, such as the address of a pull request that waits for a merge.
+#[test]
+fn a_take_gives_its_caller_what_the_new_program_says_and_why_it_did_not_finish() {
+    let here = Here::installed_here();
+    let new = b"#!/bin/sh\n[ \"$1\" = --version ] && echo 'pulsar 9.0.0' && exit 0\necho 'acme/demo: merge this'\necho 'no network' >&2\nexit 1\n";
+    here.plugin("9.0.0", &release("9.0.0", new));
+    here.site.put(&download("9.0.0"), new, false);
+    let done = here.look_and_take_heard();
+    let said = text(&done);
+    assert!(!done.status.success() && said.contains("did not finish"), "{said}");
+    for line in ["said: acme/demo: merge this", "said: no network"] {
+        assert!(said.lines().any(|one| one == line), "{line}: {said}");
+    }
+}
+
+/// An older release with its own good seal, from the app's two halves: it never takes the place of a newer program.
+#[test]
+fn a_take_refuses_an_older_release() {
+    let here = Here::installed_here();
+    let before = here.installed();
+    here.plugin("0.0.1", &release("0.0.1", &says("0.0.1")));
+    here.site.asked();
+    let done = here.look_and_take(None);
+    let said = text(&done);
+    assert!(!done.status.success() && said.contains("newer: none") && said.contains("is older than the program here"), "{said}");
+    assert_eq!((here.installed(), here.site.asked()), (before, vec![]));
+}
+
+/// A run goes on with the file that it started from: no update takes it away, also not the fourth one.
+#[test]
+fn a_program_that_runs_keeps_its_version_over_the_updates_of_the_app() {
+    let here = Here::installed_here();
+    let first = here.installed();
+    let mut command = here.command(&first, "/usr/bin:/bin");
+    command.args(["open", "--serve"]).env("PULSAR_APP_IDLE_SECONDS", "60").stdout(Stdio::null()).stderr(Stdio::null());
+    let mut runs = command.spawn().expect("it starts");
+    let exe = || fs::read_link(format!("/proc/{}/exe", runs.id())).expect("the file that runs");
+    let started = exe();
+    for version in ["9.1.0", "9.2.0", "9.3.0", "9.4.0"] {
+        here.offers(version);
+        let done = here.look_and_take(None);
+        assert!(done.status.success(), "{}", text(&done));
+    }
+    let now = (exe(), first.exists(), here.installed() != first);
+    runs.kill().expect("the end of the case");
+    runs.wait().expect("its end");
+    assert_eq!((started, now), (first.clone(), (first, true, true)));
 }

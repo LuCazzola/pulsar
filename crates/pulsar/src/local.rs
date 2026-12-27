@@ -2,16 +2,19 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::process::{Command as Process, Stdio};
-use std::sync::{Mutex, PoisonError, TryLockError};
+use std::sync::{Arc, Mutex, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
 
-use base::computer::variable;
-use base::{Computer, Result, fail, routines};
+use base::computer::{Hear, in_session_of_an_agent, variable};
+use base::text::plain_line;
+use base::version::Version;
+use base::{Computer, Result, claude_code, fail, install, release, routines};
+use github::download;
 use page::medium::FileName;
 use page::overview::{self, Ask};
 use page::store::Store;
 use serde_json::{Value, json};
-use setup::doctor::{self, Act};
+use setup::doctor::{self, Act, Found, Line, Repair};
 
 use crate::repositories::Repositories;
 use crate::{phones, terminal};
@@ -22,6 +25,8 @@ const SERVE: [&str; 2] = ["open", "--serve"];
 const GITHUB: Duration = Duration::from_secs(20);
 /// How long what a look for repairs found holds. Each look asks GitHub many things.
 const REPAIRS_HOLD: Duration = Duration::from_secs(10 * 60);
+/// How long the installed program gets to open the app after it took the place of this one.
+const OPEN: Duration = Duration::from_secs(30);
 
 pub fn open(computer: &Computer) -> Result<()> {
     let Some(browser) = terminal::browser() else {
@@ -47,6 +52,7 @@ pub fn serve(computer: &Computer) -> Result<()> {
         program: computer.running()?,
         repairs: Mutex::default(),
         looked: Mutex::default(),
+        update: Mutex::default(),
         repositories: Repositories::new(),
     };
     app::serve(computer, &here, env!("CARGO_PKG_VERSION"), shorter.map_or(app::IDLE, |time| time.min(app::IDLE)))
@@ -61,6 +67,8 @@ struct Here<'a> {
     repairs: Mutex<Repairs>,
     /// When the repairs were looked for last.
     looked: Mutex<Option<Instant>>,
+    /// What the last look for an update found.
+    update: Mutex<Option<install::Look>>,
     repositories: Repositories,
 }
 
@@ -78,6 +86,77 @@ impl Here<'_> {
     /// The clone of a linked repository that pulsar keeps here.
     fn checkout(&self, repo: &str) -> PathBuf {
         self.computer.state.join("repos").join(repo).join("base")
+    }
+
+    fn update(&self) -> std::sync::MutexGuard<'_, Option<install::Look>> {
+        self.update.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Change the version. `own` tells its lines to `hear`, and so does a program that it starts.
+    fn changed(&self, own: &Computer, act: app::Act, hear: &Hear) -> Result<()> {
+        let mut said = |line: &str| hear(&plain_line(line));
+        let before = install::installed_version(own);
+        // The file of the program that is installed before this act: it can take its own version back.
+        let was = own.installed().canonicalize().ok();
+        let done = match act {
+            app::Act::LookForUpdate {} => {
+                *self.update() = None;
+                if let Some(missing) = install::plugin_missing(own) {
+                    return fail(missing);
+                }
+                install::look(own, release::KEYS, Some(&mut said)).map(|found| {
+                    own.tell("the plugin is up to date now. No program was installed");
+                    *self.update() = Some(found);
+                })
+            }
+            app::Act::Update {} => {
+                let Some(found) = self.update().take().filter(|found| found.newer.is_some()) else {
+                    return fail("no newer version was found: look for an update first");
+                };
+                own.tell("downloads and installs the program");
+                let done = install::take(own, &found, &download::file, release::KEYS, Some(&mut said));
+                if done.is_err() {
+                    *self.update() = Some(found);
+                }
+                done
+            }
+            app::Act::GoBack {} => {
+                *self.update() = None;
+                install::back(own)
+            }
+            app::Act::Health {} => Ok(()),
+        };
+        // Also after a fault: the program can be in its place, and only what follows it failed.
+        let now = install::installed_version(own);
+        if now != before {
+            self.open_installed(before.zip(was), now, hear);
+        }
+        done
+    }
+
+    /// The app of the program that is installed now, in a new tab. This app goes on with the old program. `was` is the
+    /// version before the act, with the file of its program.
+    fn open_installed(&self, was: Option<(Version, PathBuf)>, now: Option<Version>, hear: &Hear) {
+        // A version that is older than the one before can have no app, and no `open`.
+        let back = was.filter(|(was, _)| now.as_ref().is_some_and(|now| now < was));
+        let now = now.map_or_else(|| "that is installed".to_string(), |now| now.to_string());
+        let mut command = Process::new(self.computer.installed());
+        command.arg("open").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        let opened = command.spawn().is_ok_and(|mut child| {
+            let _ = base::programs::ends_by(&mut child, Instant::now() + OPEN);
+            let _ = child.kill(); // one that ended needs none
+            child.wait().is_ok_and(|status| status.success())
+        });
+        hear(&match back {
+            _ if opened => format!("the app of version {now} opens in a new tab. Close this tab"),
+            Some((was, program)) => format!(
+                "the app of version {now} did not open: that version may have no app. Close this tab. To take version {was} \
+                 again, run `{} update --back` in a terminal, and then `pulsar open`",
+                program.display()
+            ),
+            None => format!("the app of version {now} did not open. Close this tab, and run `pulsar open` in a terminal"),
+        });
     }
 
     fn found(&self) -> std::sync::MutexGuard<'_, Repairs> {
@@ -190,5 +269,66 @@ impl app::Pulsar for Here<'_> {
 
     fn page_file(&self, name: &str) -> Option<Vec<u8>> {
         page::site::files_of("").remove(name)
+    }
+
+    fn versions(&self) -> Value {
+        let found = self.update().as_ref().map(
+            |found| json!({"there": found.there.to_string(), "newer": found.newer.as_ref().map(ToString::to_string), "news": found.news}),
+        );
+        let installed = install::installed_version(self.computer);
+        // With an older version installed, the command that takes the newer one again.
+        let again = installed
+            .as_ref()
+            .filter(|installed| **installed < Version::mine())
+            .and_then(|_| install::program_before(self.computer))
+            .map(|program| format!("{} update --back", program.display()));
+        json!({
+            "running": env!("CARGO_PKG_VERSION"),
+            "installed": installed.map(|version| version.to_string()),
+            "again": again,
+            "back": install::version_before(self.computer),
+            "account": claude_code::session_account(self.computer).display().to_string(),
+            "found": found,
+        })
+    }
+
+    fn change_version(&self, act: app::Act, hear: &Hear) -> Result<()> {
+        if in_session_of_an_agent() {
+            return fail("an update is the owner's; an agent's session does not run it");
+        }
+        let mut own = self.computer.apart();
+        let told = hear.clone();
+        own.tell_to(Arc::new(move |line| told(&plain_line(line))));
+        self.changed(&own, act, hear)
+    }
+
+    fn health(&self, hear: &mut dyn FnMut(app::Item)) {
+        let own = self.computer.apart();
+        for (full, repo) in self.repositories() {
+            let item = |name: String, found, words, repair| app::Item { repo: full.clone(), name, found, words, repair };
+            let mut heard = |Line { item: name, found }| {
+                let (found, words, repair) = match found {
+                    Found::Good(words) => ("good", words, None),
+                    Found::Note(words) => ("note", words, None),
+                    Found::Repaired => ("good", "repaired".to_string(), None),
+                    Found::Wrong(Repair::Person(words)) => ("wrong", words, None),
+                    Found::Wrong(Repair::Pulsar(act, words)) => {
+                        // [`app::Pulsar::repair`] does only what stands here.
+                        let mut all = self.found();
+                        let mine = all.entry(repo.clone()).or_default();
+                        if !mine.iter().any(|(one, _)| *one == act) {
+                            mine.push((act, format!("{name}: {words}")));
+                        }
+                        ("wrong", words, Some(word(act)))
+                    }
+                };
+                hear(item(name, found, words, repair));
+            };
+            // It listens so that no line goes to a terminal that is not there.
+            let done = own.listening(|| doctor::look(&own, &self.checkout(&repo), None, false, &mut heard));
+            if let Err(fault) = done {
+                hear(item("the health check".into(), "wrong", fault.to_string(), None));
+            }
+        }
     }
 }
