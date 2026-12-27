@@ -21,6 +21,7 @@ pub mod install;
 pub mod limit;
 pub mod lines;
 pub mod local;
+mod news;
 mod old_runs;
 pub mod ordered;
 pub mod pause;
