@@ -2,16 +2,30 @@
 //!
 //! The moment comes out of a message of the coding agent, so it is data from outside. Only one that is still to come, and no
 //! more than [`LONGEST`] ahead, is kept. No other computer reads it: it learns of the limit by one session of its own.
+//!
+//! The clock of this computer can jump back, and the wait would then be longer by the jump. So the note also says when it was
+//! written: by that clock (`at`), and by the time since the start of the computer (`up`, of the start `boot`), which never
+//! jumps. A jump ahead changes nothing: it can be the correction of a clock that was behind, and a session that starts too
+//! early only hears of the limit again.
 use std::path::{Path, PathBuf};
 
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
+use rustix::time::{ClockId, clock_gettime};
 use serde_json::{Value, json};
 
 use crate::{Computer, Fault, Result, files, text};
 
 /// A weekly limit is the longest one. A later time would stop the agents for no reason.
 pub const LONGEST: SignedDuration = SignedDuration::from_hours(8 * 24);
+/// Less than this between the two clocks is no jump: they are read one after the other, and the network corrects the wall's.
+const NO_JUMP: i64 = 60;
+
+/// The seconds since the start of this computer, its sleep included, and which start that was.
+fn since_start() -> Option<(i64, String)> {
+    let start = files::text(Path::new("/proc/sys/kernel/random/boot_id")).ok()??;
+    Some((clock_gettime(ClockId::Boottime).tv_sec, start.trim().to_string()))
+}
 
 /// One file for one account, however its folder is named: two names of one folder lead to the same file.
 fn path(computer: &Computer, account: &Path) -> PathBuf {
@@ -31,22 +45,54 @@ pub fn note(computer: &Computer, account: &Path, until: Timestamp) -> Result<boo
     if !ahead.is_positive() || ahead > LONGEST {
         return Ok(false);
     }
-    files::write_whole(&path(computer, account), &text::json(&json!({"until": until.as_second()})))?;
+    let mut kept = json!({"until": until.as_second()});
+    if let Some((up, boot)) = since_start() {
+        (kept["at"], kept["up"], kept["boot"]) = (Timestamp::now().as_second().into(), up.into(), boot.into());
+    }
+    files::write_whole(&path(computer, account), &text::json(&kept))?;
     Ok(true)
 }
 
-/// Until when the account waits now. None when nothing holds it, also once the moment came. A note that cannot be read is a
-/// fault: nobody can tell whether a session would do any work.
+/// Until when the account waits now, on the clock as it reads now. None when nothing holds it, also once the moment came. A note
+/// that cannot be read is a fault: nobody can tell whether a session would do any work.
 pub fn until(computer: &Computer, account: &Path) -> Result<Option<Timestamp>> {
+    Ok(wait(computer, account)?.map(|wait| wait.until))
+}
+
+/// A wait that holds an account now.
+pub struct Wait {
+    pub until: Timestamp,
+    /// The clock of this computer went back since the limit was noted, and `until` allows for that.
+    pub jumped: bool,
+}
+
+/// The same as [`until`], with what a person should know of it. No jump of the clock makes a wait longer.
+pub fn wait(computer: &Computer, account: &Path) -> Result<Option<Wait>> {
     let file = path(computer, account);
     let damaged = || Fault::at(&file, "is damaged: it does not say until when the account waits. `pulsar resume` in a terminal removes it");
     let Some(note) = files::object(&file).map_err(|_| damaged())? else { return Ok(None) };
-    let until = note.get("until").and_then(Value::as_i64).and_then(|second| Timestamp::from_second(second).ok()).ok_or_else(damaged)?;
+    let second = |key: &str| note.get(key).and_then(Value::as_i64);
+    let mut until = second("until").ok_or_else(damaged)?;
+    let now = Timestamp::now().as_second();
+    let mut jumped = false;
+    // A note of an older version has the moment alone.
+    if let Some(at) = second("at") {
+        let same_start = since_start().filter(|(_, boot)| note.get("boot").and_then(Value::as_str) == Some(boot));
+        // After another start nobody knows how long the computer was off, so it counts as no time.
+        let passed = same_start.zip(second("up")).map(|((up, _), then)| up.saturating_sub(then));
+        let went = now.saturating_sub(at).saturating_sub(passed.unwrap_or(0));
+        // With no time since the start to compare, only a clock that reads less than at the note did surely go back.
+        jumped = went <= -NO_JUMP;
+        if jumped {
+            until = until.saturating_add(went);
+        }
+    }
+    let until = Timestamp::from_second(until).map_err(|_| damaged())?;
     let ahead = until.duration_since(Timestamp::now());
     if ahead > LONGEST {
         return Err(damaged());
     }
-    Ok(ahead.is_positive().then_some(until))
+    Ok(ahead.is_positive().then_some(Wait { until, jumped }))
 }
 
 /// When the wait was noted: the time of its file.
