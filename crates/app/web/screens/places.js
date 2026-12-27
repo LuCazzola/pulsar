@@ -22,16 +22,16 @@ function placesScreen(screen) {
     for (const place of places.list) list.append(card(place, act));
     if (!places.list.length) list.append(element("p", "No place yet."));
   };
-  // While a long act runs, only its lines change: what the person types elsewhere stays.
-  const watch = async () => {
+  // While a long act runs, only its lines change: what the person types elsewhere stays. The places are drawn when the
+  // screen opens and when the act ends.
+  const watch = async (opened) => {
     clearTimeout(timer);
-    const state = await read();
-    const work = state.work;
-    if (!work) return draw(state);
-    const running = work.ok === null;
-    tell(work.title, work.lines, running ? "It runs. You can leave this screen." : work.ok ? "Done." : "It did not work.");
+    const places = await read(), work = places.work;
+    const running = Boolean(work) && work.ok === null;
+    if (work) tell(work.title, work.lines, running ? "It runs. You can leave this screen." : work.ok ? "Done." : "It did not work.");
+    if (opened || !running) draw(places);
     if (running && said.isConnected) timer = setTimeout(watch, 500);
-    else draw(state);
+    else if (!opened && !running) said.focus();
   };
   const act = async (request) => {
     const answer = await window.send(request);
@@ -41,7 +41,7 @@ function placesScreen(screen) {
     said.focus();
   };
   add.append(addForm(act));
-  watch();
+  watch(true);
 }
 
 const warning = (text) => {
