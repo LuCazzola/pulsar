@@ -91,7 +91,7 @@ pub fn restless(computer: &Computer, asked: &Asked) -> Result<bool> {
     let since = asked.going_on.as_ref().and_then(|_| runs::noted_since(computer, &id));
     let since = since.unwrap_or_else(|| runs::time(&Zoned::now()));
     let run = Run { computer, asked, deadline: given.deadline()?, since, waits: waits() };
-    look::prefer(computer, &id, Some(&run.preference(&routine).words))?;
+    look::prefer(computer, &id, Some((&run.preference(&routine), &asked.goal)))?;
     let ended = run.to_its_end(routine.clone());
     look::prefer(computer, &id, None)?;
     let stop = match &ended {

@@ -212,32 +212,44 @@ pub fn ranking(milestones: &[data::Milestone]) -> String {
     )
 }
 
-/// What a run goes for in place of the ranking, by the word in the list of preferred milestones.
-const ORDERS: [(&str, &str); 3] = [
-    ("*any", "Choose what you think helps the project most now, from any open milestone, and say in your report why you chose it."),
+/// What a run goes for in place of the ranking, by the word in the list of preferred milestones: the word, the order for that
+/// run, and the same as a wish for the planner of another one.
+const ORDERS: [(&str, &str, &str); 3] = [
+    (
+        "*any",
+        "Choose what you think helps the project most now, from any open milestone, and say in your report why you chose it.",
+        "what helps the project most now",
+    ),
     (
         "*fast",
         "Go for the most merged work in the time there is: small tasks first that depend on nothing and touch different files, and cut a \
          large one into such parts. The checks and the review stay as strict as always.",
+        "the most merged work: small tasks that depend on nothing and touch different files",
     ),
     (
         "*even",
         "Bring all open milestones forward evenly: take the next task from the milestone with the smallest part of its issues done, and \
          give the next task to another milestone.",
+        "all open milestones forward evenly",
     ),
 ];
 
 /// The word of such an order, when there is one of this name.
 pub fn order_named(name: &str) -> Option<&'static str> {
-    ORDERS.iter().map(|(word, _)| *word).find(|word| *word == name)
+    ORDERS.iter().map(|(word, ..)| *word).find(|word| *word == name)
+}
+
+/// What a run with this order wants, in words for another one.
+pub fn wish_of(order: &str) -> Option<&'static str> {
+    ORDERS.iter().find(|(word, ..)| *word == order).map(|(.., wish)| *wish)
 }
 
 /// What the person would like to see move in a run, in the words of a prompt.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Preference {
     pub words: String,
-    /// It takes the place of the owner's ranking.
-    pub instead: bool,
+    /// The order, by its word, that takes the place of the owner's ranking.
+    pub order: Option<&'static str>,
     /// The preferred milestones, by title. `pulsar issues` lists their tasks first.
     pub names: Vec<String>,
 }
@@ -247,19 +259,19 @@ impl Preference {
     pub fn of(names: &[String]) -> Preference {
         let names: Vec<&str> = names.iter().map(|name| name.trim()).filter(|name| !name.is_empty()).collect();
         let Some(first) = names.first() else { return Preference::default() };
-        if let Some((_, order)) = ORDERS.iter().find(|(word, _)| word == first) {
+        if let Some((word, order, _)) = ORDERS.iter().find(|(word, ..)| word == first) {
             let words = format!(
                 "In this run the ranks and due dates of milestones and the numbers of issues set no order. {order} A red branch, review \
                  rounds, a cut session and `Prio:CRITICAL` keep their place."
             );
-            return Preference { words, instead: true, names: Vec::new() };
+            return Preference { words, order: Some(word), names: Vec::new() };
         }
         let words = format!(
             "The owner prefers progress on these milestones in this run: {}. They go before the ranking, and `pulsar issues` lists their \
              tasks first (see \"Preferences\" in the protocol). When they have nothing ready, take other work.",
             names.join("; ")
         );
-        Preference { words, instead: false, names: names.iter().map(ToString::to_string).collect() }
+        Preference { words, order: None, names: names.iter().map(ToString::to_string).collect() }
     }
 }
 
@@ -593,9 +605,9 @@ mod tests {
         let of = |names: &[&str]| Preference::of(&names.iter().map(ToString::to_string).collect::<Vec<_>>());
         assert_eq!(of(&[""]), Preference::default());
         let named = of(&["Export", "Import"]);
-        assert!(named.words.contains("in this run: Export; Import. They go before the ranking") && !named.instead);
+        assert!(named.words.contains("in this run: Export; Import. They go before the ranking") && named.order.is_none());
         let fast = of(&["*fast"]);
-        assert!(fast.words.contains("set no order. Go for the most merged work") && fast.instead);
+        assert!(fast.words.contains("set no order. Go for the most merged work") && fast.order == Some("*fast"));
     }
 
     #[test]

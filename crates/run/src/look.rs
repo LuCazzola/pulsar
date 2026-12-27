@@ -11,6 +11,7 @@ use desk::hands::Hands;
 use desk::locks::{Locks, Name};
 use github::data::{Issue, Pull};
 use github::lines::marks;
+use github::milestones::{self, Preference};
 use github::reviews::{Checks, review_of};
 use github::unblock::waits_for;
 use github::writers::comments_of;
@@ -255,25 +256,35 @@ pub fn look(computer: &Computer, clone: &Clone, routine: &Routine, idle: &BTreeM
     }))
 }
 
-/// The priorities of a run, for the planner of another one.
-pub fn prefer(computer: &Computer, id: &str, words: Option<&str>) -> Result<()> {
+/// The priorities of a run, for the planner of another one. They are kept as data, not as the words of its own prompt: an order
+/// for that run is false for any other.
+pub fn prefer(computer: &Computer, id: &str, wish: Option<(&Preference, &str)>) -> Result<()> {
     let path = computer.state.join("prefers").join(format!("{id}.json"));
-    match words.filter(|words| !words.is_empty()) {
-        Some(words) => files::write_whole(&path, &json!({"words": words}).to_string()),
+    match wish.filter(|(of, goal)| of.order.is_some() || !of.names.is_empty() || !goal.is_empty()) {
+        Some((of, goal)) => files::write_whole(&path, &json!({"names": of.names, "order": of.order, "goal": goal}).to_string()),
         None => files::remove(&path),
     }
 }
 
-/// What the other runs of this constellation prefer, "" when none says so.
+/// What the other runs of this constellation want, "" when none says so.
 pub fn of_the_others(computer: &Computer, routine: &Routine) -> String {
     let others = copies::running(computer, routine).into_iter().filter(|id| id != routine.id());
-    let words = |id: String| {
+    let wishes = |id: String| {
         let note = files::note(&computer.state.join("prefers").join(format!("{id}.json")));
-        Some(base::tables::text(&note, "words").to_string()).filter(|words| !words.is_empty())
+        let names = base::tables::get::<Vec<String>>(&note, "names").join("; ");
+        let order = milestones::wish_of(base::tables::text(&note, "order"));
+        let goal = base::tables::text(&note, "goal").trim_end_matches('.');
+        let copy = id.strip_prefix(&format!("{}-", routine.repo())).unwrap_or(&id);
+        let said = [
+            (!names.is_empty()).then(|| format!("wants progress on: {names}.")),
+            order.map(|wish| format!("wants {wish}.")),
+            (!goal.is_empty()).then(|| format!("has the goal: {goal}.")),
+        ];
+        said.into_iter().flatten().map(|said| format!(" Copy `{copy}` {said}")).collect::<String>()
     };
-    let said: Vec<String> = others.filter_map(words).collect();
+    let said: String = others.map(wishes).collect();
     if said.is_empty() {
-        return String::new();
+        return said;
     }
-    format!("Other copies run beside this one, and their priorities hold for your tasks too: {}", said.join(" "))
+    format!("Other copies run beside this one. Cut tasks that serve their wishes too; your own priorities and ranking stay.{said}")
 }
