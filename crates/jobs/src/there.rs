@@ -337,11 +337,20 @@ impl<'a> There<'a> {
         format!("{}/{}", at_home(&self.top(), &seen.home), job.id)
     }
 
-    /// Half as much again as the estimate, and never more than the person's limit. `timeout 0` would be no limit.
+    /// Half as much again as the estimate, and never more than the person's limit. `timeout 0` would be no limit. A job that
+    /// began keeps what it was given then.
     pub fn allowed_seconds(&self, job: &Job) -> u64 {
+        if let Some(granted) = job.granted_seconds {
+            return granted;
+        }
         let limit = self.place().limits().hours;
         let hours = if limit > 0.0 { limit.min(1.5 * job.hours) } else { 1.5 * job.hours };
         ((3600.0 * hours) as u64).max(1)
+    }
+
+    /// The disk that the job may use, in GB.
+    pub fn allowed_disk_gb(&self, job: &Job) -> f64 {
+        job.granted_disk_gb.unwrap_or(self.place().limits().disk_gb)
     }
 
     /// The word of the cluster on each of these jobs, by the number that it gave them. One question for all of them.
@@ -375,7 +384,7 @@ impl<'a> There<'a> {
     pub fn state(&self, job: &Job, word: &str, whole: bool) -> Answer<Found> {
         static NUMBER: LazyLock<Regex> = LazyLock::new(|| pattern(r"^([0-9]{1,12})(?:;[A-Za-z0-9_.-]{1,64})?$")); // `sbatch` can add its cluster
         let most = if whole { LOG_WHOLE } else { LOG_BYTES };
-        let measure = if self.place().limits().disk_gb > 0.0 { "measure" } else { "" };
+        let measure = if self.allowed_disk_gb(job) > 0.0 { "measure" } else { "" };
         let said = self.ask("state", &[&job.folder, measure, &most.to_string()], most + 300_000, LOOK)?;
         let sign = b"\ntail\n";
         let Some(at) = said.windows(sign.len()).position(|part| part == sign) else { return wrong_form() };
