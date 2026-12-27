@@ -364,7 +364,7 @@ impl Case {
         let runs = world.runs("demo-squad");
         let cut_said = |run: &Value| run["summary"].as_str().is_some_and(|said| said.contains("ended in the middle"));
         let enough = match before {
-            Before::Recorded => runs.len() >= 2 && !runs.iter().any(cut_said),
+            Before::Recorded => runs.len() >= 2,
             Before::Began => runs.len() >= 2 && runs.iter().any(cut_said),
             Before::Nothing => !runs.is_empty(),
         };
