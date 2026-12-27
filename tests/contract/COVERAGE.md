@@ -126,6 +126,8 @@ The pull request of the agents' collected work, and the runner's word on it, hav
 
 Known difference: the Rust `update` refuses a release that is older than the installed program.
 
+The Rust `update` also says what is new in the release that it installed, from the plugin's `CHANGELOG.md`. Its two halves are `base::install::look` and `take`. The cases, in `crates/pulsar/tests/release.rs`: `an_update_tells_what_is_new_since_the_version_that_was_there`, `after_twenty_lines_an_update_says_how_many_more_there_are_and_where`, `an_update_brings_plugin_and_program_and_a_second_one_finishes_a_cut_one`, `an_update_with_no_text_of_what_is_new_succeeds_and_says_so_in_one_line`, `the_text_of_what_is_new_cannot_command_a_terminal_or_leave_its_list`, `nothing_of_a_release_that_is_not_taken_is_told_as_news`, `a_look_installs_nothing_and_a_take_installs_what_the_look_found`, `a_take_refuses_another_release_than_the_one_that_the_look_found`, `a_look_ends_with_the_command_of_the_agent_and_not_with_what_it_leaves_behind`, `the_news_comes_also_when_the_link_for_a_terminal_fails_after_the_install`.
+
 The Rust program is one file. For another version of it, the case of `install` changes the version's own bytes in a copy. The start of such a copy, 4096 bytes, is the program that does not start. `crates/pulsar/tests/install.rs` and `crates/base/tests/install.rs` have more refusals.
 
 What they do in another way than Python, on purpose:
