@@ -191,10 +191,10 @@ function jobsPart(place, act) {
   const made = element("section");
   if (!place.jobs.length) return made;
   made.append(element("h4", "Jobs: " + place.active + " now"));
-  const list = element("ul");
+  const list = classed(element("ul"), "jobs");
   for (const job of place.jobs) {
     const what = [job.id, job.name, job.state, job.repo, job.issue ? "#" + job.issue : "", job.note].filter(Boolean).join(" · ");
-    const item = element("li", what + (job.stopping ? " · stopping" : ""));
+    const item = box("li", "", element("span", what + (job.stopping ? " · stopping" : "")));
     if (job.active && !job.stopping) item.append(button("Stop", job.id, () => act({act: "stop", job: job.id})));
     list.append(item);
   }
