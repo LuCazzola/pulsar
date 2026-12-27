@@ -40,6 +40,8 @@ const HOW_TO_WRITE_OUT: &str = "on an issue that there is, write out each word o
      quotes, and each label as `-f 'labels[]=<label>'`: the command can change what `gh` gets. A text goes in with `-F body=@<file>`, \
      not with `--input`";
 const HUMAN: &str = "ready-for-human";
+/// The label of the task that the runner makes of small ones. Its text is put together by software, so it proves no line.
+pub const CHORES: &str = "chores";
 const HOW_TO_SEND: &str = "the guard reads what a call sends to an issue, and this input cannot be read or is no JSON object. Write it to \
     a file in a command before this one and name it with `--input <file>` and no field beside it, or send fields only, such as \
     `-F milestone=<n>`";
@@ -969,13 +971,20 @@ impl Session<'_> {
             old = found["body"].as_str().unwrap_or("").into();
         }
         let found = self.milestone(milestone)?;
-        let title = found["title"].as_str().unwrap_or("");
-        if title.eq_ignore_ascii_case("Issueless") || strict::FINISH.holds(&Self::set_by(&found)?, &self.note.strict).0 == "open" {
-            return Ok(());
-        }
-        let text = found["description"].as_str().unwrap_or("").replace("\r\n", "\n");
-        if strict::proves(&body.unwrap_or(old).replace("\r\n", "\n"), &text) {
-            return Ok(());
+        self.proves(&found, &body.unwrap_or(old))
+    }
+
+    /// Refuse a text that this milestone does not take.
+    fn proves(&self, milestone: &Value, body: &str) -> Result {
+        let word = |value: &Value| value.as_str().unwrap_or("").to_string();
+        let by = &milestone["creator"];
+        let (title, kind, login) = (word(&milestone["title"]), word(&by["type"]), word(&by["login"]));
+        let description = word(&milestone["description"]);
+        let goal = Goal { title: &title, kind: &kind, login: &login, description: &description };
+        match goal.takes(body, &self.note.strict) {
+            Ok(true) => return Ok(()),
+            Ok(false) => {}
+            Err(fault) => return refuse(format!("the milestone's text has a line that cannot be read: {fault}")),
         }
         let title: String = title.chars().take(60).collect();
         refuse(format!(
@@ -1039,6 +1048,31 @@ impl Session<'_> {
         let found = self.get(&format!("/issues/{number}"))?;
         let milestone = self.issue_milestone(&found);
         self.lists_its_attacks(&format!("#{number}"), found["body"].as_str().unwrap_or(""), milestone.as_deref())
+    }
+
+    /// What a claim asks more of a task of the agents: a text, and a line that it proves of a closed finish line. The runner
+    /// asks the same of its queue. A person says what they like.
+    fn claimed_text_holds(&mut self, number: &str) -> Result {
+        let number = number.trim_matches(['\'', '"', '#']);
+        if !is_number(number) {
+            return Ok(());
+        }
+        let found = self.get(&format!("/issues/{number}"))?;
+        if self.policy()?.standing(&crate::trust::Account::of(&found["user"])) != Some(crate::trust::Standing::Agents) {
+            return Ok(());
+        }
+        let body = found["body"].as_str().unwrap_or("");
+        if body.trim().is_empty() {
+            return refuse(format!("#{number} has no text: whoever takes it knows nothing. Write it, then queue it"));
+        }
+        let chores = found["labels"].as_array().into_iter().flatten().filter_map(|one| one["name"].as_str()).any(|one| one == CHORES);
+        match self.issue_milestone(&found) {
+            Some(named) if !chores => {
+                let goal = self.milestone(&named)?;
+                self.proves(&goal, body)
+            }
+            _ => Ok(()),
+        }
     }
 
     /// With listed security work, a task with attack cases says in a numbered list what it must refuse.
@@ -1115,6 +1149,12 @@ impl Session<'_> {
         if readies {
             self.ready(number)?;
         }
+        // A claim. A task can be in the queue with a text that no call showed the guard: the runner takes it out after a pass,
+        // and until then no session takes it.
+        if queues && takes {
+            self.queued_lists_its_attacks(number)?;
+            self.claimed_text_holds(number)?;
+        }
         if takes {
             self.has_opened(number.trim_matches(['\'', '"', '#']))?;
             self.task(number)?;
@@ -1123,6 +1163,30 @@ impl Session<'_> {
             self.ready_for_review(number)?;
         }
         Ok(())
+    }
+}
+
+/// A milestone, as the rules of a task read it. `kind` and `login`: of its creator, "" when GitHub did not say.
+pub struct Goal<'a> {
+    pub title: &'a str,
+    pub kind: &'a str,
+    pub login: &'a str,
+    pub description: &'a str,
+}
+
+impl Goal<'_> {
+    /// What the milestone sets.
+    pub fn chosen(&self) -> std::result::Result<Chosen, String> {
+        strict::set_by(self.kind, self.login, self.description)
+    }
+
+    /// Whether a task of the agents with this text can be part of it: with a closed finish line, the text proves a line of
+    /// it. `Issueless` takes each.
+    pub fn takes(&self, body: &str, constellation: &Chosen) -> std::result::Result<bool, String> {
+        if self.title.eq_ignore_ascii_case("Issueless") || strict::FINISH.holds(&self.chosen()?, constellation).0 == "open" {
+            return Ok(true);
+        }
+        Ok(strict::proves(&body.replace("\r\n", "\n"), &self.description.replace("\r\n", "\n")))
     }
 }
 

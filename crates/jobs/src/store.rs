@@ -151,6 +151,12 @@ pub struct Job {
     /// Whether the place was asked to start it: from then on it can run, whatever we hear.
     #[serde(default)]
     pub begun: bool,
+    /// The time and the disk that its place allowed when it began. A limit that the person lowers later counts for the next
+    /// job. A job from before has none, and the limits of today hold for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub granted_seconds: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub granted_disk_gb: Option<f64>,
     /// Whether its issue heard that its log stands still.
     #[serde(default)]
     pub stuck: bool,
