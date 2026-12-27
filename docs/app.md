@@ -1,6 +1,6 @@
 # The local app
 
-`pulsar open` opens the app in the browser of this computer. After `pulsar install`, the app menu has its icon too. The app shows its version, the screens [Repositories](#repositories), [Phones](#phones) and [Places](#places), and one place for each later screen.
+`pulsar open` opens the app in the browser of this computer. After `pulsar install`, the app menu has its icon too. The app shows its version, the screens [Repositories](#repositories), [Phones](#phones) and [Places](#places), your [accounts](#accounts), and one place for each later screen.
 
 It runs in the background, and stops after 30 minutes without a request from you. A second `pulsar open` opens one more tab, and the first tab goes on. A tab whose app has stopped says at the next act on Places that the app does not answer. With no screen, such as in a remote shell, the command says so and ends.
 
@@ -13,6 +13,16 @@ There you add a place, test it, change its limits and shares, stop a job, and re
 The app asks for no passphrase. A place that needs a login shows `pulsar place login <nickname>` to run in a terminal. The real test with a cut line (`pulsar place test <nickname> --real`) stays in the terminal too.
 
 Not tried for real: no real computer over SSH and no cluster was added from the app. The cases use stand-ins.
+
+## Accounts
+
+The screen Accounts shows each linked repository with its account and whether that account has a login. An account without one shows the command to run in a terminal. The app asks for no password.
+
+There you move a repository to another account that pulsar finds on this computer. The next session uses it, and a session that runs keeps its own. A folder at another place stays with `pulsar account <folder>` in the terminal.
+
+It shows what was spent today and in the last 7 days, with the budget of a day beside it. While an account waits for its usage limit, the screen shows until when, and who waits. A button ends the wait.
+
+Not tried for real: no real login and no real usage limit. No browser has shown the screen, so its look at 320 and at 1440 pixels is not checked.
 
 ## How you get in
 
@@ -31,7 +41,7 @@ The file is in your home folder itself, because a browser in a snap reads no hid
 - **Each linked repository** stands with its state, its squads and its account.
 - **Link one.** Give the whole path of its folder. The link is the one of `pulsar setup`, with the same questions and the same steps. A command that asks for a password or a login is not run: the app shows it, and you run it in a terminal. Then link the folder again, and it goes on there. When the merge holds other settings than the plan, the link shows them and takes your yes.
 - **The wait for your merge** goes on while the app runs. "Stop waiting" ends it, and a second link goes on from there.
-- **Pause and resume**, as `pulsar pause` and `pulsar resume`. A pause of pulsar itself shows its reason before you end it. The app does not end the wait for a usage limit.
+- **Pause and resume**, as `pulsar pause` and `pulsar resume`. A pause of pulsar itself shows its reason before you end it. This screen does not end the wait for a usage limit: [Accounts](#accounts) does.
 - **Changed settings**, as `pulsar accept`. Open each change, then say yes. When something was merged since you looked, nothing is accepted and you look again.
 - **Take it off this computer**, as `pulsar setup remove`. You see what goes and what stays before the yes.
 
@@ -64,11 +74,11 @@ A command for you is in the app, or stays in the terminal.
 | `pulsar logs` | Not yet: the place Needs you (#439). |
 | `pulsar status` | Not yet: the place Needs you (#439). |
 | `pulsar pause` | Repositories. |
-| `pulsar resume` | Repositories. It does not end the wait for a usage limit. |
+| `pulsar resume` | Repositories. It does not end the wait for a usage limit: the place Accounts does. |
 | `pulsar stop` | Not yet: the place Needs you (#439). |
 | `pulsar set` | Not yet: the place Needs you (#439). |
 | `pulsar accept` | Repositories: open each change, then say yes. |
-| `pulsar account` | Not yet: the place Accounts (#444). |
+| `pulsar account` | The place Accounts. A folder that pulsar does not find stays in the terminal. |
 | `pulsar available` | Terminal only: it answers another program. |
 | `pulsar app` | Repositories: a link makes the app where it is missing. A key from a file stays in the terminal. |
 | `pulsar agent` | Terminal only: it checks a file that you write. |

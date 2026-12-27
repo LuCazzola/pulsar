@@ -545,6 +545,21 @@ mod tests {
         }
     }
 
+    /// The account of a repository and the end of a wait are the person's to change at this computer alone: the page of a
+    /// phone has no request for them.
+    #[test]
+    fn the_page_has_no_request_that_changes_an_account_or_ends_a_wait() {
+        let of_accounts: Vec<&str> =
+            KINDS.iter().map(|(kind, _)| *kind).filter(|kind| kind.contains("account") || kind.contains("wait")).collect();
+        assert_eq!(of_accounts, Vec::<&str>::new());
+        let id = Id::of("01234567-89ab-cdef-0123-456789abcdef").expect("an id");
+        let now = Timestamp::now();
+        for kind in ["account", "wait", "resume-account", "lift"] {
+            let asked = serde_json::json!({"v": 1, "id": "01234567-89ab-cdef-0123-456789abcdef", "made": now.to_string(), "do": kind, "repo": "demo"});
+            assert!(Request::read(asked.to_string().as_bytes(), &id, now, now).is_err(), "{kind}");
+        }
+    }
+
     /// A place is the person's to change at this computer alone: the page of a phone has no request for it. It can stop a job.
     #[test]
     fn the_page_has_no_request_that_changes_a_place() {
