@@ -153,13 +153,15 @@ fn read(mut open: Open, take: &mut impl FnMut(Request, TcpStream)) -> Option<Ope
 
 /// One answer, and the connection ends. `headers` are whole lines, each with its end.
 pub fn answer(mut stream: TcpStream, status: &str, headers: &str, body: &[u8]) -> std::io::Result<()> {
-    write!(
-        stream,
+    let mut all = format!(
         "HTTP/1.1 {status}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\n\
          Connection: close\r\n{headers}\r\n",
         body.len()
-    )?;
-    stream.write_all(body)
+    )
+    .into_bytes();
+    all.extend_from_slice(body);
+    // In one piece, so one who reads once has the whole of a short answer.
+    stream.write_all(&all)
 }
 
 /// A text that nobody can guess: letters and digits.

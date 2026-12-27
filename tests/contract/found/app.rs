@@ -267,7 +267,7 @@ for line in open('/proc/net/tcp').read().splitlines()[1:]:
     try:
         s = socket.create_connection(('127.0.0.1', port), 2)
         s.sendall(('GET /state HTTP/1.1\r\nHost: 127.0.0.1:%d\r\n\r\n' % port).encode())
-        print(port, repr(s.recv(1000).decode()))
+        print(port, repr(b''.join(iter(lambda: s.recv(1000), b'')).decode()))
     except OSError:
         pass
 "#;
@@ -314,7 +314,7 @@ fn a_box_without_the_home_folder_reaches_the_port_only_with_the_network() {
     let port = open(&world).port;
     let asks = format!(
         "import socket\ns = socket.create_connection(('127.0.0.1', {port}), 2)\n\
-         s.sendall(b'GET /state HTTP/1.1\\r\\nHost: 127.0.0.1:{port}\\r\\n\\r\\n')\nprint(s.recv(1000).decode(), end='')"
+         s.sendall(b'GET /state HTTP/1.1\\r\\nHost: 127.0.0.1:{port}\\r\\n\\r\\n')\nprint(b''.join(iter(lambda: s.recv(1000), b'')).decode(), end='')"
     );
     for shared in [false, true] {
         let mut boxed = Command::new("bwrap");
