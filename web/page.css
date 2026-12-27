@@ -4,7 +4,7 @@
 @font-face{font-family:"Red Hat Text";font-weight:400 600;font-display:swap;src:url(fonts/red-hat-text-latin-ext.woff2) format("woff2");unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF}
 @font-face{font-family:"Red Hat Text";font-weight:400 600;font-display:swap;src:url(fonts/red-hat-text-latin.woff2) format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
 
-:root{color-scheme:light;--col:620px;--ask:520px;--soft:#eef1fc;--ink:#11163a;--dim:#4c537c;--line:#d9def2;--blue:#1d5fc4;--amber:#ffb84d;--brown:#8a5200;--bg:#fff;
+:root{color-scheme:light;--col:620px;--ask:520px;--soft:#eef1fc;--ink:#11163a;--dim:#4c537c;--line:#d9def2;--blue:#1d5fc4;--amber:#ffb84d;--brown:#8a5200;--bg:#fff;--good:#1d6b3a;--bad:#a3231c;
 --text:"Red Hat Text",system-ui,sans-serif;--big:"Red Hat Display",system-ui,sans-serif}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;min-height:100vh;background:var(--bg);color:var(--ink);font:16px/1.5 var(--text);overflow-x:clip;overflow-wrap:anywhere;-webkit-text-size-adjust:100%}
@@ -114,7 +114,7 @@ section.proc,.proc summary{padding:14px 18px}
 .links a{padding:10px 0}
 
 /* Lists of things: a tinted ground, and one white card for each thing. */
-body:has(.stars,.report,.work>.hd){background:#dbe2f7;--dim:#444b73}
+body:has(.stars,.report,.work>.hd,.board){background:#dbe2f7;--dim:#444b73}
 .map,.mrow,.rest>details{background:#fff;border:0;border-radius:20px;overflow:hidden;margin:0 auto 16px}
 
 /* A constellation has its own piece of the night sky on top. */

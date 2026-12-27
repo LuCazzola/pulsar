@@ -85,9 +85,10 @@ test('a code opens the app, with its version and a place for each screen', async
   const [top, menu, place] = page.app.children;
   assert.equal(page.title(), 'Pulsar');
   assert.equal(words(top), 'Pulsar version <b>9.9.9</b>', 'what the computer says is text');
-  assert.deepEqual(menu.children.map(one => one.textContent), ['Needs you', 'Squads', 'Repositories', 'Phones', 'Places', 'Accounts', 'Pulsar']);
+  assert.deepEqual(menu.children.map(one => one.textContent), ['Needs you', 'Squads', 'Repositories', 'Phones', 'Places', 'Accounts', 'Pulsar', 'More']);
+  assert.deepEqual(menu.children.map(one => one.className === 'later'), [false, false, false, false, true, true, true, false], 'four places and More');
   menu.children[6].click();
-  assert.match(words(place), /^Pulsar This screen comes later\. .*`pulsar /);
+  assert.match(words(place), /^Pulsar This screen comes later\. .*pulsar update Copy$/);
 });
 
 test('a tab that is loaded again keeps its session, and one with none asks nothing', async () => {
@@ -121,7 +122,7 @@ test('the screen of the accounts names each control, and sends what the person c
   vm.runInContext(read('app.js') + read('screens/accounts.js') + 'screens[0].show', context)(screen);
   await new Promise(done => setTimeout(done, 20));
   const shown = words(screen);
-  for (const part of ['demo', 'Not logged in.', 'log in: claude', '<img src=x>', 'not known today, $2.00 in the last 7 days',
+  for (const part of ['demo', 'Not logged in', 'log in: claude', '<img src=x>', 'All of it not known $2.00',
     'waits until 27 December, 19:00', 'demo, other', 'End the wait only when', 'it cannot be read']) {
     assert.ok(shown.includes(part), part);
   }
@@ -139,7 +140,7 @@ test('the screen of the accounts names each control, and sends what the person c
 });
 
 // The app stops after a time with no request, and an open tab does not see it: each request can find nobody there.
-const GONE = /The app does not answer\..*`pulsar open`/;
+const GONE = /The app does not answer\..*pulsar open/;
 const closed = async () => { throw new TypeError('Failed to fetch'); };
 
 async function accounts(program) {
@@ -218,11 +219,14 @@ test('the screen of the places names each control, and sends what the person cho
     await new Promise(done => setTimeout(done, 20));
     return page.sent.at(-1);
   };
-  page.nodes().find(one => one.attributes['aria-label']?.startsWith('hours (')).value = ' 12 ';
+  page.nodes().find(one => one.attributes['aria-label']?.startsWith('For one')).value = ' 12 ';
   assert.deepEqual(await press('Save limits gpu-1'), {act: 'limit', name: 'gpu-1', limits: ['hours=12']});
   assert.deepEqual(await press('Stop j1'), {act: 'stop', job: 'j1'});
   assert.deepEqual(await press('Save share acme/demo at gpu-1'), {act: 'share', name: 'gpu-1', project: 'acme/demo', jobs: '1', gpu_hours_week: '60'});
-  assert.deepEqual(await press('Remove gpu-1'), {act: 'remove', name: 'gpu-1'});
+  const count = page.sent.length;
+  await press('Remove gpu-1');
+  assert.equal(page.sent.length, count, 'it was removed before the yes');
+  assert.deepEqual(await press('Yes, remove gpu-1'), {act: 'remove', name: 'gpu-1'});
 });
 
 test('the places show while a test runs', async () => {
@@ -303,11 +307,11 @@ async function typing(send = async () => ({ok: false, lines: ['no']})) {
 test('the end of a test keeps what the person typed, and leaves them in their field', async () => {
   for (const field of ['Nickname', 'Jobs at the same time of acme/demo']) {
     const page = await typing();
-    page.named('hours (').value = '12';
+    page.named('For one').value = '12';
     page.named(field).value = 'half';
     page.named(field).focus();
     await page.ends();
-    assert.equal(page.named('hours (').value, '12');
+    assert.equal(page.named('For one').value, '12');
     assert.equal(page.named(field).value, 'half');
     assert.equal(page.document.activeElement, page.named(field), `the keyboard left ${field}`);
   }
@@ -324,9 +328,9 @@ test('a refused act keeps what was typed, and a taken one shows what is saved', 
   const page = await typing(async () => ({ok, lines: ['said']}));
   for (const [taken, shown] of [[false, '-3'], [true, '1']]) {
     ok = taken;
-    page.named('jobs (').value = '-3';
+    page.named('At once').value = '-3';
     await page.press('Save limits gpu-1');
-    assert.equal(page.named('jobs (').value, shown);
+    assert.equal(page.named('At once').value, shown);
   }
 });
 
@@ -429,4 +433,33 @@ test('the squads of a repository blame the app, not GitHub, and say what to do',
   for (const words of ["app: 'The app does not answer'", "app: 'Open it again with its icon.'", "app: 'Not sent: the app does not answer. Open it again with its icon.'"]) {
     assert.ok(views.includes(words), words);
   }
+});
+
+test('one trouble of a repository is one row: what is wrong first, then its buttons, with no raw signs', async () => {
+  const page = await tab('#code');
+  page.data.needs = [{repo: 'demo', text: 'pulsar paused it: a test', since: null, next: 'pulsar resume demo'},
+    {repo: 'demo', text: 'The builder stopped', since: null, next: 'pulsar logs demo-builder'}];
+  await tick(page);
+  const nodes = node => [node, ...node.children.flatMap(nodes)];
+  const rows = nodes(page.app.children[2]).filter(one => one.tag === 'li' && words(one).startsWith('demo '));
+  const trouble = rows.filter(one => words(one).includes('pulsar paused it'));
+  assert.equal(trouble.length, 1);
+  const said = words(trouble[0]);
+  assert.match(said, /^demo This computer does not look for the requests of the page\. pulsar paused it: a test The builder stopped/);
+  assert.doesNotMatch(said, /`|pulsar resume|pulsar page/, 'a command that a button does is shown');
+  assert.match(said, /pulsar logs demo-builder Copy/, 'what only a terminal does stands in a box with Copy');
+  const act = nodes(trouble[0]).find(one => one.className === 'act');
+  assert.equal(act.children.length, 2, 'two buttons at most');
+});
+
+test('the app takes each colour from the style of the page', () => {
+  const layout = read('app.css').replace(/\/\*[^]*?\*\//g, '');
+  const values = [...layout.matchAll(/[{;]\s*[\w-]+\s*:([^;{}]+)/g)].map(found => found[1]);
+  const colour = /#[0-9a-f]{3,8}\b|\b(rgba?|hsla?|hwb|lab|lch|color)\(|\b(white|black|red|green|blue|gray|grey|orange|yellow|purple)\b(?!\))/i;
+  assert.deepEqual(values.filter(value => colour.test(value.replace(/var\(--[\w-]+\)/g, ''))), []);
+});
+
+test('the mark of GitHub in the app is that of the page', () => {
+  const sky = readFileSync(new URL('../../web/js/sky.js', import.meta.url), 'utf8');
+  assert.equal(/GITHUB_MARK = "([^"]+)"/.exec(read('app.js'))[1], /cat: '([^']+)'/.exec(sky)[1]);
 });
