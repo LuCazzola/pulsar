@@ -1170,6 +1170,7 @@ fn doctor_repairs_the_timer_and_the_state_of_the_page() {
     let ran = repair();
     assert!(ran.out.contains(&format!("FAIL  {on}")) && ran.out.contains("The repair failed"), "{}", ran.out);
     assert!(!written(), "a state is where a session reads it");
+    assert!(ran.out.contains(&format!("repaired  {looks}")), "{}", ran.out);
     world.github.hosted(|page| page.open_to_the_app = false);
     world.github.hosted(|page| page.about.as_mut().expect("the state repository")["private"] = json!(false));
     let ran = repair();
