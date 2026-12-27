@@ -131,7 +131,7 @@ fn linked(computer: &Computer, start: &Start, person: &dyn Person) -> Result<Sta
         }
         None => {}
     }
-    if accept::first_commit(&project)? {
+    if start.umask.lend(|| accept::first_commit(&project))? {
         project = of()?;
     }
     project.refuse_what_it_cannot_hold()?;

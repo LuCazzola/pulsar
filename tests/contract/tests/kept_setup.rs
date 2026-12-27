@@ -769,24 +769,25 @@ pub fn assert_rights(world: &World, before: &(BTreeSet<PathBuf>, BTreeSet<PathBu
     let now = checkout_and_own(world);
     let mut files = 0;
     for path in now.0.difference(&before.0) {
-        // git's own notes are written by each later command, and its objects can only be read.
-        let git = path.strip_prefix(world.checkout()).expect("in the checkout").starts_with(".git");
-        let object = git && path.to_string_lossy().contains("/.git/objects/");
-        if git && !object {
-            continue;
-        }
+        let inside = path.strip_prefix(world.checkout()).expect("in the checkout");
+        // Git's objects can only be read.
+        let object = inside.starts_with(".git/objects") && path.is_file();
         let full = match () {
             () if path.is_dir() => 0o777,
             () if object => 0o444,
             () => 0o666,
         };
         assert_eq!(rights(path), full & !umask, "umask {umask:03o}: {}", path.display());
-        files += usize::from(!git && path.is_file());
+        files += usize::from(!inside.starts_with(".git") && path.is_file());
     }
     assert!(files > 1, "the setup added {files} files");
     // The installed program is for each user by intent, and its state folder keeps them out.
     assert_eq!(rights(&world.path("state")), 0o700);
     for path in now.1.difference(&before.1).filter(|path| !path.starts_with(world.path("state/bin"))) {
+        // The GitHub of this case is a folder on this disk, so git links its objects into pulsar's clone, with their rights.
+        if path.is_file() && path.to_string_lossy().contains("/.git/objects/") {
+            continue;
+        }
         assert_eq!(rights(path) & 0o077, 0, "umask {umask:03o}: {}", path.display());
     }
 }
@@ -801,4 +802,15 @@ fn the_files_of_the_setup_get_the_rights_that_the_persons_shell_gives() {
         assert!(world.checkout().join(SETTINGS).is_file());
         assert_rights(&world, &before, umask);
     }
+}
+
+/// Covers: setup
+#[test]
+fn the_first_commit_of_an_empty_repository_has_the_persons_rights_too() {
+    let world = with_no_commit();
+    world.git(&["rm", "-q", "--cached", "mine.txt"], "");
+    fs::remove_file(world.checkout().join("mine.txt")).expect("the file of the person");
+    let before = checkout_and_own(&world);
+    set_up_with_umask(&world, 0o022);
+    assert_rights(&world, &before, 0o022);
 }

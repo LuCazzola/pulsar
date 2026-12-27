@@ -63,7 +63,7 @@ pub fn branch(setup: &mut Setup) -> Gate {
 }
 
 /// Write in the person's checkout, with the rights that their own programs give a file there.
-fn as_the_person<T>(setup: &mut Setup, write: impl FnOnce(&mut Setup) -> T) -> T {
+pub(super) fn as_the_person<T>(setup: &mut Setup, write: impl FnOnce(&mut Setup) -> T) -> T {
     setup.umask.lend(|| write(setup))
 }
 

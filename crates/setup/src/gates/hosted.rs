@@ -169,7 +169,8 @@ pub fn open_pull_request(setup: &mut Setup, _: &dyn Person) -> Result<(), Stop> 
     }
     if !pushed(setup)? {
         let spec = format!("refs/heads/{BRANCH}:refs/heads/{BRANCH}");
-        let done = git_far(setup.project.root(), &["push", "-q", "origin", &spec], FETCH);
+        // The push notes the branch in the checkout, so it writes there as the person.
+        let done = files::as_the_person(setup, |setup| git_far(setup.project.root(), &["push", "-q", "origin", &spec], FETCH));
         if !done.ok {
             return Err(Stop::missing(format!("git could not send `{BRANCH}`: {}", last_line(&done.err))));
         }
