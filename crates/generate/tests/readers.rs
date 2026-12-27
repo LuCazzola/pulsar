@@ -4,7 +4,8 @@
 //!
 //! `GENERATE_MINUTES=10` makes a longer run, from the seed in `GENERATE_SEED`. Read it with `--nocapture`.
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
+use std::fs::{self, Permissions};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use base::Computer;
@@ -49,7 +50,12 @@ fn computer() -> (tempfile::TempDir, Computer) {
 fn of_file(name: &str, goods: &[&str], at: impl Fn(&Computer) -> PathBuf, read: impl Fn(&Computer) -> Read + Send + 'static) {
     let (folder, computer) = computer();
     let file = at(&computer);
-    fs::create_dir_all(file.parent().expect("its folder")).expect("the folder");
+    // As pulsar makes them, whatever this computer gives a new file: the file of a place is taken only when it is private.
+    let around = file.parent().expect("its folder");
+    fs::create_dir_all(around).expect("the folder");
+    fs::write(&file, "").expect("the file");
+    fs::set_permissions(around, Permissions::from_mode(0o700)).expect("the rights of the folder");
+    fs::set_permissions(&file, Permissions::from_mode(0o600)).expect("the rights of the file");
     case(name, goods, FILE_INPUTS, move |input| {
         let _keep = &folder;
         fs::write(&file, input).expect("the file");
