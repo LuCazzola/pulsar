@@ -46,7 +46,8 @@ pub fn serve(computer: &Computer, version: &str, idle: Duration, phones: &Answer
     let door = Door::open().map_err(|error| Fault::new(format!("this computer opens no page: {error}")))?;
     files::write_private(&port, &door.port().to_string())?;
     let (working, work) = (Arc::new(AtomicUsize::new(0)), Arc::new(Mutex::new(None)));
-    let mut app = App { computer, version, phones, host: door.host(), sessions: HashSet::new(), working: working.clone(), work: work.clone() };
+    let mut app =
+        App { computer, version, phones, host: door.host(), sessions: HashSet::new(), working: working.clone(), work: work.clone() };
     let (used, swept) = (std::cell::Cell::new(Instant::now()), std::cell::Cell::new(Instant::now()));
     // What waits for GitHub and a long act run beside the server, and the app ends only after them.
     thread::scope(|scope| {
@@ -137,7 +138,7 @@ impl<'a> App<'a> {
                 }
                 None => refuse(stream),
             },
-            ("POST", "/act") if here && self.has_session(&asked) => match act_of(asked) {
+            ("POST", "/act") if here && self.has_session(&asked) => match act_of(&asked) {
                 Some(act) => {
                     send(stream, "application/json", &self.act(scope, act).to_string());
                     true
@@ -157,10 +158,56 @@ impl<'a> App<'a> {
         }
     }
 
-    let (working, work) = (Arc::new(AtomicUsize::new(0)), Arc::new(Mutex::new(None)));
-    let mut app = App { computer, version, phones, host: door.host(), sessions: HashSet::new(), working: working.clone(), work: work.clone() };
-    let (used, swept) = (std::cell::Cell::new(Instant::now()), std::cell::Cell::new(Instant::now()));
-    // What waits for GitHub and a long act run beside the server, and the app ends only after them.
+    /// What waits for GitHub can take minutes, so it runs beside the server, which answers each other request meanwhile.
+    fn answer_phones<'s>(&self, scope: &'s Scope<'s, '_>, asked: Request, stream: TcpStream) -> bool
+    where
+        'a: 's,
+    {
+        let (method, address) = asked.asks();
+        let Some(what) = asked_of_phones(method, address, &asked) else { return refuse(stream) };
+        let phones = self.phones;
+        if !what.waits_for_github() {
+            tell(stream, phones(what));
+            return true;
+        }
+        let working = Working::start(&self.working);
+        // Without a thread the connection ends, and the screen says that the app does not answer.
+        let _ = thread::Builder::new().spawn_scoped(scope, move || {
+            let _working = working;
+            let (method, address) = asked.asks();
+            if let Some(what) = asked_of_phones(method, address, &asked) {
+                tell(stream, phones(what));
+            }
+        });
+        true
+    }
+
+    /// A quick act is done at once. A long one starts, and the screen asks for its lines with the state.
+    fn act<'s>(&mut self, scope: &'s Scope<'s, '_>, act: Act) -> Value
+    where
+        'a: 's,
+    {
+        let computer = self.computer;
+        let lines = Lines::default();
+        if !act.is_long() {
+            let done = places::act(computer, act, &lines);
+            return json!({"ok": done.is_ok(), "lines": ended(&lines, done)});
+        }
+        if busy(&self.work) {
+            return json!({"ok": false, "lines": ["another test runs: wait for its end"]});
+        }
+        let work = Work { title: act.title(), lines: lines.clone(), ok: None };
+        *self.work.lock().unwrap_or_else(PoisonError::into_inner) = Some(work);
+        let slot = self.work.clone();
+        scope.spawn(move || {
+            let done = places::act(computer, act, &lines);
+            let ok = done.is_ok();
+            ended(&lines, done);
+            if let Some(work) = slot.lock().unwrap_or_else(PoisonError::into_inner).as_mut() {
+                work.ok = Some(ok);
+            }
+        });
+        json!({"ok": true, "started": true})
     }
 
     fn open_session(&mut self, asked: &Request) -> Option<String> {
