@@ -212,6 +212,21 @@ fn a_program_of_the_plugin_is_never_run() {
     assert_eq!((here.told(), here.installed()), (None, before));
 }
 
+/// The next step is the line of an install alone, also where a desktop and the icon are there.
+#[test]
+fn an_update_says_no_next_step() {
+    let here = Here::new();
+    here.program("bin/xdg-open", "exit 0");
+    assert_eq!(last_line(&here, Path::new(MINE), &[("DISPLAY", ":0")]), APP);
+    here.plugin("9.10.0", &says("9.10.0"));
+    for arguments in [&["update"][..], &["update", "--after"][..]] {
+        let done = here.command(&here.path("state/bin/pulsar")).args(arguments).env("DISPLAY", ":0").output().expect("it starts");
+        let said = text(&done);
+        assert!(done.status.success(), "{arguments:?}: {said}");
+        assert!(!said.contains(APP) && !said.contains(TERMINAL), "{arguments:?}: {said}");
+    }
+}
+
 #[test]
 fn a_plugin_beside_a_newer_installed_program_does_not_replace_it() {
     let here = Here::new();

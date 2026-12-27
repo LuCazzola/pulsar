@@ -259,8 +259,6 @@ fn an_update_downloads_only_a_newer_program_with_its_digest() {
     let done = here.update();
     assert!(done.status.success(), "{}", text(&done));
     assert_eq!(fs::read(here.installed()).expect("it"), new);
-    // The next step is the line of an install alone.
-    assert!(!text(&done).contains("your app menu") && !text(&done).contains("folder of your repository"), "{}", text(&done));
     assert_eq!(here.site.asked(), [download("9.0.0")], "it asks at the one address that the release leads to");
 
     // An older release, with its own good seal, is refused: it never takes the place of a newer program.

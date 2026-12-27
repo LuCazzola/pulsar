@@ -1,6 +1,8 @@
 # The local app
 
-`pulsar open` opens the app in the browser of this computer. After `pulsar install`, the app menu has its icon too. The install ends with the next step: the app menu where this computer has a desktop and the icon, else `pulsar setup` in a terminal. Inside a git repository it adds no such line, because the installer goes on with the setup there. It starts on what needs you now, runs your squads, and has the screens [Repositories](#repositories), [Phones](#phones), [Places](#places) and [Pulsar](#pulsar), and your [accounts](#accounts).
+`pulsar open` opens the app in the browser of this computer. After `pulsar install`, the app menu has its icon too. It starts on what needs you now, runs your squads, and has the screens [Repositories](#repositories), [Phones](#phones), [Places](#places) and [Pulsar](#pulsar), and your [accounts](#accounts).
+
+The install ends with the next step: the app menu where this computer has a desktop and the icon, else `pulsar setup` in a terminal. Inside a git repository it adds no such line, because the installer goes on with the setup there.
 
 It runs in the background, and stops after 30 minutes without a request. A tab that you see on the start screen or on the squads asks by itself, so close the tabs or hide them. A second `pulsar open` opens one more tab, and the first tab goes on. With no screen, such as in a remote shell, the command says so and ends.
 
