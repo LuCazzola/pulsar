@@ -25,6 +25,9 @@ const ANSWERS = {
   '/link': {running: true, folder: `/home/${LONG}`, fault: null, question: {kind: 'plan', number: '0123456789', text: 'a plan'},
     steps: [{kind: 'gate', name: 'tools', state: 'pass', words: LONG}, {kind: 'gate', name: 'merge', state: 'you', words: LONG},
       {kind: 'gate', name: 'checks', state: 'FAIL', words: LONG}, {kind: 'command', words: LONG, command: `sudo apt install ${LONG}`}]},
+  '/link/found': {projects: [{repo: `${LONG}/${LONG}`, folder: `/home/${LONG}`, shown: `/home/${LONG}/${LONG}`}, {repo: 'ada/tool', folder: '/h/tool', shown: '/h/tool'}], stopped: true},
+  '/link/from-github': {repos: [`${LONG}/${LONG}`, 'ada/site']},
+  '/link/where': {folder: `/home/${LONG}`, shown: `/home/${LONG}`, there: false, same: false},
   '/phones': {devices: [{name: LONG, ends: '2027-01-01', standing: 'signed-in', last: 'today'}], unnamed: null},
   '/phones/computers': {computers: [{name: LONG, seen: null}]},
   '/phones/page': {set_up: true, secret: false, repos: [{repo: LONG, on: true}, {repo: 'demo', on: false}], name: LONG},
@@ -104,6 +107,14 @@ window.call = async address => ({json: async () => JSON.parse(await window.get(a
       await page.wait(`!document.querySelector('.board').textContent.includes('This takes a moment')`);
       // What is closed at first is measured open too.
       await page.js(`document.querySelectorAll('.board button[aria-expanded=false]').forEach(e => e.click()); document.querySelectorAll('.board details:not(.more)').forEach(e => e.open = true)`);
+      if (title === 'Repositories') {
+        const press = name => `[...document.querySelectorAll('.board button')].find(e => (e.getAttribute('aria-label') ?? e.textContent) === ${JSON.stringify(name)})`;
+        await page.wait(`!!${press(`Link it of ada/tool in /h/tool`)}`);
+        await page.js(`${press('From GitHub')}.click()`);
+        await page.wait(`!!${press('Pick of ada/site')}`);
+        await page.js(`${press('Pick of ada/site')}.click()`);
+        await page.wait(`!!${press('Clone and link of ada/site')}`);
+      }
       for (const width of [320, 768, 1440]) {
         for (const scheme of ['light', 'dark']) {
           await page.call('Emulation.setDeviceMetricsOverride', {width, height: 900, deviceScaleFactor: 1, mobile: width < 700});

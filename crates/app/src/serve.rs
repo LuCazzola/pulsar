@@ -526,6 +526,10 @@ fn asked_of_repos(method: &str, address: &str, asked: &Request) -> Option<Repos>
             Repos::Answer { question: word("x-question")?, yes }
         }
         ("POST", "/link/stop") => Repos::StopLink,
+        ("POST", "/link/found") => Repos::Found,
+        ("POST", "/link/from-github") => Repos::FromGithub,
+        ("POST", "/link/where") => Repos::Where { repo: repo()? },
+        ("POST", "/link/clone") => Repos::Clone { repo: repo()? },
         _ => return None,
     })
 }

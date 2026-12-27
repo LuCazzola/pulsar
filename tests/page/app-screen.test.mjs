@@ -120,6 +120,9 @@ describe('the screen Phones of the local app', () => {
 
 const PATH = `/home/${'a'.repeat(40)}/${'b'.repeat(60)}`;
 const REPOSITORIES = {
+  '/link/found': {projects: [{repo: `acme/${LONG.repeat(3)}`, folder: `/home/${LONG.repeat(3)}`, shown: `/home/${LONG.repeat(3)}`}], stopped: true},
+  '/link/from-github': {repos: [`acme/${LONG.repeat(3)}`, 'acme/site']},
+  '/link/where': {folder: `/home/${LONG.repeat(3)}`, shown: `/home/${LONG.repeat(3)}`, there: false, same: false},
   '/state': {version: '9.9.9'},
   '/repositories/list': {repos: [{repo: LONG.repeat(3), paused: true, reason: PATH, waits: true, squads: [LONG, LONG],
     account: {word: 'Claude account', folder: PATH, logged_in: false}}]},
@@ -162,6 +165,11 @@ describe('the screen Repositories of the local app', () => {
     await page.says('Open each one before you say yes');
     await enter(button(`Open environment.${LONG} of ${LONG}`));
     await page.says('not set');
+    await enter(button('Link a repository'));
+    await page.says('The search stopped at its limit');
+    await enter(button('From GitHub'));
+    await enter(button('Pick of acme/site'));
+    await page.says('into the new folder');
 
     const fits = async () => {
       for (const width of [320, 1440]) {

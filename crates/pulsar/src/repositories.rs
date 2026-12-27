@@ -1,6 +1,6 @@
 //! What the screens Repositories and Link of the local app do: the same as `pulsar pause`, `resume`, `accept`,
 //! `setup remove` and `setup`. What a person said yes to is checked here, and not in the browser.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -8,6 +8,7 @@ use std::thread;
 use std::time::Duration;
 
 use ::setup::account;
+use ::setup::find::{self, At};
 use ::setup::gates::{self, Person, Question, Reply, Runs, Step};
 use ::setup::link::{self, Start};
 use ::setup::project::Project;
@@ -31,6 +32,10 @@ pub struct Repositories {
     /// The looks at changed settings that the screen got, by a number that nobody can guess.
     looks: Mutex<HashMap<String, Looked>>,
     link: Arc<Link>,
+    /// The repositories that the last search found here.
+    found: Mutex<Vec<String>>,
+    /// Those of the last list from GitHub: only one of them is cloned.
+    offered: Mutex<HashSet<String>>,
 }
 
 struct Looked {
@@ -68,7 +73,7 @@ fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl Repositories {
     pub fn new() -> Repositories {
-        Repositories { looks: Mutex::default(), link: Arc::default() }
+        Repositories { looks: Mutex::default(), link: Arc::default(), found: Mutex::default(), offered: Mutex::default() }
     }
 
     /// Whether a link runs. The app does not stop by itself then, also with its tab closed.
@@ -130,7 +135,65 @@ impl Repositories {
                 self.link.heard.notify_all();
                 Ok(json!({}))
             }
+            Repos::Found => self.search(computer),
+            Repos::FromGithub => self.list_github(computer),
+            Repos::Where { repo } => {
+                let (folder, at) = find::target(computer, &repo)?;
+                let shown = plain_line(&folder.display().to_string());
+                Ok(json!({"folder": folder, "shown": shown, "there": at != At::Nothing, "same": at == At::Same}))
+            }
+            Repos::Clone { repo } => self.clone_and_link(computer, repo),
         }
+    }
+
+    fn search(&self, computer: &Computer) -> Result<Value> {
+        let search = find::search(computer)?;
+        *held(&self.found) = search.projects.iter().map(|one| one.repo.to_lowercase()).collect();
+        // The folder goes back as it is, to be linked, and `shown` is for the eyes.
+        let projects = search.projects.iter().filter_map(|one| {
+            let folder = one.folder.to_str()?;
+            Some(json!({"repo": plain_line(&one.repo), "folder": folder, "shown": plain_line(folder)}))
+        });
+        Ok(json!({"projects": projects.collect::<Vec<_>>(), "stopped": search.stopped}))
+    }
+
+    fn list_github(&self, computer: &Computer) -> Result<Value> {
+        if let Some(command) = gates::login_command() {
+            return Ok(json!({"login": gates::shown(&command)}));
+        }
+        let mut repos = find::on_github(computer)?;
+        let found = held(&self.found);
+        repos.retain(|one| !found.contains(&one.to_lowercase()));
+        *held(&self.offered) = repos.iter().cloned().collect();
+        Ok(json!({"repos": repos}))
+    }
+
+    fn clone_and_link(&self, computer: &Computer, repo: String) -> Result<Value> {
+        if !held(&self.offered).contains(&repo) {
+            return fail("that repository is not in the list from GitHub, so nothing was cloned. Get the list again");
+        }
+        let (folder, at) = find::target(computer, &repo)?;
+        if at != At::Nothing {
+            return fail(format!("{} is there already, so nothing was cloned", folder.display()));
+        }
+        self.run_link(folder, Some(repo))
+    }
+
+    /// Start a link on a thread of its own, after the clone of `repo` when one is named.
+    fn run_link(&self, folder: PathBuf, repo: Option<String>) -> Result<Value> {
+        let mut said = held(&self.link.said);
+        if said.running {
+            return fail(format!("the link of {} runs: wait for its end, or stop it", said.folder));
+        }
+        *said = Said { running: true, folder: folder.display().to_string(), ..Said::default() };
+        drop(said);
+        let link = self.link.clone();
+        let started = thread::Builder::new().spawn(move || run(&link, &folder, repo.as_deref()));
+        if let Err(error) = started {
+            held(&self.link.said).running = false;
+            return fail(format!("the link did not start: {error}"));
+        }
+        Ok(json!({}))
     }
 
     fn look(&self, computer: &Computer, repo: &str) -> Result<Value> {
@@ -190,19 +253,7 @@ impl Repositories {
         link::refuse_pulsars_own(computer, &folder)?;
         let project = Project::of(computer, &folder)?;
         link::refuse_pulsars_own(computer, project.root())?;
-        let mut said = held(&self.link.said);
-        if said.running {
-            return fail(format!("the link of {} runs: wait for its end, or stop it", said.folder));
-        }
-        *said = Said { running: true, folder: folder.display().to_string(), ..Said::default() };
-        drop(said);
-        let link = self.link.clone();
-        let started = thread::Builder::new().spawn(move || run(&link, &folder));
-        if let Err(error) = started {
-            held(&self.link.said).running = false;
-            return fail(format!("the link did not start: {error}"));
-        }
-        Ok(json!({}))
+        self.run_link(folder, None)
     }
 
     fn progress(&self) -> Value {
@@ -267,11 +318,19 @@ fn list(computer: &Computer) -> Result<Value> {
 }
 
 /// One link, on a thread of its own. It has a `Computer` of its own, so that no line of another act lands in its steps.
-fn run(link: &Arc<Link>, folder: &Path) {
+fn run(link: &Arc<Link>, folder: &Path, clone: Option<&str>) {
     let done = Computer::here().and_then(|computer| {
-        let start =
-            Start { folder, plan: None, may_propose: true, prepare: true, umask: PersonsUmask::of_this_start(), myself: Path::new(MYSELF) };
-        link::link(&computer, &start, &InApp { computer: &computer, folder, link })
+        let umask = PersonsUmask::of_this_start();
+        if let Some(repo) = clone {
+            let words = format!("Cloning {repo} into {}. This can take a while.", plain_line(&folder.display().to_string()));
+            held(&link.said).steps.push(json!({"kind": "said", "words": words}));
+            find::clone(&computer, repo, umask)?;
+            if held(&link.said).stopped {
+                return Ok(());
+            }
+        }
+        let start = Start { folder, plan: None, may_propose: true, prepare: true, umask, myself: Path::new(MYSELF) };
+        link::link(&computer, &start, &InApp { computer: &computer, folder, link }).map(drop)
     });
     let mut said = held(&link.said);
     said.running = false;

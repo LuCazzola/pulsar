@@ -118,12 +118,34 @@ pub enum Repos {
     },
     /// End the wait for the merge, or the question.
     StopLink,
+    /// The git projects in the home folder that are not linked.
+    Found,
+    /// The repositories on GitHub that the person may administer, without those that are linked or found.
+    FromGithub,
+    /// Which folder a clone of `owner/name` would make, and what is there.
+    Where {
+        repo: String,
+    },
+    /// Clone `owner/name` into that folder, and link it.
+    Clone {
+        repo: String,
+    },
 }
 
 impl Repos {
     /// Whether the answer needs GitHub or git, which can be slow or silent.
     fn waits_for_github(&self) -> bool {
-        matches!(self, Repos::Look { .. } | Repos::Accept { .. } | Repos::WhatGoes { .. } | Repos::Remove { .. })
+        matches!(
+            self,
+            Repos::Look { .. }
+                | Repos::Accept { .. }
+                | Repos::WhatGoes { .. }
+                | Repos::Remove { .. }
+                | Repos::Found
+                | Repos::FromGithub
+                | Repos::Where { .. }
+                | Repos::Clone { .. }
+        )
     }
 }
 

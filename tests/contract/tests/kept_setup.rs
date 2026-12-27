@@ -814,3 +814,99 @@ fn the_first_commit_of_an_empty_repository_has_the_persons_rights_too() {
     set_up_with_umask(&world, 0o022);
     assert_rights(&world, &before, 0o022);
 }
+
+/// Each file and folder below `.git`, with all the rights that git gives it.
+fn below_git(world: &World) -> Vec<(PathBuf, u32)> {
+    let git = world.checkout().join(".git");
+    let mut found = BTreeSet::new();
+    all_under(&git, &mut found);
+    let full = |path: PathBuf| {
+        let full = match () {
+            () if path.is_dir() => 0o777,
+            () if path.starts_with(git.join("objects")) || path.extension().is_some_and(|end| end == "sample") => 0o444,
+            () => 0o666,
+        };
+        (path, full)
+    };
+    found.into_iter().map(full).collect()
+}
+
+/// The clone of this case got the umask of the test's own process. From here on it is as a person with `umask` made it.
+pub fn as_cloned_with(world: &World, umask: u32) {
+    for (path, full) in below_git(world) {
+        fs::set_permissions(&path, fs::Permissions::from_mode(full & !umask)).expect("a file of the case");
+    }
+}
+
+/// No file below `.git` has fewer rights than git alone gives a person with this umask.
+#[track_caller]
+pub fn assert_git_rights(world: &World, umask: u32) {
+    for (path, full) in below_git(world) {
+        let has = fs::metadata(&path).expect("it is there").permissions().mode() & 0o777;
+        assert_eq!(has & full & !umask, full & !umask, "umask {umask:03o}: {} has {has:03o}", path.display());
+    }
+}
+
+/// Give a file of the checkout a new time, so that the next `git status` wants to write the index.
+pub fn touch(world: &World) {
+    let file = File::options().write(true).open(world.checkout().join("README.md")).expect("a tracked file");
+    file.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(3600)).expect("a new time");
+}
+
+/// Covers: setup
+#[test]
+fn a_command_that_looks_at_the_checkout_leaves_gits_index_and_its_rights() {
+    let world = world!().before_setup();
+    as_cloned_with(&world, 0o022);
+    set_up_with_umask(&world, 0o022);
+    assert_git_rights(&world, 0o022);
+    let index = world.checkout().join(".git/index");
+    for args in [&["setup", "status"][..], &["doctor"], &["status"]] {
+        touch(&world);
+        let before = fs::read(&index).expect("the index");
+        with_umask(&world, 0o022).args(args).output().expect("the program starts");
+        assert_eq!(fs::read(&index).expect("the index"), before, "{args:?}");
+        assert_git_rights(&world, 0o022);
+    }
+    touch(&world);
+    set_up_with_umask(&world, 0o022);
+    assert_git_rights(&world, 0o022);
+}
+
+/// Covers: setup
+#[test]
+fn the_default_branch_that_a_read_notes_in_a_checkout_has_gits_rights() {
+    let world = world!().before_setup();
+    let head = world.checkout().join(".git/refs/remotes/origin/HEAD");
+    for args in [&["issues"][..], &["pulls"], &["issue", "1"]] {
+        let _ = fs::remove_file(&head); // as `git init` and `git remote add` leave a checkout
+        as_cloned_with(&world, 0o022);
+        with_umask(&world, 0o022).args(args).output().expect("the program starts");
+        assert!(head.is_file(), "{args:?}");
+        assert_git_rights(&world, 0o022);
+        let rights = fs::metadata(&head).expect("it is there").permissions().mode();
+        assert_eq!(rights & 0o777, 0o644, "{args:?}");
+    }
+}
+
+/// Covers: setup
+#[test]
+fn a_read_of_a_linked_repository_notes_no_default_branch_in_the_checkout() {
+    let world = world!();
+    let clone = world.path("state/repos/demo/base").display().to_string(); // as a run leaves it
+    world.git(&["clone", "-q", "--no-tags", "https://github.com/acme/demo.git", &clone], "");
+    let head = world.checkout().join(".git/refs/remotes/origin/HEAD");
+    let _ = fs::remove_file(&head);
+    with_umask(&world, 0o022).arg("issues").output().expect("the program starts");
+    assert!(!head.exists());
+}
+
+/// Covers: setup
+#[test]
+fn a_shared_repository_keeps_the_rights_that_its_setting_asks_for() {
+    let world = world!().before_setup();
+    world.git(&["config", "core.sharedRepository", "group"], "");
+    set_up_with_umask(&world, 0o077);
+    let rights = fs::metadata(world.checkout().join(".git/index")).expect("the index").permissions().mode();
+    assert_eq!(rights & 0o060, 0o060, "{rights:o}");
+}

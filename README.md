@@ -34,7 +34,19 @@ Pulsar is one program in one file. It needs Linux with systemd, Claude Code on a
 says how to connect another agent or system.
 
 You need a GitHub account and a Claude plan: no server, no hosting. A private repo on GitHub's free
-plan works too. Your part:
+plan works too.
+
+**With the app**, after that command:
+
+1. Open **Pulsar** from your app menu.
+2. Press "Repositories", then "Link a repository".
+3. Press "Link it" beside your project. A project that is only on GitHub is under "From GitHub": pulsar
+   clones it into your home folder first.
+
+The app asks what the terminal asks. A command that needs a password or a login is shown, and you run it
+in a terminal ([the local app](docs/app.md#repositories)).
+
+**With the terminal**, run `pulsar setup` in your project. Your part:
 
 1. Say yes to the plan. It shows each change before it is made. When a tool or a login is missing,
    the program shows the command, and runs it after your yes.
