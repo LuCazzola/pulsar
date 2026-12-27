@@ -4,7 +4,7 @@
 //! What this computer knows comes from its files, and is complete. The questions are GitHub's. A repository whose last answer
 //! is old asks again in a process of its own, all of them at the same time, and each process is stopped at one deadline. So a
 //! GitHub that never answers holds up nothing, and the last answers stand. Such a process also ends when the one that
-//! started it is gone, so none is left to write without the lock.
+//! started it is gone, so none is left to ask on its own.
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
@@ -17,7 +17,6 @@ use rustix::process::{Pid, Signal, getpid, kill_process_group};
 use session::agent;
 
 use crate::known::{self, Age};
-use crate::publish::PageLock;
 use crate::state;
 use crate::times::iso;
 
@@ -96,7 +95,7 @@ pub struct Overview {
 pub fn refresh(computer: &Computer, repo: &str) -> Result<()> {
     end_with_parent();
     let url = routines::address_of(computer, repo)?;
-    known::now(computer, repo, &url).map(drop)
+    known::renew(computer, repo, &url)
 }
 
 /// The input is a pipe that only the parent holds, so it closes however the parent ends: also by Ctrl-C, which does not
@@ -140,15 +139,14 @@ fn gather(computer: &Computer, routines: &[Routine], damaged: &[std::path::PathB
     all
 }
 
-/// Bring the old answers up to date, as far as GitHub gives them in time. While the page's loop looks, it does that itself,
-/// and nothing here waits for it.
+/// Bring the old answers up to date, as far as GitHub gives them in time. It does this also while the page's loop works: the
+/// loop reads GitHub only for the repositories on the phone page, and not each time that it looks. While another process asks
+/// about a repository, the process for that one waits, at most until the deadline. The others go on.
 fn ask_github(computer: &Computer, ask: &Ask, names: &[&str]) {
     let old: Vec<&&str> = names.iter().filter(|name| known::last(computer, name).1 != Age::Current).collect();
     if old.is_empty() {
         return;
     }
-    // The page's loop writes the same files of a repository while it holds this lock.
-    let Ok(Some(_alone)) = PageLock::hold(computer, false) else { return };
     let end = Instant::now() + ask.within;
     let start = |name: &&&str| {
         let mut command = Command::new(ask.program);
