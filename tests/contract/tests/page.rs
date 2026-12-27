@@ -1773,7 +1773,8 @@ fn a_computer_that_takes_a_replaced_secret_marks_its_devices() {
     let world = page.world;
     signs_in(world, &[("nickname", "laptop")], &good_phone(world, "d"));
     let code = std::fs::read_to_string(world.path("config/page.key")).expect("the secret").trim().to_string();
-    let file = || serde_json::from_str::<Value>(&std::fs::read_to_string(world.path("config/page.json")).expect("page.json")).expect("JSON");
+    let file =
+        || serde_json::from_str::<Value>(&std::fs::read_to_string(world.path("config/page.json")).expect("page.json")).expect("JSON");
     let repos = |list: &[&str]| {
         let mut setup = file();
         setup["repos"] = json!(list);
