@@ -20,6 +20,7 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 
 **Changed**
 
+- The control page on a phone has one switch for each constellation. It starts and stops a timer, or a run by hand. A card says when it runs next, what it did last, what waits and what it did today. Buttons stay on one line, and each one to GitHub is black with its mark.
 - The runner answers a session before it gives a new sign of its locks, and signs one lock at a time. So a slow line makes no answer come too late.
 - A refusal of the runner names no folder, user or computer of yours. The whole text stays in its log.
 - A loop keeps the row of a try when nobody knows whether its job started, and `--judge` looks for the job. A damaged record of a job no longer reads as "no job started": `--judge` then says what you do with the record.
