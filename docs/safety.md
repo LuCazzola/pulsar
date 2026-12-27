@@ -285,7 +285,7 @@ What it does not cover:
   **The runner reads what is in the queue.** A command can write the file of a new issue after the guard read it. So after each pass the runner reads each task of the agents that has `ready-for-agent`. It goes to `needs-triage`, and a comment says why, in these cases:
 
   - It has no text.
-  - The finish line of its milestone is closed, and its text proves no "Done when" line of it.
+  - The finish line of its milestone is closed, and its text proves no "Done when" line of it. A task with the label `chores` is not asked, and a session can give a task that label.
   - Its attack cases are no numbered list, and security work is listed for it.
   - A line under "How to work" of its milestone cannot be read, and the rules above need it.
 
@@ -299,7 +299,7 @@ What it does not cover:
 - **A held file can be old in a session.** After `pulsar take-in` or `pulsar switch`, the commit has the other side's protected file, and the working copy still has the one from before. The session's own checks run with that one. The checks on GitHub run with the file of the commit.
 - **A second name of a file**, made with `ln`, leads a file tool to a protected or hidden file. The runner still pushes no branch that changes a protected file.
 - **A session can change the text of your milestone** that way, and GitHub does not say who did it. The runner compares the milestones before and after each session. It keeps the old text and tells you, also on the page for 3 days.
-  - The old texts are in `~/.local/share/pulsar/milestones/before/`. `pulsar milestone edit <n> <file>` puts one back.
+  - The message names the file with the old text. `pulsar milestone edit <n> <file>` puts it back, unless it lacks a part that `pulsar milestone` asks for, or its due date is past.
   - It puts nothing back, because the change can be yours. Until you look, the next sessions follow the new text.
   - No session starts when pulsar cannot list and note the milestones first. So a GitHub error delays work.
   - The lines that choose a branch are the exception: `Branch:`, `Next:` and `Ask:`. A change during a session, or during one that was cut off, counts for nothing. No choice can name the default branch.

@@ -374,6 +374,37 @@ fn a_milestone_that_changed_during_a_session_is_told_and_one_of_the_app_is_close
     assert!(squad["summary"].as_str().is_some_and(|text| text.contains("watch: The milestone \"Export\"")), "{squad}");
 }
 
+/// The file that keeps the old text of a milestone is one that `pulsar milestone edit` takes.
+#[test]
+fn the_old_text_of_a_changed_milestone_is_put_back_with_one_command() {
+    let world = team(&["zoe"], &[("squad", "agents = [\"zoe\"]\n")]);
+    world.plays("zoe", json!([held(&world, "Did it.")]));
+    world.github.keep();
+    let goal = json!({"id": 101, "number": 1, "title": "Export", "description": "x", "due_on": null, "state": "open",
+                      "open_issues": 0, "html_url": "x", "creator": contract::github::owner()});
+    world.github.kept(|kept| kept.lists.insert("milestones".into(), vec![goal]));
+    let words = "# Export\nShort: Export the list\nPlain: A user can save the list.\n\nA user can save it.\n\n## Done when\n\
+                 - it writes a file\n\n## In scope\n- CSV\n";
+    world.write("export.md", words);
+    let made = world.pulsar(&["milestone", "edit", "1", &world.path("export.md").display().to_string()]);
+    assert_eq!(made.code, Some(0), "{made:?}");
+    let text = || world.github.kept(|kept| kept.lists["milestones"][0]["description"].clone());
+    let before = text();
+
+    let run = world.start(&["run", "demo-squad"]);
+    world.wait_for("the session", || world.sessions().len() == 1);
+    world.github.kept(|kept| kept.lists.get_mut("milestones").expect("the milestones")[0]["description"] = json!("Other words."));
+    world.write("go", "");
+    let ran = run.end();
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+
+    let record = world.runs("demo-zoe").pop().expect("a record");
+    let kept = record["watch"][0].as_str().and_then(|told| told.split(" It is in ").nth(1)).expect("where the old text is");
+    let back = world.pulsar(&["milestone", "edit", "1", kept]);
+    assert_eq!(back.code, Some(0), "{back:?}");
+    assert_eq!(text(), before);
+}
+
 /// No open issue is lost: before a planner looks, each one is in an open milestone.
 #[test]
 fn a_planner_finds_each_open_issue_in_an_open_milestone() {
