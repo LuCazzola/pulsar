@@ -193,7 +193,7 @@ impl Person for AtTerminal<'_> {
                 says_the_person(self.computer, self.folder, number, plan, self.word)?;
                 Reply::Yes
             }
-            Question::Command { why, command } => said(self.offer(why, command)),
+            Question::Command { why, command, .. } => said(self.offer(why, command)),
             Question::App { repo } => {
                 // With nobody to press the buttons, the gate says that it is theirs.
                 if !crate::at_terminal() && terminal::browser().is_none() {
@@ -292,7 +292,7 @@ fn exit(states: &[(&str, State)]) -> ExitCode {
 }
 
 /// The rights that the person's shell gives a new file, taken before the program closes them for its own.
-fn persons_umask() -> Mode {
+pub fn persons_umask() -> Mode {
     let persons = umask(Mode::from_raw_mode(0o077));
     umask(persons);
     persons

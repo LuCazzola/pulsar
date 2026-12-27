@@ -533,6 +533,18 @@ mod tests {
         }
     }
 
+    /// The local app links, takes off and accepts. The phone page does not: each such request is refused.
+    #[test]
+    fn the_phone_page_has_no_request_for_an_act_of_the_local_app() {
+        let now = Timestamp::UNIX_EPOCH;
+        let id = Id::of("00000000-0000-0000-0000-000000000000").expect("an id");
+        for kind in ["link", "link-start", "link-answer", "remove", "setup-remove", "take-off", "accept", "settings-accept"] {
+            let data = format!(r#"{{"v":1,"id":"00000000-0000-0000-0000-000000000000","made":"1970-01-01T00:00:00Z","do":"{kind}"}}"#);
+            let refused = Request::read(data.as_bytes(), &id, now, now).err().map(|no| no.0);
+            assert_eq!(refused.as_deref(), Some("Pulsar does not know this request."), "{kind}");
+        }
+    }
+
     /// The account of a repository and the end of a wait are the person's to change at this computer alone: the page of a
     /// phone has no request for them.
     #[test]

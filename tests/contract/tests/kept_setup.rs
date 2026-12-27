@@ -63,7 +63,7 @@ fn answered(world: &World, answers: &Value) -> Ran {
 }
 
 /// The login of `gh` has the scopes in the file `scopes`, and `gh auth refresh` adds the missing one.
-fn login_with_scopes(world: &World, scopes: &str) {
+pub fn login_with_scopes(world: &World, scopes: &str) {
     let stand_in = fs::read_link(world.path("bin/gh")).expect("the stand-in");
     fs::create_dir(world.path("real")).expect("a folder");
     symlink(stand_in, world.path("real/gh")).expect("a link"); // it finds the case above its own folder

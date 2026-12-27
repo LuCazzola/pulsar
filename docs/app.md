@@ -1,6 +1,6 @@
 # The local app
 
-`pulsar open` opens the app in the browser of this computer. After `pulsar install`, the app menu has its icon too. It starts on what needs you now, runs your squads, and has the screens [Phones](#phones) and [Places](#places), and your [accounts](#accounts). The other screens come later.
+`pulsar open` opens the app in the browser of this computer. After `pulsar install`, the app menu has its icon too. It starts on what needs you now, runs your squads, and has the screens [Repositories](#repositories), [Phones](#phones) and [Places](#places), and your [accounts](#accounts). The other screens come later.
 
 It runs in the background, and stops after 30 minutes without a request. A tab that you see on the start screen or on the squads asks by itself, so close the tabs or hide them. A second `pulsar open` opens one more tab, and the first tab goes on. With no screen, such as in a remote shell, the command says so and ends.
 
@@ -44,6 +44,17 @@ The file is in your home folder itself, because a browser in a snap reads no hid
 
 [What the sign-in does not cover](safety.md#the-local-app).
 
+## Repositories
+
+- **Each linked repository** stands with its state, its squads and its account.
+- **Link one.** Give the whole path of its folder. The link is the one of `pulsar setup`, with the same questions and the same steps. A command that asks for a password or a login is not run: the app shows it, and you run it in a terminal. Then link the folder again, and it goes on there. When the merge holds other settings than the plan, the link shows them and takes your yes.
+- **The wait for your merge** goes on while the app runs. "Stop waiting" ends it, and a second link goes on from there.
+- **Pause and resume**, as `pulsar pause` and `pulsar resume`. A pause of pulsar itself shows its reason before you end it. This screen does not end the wait for a usage limit: [Accounts](#accounts) does.
+- **Changed settings**, as `pulsar accept`. Open each change, then say yes. When something was merged since you looked, nothing is accepted and you look again.
+- **Take it off this computer**, as `pulsar setup remove`. You see what goes and what stays before the yes.
+
+The CI shows the screen in a Chrome, with a stand-in for the program. It checks the widths of 320 and 1440 pixels, by day and by night, and the keyboard. Not tried for real: no person has looked at the screen, and no repository on GitHub was linked from the app.
+
 ## Phones
 
 The screen does what `pulsar page`, `--devices` and `--lock-out` do ([the control page](control-page.md#sign-in)). The page itself is set up with `pulsar page` in a terminal first.
@@ -70,14 +81,14 @@ A command for you is in the app, or stays in the terminal.
 | `pulsar list` | In the app: the place Squads. |
 | `pulsar logs` | Terminal only: the report under Squads says what each run did. |
 | `pulsar status` | In the app: the place Needs you. The settings in use are in the terminal. |
-| `pulsar pause` | In the app: the place Squads. |
-| `pulsar resume` | In the app: the place Squads. The place Accounts ends a wait for a usage limit. |
+| `pulsar pause` | In the app: the places Squads and Repositories. |
+| `pulsar resume` | In the app: the places Squads and Repositories. They do not end the wait for a usage limit: the place Accounts does. |
 | `pulsar stop` | In the app: the place Squads. |
 | `pulsar set` | In the app: the place Squads. |
-| `pulsar accept` | Not yet: the place Repositories (#440). |
+| `pulsar accept` | Repositories: open each change, then say yes. |
 | `pulsar account` | The place Accounts. A folder that pulsar does not find stays in the terminal. |
 | `pulsar available` | Terminal only: it answers another program. |
-| `pulsar app` | Not yet: the place Repositories (#440). |
+| `pulsar app` | Repositories: a link makes the app where it is missing. A key from a file stays in the terminal. |
 | `pulsar agent` | Terminal only: it checks a file that you write. |
 | `pulsar team` | Terminal only: it writes and reads a file for a colleague. |
 | `pulsar verify` | Terminal only: it checks a checkout that you work in. |
@@ -86,7 +97,7 @@ A command for you is in the app, or stays in the terminal.
 | `pulsar show` | Terminal only: for an agent session. |
 | `pulsar page` | Phones: add a phone, see the devices, lock one out. The first set-up of the page stays in the terminal. |
 | `pulsar publish` | Terminal only: pulsar runs it by itself. |
-| `pulsar setup` | Not yet: the place Repositories (#440). |
+| `pulsar setup` | Repositories: link one, and take one off. `setup plan` and `setup status` stay in the terminal. |
 | `pulsar constellation` | In the app: the place Squads. |
 | `pulsar place` | The place Places. `login`, and the real test of `test --real`, stay in the terminal. |
 | `pulsar take-in` | Terminal only: for an agent session. |

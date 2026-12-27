@@ -101,7 +101,7 @@ pub fn workflows(setup: &mut Setup) -> Gate {
         let said = fault.to_string();
         let path = format!("repos/{owner}/{name}/actions/permissions/workflow");
         let narrow = ["gh", "api", "-X", "PUT", &path, "-f", "default_workflow_permissions=read"];
-        return Err(Stop::yours(said.split(" Run: ").next().unwrap_or_default()).run(&narrow));
+        return Err(Stop::yours(said.split(" Run: ").next().unwrap_or_default()).run_here(&narrow));
     }
     Ok("no workflow changes the default branch by itself".into())
 }
@@ -117,7 +117,8 @@ pub fn settings(setup: &mut Setup) -> Gate {
     let (computer, repo) = (setup.computer, setup.project.repo.clone());
     let accept = |why: String| {
         let program = computer.installed().display().to_string();
-        Stop::yours(why.trim_end_matches(" Look at them and say yes in a terminal: pulsar accept")).run(&[&program, "accept", &repo])
+        Stop::yours(why.trim_end_matches(" Look at them and say yes in a terminal: pulsar accept"))
+            .run_accept(&[&program, "accept", &repo], &repo)
     };
     let kept = consent::kept(computer, &repo).map_err(|fault| accept(fault.to_string()))?;
     let written = written(setup);
