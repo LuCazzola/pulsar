@@ -1432,6 +1432,73 @@ fn a_reviewer_starts_on_a_commit_and_others_see_what_is_held() {
 }
 
 #[test]
+fn files_come_from_the_branch_of_a_closed_issue_and_from_no_other() {
+    let stage = Stage::new();
+    let theirs = "agents/pulsar/scientist/issue-343";
+    let close = |state: &str| {
+        stage.issue(343, bot(), &[]);
+        let mut issue = json!({"number": 343, "node_id": "I_343", "title": "x", "user": bot(), "labels": [], "body": ""});
+        issue["state"] = json!(state);
+        stage.answers("/issues/343", issue);
+    };
+    let sha = stage.on_github(theirs, "tools/count.py");
+    stage.issue(5, bot(), &["ready-for-agent"]);
+    stage.pulls(&[]);
+    let take = |what: &str| json!({"do": "take", "what": what});
+    let builder = stage.session("builder", "code");
+
+    close("open");
+    builder.refused(&take("files:343"), "is under way");
+    // GitHub cannot show it.
+    builder.refused(&take("files:344"), "404");
+    close("closed");
+    let work = Work {
+        number: 9,
+        branch: theirs.into(),
+        sha: sha.clone(),
+        base: TARGET.into(),
+        user: bot(),
+        from: 10,
+        mergeable: true,
+        check: "success",
+    };
+    stage.pulls(&[&work]);
+    builder.refused(&take("files:343"), "is under way");
+    stage.pulls(&[]);
+    // The branch itself is not for this agent, only its files.
+    builder.refused(&take("343"), "which holds until 20");
+    builder.does(&take("files:343"));
+    let mut other = Locks::of(&builder.computer, "demo", "demo-gardener").expect("the locks");
+    other.take(Name::Issue(343), &builder.hands().expect("a token")).expect("no lock was taken");
+
+    // Its own commit has the file, and goes the usual way. Their branch stays theirs.
+    let mine = format!("{MINE}/issue-5");
+    stage.git("run/work", &["checkout", "-q", "-B", &mine, &format!("origin/{TARGET}")]);
+    stage.git("run/work", &["checkout", "-q", &sha, "--", "tools/count.py"]);
+    stage.git("run/work", &["commit", "-q", "-m", "take the tool"]);
+    let own = stage.git("run/work", &["rev-parse", "HEAD"]);
+    builder.pushes(&mine, &own, "", false).expect("its own branch");
+    let memory = files::object(&stage.path("run/guard.json")).expect("JSON").expect("a memory");
+    assert_eq!(memory["tasks"], json!(["5"]), "the files are no task");
+    assert!(builder.pushes(theirs, &own, &sha, false).is_err_and(|why| why.contains("your own work branches")));
+    assert_eq!(stage.tip(theirs), sha);
+
+    // A protected file comes with no branch, closed or not.
+    stage.git("run/work", &["checkout", "-q", "-B", &mine, &own]);
+    stage.write(".claude/settings.json", "{}\n");
+    stage.git("run/work", &["add", "-f", ".claude/settings.json"]);
+    stage.git("run/work", &["commit", "-q", "-m", "theirs"]);
+    let bad = stage.git("run/work", &["rev-parse", "HEAD"]);
+    assert!(builder.pushes(&mine, &bad, &own, false).is_err_and(|why| why.contains(".claude/settings.json")));
+    assert_eq!(stage.tip(&mine), own);
+
+    // Opened again, its work is found on the branch.
+    close("open");
+    builder.refused(&take("files:343"), "is under way");
+    builder.refused(&take("343"), "is under way");
+}
+
+#[test]
 fn a_task_of_a_stranger_gets_no_scratch_folder() {
     let stage = Stage::new();
     let (theirs, ours) = (stage.finished(6), stage.finished(9));
