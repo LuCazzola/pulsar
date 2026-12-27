@@ -8,6 +8,10 @@
 //!   page keeps its session in `sessionStorage` and sends it in a header.
 //! - **A stranger learns nothing.** The start page does not name pulsar. The script and each word of the app come only
 //!   to a session, and each other request gets one fixed refusal.
+//! - **The squads are the phone page.** The app serves the page's own files, and gives them a client that asks this
+//!   program instead of GitHub. So there is one set of views, and each request of the page is one of the app.
+//! - **The start screen, the squads and the phones reach pulsar through [`Pulsar`] alone.** So a test gives them its own.
+//!   The screen Places calls `jobs` itself.
 mod places;
 mod serve;
 
@@ -20,9 +24,8 @@ use std::time::{Duration, Instant};
 use base::door::secret;
 use base::text::sha256;
 use base::{Computer, Fault, Result, fail, files};
-use serde_json::Value;
 
-pub use serve::serve;
+pub use serve::{Pulsar, serve};
 
 /// What the screen of the phones asks of this computer. It has no `Debug`: one of them holds a token.
 pub enum Phones<'a> {
@@ -46,9 +49,6 @@ impl Phones<'_> {
         matches!(self, Phones::Computers | Phones::Add { .. } | Phones::LockOut { .. })
     }
 }
-
-/// The program's part behind that screen. What it returns goes to the browser, so it holds no token and no secret.
-pub type Answers<'a> = dyn Fn(Phones<'_>) -> Result<Value> + Sync + 'a;
 
 /// Without a request for this long, the app stops.
 pub const IDLE: Duration = Duration::from_secs(30 * 60);

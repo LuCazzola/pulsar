@@ -669,3 +669,176 @@ fn a_github_that_never_answers_holds_up_no_other_request() {
     drop(silent);
     kill_the_app(world);
 }
+
+/// The session of the person, for a case about what the app does.
+fn signed_in(world: &World) -> (u16, String) {
+    let opened = open(world);
+    (opened.port, session(opened.port, &opened.code).expect("the code"))
+}
+
+/// One request with a body, as the app's script sends it.
+fn post(port: u16, address: &str, session: &str, body: &str) -> String {
+    let length = body.len();
+    raw(
+        port,
+        &format!("POST {address} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-Session: {session}\r\nContent-Length: {length}\r\n\r\n{body}"),
+    )
+}
+
+fn said(answer: &str) -> Value {
+    let body = answer.split_once("\r\n\r\n").map_or("", |(_, body)| body);
+    serde_json::from_str(body).unwrap_or_else(|error| panic!("no JSON: {error}: {answer}"))
+}
+
+fn request_of(number: u32, kind: &str) -> String {
+    let now = std::process::Command::new("date").args(["-u", "+%FT%TZ"]).output().expect("the time");
+    let made = String::from_utf8_lossy(&now.stdout).trim().to_string();
+    json!({"v": 1, "id": format!("00000000-0000-4000-8000-{number:012}"), "made": made, "do": kind}).to_string()
+}
+
+const ADDRESSES: [&str; 6] = ["/start", "/repairs", "/repositories", "/web?file=page.css", "/look?repo=demo", "/media?repo=demo&name=x"];
+
+/// Covers: open
+#[test]
+fn the_app_pauses_at_once_with_a_github_that_does_not_answer() {
+    let mut world = world!();
+    with_screen(&mut world, "60");
+    world.sync();
+    let (port, mine) = signed_in(&world);
+    assert_eq!(said(&with_session(port, "/repositories", &mine)), json!([["acme/demo", "demo"]]));
+    // This repository has no phone page: its state is here all the same.
+    let state = said(&with_session(port, "/look?repo=demo", &mine));
+    assert_eq!((&state["repo"], &state["paused"]), (&json!("acme/demo"), &json!(false)), "{state}");
+    world.program("gh", "sleep 60");
+    let start = Instant::now();
+    let done = said(&post(port, "/request?repo=demo", &mine, &request_of(1, "pause")));
+    let state = said(&with_session(port, "/look?repo=demo", &mine));
+    let taken = start.elapsed();
+    assert_eq!((&done["ok"], &state["paused"]), (&json!(true), &json!(true)), "{done}");
+    assert!(state["results"].as_array().is_some_and(|all| all.iter().any(|one| one["do"] == "pause")), "{state}");
+    assert!(taken <= Duration::from_secs(1), "the pause took {taken:?}");
+    // What this computer knows of all repositories needs no GitHub either.
+    let shown = said(&with_session(port, "/start", &mine));
+    assert_eq!(shown["repos"][0]["paused"], json!(true), "{shown}");
+}
+
+/// Each request of the phone page is one of the app, and nothing else is.
+///
+/// Covers: open
+#[test]
+fn the_app_takes_the_list_of_requests_and_nothing_else() {
+    let mut world = world!();
+    with_screen(&mut world, "60");
+    world.sync();
+    let (port, mine) = signed_in(&world);
+    let list: Value = serde_json::from_str(include_str!("../../page/requests.json")).expect("the list");
+    for (number, kind) in list.as_object().expect("its kinds").keys().enumerate() {
+        let number = u32::try_from(number).expect("few");
+        let end = said(&post(port, "/request?repo=demo", &mine, &request_of(number + 10, kind)));
+        assert_ne!(end["text"], "Pulsar does not know this request.", "{kind}");
+    }
+    for kind in ["repair", "trust", "accept"] {
+        let end = said(&post(port, "/request?repo=demo", &mine, &request_of(99, kind)));
+        assert_eq!(end, json!({"ok": false, "text": "Pulsar does not know this request."}), "{kind}");
+    }
+    // A repair that nothing found is not done.
+    assert_eq!(said(&post(port, "/repair?repo=demo&act=labels", &mine, ""))["ok"], json!(false));
+}
+
+/// Covers: open
+#[test]
+fn the_app_gives_nothing_of_a_repository_without_a_session_and_no_file_by_a_path() {
+    let mut world = world!();
+    with_screen(&mut world, "60");
+    world.sync();
+    let (port, mine) = signed_in(&world);
+    for address in ADDRESSES {
+        assert!(is_refused(&ask(port, "GET", address, "")), "{address}");
+        assert!(is_refused(&with_session(port, address, "wrong")), "{address}");
+    }
+    for address in ["/request?repo=demo", "/repair?repo=demo&act=labels", "/refresh?repo=demo"] {
+        assert!(is_refused(&post(port, address, "wrong", &request_of(1, "pause"))), "{address}");
+    }
+    assert!(!world.path("state/pause").join("demo").exists(), "a request without a session was done");
+    world.write("state/page/demo/media/private", "planted-key");
+    for address in [
+        "/media?repo=demo&name=private",
+        "/media?repo=demo&name=..%2Fmedia%2Fprivate",
+        "/media?repo=..&name=private",
+        "/look?repo=..%2F..",
+        "/web?file=..%2FCargo.toml",
+    ] {
+        assert!(is_refused(&with_session(port, address, &mine)), "{address}");
+    }
+}
+
+/// The repairs that the app offers are those that `doctor` finds, and a press runs the one that was named.
+///
+/// Covers: open
+#[test]
+fn a_repair_of_the_app_makes_what_was_missing() {
+    let mut world = world!();
+    with_screen(&mut world, "60");
+    world.sync();
+    let (port, mine) = signed_in(&world);
+    let repairs = || {
+        said(&with_session(port, "/repairs", &mine));
+        said(&with_session(port, "/start", &mine))["repairs"].clone()
+    };
+    let labels = |all: &Value| all.as_array().is_some_and(|all| all.iter().any(|one| one["act"] == "labels"));
+    assert!(labels(&repairs()), "no repair for the labels that are not there");
+    let made = || -> Vec<String> {
+        let posted = world.github.requests().into_iter().filter(|call| call.method == "POST" && call.path.ends_with("/labels"));
+        posted.filter_map(|call| call.body["name"].as_str().map(str::to_string)).collect()
+    };
+    assert_eq!(made(), Vec::<String>::new(), "a look repaired something");
+    let done = said(&post(port, "/repair?repo=demo&act=labels", &mine, ""));
+    assert_eq!(done["ok"], json!(true), "{done}");
+    assert!(made().iter().any(|name| name == "ready-for-agent"), "{:?}", made());
+    // The stand-in keeps no label that was made, so GitHub is told to show them.
+    let all: Vec<Value> = made().into_iter().map(|name| json!({"name": name})).collect();
+    world.github.answer("GET /repos/acme/demo/labels", 200, json!(all));
+    let left = repairs();
+    assert!(!labels(&left), "{left}");
+}
+
+/// The start screen looks by a clock. So its look syncs nothing, and sends GitHub nothing but reads. To read, the look
+/// that `status --all` makes too takes a token of the app, and gives it back: those two calls are the only others.
+///
+/// Covers: open
+#[test]
+fn the_look_of_the_app_syncs_nothing_and_only_reads_github() {
+    let mut world = world!();
+    with_screen(&mut world, "60");
+    world.sync();
+    let (port, mine) = signed_in(&world);
+    // A sync would bring the timers back.
+    let timers = || fs::read_dir(world.path("units")).map_or(0, |all| all.count());
+    assert!(timers() > 0, "the sync made no timer");
+    fs::remove_dir_all(world.path("units")).expect("the timers go");
+    let before = world.github.requests().len();
+    with_session(port, "/repairs", &mine);
+    let shown = said(&with_session(port, "/start?fresh=1", &mine));
+    assert!(!shown["repairs"].as_array().expect("a list").is_empty(), "the look found nothing: {shown}");
+    assert_eq!(timers(), 0, "the look synced");
+    let writes: Vec<String> = world.github.requests()[before..]
+        .iter()
+        .filter(|call| call.method != "GET" && !call.path.ends_with("/graphql"))
+        .filter(|call| !(call.method == "POST" && call.path.ends_with("/access_tokens")))
+        .filter(|call| !(call.method == "DELETE" && call.path == "/installation/token"))
+        .map(|call| format!("{} {}", call.method, call.path))
+        .collect();
+    assert_eq!(writes, Vec::<String>::new(), "the look wrote on GitHub");
+}
+
+/// Covers: open
+#[test]
+fn a_body_that_is_too_long_gets_no_answer() {
+    let mut world = world!();
+    with_screen(&mut world, "60");
+    world.sync();
+    let (port, mine) = signed_in(&world);
+    let body = |length| post(port, "/request?repo=demo", &mine, &" ".repeat(length));
+    assert!(body(20_000).starts_with("HTTP/1.1 200 "), "the longest body got no answer");
+    assert_eq!(body(20_001), "");
+}
