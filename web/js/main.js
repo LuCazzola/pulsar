@@ -1,7 +1,7 @@
 // The page's life: signing in, the password, reading the state, holding and sending requests, and drawing.
 import {h, show} from './dom.js';
 import {connect, counts, release} from './github.js';
-import {ahead, cap, copiesOf, cut, date, HOLD, IDLE, join, MERGE, moment, named, proper, pull, read, reply, request, schedule, settle, slot, sum, timer} from './logic.js';
+import {ahead, cap, copiesOf, cut, date, HOLD, IDLE, join, MERGE, moment, morning, named, opposite, pendingSwitch, preferred, proper, pull, read, reply, request, schedule, settle, slot, sum, switchKey, timer} from './logic.js';
 import {tend} from './media.js';
 import {space} from './sky.js';
 import * as vault from './vault.js';
@@ -16,7 +16,7 @@ const params = new URLSearchParams(location.search), root = document.getElementB
 const nobody = () => ({client: null, sealed: '', fresh: null, key: null, ends: '', state: null, parts: [], answered: [], mine: {}, refused: [], newcomers: [], repo: '', wanted: '', places: {}, repos: [], waiting: [], merging: [], sent: [],
   looked: 0, unread: [], release: '', trouble: '', busy: false, sure: false, copied: false, lost: 0});
 // What is open on the screen of one project.
-const closed = () => ({cur: 0, write: null, pick: null, agent: null, rest: null, order: null, sure: false, made: null, draft: [], until: '', prefer: '', about: null, job: null});
+const closed = () => ({cur: 0, write: null, pick: null, agent: null, rest: null, closing: null, date: null, order: null, sure: false, made: null, draft: [], until: '', prefer: '', about: null, job: null});
 const app = {
   ...nobody(), phase: 'load', said: '', demo: params.has('demo'), width: 320, route: {tab: 'now', rest: []}, ui: {...closed(), text: {}},
   // Pages of one origin share the browser's storage. These addresses often hold other pages too, so nothing is kept there.
@@ -156,10 +156,11 @@ function take(fits) {
   app.waiting = app.waiting.filter(p => { if (!fits(p)) return true; clearTimeout(p.timer); return false; });
 }
 // `at`: the computer that does it, by its place; else the one with the newest state.
-function ask(what, keys, label, {quiet, now, back, hide, at = app.state.at} = {}) {
+// `moves`: the switches that it moves, and `to`: where. One `group` is undone together.
+function ask(what, keys, label, {quiet, now, back, hide, at = app.state.at, moves, to, group} = {}) {
   const body = request(what, keys);
   take(p => ['held', 'unsent'].includes(p.phase) && p.repo === app.repo && p.at === at && slot(p.body) === slot(body));
-  const p = {body, label, quiet: !!quiet, repo: app.repo, at, hide, back, phase: 'held', since: Date.now()};
+  const p = {body, label, quiet: !!quiet, repo: app.repo, at, hide, back, phase: 'held', since: Date.now(), ...(moves && {keys: moves, to, group, asked: Date.now()})};
   app.waiting.push(p); app.sent = [...app.sent, {id: body.id}].slice(-SENT);
   sums().then(save);
   if (quiet || now) send(p); else p.timer = setTimeout(() => send(p), HOLD);
@@ -322,7 +323,7 @@ const act = app.act = {
   repo(repo) { app.repo = repo; app.state = null; app.parts = []; app.newcomers = []; app.unread = []; app.phase = 'load'; Object.assign(app.ui, closed()); save(); draw(); poll(); },
   star(key) { act.go('stars'); paint(); const i = app.state.constellations.findIndex(c => c.key === key); document.getElementById(`star-${i}`)?.scrollIntoView({block: 'start'}); document.querySelector(`#star-${i} h3`)?.focus({preventScroll: true}); },
   undo(one) {  // one tap can be a request to each computer
-    take(p => p.phase === 'held' && p.repo === one.repo && slot(p.body) === slot(one.body));
+    take(p => p.phase === 'held' && p.repo === one.repo && (slot(p.body) === slot(one.body) || !!one.group && p.group === one.group));
     one.back?.(); save(); draw('h2');
   },
   again(p) { p.phase = 'held'; send(p); },
@@ -341,21 +342,48 @@ const act = app.act = {
   },
   set: (c, a, key, value, label) => ask('set', {constellation: c.id, agent: a ? a.id : null, key, value}, label, {at: c.at}),
   moveTask: (c, t, line) => ask('task-line', {number: t.number, mark: line.mark}, `#${t.number} goes to ${cap(line.id)}`, {at: c.at}),
-  once: c => ask('run-once', {constellation: c.id}, `${proper(c.id)} starts once`, {at: c.at}),
-  restless(c) { const until = new Date(app.ui.until).toISOString(); app.ui.rest = null; ask('restless', {constellation: c.id, until, prefer: Number(app.ui.prefer) || app.ui.prefer || null}, `${proper(c.id)} is restless until ${moment(until)}`, {at: c.at}); },
-  another(c) {
-    const until = new Date(app.ui.until).toISOString(), after = copiesOf(c).map(x => x.running.run).sort().at(-1);
-    app.ui.rest = null;
-    ask('another', {constellation: c.id, until, prefer: Number(app.ui.prefer) || app.ui.prefer || null, after}, `One more ${proper(c.id)} starts`, {at: c.at});
+  // The switch at the top of a card: a timer starts or stops, and by hand a run does. Off also ends what runs, after its session.
+  flip(c, on) {
+    const label = `${proper(c.id)}: ${on ? 'on' : 'off'}`, more = {at: c.at, moves: [switchKey('top', c)], to: on, group: `${c.key} ${Date.now()}`};
+    const all = copiesOf(c), stopping = all.filter(x => x.running.stops === 'session' || x.running.stops === 'round' && on), goes = all.filter(x => !['session', 'now'].includes(x.running.stops));
+    if (!c.by_hand && c.on !== on) ask('set', {constellation: c.id, agent: null, key: 'on', value: on}, label, more);
+    if (on) {
+      if (stopping.length) stopping.forEach(x => c.copies.length ? act.copyGoesOn(c, x, more) : act.goOn(c, more));
+      else if (c.by_hand) ask('run-once', {constellation: c.id}, label, more);
+    } else if (c.copies.length) goes.forEach(x => ask('copy-stop', {constellation: x.id, started: x.running.run, undo: false}, label, more));
+    else if (goes.length) ask('stop', {constellation: c.id}, label, more);
+    draw();
   },
+  // A tap on a switch in the middle. What did not go out is dropped. For what is on its way, the opposite goes out.
+  takeBack(c, kind) {
+    const pend = pendingSwitch(app.waiting.filter(p => p.repo === app.repo), switchKey(kind, c));
+    if (!pend) return;
+    const gone = pend.requests.filter(p => ['held', 'unsent'].includes(p.phase)), sent = pend.requests.filter(p => !gone.includes(p));
+    take(p => gone.includes(p));
+    for (const p of sent) {
+      const {do: what, ...keys} = opposite(p.body), moves = p.keys;
+      p.keys = [];  // it moves no switch any more: the one that takes it back does
+      ask(what, keys, `${proper(c.id)}: taken back`, {at: c.at, moves, to: !pend.to, now: true});
+    }
+    save(); draw();
+  },
+  restless(c) {
+    const until = new Date(app.ui.until).toISOString(); app.ui.rest = null;
+    ask('restless', {constellation: c.id, until, prefer: Number(app.ui.prefer) || app.ui.prefer || null}, `${proper(c.id)} is restless until ${moment(until)}`, {at: c.at, moves: [switchKey('restless', c), switchKey('top', c)], to: true});
+  },
+  // One more like the first: its end and what goes first. A run with no end gets the one that the form proposes.
+  another(c) {
+    const all = copiesOf(c), end = Date.parse(all[0].running.restless_until), until = new Date(end > Date.now() ? end : morning()).toISOString();
+    ask('another', {constellation: c.id, until, prefer: preferred(all[0].running.prefer, app.state.milestones), after: all.map(x => x.running.run).sort().at(-1)}, `One more ${proper(c.id)} starts`, {at: c.at});
+  },
+  fewer(c) { const newest = copiesOf(c).filter(x => !['session', 'now'].includes(x.running.stops)).at(-1); if (newest) act.stopCopy(c, newest); },
   stopCopy: (c, x) => ask('copy-stop', {constellation: x.id, started: x.running.run, undo: false}, `${proper(c.id)} ${x.letter} stops after this session`, {at: c.at}),
-  stopAll: c => copiesOf(c).filter(x => !['session', 'now'].includes(x.running.stops)).forEach(x => act.stopCopy(c, x)),
-  copyGoesOn(c, x) {
+  copyGoesOn(c, x, more) {
     const ours = p => p.repo === app.repo && p.at === c.at && p.body.do === 'copy-stop' && p.body.constellation === x.id && !p.body.undo;
     const unsent = app.waiting.some(p => ours(p) && ['held', 'unsent'].includes(p.phase));
     take(p => ours(p) && ['held', 'unsent'].includes(p.phase));
     if (unsent) { save(); draw(); }
-    else ask('copy-stop', {constellation: x.id, started: x.running.run, undo: true}, `${proper(c.id)} ${x.letter}: undo the stop`, {at: c.at, now: true});
+    else ask('copy-stop', {constellation: x.id, started: x.running.run, undo: true}, `${proper(c.id)} ${x.letter}: undo the stop`, {at: c.at, now: true, ...more});
   },
   // The constellations are edited as a draft: nothing goes out before "Save". Each entry is a request that waits.
   draft(at, what, keys, label) {
@@ -379,13 +407,13 @@ const act = app.act = {
   reset(c) { app.ui.made = null; act.draft(c.at, 'constellation-agents', {constellation: c.id, agents: []}, `${proper(c.id)}: the project’s own agents`); act.go('stars/edit'); },
   remove(c) { act.draft(c.at, 'constellation-remove', {constellation: c.id}, `${proper(c.id)} is removed`); draw(); },
   bring(m, id) { act.draft(m.at, 'constellation-back', {constellation: id}, `${proper(id)} comes back`); draw(); },
-  stop: c => ask('stop', {constellation: c.id}, `${proper(c.id)} stops after this session`, {at: c.at}),
-  stopRound: c => ask('stop-round', {constellation: c.id}, `${proper(c.id)} ends after this round`, {at: c.at}),
+  stopRound: c => ask('stop-round', {constellation: c.id}, `${proper(c.id)} ends after this round`, {at: c.at, moves: [switchKey('restless', c)], to: false}),
+  goOnRestless(c) { act.goOn(c, {moves: [switchKey('restless', c)], to: true}); },
   // A stop that did not go out is only dropped. The computer hears of the others at once: its run can end at any moment.
-  goOn(c) {
+  goOn(c, more) {
     const ours = p => p.repo === app.repo && p.at === c.at && slot(p.body) === slot({do: 'stop', constellation: c.id});
     take(p => ours(p) && ['held', 'unsent'].includes(p.phase));
-    if (app.state.constellations.find(x => x.key === c.key)?.running?.stops || app.waiting.some(ours)) ask('stop-undo', {constellation: c.id}, `${proper(c.id)}: undo the stop`, {at: c.at, now: true});
+    if (app.state.constellations.find(x => x.key === c.key)?.running?.stops || app.waiting.some(ours)) ask('stop-undo', {constellation: c.id}, `${proper(c.id)}: undo the stop`, {at: c.at, now: true, ...more});
     else { save(); draw(); }
   },
   move(order) { app.ui.order = order; app.ui.sure = false; draw(); },
@@ -423,7 +451,7 @@ const act = app.act = {
 addEventListener('hashchange', () => {
   const came = pulsarSignIn();  // the code was scanned while the page was open
   if (came && !app.demo && window.top === window.self) { if (app.client) { save(); flush(); } return scanned(came); }
-  app.ui.write = app.ui.pick = null; if (location.hash.includes('/')) scrollTo(0, 0); draw(location.hash.includes('/') ? 'h2' : '');
+  app.ui.write = app.ui.pick = app.ui.closing = app.ui.date = null; if (location.hash.includes('/')) scrollTo(0, 0); draw(location.hash.includes('/') ? 'h2' : '');
 });
 addEventListener('resize', () => draw());
 addEventListener('online', () => { if (app.client) poll(); });

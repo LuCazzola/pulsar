@@ -1,13 +1,18 @@
 // The small parts that more than one screen uses.
 import {h, safe} from './dom.js';
+import {icon} from './sky.js';
 
 export const out = {target: '_blank', rel: 'noopener noreferrer'};
-export const link = (url, text, more) => safe(url) && h('a', {href: url, ...out, ...more}, text);
+// GitHub's mark stands behind each link that leads there. With the class `btn` it is a button: black, with the mark.
+export const gh = () => h('span', {class: 'gh', 'aria-hidden': 'true'}, icon('cat'));
+export const link = (url, text, more, mark = true) => safe(url) && h('a', {href: url, ...out, ...more}, text, mark && gh());
 export const number = x => link(x.url, `#${x.number}`) || `#${x.number}`;
 export const head = text => h('h2', {tabindex: -1}, text);
 export const dim = (...kids) => h('p', {class: 'dim'}, kids);
 export const live = text => h('span', {class: 'live'}, text);
 export const acts = (...kids) => h('div', {class: 'act'}, kids);
+// A menu for what does not fit in its row. `name`: what a screen reader says of it.
+export const menu = (name, kids, more) => h('details', {class: 'more', ...more}, h('summary', {'aria-label': name}, 'More'), h('div', null, kids));
 export const press = (text, onclick, cls, more) => h('button', {type: 'button', class: cls, onclick, ...more}, text);
 
 export function select(list, now, change, more) {

@@ -77,12 +77,12 @@ export const dust = (W, H) => Array.from({length: Math.ceil(H / 118)}, (_, r) =>
 const GLINT = 'M0-17Q2.6-2.6 17 0 2.6 2.6 0 17-2.6 2.6-17 0-2.6-2.6 0-17z';
 export function agent(c, a, [x, y], {lit, label, chosen, pick, side = 'below', room = 13, fork}) {
   const live = c.running?.agent === a.id, on = chosen === a.id, what = label(a), go = () => pick(a.id), fill = live ? AMBER : lit ? WHITE : GREY, r = (live ? 17 : 13) + (fork ? 7 : 0);
-  const pale = c.running || c.copies?.length || c.on || c.by_hand ? PALE : '#eef0fb', [tx, ty, anchor] = {below: [x, y + 31, 'middle'], above: [x, y - r - 21, 'middle'], right: [x + 26, y - 2, 'start']}[side];
+  const [tx, ty, anchor] = {below: [x, y + 31, 'middle'], above: [x, y - r - 21, 'middle'], right: [x + 26, y - 2, 'start']}[side];
   return h('g', {key: a.id, tabindex: 0, role: 'button', 'aria-expanded': String(on), 'aria-label': `${cap(a.id)}: ${what}${live ? ', at work' : ''}`, onclick: go, onkeydown: key(go)},
     live && h('circle', {class: 'pulse', cx: x, cy: y, r: 13, fill: AMBER}),
     h('circle', {class: 'halo', cx: x, cy: y, r, fill: live ? AMBER : BLUE, 'fill-opacity': live ? .35 : lit ? .22 : .08, stroke: on ? WHITE : null, 'stroke-width': on ? 1.5 : null}),
     fork ? h('path', {d: GLINT, transform: `translate(${x} ${y})`, fill}) : h('circle', {cx: x, cy: y, r: 6, fill}),
-    text(tx, ty, 14, WHITE, cut(cap(a.id), room), 1, anchor), text(tx, ty + 16, 13, pale, cut(what, room + 3), 0, anchor),
+    text(tx, ty, 14, WHITE, cut(cap(a.id), room), 1, anchor), text(tx, ty + 16, 13, PALE, cut(what, room + 3), 0, anchor),
     h('rect', side === 'right' ? {x: x - 22, y: y - 26, width: 138, height: 52, fill: 'transparent'} : {x: x - 46, y: side === 'above' ? ty - 14 : y - 22, width: 92, height: 74, fill: 'transparent'}));
 }
 export function map(c, ci, width, label, chosen, pick) {
