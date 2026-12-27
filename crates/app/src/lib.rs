@@ -9,6 +9,7 @@
 //! - **A stranger learns nothing.** The start page does not name pulsar. The script and each word of the app come only
 //!   to a session, and each other request gets one fixed refusal.
 mod accounts;
+mod places;
 mod serve;
 
 use std::fs;

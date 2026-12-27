@@ -66,6 +66,7 @@ name = "app"
 version = "0.4.0"
 dependencies = [
  "base",
+ "jobs",
  "serde",
  "serde_json",
  "setup",
@@ -725,6 +726,7 @@ name = "setup"
 version = "0.4.0"
 dependencies = [
  "base",
+ "contract",
  "desk",
  "github",
  "guard",

@@ -582,6 +582,15 @@ pub struct Connect {
     pub hours: f64,
 }
 
+/// `<short name>=<value>` of each word that names an image or a data folder.
+pub fn pairs(given: Vec<String>, option: &str) -> Result<BTreeMap<String, String>> {
+    let pair = |one: String| match one.split_once('=') {
+        Some((name, value)) if !name.is_empty() && !value.is_empty() => Ok((name.to_string(), value.to_string())),
+        _ => fail(format!("`{option} {one}`: write {option} <short name>=<value>")),
+    };
+    given.into_iter().map(pair).collect()
+}
+
 /// The file of a new place. It counts only once [`Place::read`] took it.
 #[derive(Serialize)]
 struct New {
@@ -810,6 +819,28 @@ fn spares_the_jobs(there: &There, changes: &[(&'static str, f64)], found: &Table
     Ok(())
 }
 
+/// One limit of a place, as its file has it.
+pub struct Limit {
+    pub name: &'static str,
+    pub meaning: &'static str,
+    /// None when the file has no line for it.
+    pub value: Option<f64>,
+    /// The place takes no job without it, and the file has none that counts.
+    pub lacks: bool,
+}
+
+/// Each limit that a place can have, in one order.
+pub fn limits_of(computer: &Computer, place: &Place) -> Result<Vec<Limit>> {
+    let found = tables::table(&settings_in(&file_of(computer, place.name()))?, "limits").clone();
+    let one = |&(name, meaning): &(&'static str, &'static str)| Limit {
+        name,
+        meaning,
+        value: found.get(name).and_then(Value::as_f64),
+        lacks: place.lacks().contains(&name),
+    };
+    Ok(MEANS.iter().map(one).collect())
+}
+
 /// Show each limit of a place, or with `<name>=<value>` words change these in one step. The place needs no new test.
 pub fn limit(computer: &Computer, person: &dyn Person, name: &str, words: &[String]) -> Result<()> {
     let name = Nickname::new(name)?;
@@ -819,11 +850,10 @@ pub fn limit(computer: &Computer, person: &dyn Person, name: &str, words: &[Stri
     let place = Place::read(computer, &name)?;
     let found = tables::table(&settings_in(&file_of(computer, &name))?, "limits").clone();
     let of = |limit: &str| found.get(limit).and_then(Value::as_f64);
-    let lacks = |limit: &str| place.lacks().contains(&limit);
     if changes.is_empty() {
-        for (limit, meaning) in MEANS {
-            let value = match of(limit) {
-                _ if lacks(limit) => "missing".into(),
+        for Limit { name: limit, meaning, value, lacks } in limits_of(computer, &place)? {
+            let value = match value {
+                _ if lacks => "missing".into(),
                 Some(value) => value.to_string(),
                 None => "no line".into(),
             };
@@ -859,19 +889,24 @@ pub fn limit(computer: &Computer, person: &dyn Person, name: &str, words: &[Stri
     Ok(())
 }
 
+/// Whether a place takes a job, in a few words.
+pub fn state_of(there: &There) -> String {
+    match &there.facts().away {
+        Some(away) if away.login => "needs a login".into(),
+        Some(away) => format!("no answer since {}", away.since.chars().take(16).collect::<String>()),
+        None if there.closed_because().is_none() => "ready".into(),
+        None if there.is_ready() => "takes no job".into(),
+        None => "not tested".into(),
+    }
+}
+
 /// Each place, whether it is ready, and what each repository used of it.
 pub fn list(computer: &Computer, person: &dyn Person) -> Result<()> {
     let (good, bad) = every(computer);
     for place in &good {
         let (name, there) = (place.name(), There::new(computer, place));
         let (facts, ready, closed) = (there.facts(), there.is_ready(), there.closed_because());
-        let state = match &facts.away {
-            Some(away) if away.login => "needs a login".into(),
-            Some(away) => format!("no answer since {}", away.since.chars().take(16).collect::<String>()),
-            None if closed.is_none() => "ready".into(),
-            None if ready => "takes no job".into(),
-            None => "not tested".to_string(),
-        };
+        let state = state_of(&there);
         let allowed: Vec<&str> = place.shares().keys().map(String::as_str).collect();
         let projects = if allowed.is_empty() { "no project yet".into() } else { allowed.join(", ") };
         let (kind, engine, jobs) = (place.kind().name(), place.engine().name(), store::active_at(computer, name.as_str()).len());

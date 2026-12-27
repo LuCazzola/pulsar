@@ -3,8 +3,8 @@ use std::fs;
 use std::io::{IsTerminal, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rustix::fs::Mode;
@@ -27,8 +27,18 @@ pub struct Computer {
     hushed: AtomicBool,
     /// How a line looks at a terminal. Without it, and everywhere else, a line goes out as it is.
     look: OnceLock<fn(&str) -> String>,
+    /// The lines that a listener has not taken yet. None: nobody listens, and they go out.
+    heard: Mutex<Option<Vec<Said>>>,
     /// Nothing may wait for GitHub: what reads the default branch takes it as the last fetch left it.
     pub as_fetched: bool,
+}
+
+/// A line for the person, as a listener gets it.
+#[derive(Debug)]
+pub struct Said {
+    pub line: String,
+    /// It tells of a fault.
+    pub fault: bool,
 }
 
 /// A variable of the environment that is set and not empty.
@@ -59,7 +69,8 @@ impl Computer {
 
     pub fn at(home: &Path, state: PathBuf, config: PathBuf, timer: Systemd, fetch_retries: Vec<u64>) -> Computer {
         let (aside, hushed) = (AtomicBool::new(false), AtomicBool::new(false));
-        Computer { home: home.into(), state, config, timer, fetch_retries, aside, hushed, look: OnceLock::new(), as_fetched: false }
+        let (home, look, heard) = (home.into(), OnceLock::new(), Mutex::new(None));
+        Computer { home, state, config, timer, fetch_retries, aside, hushed, look, heard, as_fetched: false }
     }
 
     /// The same computer for one act that must not wait for GitHub, with words of its own that another thread does not hush.
@@ -137,9 +148,39 @@ impl Computer {
         done
     }
 
+    /// Do something whose lines go to nobody's terminal: they wait for [`Computer::heard`].
+    pub fn listening<T>(&self, work: impl FnOnce() -> T) -> T {
+        let before = self.lines().replace(Vec::new());
+        let done = work();
+        *self.lines() = before;
+        done
+    }
+
+    /// The lines since the last call of this, while [`Computer::listening`].
+    pub fn heard(&self) -> Vec<Said> {
+        self.lines().as_mut().map(std::mem::take).unwrap_or_default()
+    }
+
+    /// Do something whose lines go out again, as the listener does with what it heard.
+    pub fn aloud<T>(&self, work: impl FnOnce() -> T) -> T {
+        let before = self.lines().take();
+        let done = work();
+        *self.lines() = before;
+        done
+    }
+
+    fn lines(&self) -> MutexGuard<'_, Option<Vec<Said>>> {
+        self.heard.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whether a listener took the line.
+    fn kept(&self, line: &str, fault: bool) -> bool {
+        self.lines().as_mut().map(|lines| lines.push(Said { line: line.to_string(), fault })).is_some()
+    }
+
     /// A line for the person.
     pub fn tell(&self, line: impl AsRef<str>) {
-        if self.hushed.load(Ordering::Relaxed) {
+        if self.hushed.load(Ordering::Relaxed) || self.kept(line.as_ref(), false) {
             return;
         }
         if self.aside.load(Ordering::Relaxed) {
@@ -151,7 +192,9 @@ impl Computer {
 
     /// A line that tells of a fault, and goes to standard error.
     pub fn warn(&self, line: impl AsRef<str>) {
-        self.say(std::io::stderr(), line.as_ref());
+        if !self.kept(line.as_ref(), true) {
+            self.say(std::io::stderr(), line.as_ref());
+        }
     }
 }
 
