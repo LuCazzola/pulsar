@@ -18,14 +18,16 @@
   }
   const session = sessionStorage.getItem("session");
   if (!session) return;
-  const ask = async (method, address, headers) => {
-    // It stops by itself, and its tab stays open.
-    const got = await fetch(address, {method, headers: {...headers, "X-Session": session}})
-      .catch(() => { throw new Error("The app does not answer. Open it again with its icon."); });
-    if (!got.ok) throw new Error("The app does not know this tab. Open it again with its icon.");
-    return got.text();
+  // Each thing that goes wrong says what to do next. The app stops by itself, and its tab stays open.
+  const fault = (text) => Object.assign(new Error(text), {kind: "app"});
+  const call = async (address, how = {}) => {
+    const got = await fetch(address, {...how, headers: {...how.headers, "X-Session": session}})
+      .catch(() => { throw fault("The app does not answer. Open it again with its icon."); });
+    if (!got.ok) throw fault("The app does not know this tab. Open it again with its icon.");
+    return got;
   };
-  const get = (address, headers) => ask("GET", address, headers);
+  const get = async (address, headers) => (await call(address, {headers})).text();
+  window.call = call;
   try {
     const [style, script] = await Promise.all([get("/app.css"), get("/app.js")]);
     for (const [tag, text] of [["style", style], ["script", script]]) {
@@ -33,7 +35,7 @@
       made.nonce = nonce;
       made.textContent = text;
       window.get = get;
-      window.post = (address, headers) => ask("POST", address, headers);
+      window.post = async (address, headers) => (await call(address, {method: "POST", headers})).text();
       document.head.append(made);
     }
   } catch {

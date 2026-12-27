@@ -7,11 +7,17 @@ nav { display: flex; flex-wrap: wrap; gap: .25rem; margin: 1rem 0; border-bottom
 nav button { border: 0; border-bottom: 3px solid transparent; background: none; color: inherit; font: inherit; padding: .5rem .75rem; cursor: pointer; }
 nav button[aria-current="true"] { border-bottom-color: var(--accent); }
 h2 { margin: 0 0 .5rem; }
+h3 { margin: 1.5rem 0 .5rem; font-size: 1rem; }
+ul { list-style: none; margin: 0; padding: 0; }
+li { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; padding: .75rem 0; border-bottom: 1px solid var(--line); }
+li > div { flex: 1 1 14rem; min-width: 0; overflow-wrap: anywhere; }
+li p { margin: .25rem 0 0; }
+li button, li a { font: inherit; min-height: 2.5rem; }
 .phones label { display: block; margin: .5rem 0; }
 .phones input { display: block; box-sizing: border-box; width: 100%; max-width: 30rem; font: inherit; padding: .4rem .5rem; }
 .phones button { font: inherit; padding: .4rem .75rem; margin: .25rem .5rem .25rem 0; cursor: pointer; }
 .phones ul { padding: 0; list-style: none; }
-.phones li { border-top: 1px solid var(--line); padding: .5rem 0; overflow-wrap: anywhere; }
+.phones li { display: block; border-top: 1px solid var(--line); padding: .5rem 0; overflow-wrap: anywhere; }
 .phones li > * { display: block; }
 .phones li button { margin-top: .25rem; }
 .phones h3, .phones p, .phones a, .phones button { overflow-wrap: anywhere; }
