@@ -3,8 +3,10 @@
 //! The moment comes out of a message of the coding agent, so it is data from outside. Only one that is still to come, and no
 //! more than [`LONGEST`] ahead, is kept. No other computer reads it: it learns of the limit by one session of its own.
 //!
-//! The clock of this computer can jump, so the note also says when it was written: by that clock (`at`), and by the time since
-//! the start of the computer (`up`, of the start `boot`), which never jumps.
+//! The clock of this computer can jump back, and the wait would then be longer by the jump. So the note also says when it was
+//! written: by that clock (`at`), and by the time since the start of the computer (`up`, of the start `boot`), which never
+//! jumps. A jump ahead changes nothing: it can be the correction of a clock that was behind, and a session that starts too
+//! early only hears of the limit again.
 use std::path::{Path, PathBuf};
 
 use jiff::tz::TimeZone;
@@ -60,11 +62,11 @@ pub fn until(computer: &Computer, account: &Path) -> Result<Option<Timestamp>> {
 /// A wait that holds an account now.
 pub struct Wait {
     pub until: Timestamp,
-    /// The clock of this computer jumped since the limit was noted, and `until` allows for that.
+    /// The clock of this computer went back since the limit was noted, and `until` allows for that.
     pub jumped: bool,
 }
 
-/// The same as [`until`], with what a person should know of it. A jump of the clock makes no wait longer or shorter.
+/// The same as [`until`], with what a person should know of it. No jump of the clock makes a wait longer.
 pub fn wait(computer: &Computer, account: &Path) -> Result<Option<Wait>> {
     let file = path(computer, account);
     let damaged = || Fault::at(&file, "is damaged: it does not say until when the account waits. `pulsar resume` in a terminal removes it");
@@ -76,16 +78,13 @@ pub fn wait(computer: &Computer, account: &Path) -> Result<Option<Wait>> {
     // A note of an older version has the moment alone.
     if let Some(at) = second("at") {
         let same_start = since_start().filter(|(_, boot)| note.get("boot").and_then(Value::as_str) == Some(boot));
+        // After another start nobody knows how long the computer was off, so it counts as no time.
         let passed = same_start.zip(second("up")).map(|((up, _), then)| up.saturating_sub(then));
-        let drift = match passed {
-            Some(passed) => now.saturating_sub(at).saturating_sub(passed),
-            // After another start nobody knows how long the computer was off. Only a clock that now reads less than at the note
-            // did surely jump.
-            None => now.saturating_sub(at).min(0),
-        };
-        jumped = drift.saturating_abs() >= NO_JUMP;
+        let went = now.saturating_sub(at).saturating_sub(passed.unwrap_or(0));
+        // With no time since the start to compare, only a clock that reads less than at the note did surely go back.
+        jumped = went <= -NO_JUMP;
         if jumped {
-            until = until.saturating_add(drift);
+            until = until.saturating_add(went);
         }
     }
     let until = Timestamp::from_second(until).map_err(|_| damaged())?;

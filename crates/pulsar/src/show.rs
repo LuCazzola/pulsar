@@ -89,12 +89,12 @@ pub fn status(computer: &Computer, repo: &str) -> Result<()> {
     match agent::named("").and_then(|agent| limit::wait(computer, &agent.account(computer, repo)?)) {
         Ok(Some(wait)) => {
             // The person reads an end that they did not read before, so the line says why.
-            let moved = if wait.jumped {
-                ". The clock of this computer moved since then: if it is wrong now, set it, or `pulsar resume` ends the wait"
+            let back = if wait.jumped {
+                ". The clock of this computer went back since then: if it is wrong now, set it, or `pulsar resume` ends the wait"
             } else {
                 ""
             };
-            computer.tell(format!("its account waits until {}: a session reached the usage limit{moved}", limit::words(wait.until)));
+            computer.tell(format!("its account waits until {}: a session reached the usage limit{back}", limit::words(wait.until)));
         }
         Ok(None) => {}
         Err(fault) => computer.warn(fault.to_string()),

@@ -29,17 +29,17 @@ fn limited() -> World {
     world
 }
 
-/// Move each time of the wall clock in the note of the wait by `seconds`, as if the clock had read that much later when the
-/// note was written. So to the program the clock jumped back since then. A negative number is a jump ahead. The clock of
-/// this computer stays as it is.
-fn noted_on_a_clock_that_was_ahead_by(world: &World, seconds: i64) {
+fn note_of_the_wait(world: &World) -> (std::path::PathBuf, Value) {
     let note = fs::read_dir(world.path("state/limits")).expect("the notes").flatten().next().expect("a note").path();
-    let mut kept = json_file(&note);
-    for key in ["at", "until"] {
-        if let Some(time) = kept[key].as_i64() {
-            kept[key] = json!(time + seconds);
-        }
-    }
+    let kept = json_file(&note);
+    (note, kept)
+}
+
+/// Add `seconds` to the number under `key` in the note of the wait. So a case writes the note that the program would have
+/// written on another clock. The clock of this computer stays as it is.
+fn moved(world: &World, key: &str, seconds: i64) {
+    let (note, mut kept) = note_of_the_wait(world);
+    kept[key] = json!(kept[key].as_i64().expect("a number of the note") + seconds);
     fs::write(note, kept.to_string()).expect("the note");
 }
 
@@ -47,30 +47,34 @@ fn noted_on_a_clock_that_was_ahead_by(world: &World, seconds: i64) {
 #[test]
 fn a_clock_that_jumps_back_a_day_holds_no_session_for_a_day() {
     let world = limited();
-    noted_on_a_clock_that_was_ahead_by(&world, DAY);
+    // To the program the clock went back a day since it noted the limit: the note was written a day later than it is now.
+    moved(&world, "at", DAY);
+    moved(&world, "until", DAY);
     let status = world.pulsar(&["status"]);
     let [line] = &status.lines_with(&["its account waits until "])[..] else { panic!("one line: {status:?}") };
-    assert!(line.contains("The clock of this computer moved"), "{line}");
-    // The note says what was still to wait then: an hour. It does not say a day and an hour.
-    let note = fs::read_dir(world.path("state/limits")).expect("the notes").flatten().next().expect("a note").path();
-    let mut kept = json_file(&note);
-    kept["up"] = json!(kept["up"].as_i64().expect("the time since the start") - 3601);
-    fs::write(note, kept.to_string()).expect("the note");
+    assert!(line.contains("The clock of this computer went back"), "{line}");
+    // An hour was still to wait then. Once it passed, and not a day and an hour later, the next start goes on.
+    moved(&world, "up", -3601);
     world.pulsar(&["run", "demo-zoe"]);
     assert_eq!(world.worked(), ["zoe", "zoe"], "the hour is over");
     let status = world.pulsar(&["status"]);
     assert!(!status.out.contains("its account waits"), "the line goes away by itself: {status:?}");
 }
 
-/// The limit is a moment that the coding agent named, and a jump ahead does not bring it closer.
+/// The clock was a day behind when the limit was noted, and is right now. The limit ends when the coding agent said.
 ///
 /// Covers: run
 #[test]
-fn a_clock_that_jumps_ahead_a_day_ends_no_wait_early() {
+fn a_clock_that_jumps_ahead_a_day_holds_no_session_for_a_day() {
     let world = limited();
-    noted_on_a_clock_that_was_ahead_by(&world, -DAY);
+    moved(&world, "at", -DAY);
+    let status = world.pulsar(&["status"]);
+    let [line] = &status.lines_with(&["its account waits until "])[..] else { panic!("one line: {status:?}") };
+    assert!(!line.contains("went back"), "{line}");
+    // The named moment comes.
+    moved(&world, "until", -3601);
     world.pulsar(&["run", "demo-zoe"]);
-    assert_eq!(world.worked(), ["zoe"]);
+    assert_eq!(world.worked(), ["zoe", "zoe"]);
 }
 
 /// Two computers reach for the same ready task at the same moment, 20 times in two worlds side by side. One gets it each
