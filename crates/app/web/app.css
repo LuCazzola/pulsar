@@ -21,6 +21,8 @@ nav.menu.open .later{display:block;flex-basis:100%;text-align:left;padding-inlin
   nav.menu button.later{display:block}
   nav.menu .wider{display:none}
   .board{width:100%;margin:0}
+  /* The frame is as wide as the menu and the cards: the logo starts where the words of the menu do. */
+  #app>.sky .top{max-width:1178px;margin:0;padding-inline:23px 24px}
 }
 
 /* Short things stand side by side where the screen has the width. */

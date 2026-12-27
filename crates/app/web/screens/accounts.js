@@ -46,6 +46,12 @@ function accountsScreen(screen) {
 
 const accountWarning = (text) => classed(prose("p", text), "warning");
 
+// A login step is words, then the command after the first ": ". The command stands in its box, as elsewhere.
+const loginStep = (step) => {
+  const [words, ...rest] = String(step).split(": ");
+  return rest.length ? [accountWarning(words + ":"), command(rest.join(": "))] : [accountWarning(step)];
+};
+
 function accountButton(text, of, click) {
   const made = element("button", text);
   made.type = "button";
@@ -63,7 +69,7 @@ function accountCard(one, act) {
   }
   head.append(classed(element("span", one.logged_in ? "Logged in" : "Not logged in"), one.logged_in ? "tag good" : "tag bad"));
   made.append(element("p", one.word + ": " + one.folder + (one.usual ? " (the usual one)" : "")));
-  if (!one.logged_in) made.append(accountWarning(one.login_step));
+  if (!one.logged_in) made.append(...loginStep(one.login_step));
   if (one.others.length) {
     const label = element("label", "Another " + one.word), choice = element("select");
     choice.setAttribute("aria-label", "Another " + one.word + " for " + one.repo);
