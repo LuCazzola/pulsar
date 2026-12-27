@@ -101,13 +101,17 @@ The page sets no cookies and tracks nobody. It keeps three things in the browser
 
 A goal under "Work" says on which branch its work is collected, and how many changes that branch is ahead of where it goes next. Its page draws the way to your default branch, and says when you are asked to merge. A tap on "The changes that are ahead" lists them. "Tasks in progress" and a constellation at work name the branch too.
 
-"Change the branch" opens three choices: the branch `agents/pulsar/<name>` that collects the work, the one that it goes into next, and when you are asked. An empty field is the usual one. The second field shows only for a goal with a branch of its own: the usual branch goes into your default branch only, and a `Next:` without such a branch is refused. Before you save, the page says what will be different. Tasks at work keep their branch. Your computer refuses a branch that is the default branch or is not under `agents/pulsar/`, and writes nothing.
+"Change" beside the branch opens three choices: the branch `agents/pulsar/<name>` that collects the work, the one that it goes into next, and when you are asked. An empty field is the usual one. The second field shows only for a goal with a branch of its own: the usual branch goes into your default branch only, and a `Next:` without such a branch is refused. Before you save, the page says what will be different. Tasks at work keep their branch. Your computer refuses a branch that is the default branch or is not under `agents/pulsar/`, and writes nothing.
 
 - A change is a merged pull request. Goals that share a branch show the same count.
 - When GitHub does not say how far a branch is ahead, such as before the branch is made, the page says "not known".
 - A line of a milestone that cannot be read shows on its goal, with the lines as they stand. Its tasks wait until you save the three choices again.
 
 In a terminal, `pulsar status` prints the same for each goal, and `pulsar milestone way <number> --branch agents/pulsar/<name> --next usual --ask "each change"` changes them. What you leave out stays.
+
+## A card of a constellation
+
+A card says when it runs: the next start, how the last run ended, how many tasks are ready for it, and the sessions and merged changes of the last 24 hours. A row with nothing to say is left out. With a computer on an older pulsar, "Last" and "Today" are left out.
 
 ## A merge
 
@@ -123,8 +127,10 @@ The page never merges. "OK" opens the pull request on GitHub, in a new tab, and 
 |---|---|
 | You answer a question | A tap selects, and "Confirm" sends at once. The answer names the question as you saw it. When that changed since, the computer refuses it, and you read it again. |
 | You change a setting | The request waits 5 seconds for "Undo". If you leave the page, it goes out at once. |
-| You tap "Start another" | It asks for the end and for what goes first, like the Restless switch. One more copy starts on that computer. Two taps start one. At the limit the button says why it is off, and the page cannot change the limit (`copies` in `~/.config/pulsar/<repo>.toml`). With an older Pulsar on the computer it names the update, and sends nothing. |
-| A constellation has copies | They share its card, each with its letter, end, priority, task and stop. "Stop all" stops each after its session. A stop names the run by its start, so a late one never stops a later copy with the same letter. A copy that ended leaves the card, and its runs stay in the report under its letter. |
+| You tap the switch of a constellation | With a timer, on means that it runs at its times. By hand, on starts a run now, and the switch goes off when the run has ended. Off ends the run after its present session, and also stops a timer. |
+| A switch is in the middle | Your computer does not have the request yet. A ring turns, and the card says "Turning on" or "Turning off". After a minute it says when your computer was last seen. A tap takes the request back. The Restless switch does the same. |
+| You tap plus or minus at "Copies at work" | Plus starts one more copy, with the end and the priority of the first. A run with no end gives it tomorrow at 08:00. Minus stops the newest copy after its session. At the limit the card says why plus is off, and the page cannot change the limit (`copies` in `~/.config/pulsar/<repo>.toml`). With an older Pulsar on the computer it names the update. |
+| A constellation has copies | They share its card, each with its letter, end, priority, task and stop. A stop names the run by its start, so a late one never stops a later copy with the same letter. A copy that ended leaves the card, and its runs stay in the report under its letter. |
 | You make, change or remove a constellation | It holds for one computer, in `~/.config/pulsar/<repo>.toml`. No file of the repository changes. One that runs must stop first. |
 | A constellation has lines | Its map shows the agent that chooses, and one way for each line with the tasks that wait there. The line at work is bright. A line without a task runs no session, and says "Nothing to do". |
 | You tap a line | It shows its tasks. "To Research" gives a task another label on GitHub, so the other line takes it. A task that an agent works on stays. |
@@ -132,9 +138,9 @@ The page never merges. "OK" opens the pull request on GitHub, in a new tab, and 
 | A session reached the usage limit | When the message names the end, the top says until when the agents wait. After that moment it says nothing. The page reads it from `waits_until` in `state.json`, which is there only while the account waits. |
 | The first goal with open work is held back, or moves | The first screen says it in one sentence, with the time since when it holds, and `pulsar status` prints the same. A cause that waits for you has a link. When GitHub does not answer, the last sentence stays and is marked as old. The page reads it from `goal` in `state.json`, which is null where no goal has open work. |
 | You switch Restless off | The agents of this round finish, then no new round starts. The run ends. |
-| You tap "Stop after this session" | The run ends when the present session is done. |
+| You switch a constellation off during a run | The run ends when the present session is done. |
 | An end is planned | The card says which one. "Undo", or the Restless switch, lets the run go on to its old end time. When the run has ended already, the page says so. |
-| There is no connection | The request waits, and goes out by itself when the connection is back. A switch shows what is true, and what it waits for. |
+| There is no connection | The request waits, and goes out by itself when the connection is back. A switch stays in the middle until then. |
 | A job runs or waits | One line on the first screen leads to "Jobs" under "Work". There is each job of all your computers: its state, progress, time, estimate and limit, and what is wrong. Jobs that ended stay for 7 days. |
 | You stop a job | The page asks once, then the request goes out. No agent takes part, and it works in a pause too. |
 | You ask about a job | An agent reads its record and the end of its log, and answers in a few sentences. This uses your plan, so it does not work in a pause or over the budget. When your message clearly tells it to stop the job, Pulsar stops it. |
