@@ -117,6 +117,11 @@ The program reads and writes the files of 0.3, so an update keeps everything. It
 
 `cargo test -p contract` tests the program that `PULSAR_BIN` names, from outside. `tests/contract/COVERAGE.md` says which commands Rust has.
 
+**What each change adds goes into a place of its own**, so that two branches do not write on the same line:
+
+- An entry of the changelog is a file `changes/<issue>.md`: a heading (`New`, `Changed`, `Fixed` or `Removed`) on the first line, then lines that start with `- `. Before a release, `cargo run -q --example changes -p pulsar` moves them into `CHANGELOG.md`.
+- A new case says what it covers with a line `/// Covers: <command or lock>` above it. It changes no row of `COVERAGE.md`. The rows stay for the older cases, for the cases in `attacks/`, and for what has no case.
+
 ## Whose each file is
 
 A person's team is the person's, like a shell configuration. Before 0.3.19 it lay in the repository, so a merge could change who ran on another person's computer.
