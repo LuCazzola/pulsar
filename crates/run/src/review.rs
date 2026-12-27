@@ -36,7 +36,7 @@ pub fn review(computer: &Computer, repo: &str, number: u64) -> Result<bool> {
     let target = usual_target(computer, &routine, &pull.base.branch);
     routine.0.insert("target".into(), target.into());
     let words = format!("Review pull request #{number} and no other. Take no other work in this session.");
-    let preference = Preference { words, instead: false };
+    let preference = Preference { words, ..Preference::default() };
     let start = Start { routine: &routine, of: None, preference: &preference, deadline: None, asked_for: Some(number) };
     let (how, summary) = alone(computer, &start)?;
     preflight::show_on_the_page(computer, repo);

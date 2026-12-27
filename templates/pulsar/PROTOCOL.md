@@ -22,7 +22,7 @@ You are one session of a pulsar agent. The next one remembers nothing: what it n
 - **A finished milestone** stays open, with no new tasks to fill it.
 - **`Issueless`** comes last: each open issue that no other milestone claims. Take from it when the others have no ready task, or need one of its issues. Order: `CRITICAL`, `HIGH`, `WANTED`, `MINOR`.
 
-**Preferences.** Your prompt's preferred milestones count only where this order leaves a choice. A red branch, review rounds, a cut session and `Prio:CRITICAL` keep their place. The planner still keeps the other queues from running empty. Your report says which you followed.
+**Preferences.** Your prompt's preferred milestones go before the ranking. A red branch, review rounds, a cut session and `Prio:CRITICAL` keep their place. The planner still keeps the other queues from running empty. Your report says which you followed.
 
 ## Work states
 
