@@ -88,6 +88,8 @@ fn world() -> World {
 fn call(world: &World, folder: &Path, plan: &str, waits: &str) -> String {
     let mut command = world.command(&std::env::current_exe().expect("this program"));
     command.args(["--exact", "the_caller", "--nocapture"]);
+    // The world's environment names no program, and the caller must compare with the one that the world installed.
+    command.env("PULSAR_BIN", program::under_test());
     let done = command.env(CALL, format!("{}|{plan}|{waits}", folder.display())).output().expect("it starts");
     let out = String::from_utf8_lossy(&done.stdout).into_owned();
     let err = String::from_utf8_lossy(&done.stderr);
