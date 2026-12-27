@@ -51,3 +51,4 @@ note  constellation squad: on, *-*-* 02:00:00 Europe/Rome
 note  the control page: not set up here: `pulsar page`
 
 5 failed: runner installed, the owner's pull requests merge without the reviewer, labels, the milestone Issueless, timers in step with the default branch
+`pulsar doctor --repair` repairs: labels, the milestone Issueless
