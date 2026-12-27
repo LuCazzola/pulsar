@@ -67,3 +67,41 @@ test('a tab that is loaded again keeps its session, and one with none asks nothi
   assert.equal(gone.stored.session, undefined);
   assert.equal(words(gone.app), 'Open this page again with its icon.');
 });
+
+// The screen Accounts against answers of the form that the program gives. What it looks like needs a real browser.
+const REPO = {
+  repo: 'demo', word: 'Claude account', folder: '/home/a/.claude', usual: true, logged_in: false,
+  login_step: 'Run in a terminal, and log in: claude', others: ['/home/a/.claude-two', '/home/a/<img src=x>'],
+  meaning: 'On a subscription it is no bill.',
+  spending: {rows: [{name: 'All of it', today: 'not known', week: '$2.00'}], budget: null},
+  wait: {until: '27 December, 19:00', repos: ['demo', 'other']},
+};
+const all = node => [node, ...node.children.flatMap(all)];
+
+test('the screen of the accounts names each control, and sends what the person chose', async () => {
+  const sent = [], screen = element('section');
+  const context = vm.createContext({});
+  context.window = {
+    get: async () => JSON.stringify({repos: [REPO, {repo: 'broken', fault: 'it cannot be read'}]}),
+    send: async act => (sent.push(JSON.parse(JSON.stringify(act))), {ok: false, lines: ['no']}),
+  };
+  context.document = {createElement: tag => Object.assign(element(tag), {focus() {}})};
+  vm.runInContext(read('app.js') + read('screens/accounts.js') + 'screens[0].show', context)(screen);
+  await new Promise(done => setTimeout(done, 20));
+  const shown = words(screen);
+  for (const part of ['demo', 'Not logged in.', 'log in: claude', '<img src=x>', 'not known today, $2.00 in the last 7 days',
+    'waits until 27 December, 19:00', 'demo, other', 'End the wait only when', 'it cannot be read']) {
+    assert.ok(shown.includes(part), part);
+  }
+  assert.ok(!all(screen).some(one => one.type === 'password'), 'the app asks for a password');
+  for (const tag of ['button', 'select']) {
+    assert.ok(all(screen).filter(one => one.tag === tag).every(one => one.attributes['aria-label']), `${tag} with no name`);
+  }
+  const press = async name => {
+    all(screen).find(one => one.attributes['aria-label'] === name).click();
+    await new Promise(done => setTimeout(done, 20));
+    return sent.at(-1);
+  };
+  assert.deepEqual(await press('Move to it of demo'), {act: 'account', repo: 'demo', folder: '/home/a/.claude-two'});
+  assert.deepEqual(await press('End the wait of demo'), {act: 'wait', repo: 'demo'});
+});

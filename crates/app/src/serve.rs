@@ -11,6 +11,7 @@ use base::text::sha256;
 use base::{Computer, Fault, Result, files};
 use serde_json::{Value, json};
 
+use crate::accounts::{self, Act};
 use crate::{drop_code, folder, name, notes, redeem, young};
 
 /// The one page that each may see. It does not name pulsar, and holds no data.
@@ -105,10 +106,18 @@ impl App<'_> {
                 }
                 None => refuse(stream),
             },
-            ("GET", address @ ("/app.js" | "/app.css" | "/state")) if here && self.has_session(asked) => {
+            ("POST", "/act") if here && self.has_session(asked) => match act_of(asked) {
+                Some(act) => {
+                    send(stream, "application/json", &accounts::done(self.computer, act).to_string());
+                    true
+                }
+                None => refuse(stream),
+            },
+            ("GET", address @ ("/app.js" | "/app.css" | "/state" | "/accounts")) if here && self.has_session(asked) => {
                 match address {
                     "/app.js" => send(stream, "text/javascript", SCRIPT),
                     "/app.css" => send(stream, "text/css", STYLE),
+                    "/accounts" => send(stream, "application/json", &accounts::view(self.computer).to_string()),
                     _ => send(stream, "application/json", &self.state().to_string()),
                 }
                 true
@@ -134,6 +143,22 @@ impl App<'_> {
     fn state(&self) -> Value {
         json!({"version": self.version})
     }
+}
+
+/// The act of a request. It comes in a header, percent-encoded, because this server reads no body.
+fn act_of(asked: &Request) -> Option<Act> {
+    let mut left = asked.header("x-act")?.bytes();
+    let mut bytes = Vec::new();
+    while let Some(byte) = left.next() {
+        if byte != b'%' {
+            bytes.push(byte);
+            continue;
+        }
+        let digit = |one: Option<u8>| char::from(one?).to_digit(16);
+        let (high, low) = (digit(left.next())?, digit(left.next())?);
+        bytes.push(u8::try_from(16 * high + low).ok()?);
+    }
+    serde_json::from_slice(&bytes).ok()
 }
 
 /// What each answer says about who may use it: no other site, in no frame.

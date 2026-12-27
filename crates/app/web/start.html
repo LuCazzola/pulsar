@@ -23,6 +23,12 @@
     if (!got.ok) throw new Error(address);
     return got.text();
   };
+  // An act changes something. The server reads no body, so it goes in a header.
+  const send = async (act) => {
+    const got = await fetch("/act", {method: "POST", headers: {"X-Session": session, "X-Act": encodeURIComponent(JSON.stringify(act))}});
+    if (!got.ok) return {ok: false, lines: ["The app did not take this. Open it again with its icon."]};
+    return got.json();
+  };
   try {
     const [style, script] = await Promise.all([get("/app.css"), get("/app.js")]);
     for (const [tag, text] of [["style", style], ["script", script]]) {
@@ -30,6 +36,7 @@
       made.nonce = nonce;
       made.textContent = text;
       window.get = get;
+      window.send = send;
       document.head.append(made);
     }
   } catch {

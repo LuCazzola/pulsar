@@ -1,8 +1,18 @@
 # The local app
 
-`pulsar open` opens the app in the browser of this computer. After `pulsar install`, the app menu has its icon too. The app shows its version and one place for each later screen. Nothing in it changes anything yet.
+`pulsar open` opens the app in the browser of this computer. After `pulsar install`, the app menu has its icon too. The app shows your [accounts](#accounts), and one place for each later screen.
 
 It runs in the background, and stops after 30 minutes without a request from you. A second `pulsar open` opens one more tab, and the first tab goes on. With no screen, such as in a remote shell, the command says so and ends.
+
+## Accounts
+
+The screen Accounts shows each linked repository with its account and whether that account has a login. An account without one shows the command to run in a terminal. The app asks for no password.
+
+There you move a repository to another account that pulsar finds on this computer. The next session uses it, and a session that runs keeps its own. A folder at another place stays with `pulsar account <folder>` in the terminal.
+
+It shows what was spent today and in the last 7 days, with the budget of a day beside it. While an account waits for its usage limit, the screen shows until when, and who waits. A button ends the wait.
+
+Not tried for real: no real login and no real usage limit. No browser has shown the screen, so its look at 320 and at 1440 pixels is not checked.
 
 ## How you get in
 
@@ -33,11 +43,11 @@ A command for you is in the app, or stays in the terminal.
 | `pulsar logs` | Not yet: the place Needs you (#439). |
 | `pulsar status` | Not yet: the place Needs you (#439). |
 | `pulsar pause` | Not yet: the place Needs you (#439). |
-| `pulsar resume` | Not yet: the place Needs you (#439). |
+| `pulsar resume` | Not yet: the place Needs you (#439). The place Accounts ends a wait for a usage limit. |
 | `pulsar stop` | Not yet: the place Needs you (#439). |
 | `pulsar set` | Not yet: the place Needs you (#439). |
 | `pulsar accept` | Not yet: the place Repositories (#440). |
-| `pulsar account` | Not yet: the place Accounts (#444). |
+| `pulsar account` | The place Accounts. A folder that pulsar does not find stays in the terminal. |
 | `pulsar available` | Terminal only: it answers another program. |
 | `pulsar app` | Not yet: the place Repositories (#440). |
 | `pulsar agent` | Terminal only: it checks a file that you write. |
