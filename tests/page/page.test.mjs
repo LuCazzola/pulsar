@@ -385,6 +385,16 @@ function moreLocks() {
     assert.deepEqual([own(framed), await kept(framed)], [[], '']);
   });
 
+  it('a sign out right after a pause signs out, and the pause still goes out', async t => {
+    const page = await open(t, {path: `/sub/path/#s=${sealed}`});
+    await code(page);
+    await page.says('May we?');
+    await page.press('Pause');
+    await page.press('Sign out');
+    await page.says('nothing is kept');
+    assert.deepEqual(await sent(page), {do: 'pause'});
+  });
+
   it('the app of an iPhone gets a copy of the sign-in that is encrypted', async t => {
     const page = await open(t, {path: `/#s=${sealed}`});
     await page.says('Type the 12 characters');
@@ -734,6 +744,21 @@ function cardCases() {
     await page.wait(`!!document.querySelector('.ways .more')`);
     assert.deepEqual(await actions(), ['Lock', 'Forget this device', 'More']);
     assert.deepEqual(await page.js(`[...document.querySelectorAll('.ways .more a')].map(a => a.textContent)`), ['Your tokens', 'GitHub']);
+  });
+
+  // The line at the bottom goes by itself, after 5 seconds. A button that moves then is missed by a finger that is on its way.
+  it('the actions at the end of the page stay where they are when the line at the bottom goes', async t => {
+    const page = await signed(t, {speed: 1});
+    await page.says('May we?');
+    await page.press('Pause');
+    await page.wait(`!!document.querySelector('#toast>div')`);
+    await page.js(`scrollTo(0, document.body.scrollHeight)`);
+    const at = () => page.js(`{const line = document.querySelector('#toast>div'), button = [...document.querySelectorAll('.ways button')].find(e => e.textContent.trim() === 'Lock').getBoundingClientRect();
+      ({line: !!line, covered: !!line && button.bottom > line.getBoundingClientRect().top, top: Math.round(button.top)});}`);
+    const before = await at();
+    assert.deepEqual([before.line, before.covered], [true, false], 'the line is there, and does not cover the actions');
+    await page.wait(`!document.querySelector('#toast>div')`);
+    assert.equal((await at()).top, before.top, 'the actions moved when the line went');
   });
 
   // The next two need a layout and colours, so only a real Chrome can run them.
