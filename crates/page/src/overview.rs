@@ -139,8 +139,9 @@ fn gather(computer: &Computer, routines: &[Routine], damaged: &[std::path::PathB
     all
 }
 
-/// Bring the old answers up to date, as far as GitHub gives them in time. The page's loop does not hold this up: it reads
-/// GitHub only for the repositories on the phone page, and each repository has a lock of its own.
+/// Bring the old answers up to date, as far as GitHub gives them in time. It does this also while the page's loop works: the
+/// loop reads GitHub only for the repositories on the phone page, and not each time that it looks. While another process asks
+/// about a repository, the process for that one waits, at most until the deadline. The others go on.
 fn ask_github(computer: &Computer, ask: &Ask, names: &[&str]) {
     let old: Vec<&&str> = names.iter().filter(|name| known::last(computer, name).1 != Age::Current).collect();
     if old.is_empty() {
