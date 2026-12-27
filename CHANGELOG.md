@@ -63,6 +63,7 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 - What a cut session left reaches a later session also when the coding agent of a new one fails at its start. Before, it was lost.
 - A restless run that takes up an update is no longer recorded as dead by a look that comes at that moment.
 - Git shows an agent each commit as it is, also when code under review put another one in its place with `git replace`.
+- The role guard reads a call of `git` or `gh` the same behind any program that starts it, and with the repository between its words.
 - The release command seals only files that a machine of GitHub built. It puts the installer that checks the seal at its public address together with the first seal.
 
 ## 0.4.0 (2026-12-26)
