@@ -32,6 +32,9 @@ pub struct Given<'a> {
     pub efforts: &'a [&'a str],
 }
 
+/// Before a number in [`Next::starts`]: the call takes files from that issue's branch, and moves to no branch.
+pub const FILES: &str = "files:";
+
 /// What a call that may run brings with it.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Next {
