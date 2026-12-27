@@ -3,6 +3,7 @@
 //! The cases of one subject alone: `cargo test -p contract desk::`. A name is `<file>::<case>`, as in `COVERAGE.md`.
 #![recursion_limit = "256"] // the contract of `state.json` in `page.rs` is one large `json!`
 
+mod account;
 mod alarms;
 mod commands;
 mod copies;

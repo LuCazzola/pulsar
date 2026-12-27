@@ -106,6 +106,153 @@ fn at(world: &World, args: &[&str]) -> Ran {
     world.at_terminal(args, "")
 }
 
+/// The lines of a file of a place, in one order: a rewrite sorts the settings.
+fn settings(text: &str) -> Vec<String> {
+    let mut lines: Vec<String> = text.lines().filter(|line| !line.is_empty()).map(str::to_string).collect();
+    lines.sort();
+    lines
+}
+
+/// Covers: place
+/// Each limit shows with its meaning, several change in one step, all else in the file stays, and the place needs no new
+/// test. A share above a new limit is named.
+#[test]
+fn the_limits_of_a_place_show_and_change_in_one_step() {
+    let world = world!();
+    with_far(&world);
+    let image = format!("small=busybox@sha256:{}", "0".repeat(64));
+    let add = ["place", "add", "far", "--project", "acme/demo", "--box", "podman", "--image", &image, "--ssh", "zofia@big"];
+    done(at(&world, &[&add[..], &["--folder", "~/jobs"]].concat()));
+    let file = world.path("config/places/far.toml");
+    let text = std::fs::read_to_string(&file).expect("the file of the place");
+    let gpus = text.lines().find(|line| line.starts_with("gpus = ")).expect("its GPUs");
+    std::fs::write(&file, text.replace(&format!("{gpus}\n"), "")).expect("a limit that is missing");
+
+    let shown = done(at(&world, &["place", "limit", "far"]));
+    let line = |name: &str| shown.lines().find(|line| line.starts_with(name)).unwrap_or_else(|| panic!("no {name}: {shown}"));
+    assert!(line("hours ").contains("24") && line("hours ").contains("for one job"), "{shown}");
+    assert!(line("gpus ").contains("missing"), "{shown}");
+    for name in ["jobs ", "cpus ", "memory_gb ", "gpu_hours_week ", "disk_gb ", "result_gb "] {
+        line(name);
+    }
+
+    let before = std::fs::read_to_string(&file).expect("the file of the place");
+    let said = done(at(&world, &["place", "limit", "far", "hours=12", "gpus=2"]));
+    assert!(said.contains("hours: 24 -> 12") && said.contains("gpus: missing -> 2") && !said.contains("acme/demo"), "{said}");
+    let after = std::fs::read_to_string(&file).expect("the file of the place");
+    let mut wanted: Vec<String> = settings(&before).into_iter().filter(|line| !line.starts_with("hours = ")).collect();
+    wanted.extend(["gpus = 2".into(), "hours = 12".into()]);
+    wanted.sort();
+    assert_eq!(settings(&after), wanted, "{after}");
+    assert_eq!(done(world.pulsar(&["place", "list"])).lines().filter(|line| line.contains(" ready ")).count(), 1);
+
+    let said = done(at(&world, &["place", "limit", "far", "gpu_hours_week=10", "jobs=0.5"]));
+    assert!(said.lines().any(|line| line.contains("acme/demo") && line.contains("10")), "{said}");
+    assert!(said.lines().any(|line| line.contains("acme/demo") && line.contains("0.5")), "{said}");
+}
+
+/// Covers: place
+/// What is no limit, no number or no person changes nothing: the file stays byte for byte.
+#[test]
+fn a_wrong_limit_changes_nothing() {
+    let mut world = world!();
+    with_far(&world);
+    let image = format!("small=busybox@sha256:{}", "0".repeat(64));
+    done(at(&world, &["place", "add", "far", "--box", "podman", "--image", &image, "--ssh", "zofia@big", "--folder", "~/jobs"]));
+    let file = world.path("config/places/far.toml");
+    let text = std::fs::read(&file).expect("the file of the place");
+    let refused = |ran: Ran, why: &str| {
+        assert!(ran.code.is_some_and(|code| code != 0) && format!("{}{}", ran.out, ran.err).contains(why), "{why}: {ran:?}");
+        assert_eq!(std::fs::read(&file).ok().as_ref(), Some(&text), "{why}");
+    };
+    refused(world.pulsar(&["place", "limit", "far", "hours=12"]), "for a person at a terminal");
+    world.set("CLAUDECODE", "1");
+    refused(at(&world, &["place", "limit", "far", "hours=12"]), "for a person at a terminal");
+    refused(at(&world, &["place", "limit", "far"]), "for a person at a terminal");
+    world.set("CLAUDECODE", "");
+    for value in ["-1", "-0", "nan", "inf", "1e999", "", "many", "1 2"] {
+        refused(at(&world, &["place", "limit", "far", &format!("gpus={value}")]), "nothing changed");
+    }
+    for value in ["jobs=0", "hours=0", "disk_gb=0"] {
+        refused(at(&world, &["place", "limit", "far", value]), "above 0");
+    }
+    for name in ["network=1", "private.ssh=1", "hours"] {
+        refused(at(&world, &["place", "limit", "far", name]), "nothing changed");
+    }
+    refused(at(&world, &["place", "limit", "far", "hours=1", "hours=2"]), "twice");
+    refused(at(&world, &["place", "limit", "far", "hours=1", "gpus=many"]), "nothing changed");
+    for name in ["../places/far", "far/x"] {
+        refused(at(&world, &["place", "limit", name, "hours=1"]), "no nickname");
+    }
+    let faulty = [&text[..], b"pasword = 1\n"].concat();
+    std::fs::write(&file, &faulty).expect("a fault");
+    let ran = at(&world, &["place", "limit", "far", "hours=1"]);
+    assert!(ran.code == Some(1) && ran.out.contains("pasword"), "{ran:?}");
+    assert_eq!(std::fs::read(&file).ok(), Some(faulty));
+}
+
+/// Covers: place
+/// A job that runs goes on over a change of the limits: what would end it or drop its results waits until it is over. The
+/// next job gets the new limit.
+#[test]
+fn a_changed_limit_ends_no_job_that_runs_and_holds_for_the_next() {
+    let world = world!().with_reporter();
+    with_far(&world);
+    world.sync();
+    let image = format!("small=busybox@sha256:{}", "0".repeat(64));
+    let add = ["place", "add", "far", "--project", "acme/demo", "--box", "podman", "--image", &image, "--ssh", "zofia@big"];
+    done(at(&world, &[&add[..], &["--folder", "~/jobs"]].concat()));
+    let person = json!({"login": "acme", "id": 1, "type": "User"});
+    let about = json!({"id": 10, "name": "demo", "full_name": "acme/demo", "private": true, "owner": person, "default_branch": "main"});
+    world.github.answer("GET /repos/acme/demo", 200, about);
+    let issue = json!({"number": 5, "id": 5, "node_id": "I5", "state": "open", "title": "Train it", "body": "", "user": person,
+                       "labels": [{"name": "in-progress"}], "author_association": "OWNER",
+                       "created_at": "2026-12-24T07:00:00Z", "updated_at": "2026-12-24T07:00:00Z"});
+    world.github.answer("GET /repos/acme/demo/issues/5", 200, issue);
+
+    let bin = program::under_test().display().to_string();
+    let go = world.path("go").display().to_string();
+    let ask = |branch: &str, script: &str| {
+        let calls = [
+            format!(
+                "git checkout -q -b agents/pulsar/reporter/{branch} && echo {branch} > main.py && git add main.py && git commit -q -m work && {bin} push"
+            ),
+            format!("{bin} job start --issue 5 --name {branch} --hours 0.1 --image small -- sh -c '{script}'"),
+        ];
+        let calls = calls.map(|command| json!({"tool": "Bash", "input": {"command": command}}));
+        world.plays("reporter", json!([{ "calls": calls }]));
+        world.pulsar(&["run", "demo-reporter"]);
+        world.sessions().last().expect("a session")["calls"][1]["result"].clone()
+    };
+    let asked = ask("one", &format!("until [ -e {go} ]; do sleep 0.1; done"));
+    assert_eq!(asked["ok"], true, "{asked}");
+    let folders = std::fs::read_dir(world.path("state/jobs")).expect("the jobs").flatten().map(|entry| entry.path().join("job.json"));
+    let record = folders.filter(|path| path.is_file()).find(|path| json_file(path)["name"] == "one").expect("the job");
+    let look = |state: &str| {
+        done(world.pulsar(&["job-look"]));
+        json_file(&record)["state"] == state
+    };
+    world.wait_for("the start of the job", || look("running"));
+
+    // The job may run for 0.15 hours, half as much again as its estimate.
+    let file = world.path("config/places/far.toml");
+    let text = std::fs::read(&file).expect("the file of the place");
+    let id = json_file(&record)["id"].as_str().expect("its id").to_string();
+    for lower in ["hours=0.1", "disk_gb=0.5", "result_gb=1"] {
+        let ran = at(&world, &["place", "limit", "far", "gpus=3", lower]);
+        assert!(ran.code == Some(1) && ran.out.contains(&id) && ran.out.contains("nothing changed"), "{lower}: {ran:?}");
+        assert_eq!(std::fs::read(&file).ok().as_ref(), Some(&text), "{lower}");
+    }
+    done(at(&world, &["place", "limit", "far", "hours=0.15", "jobs=2", "gpus=0"]));
+    assert!(look("running"), "{}", json_file(&record));
+    world.write("go", "");
+    world.wait_for("the end of the job", || look("done"));
+
+    done(at(&world, &["place", "limit", "far", "hours=0.05"]));
+    let asked = ask("two", "true");
+    assert!(asked["ok"] == false && asked.to_string().contains("0.05 hours"), "{asked}");
+}
+
 /// A session asks for a job, a later look starts it at its place and brings back its end: the job runs once, the results
 /// come once, a later session reads them, and the issue goes back to where it was.
 #[test]
