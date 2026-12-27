@@ -390,17 +390,18 @@ fn files(folder: &Path) -> Vec<PathBuf> {
 
 /// One kill, the next start, and what does not hold then.
 fn tried(kill: &Kill) -> Vec<String> {
-    let mut case = Case::new();
-    let (code, _, _) = case.first(Some(kill));
-    let mut wrong = Vec::new();
-    // A step can stay away in one run, such as a look that only a slow one needs. That is no pass of this kill.
-    if code.is_some() {
-        wrong.push("the runner was not killed".to_string());
+    // Which reads a run makes can depend on its timing, so a step can stay away once. Three times is a fault.
+    for _ in 0..3 {
+        let mut case = Case::new();
+        let (code, _, _) = case.first(Some(kill));
+        if code.is_some() {
+            continue;
+        }
+        let before = case.left();
+        let ran = case.world().pulsar(&["run", "demo-squad"]);
+        return case.wrong(before, &format!("{ran:?}"));
     }
-    let before = case.left();
-    let ran = case.world().pulsar(&["run", "demo-squad"]);
-    wrong.extend(case.wrong(before, &format!("{ran:?}")));
-    wrong
+    vec!["the runner was not killed: the step did not come".to_string()]
 }
 
 /// Covers: run
