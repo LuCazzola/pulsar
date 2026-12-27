@@ -13,12 +13,12 @@ mod last;
 
 pub use last::TROUBLE;
 
+use base::computer::PersonsUmask;
 use base::ordered::Json;
 use base::repository::{CONFIG, Clone};
 use base::sync::is_linked;
 use base::text::{plain_line, quoted};
 use base::{Computer, Fault, Result, Table, fail, tables};
-use rustix::fs::Mode;
 use serde_json::Value;
 
 use crate::accept::Asked;
@@ -307,11 +307,11 @@ pub struct Setup<'a> {
     /// The runner's own clone, fetched when a gate first asks.
     clone: Option<Clone>,
     /// The rights that the person's own programs give a file: what is written in their checkout has them.
-    umask: Mode,
+    umask: PersonsUmask,
 }
 
 impl<'a> Setup<'a> {
-    pub fn new(project: Project<'a>, umask: Mode) -> Result<Setup<'a>> {
+    pub fn new(project: Project<'a>, umask: PersonsUmask) -> Result<Setup<'a>> {
         let computer = project.computer;
         let record = Record::of(computer, &project.repo)?;
         Ok(Setup { computer, project, record, clone: None, umask })

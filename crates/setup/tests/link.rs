@@ -6,9 +6,9 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
 use base::Computer;
+use base::computer::PersonsUmask;
 use contract::world::{ACME, CONFIG};
 use contract::{World, program};
-use rustix::fs::Mode;
 use serde_json::json;
 use setup::gates::{Person, Question, Reply, Step};
 use setup::link::{Start, link};
@@ -65,7 +65,7 @@ fn the_caller() {
         plan: Some(plan).filter(|plan| !plan.is_empty()),
         may_propose: true,
         prepare: true,
-        umask: Mode::from_raw_mode(0o022),
+        umask: PersonsUmask::of_this_start(),
         myself: &program::under_test(),
     };
     match link(&computer, &start, &person) {
