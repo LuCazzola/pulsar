@@ -10,10 +10,12 @@
 //!   to a session, and each other request gets one fixed refusal.
 //! - **The squads are the phone page.** The app serves the page's own files, and gives them a client that asks this
 //!   program instead of GitHub. So there is one set of views, and each request of the page is one of the app.
-//! - **The start screen, the squads, the phones and the repositories reach pulsar through [`Pulsar`] alone.** So a test gives them its own.
+//! - **The start screen, the squads, the phones, the repositories and the screen Pulsar reach pulsar through [`Pulsar`]
+//!   alone.** So a test gives them its own.
 //!   The screens Places and Accounts call `jobs` and
 //!   `setup::account` themselves.
 mod accounts;
+mod itself;
 mod places;
 mod serve;
 
@@ -23,10 +25,12 @@ use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use base::computer::PersonsUmask;
 use base::door::secret;
 use base::text::sha256;
 use base::{Computer, Fault, Result, fail, files};
 
+pub use itself::{Act, Item};
 pub use serve::{Pulsar, serve};
 
 /// What the screen of the phones asks of this computer. It has no `Debug`: one of them holds a token.
@@ -149,7 +153,9 @@ pub fn start(computer: &Computer, program: &Path, words: &[&str]) -> Result<u16>
     // In a group of its own, so it goes on when this program or its terminal ends.
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
     command.args(words).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    command.spawn().map_err(|error| Fault::at(program, format!("the app did not start: {error}")))?;
+    // The app reads the person's umask for its own, such as for the checkout of a link. It closes it before it writes.
+    let started = PersonsUmask::of_this_start().lend(|| command.spawn());
+    started.map_err(|error| Fault::at(program, format!("the app did not start: {error}")))?;
     let end = Instant::now() + START_TIME;
     while Instant::now() < end {
         // The new app writes its port after it has its lock. Only then is the lock looked at, so no look takes it first.

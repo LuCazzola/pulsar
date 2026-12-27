@@ -11,7 +11,7 @@ use contract::{World, world};
 use generate::Seeded;
 use generate::hostile;
 
-use crate::kept_setup::login_with_scopes;
+use crate::kept_setup::{assert_rights, checkout_and_own, login_with_scopes, with_umask};
 use regex::Regex;
 use serde_json::Value;
 
@@ -31,12 +31,19 @@ fn request(port: u16, method: &str, address: &str, headers: &str) -> String {
 }
 
 pub(crate) fn opened(world: &mut World) -> App {
+    opened_with_umask(world, None)
+}
+
+fn opened_with_umask(world: &mut World, umask: Option<u32>) -> App {
     world.program("browse", &format!("printf '%s\\n' \"$1\" >> '{}'", world.path("browsed").display()));
     world.set("DISPLAY", ":0");
     world.set("BROWSER", "browse");
     world.set("PULSAR_APP_IDLE_SECONDS", "60");
-    let ran = world.pulsar(&["open"]);
-    assert_eq!(ran.code, Some(0), "{ran:?}");
+    let code = match umask {
+        Some(umask) => with_umask(world, umask).arg("open").status().expect("the program starts").code(),
+        None => world.pulsar(&["open"]).code,
+    };
+    assert_eq!(code, Some(0));
     let browsed = fs::read_to_string(world.path("browsed")).expect("the browser was called");
     let text = fs::read_to_string(browsed.lines().last().expect("with a file")).expect("the file for the browser");
     let address = text.split_once("url=http://127.0.0.1:").expect("an address of this computer").1;
@@ -425,4 +432,18 @@ fn a_command_that_widens_the_login_is_shown_and_never_run_by_the_app() {
     assert!(shown, "the command is not shown: {ended}");
     let scopes = fs::read_to_string(world.path("scopes")).expect("the scopes");
     assert_eq!(scopes.trim(), "'repo'", "the command ran");
+}
+
+/// Covers: open
+#[test]
+fn the_files_of_a_link_in_the_app_get_the_rights_that_the_persons_shell_gives() {
+    for umask in [0o000, 0o022] {
+        let mut world = world!().before_setup();
+        let before = checkout_and_own(&world);
+        let app = opened_with_umask(&mut world, Some(umask));
+        let folder = world.checkout().display().to_string();
+        let (_, last) = app.link(&folder);
+        assert!(steps(&last, "gate").any(|step| step["name"] == "merge" && step["state"] == "you"), "{last}");
+        assert_rights(&world, &before, umask);
+    }
 }

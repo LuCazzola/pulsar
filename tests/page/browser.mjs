@@ -136,7 +136,7 @@ export class Page {
 
   async go(address) {
     await this.call('Page.navigate', {url: address});
-    await this.wait(`document.readyState === 'complete' && !!document.querySelector('h1')`);
+    await this.wait(`document.readyState === 'complete' && !!document.querySelector('h1, nav.menu')`);
   }
 
   async js(expression) {

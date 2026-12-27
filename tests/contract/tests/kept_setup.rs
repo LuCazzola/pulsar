@@ -1,14 +1,18 @@
 //! What a setup refuses after the person's yes, and what stops this computer when something breaks later.
 use std::cell::Cell;
-use std::fs;
+use std::collections::BTreeSet;
+use std::fs::{self, File};
+use std::io::{Read, Write};
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 
 use contract::kept::stored;
 use contract::page::at_terminal_meanwhile;
 use contract::world::{ACME, BOB, CONFIG, write_program};
 use contract::{Ran, World, program, world};
 use regex::Regex;
+use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
 use serde_json::{Value, json};
 
 use crate::setup::{finished, number_of, plan};
@@ -707,4 +711,106 @@ fn sync_without_the_app_warns() {
     }
     let ran = world.pulsar(&["sync"]);
     assert!(ran.code == Some(0) && !ran.err.contains(says), "{ran:?}");
+}
+
+/// `program` as a shell with this umask starts it.
+pub fn with_umask(world: &World, umask: u32) -> std::process::Command {
+    let mut command = world.command(Path::new("sh"));
+    command.args(["-c", &format!("umask {umask:03o}; exec \"$0\" \"$@\"")]).arg(program::under_test());
+    command
+}
+
+/// `pulsar setup` of a person whose shell has this umask, with their yes. It ends where it waits for the merge.
+fn set_up_with_umask(world: &World, umask: u32) {
+    let ours = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).expect("a terminal");
+    grantpt(&ours).and_then(|()| unlockpt(&ours)).expect("the terminal opens");
+    let name = ptsname(&ours, Vec::new()).expect("its name").into_string().expect("a path");
+    let theirs = File::options().read(true).write(true).open(name).expect("the other end of the terminal");
+    let give = || Stdio::from(theirs.try_clone().expect("the same terminal"));
+    let mut command = with_umask(world, umask);
+    let mut child = command.arg("setup").stdin(give()).stdout(give()).stderr(give()).spawn().expect("the program starts");
+    drop((command, theirs)); // the terminal ends when the program has closed it
+    let mut ours = File::from(ours);
+    ours.write_all(b"y\n").expect("the person types");
+    let mut said = Vec::new();
+    let _ = ours.read_to_end(&mut said); // a closed terminal is an error, after all that it said
+    let code = child.wait().expect("it ends").code();
+    assert_eq!(code, Some(3), "{}", String::from_utf8_lossy(&said));
+}
+
+/// Each file and folder under `folder`. A link is not followed, and is none of them.
+fn all_under(folder: &Path, found: &mut BTreeSet<PathBuf>) {
+    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+        let Ok(kind) = entry.file_type() else { continue };
+        if kind.is_dir() {
+            all_under(&entry.path(), found);
+        }
+        if !kind.is_symlink() {
+            found.insert(entry.path());
+        }
+    }
+}
+
+fn under(world: &World, names: &[&str]) -> BTreeSet<PathBuf> {
+    let mut found = BTreeSet::new();
+    names.iter().for_each(|name| all_under(&world.path(name), &mut found));
+    found
+}
+
+/// What the checkout, and then pulsar's own folders, hold now.
+pub fn checkout_and_own(world: &World) -> (BTreeSet<PathBuf>, BTreeSet<PathBuf>) {
+    (under(world, &["demo"]), under(world, &["state", "config"]))
+}
+
+/// What is new in the checkout has the rights of a person with this umask, and what is new of pulsar is closed to others.
+#[track_caller]
+pub fn assert_rights(world: &World, before: &(BTreeSet<PathBuf>, BTreeSet<PathBuf>), umask: u32) {
+    let rights = |path: &Path| fs::metadata(path).expect("it is there").permissions().mode() & 0o777;
+    let now = checkout_and_own(world);
+    let mut files = 0;
+    for path in now.0.difference(&before.0) {
+        let inside = path.strip_prefix(world.checkout()).expect("in the checkout");
+        // Git's objects can only be read.
+        let object = inside.starts_with(".git/objects") && path.is_file();
+        let full = match () {
+            () if path.is_dir() => 0o777,
+            () if object => 0o444,
+            () => 0o666,
+        };
+        assert_eq!(rights(path), full & !umask, "umask {umask:03o}: {}", path.display());
+        files += usize::from(!inside.starts_with(".git") && path.is_file());
+    }
+    assert!(files > 1, "the setup added {files} files");
+    // The installed program is for each user by intent, and its state folder keeps them out.
+    assert_eq!(rights(&world.path("state")), 0o700);
+    for path in now.1.difference(&before.1).filter(|path| !path.starts_with(world.path("state/bin"))) {
+        // The GitHub of this case is a folder on this disk, so git links its objects into pulsar's clone, with their rights.
+        if path.is_file() && path.to_string_lossy().contains("/.git/objects/") {
+            continue;
+        }
+        assert_eq!(rights(path) & 0o077, 0, "umask {umask:03o}: {}", path.display());
+    }
+}
+
+/// Covers: setup
+#[test]
+fn the_files_of_the_setup_get_the_rights_that_the_persons_shell_gives() {
+    for umask in [0o000, 0o002, 0o022, 0o077] {
+        let world = world!().before_setup();
+        let before = checkout_and_own(&world);
+        set_up_with_umask(&world, umask);
+        assert!(world.checkout().join(SETTINGS).is_file());
+        assert_rights(&world, &before, umask);
+    }
+}
+
+/// Covers: setup
+#[test]
+fn the_first_commit_of_an_empty_repository_has_the_persons_rights_too() {
+    let world = with_no_commit();
+    world.git(&["rm", "-q", "--cached", "mine.txt"], "");
+    fs::remove_file(world.checkout().join("mine.txt")).expect("the file of the person");
+    let before = checkout_and_own(&world);
+    set_up_with_umask(&world, 0o022);
+    assert_rights(&world, &before, 0o022);
 }

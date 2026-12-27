@@ -62,9 +62,6 @@ const githubLink = (text, address) => {
   }
   return link;
 };
-const later = (text) => (place) =>
-  place.append(element("p", "This screen comes later. Until then, run this in a terminal:"), command(text));
-
 // The letters and the logo of the page. A file comes only with the session, so no style and no image can name one.
 async function dress(logo) {
   if (typeof FontFace === "undefined") return;
@@ -84,6 +81,15 @@ const control = (text, label, act) => {
   made.type = "button";
   made.setAttribute("aria-label", label);
   made.addEventListener("click", act);
+  return made;
+};
+
+// A part that says what happened. A screen reader reads each change.
+const region = () => {
+  const made = element("div");
+  made.className = "said";
+  made.tabIndex = -1;
+  made.setAttribute("aria-live", "polite");
   return made;
 };
 
