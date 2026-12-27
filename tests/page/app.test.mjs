@@ -360,7 +360,8 @@ const soon = () => new Promise(done => setTimeout(done, 30));
 
 test('the start screen shows what waits, and what works below it, as text', async () => {
   const page = await tab('#code'), shown = words(page.app.children[2]);
-  assert.match(shown, /Needs you now .*Which <b>name<\/b>\?.*News .*A request was refused.*What works demo 1 of 2 squads on/);
+  assert.match(shown, /Which <b>name<\/b>\?.*News .*A request was refused.*What works demo 1 of 2 squads on/);
+  assert.doesNotMatch(shown, /Needs you now/, 'the title of the screen says it already');
   assert.ok(buttons(page.app).every(one => one.textContent), 'a button with no name');
 });
 
