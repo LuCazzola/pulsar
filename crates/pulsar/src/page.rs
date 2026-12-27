@@ -2,15 +2,17 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use base::{Computer, Fault, Result, computer, fail, routines, tables};
+use base::{Computer, Fault, Result, computer, fail, routines, tables, text};
 use clap::Args;
 use page::connect::{self, Person, Wish as Connect};
+use page::devices::{self, Devices, Standing};
 use page::publish::{self, Outcome};
 use page::secret::Secret;
 use page::show::{self, Wish};
+use page::token::TOKENS;
 
 use crate::sign_in::{SignIn, show_secret};
-use crate::terminal::{ask, line, says_yes};
+use crate::terminal::{ask, line, open_here, says_yes};
 
 /// So long the first build of a page of one's own may take at GitHub.
 const FIRST_BUILD: Duration = Duration::from_secs(5 * 60);
@@ -29,6 +31,12 @@ pub struct Setup {
     /// After a lost device: a new secret, so that no old device and no old request does anything
     #[arg(long, conflicts_with_all = ["off", "name", "create", "address", "site", "repo", "code"])]
     new_secret: bool,
+    /// List the devices that signed in from this computer, and the computers on the page
+    #[arg(long, conflicts_with_all = ["off", "name", "create", "address", "site", "repo", "code", "new_secret"])]
+    devices: bool,
+    /// Shut a lost device out, by its nickname in `--devices`: a new secret, after your yes
+    #[arg(long, value_name = "NICKNAME", conflicts_with_all = ["off", "name", "create", "address", "site", "repo", "code", "new_secret", "devices"])]
+    lock_out: Option<String>,
     /// The name of this computer on the page
     #[arg(long, default_value = "")]
     name: String,
@@ -56,6 +64,12 @@ pub fn page(computer: &Computer, asked: &Setup) -> Result<()> {
     }
     if asked.new_secret {
         return new_secret(computer);
+    }
+    if asked.devices {
+        return show_devices(computer);
+    }
+    if let Some(name) = &asked.lock_out {
+        return lock_out(computer, name);
     }
     let repo = routines::named_or_here(computer, &asked.repo)?;
     if asked.off {
@@ -113,15 +127,79 @@ fn new_secret(computer: &Computer) -> Result<()> {
     sign_in(computer, setup.state_repo(), connect::address(&setup), "", false)
 }
 
+/// `pulsar page --devices`.
+fn show_devices(computer: &Computer) -> Result<()> {
+    let devices = devices::list(computer)?;
+    computer.tell("Devices that signed in from this computer. One that signed in from another computer is not in this list.");
+    for one in &devices.named {
+        computer.tell(format!("  {:28}  signed in {}, {}", one.name, one.signed_in, standing(one.standing, &one.ends)));
+    }
+    if let Some((ends, how)) = &devices.unnamed {
+        let how = standing(*how, ends);
+        computer.tell(format!("  A device signed in before pulsar kept this list, so its name is not known: {how}"));
+    }
+    if devices.named.is_empty() && devices.unnamed.is_none() {
+        computer.tell("  none. Sign one in with: pulsar page");
+    }
+    match devices::computers(computer) {
+        Ok(all) => {
+            computer.tell("\nComputers on the page:");
+            for one in all {
+                let seen = one.seen.map_or_else(|| "not known".into(), |seen| seen.strftime("%Y-%m-%d %H:%M UTC").to_string());
+                computer.tell(format!("  {:28}  last sign of life: {seen}", one.name));
+            }
+        }
+        Err(fault) => computer.tell(format!("\nThe computers on the page are not known: {}", fault.first_line())),
+    }
+    Ok(())
+}
+
+fn standing(standing: Standing, ends: &str) -> String {
+    match standing {
+        Standing::SignedIn => format!("good until {ends}"),
+        Standing::Ended => format!("ended: its last day was {ends}"),
+        Standing::SignInAgain => "must sign in again".into(),
+    }
+}
+
+/// `pulsar page --lock-out <nickname>`: what follows, then the yes. At a terminal only, since the yes is the person's.
+fn lock_out(computer: &Computer, name: &str) -> Result<()> {
+    if !crate::at_terminal() {
+        return fail("a device is locked out at a terminal only: run `pulsar page --lock-out` in one");
+    }
+    let Devices { named, unnamed } = devices::list(computer)?;
+    if !named.iter().any(|one| one.name == name) {
+        let name = text::plain_line(name);
+        return fail(format!("no device `{name}` is in the list: `pulsar page --devices` shows them"));
+    }
+    let mut others: Vec<&str> = named.iter().filter(|one| one.name != name).map(|one| one.name.as_str()).collect();
+    if unnamed.is_some() {
+        others.push("the device without a name");
+    }
+    let others = if others.is_empty() { "none in this list".into() } else { others.join(", ") };
+    computer.tell(format!(
+        "\nTo lock out `{name}`:\n- The page gets a new secret. No old device and no old request does anything here any more.\n- \
+         These devices must sign in again, with `pulsar page`: {others}. So must each one that signed in from another computer.\n- \
+         Each other computer of yours needs the new code: `pulsar page --code` shows it here.\n- You delete the token \
+         pulsar-page-{name} on GitHub."
+    ));
+    if !says_yes(&format!("\nLock out `{name}`?")) {
+        return fail("nothing is changed");
+    }
+    let person = Person { hears: &|line| computer.tell(line), lets_make: &|_| false, names: &|_| String::new(), code: &|| None };
+    devices::lock_out(computer, name, &person)?;
+    computer.tell(format!("`{name}` is locked out. Now delete its token pulsar-page-{name} on GitHub. Pulsar cannot delete it:\n{TOKENS}"));
+    open_here(TOKENS);
+    Ok(())
+}
+
 /// Sign a device in, and note that one is.
 fn sign_in(computer: &Computer, full: &str, address: &str, known: &str, was_used: bool) -> Result<()> {
     let secret = Secret::need(computer)?;
-    let sign_in = SignIn { full, address, known, was_used, secret: &secret };
-    if let Some(ends) = sign_in.run(computer)? {
-        let mut setup = connect::after_connect(computer)?; // the page's loop can have written it since
-        setup.0.remove("sign_in_needed");
-        setup.0.insert("sign_in_ends".into(), ends.into());
-        setup.write(computer)?;
+    let devices = devices::list(computer)?;
+    let sign_in = SignIn { full, address, known, was_used, secret: &secret, devices: &devices };
+    if let Some(done) = sign_in.run(computer)? {
+        devices::note_sign_in(computer, &done.device, &done.ends)?;
     }
     Ok(())
 }

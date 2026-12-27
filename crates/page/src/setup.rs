@@ -39,6 +39,16 @@ impl Setup {
         files::write_whole(&Setup::file(computer), &format!("{text}\n"))
     }
 
+    /// Change the file while no other process does: the page's loop writes it also while a person signs in.
+    pub fn update(computer: &Computer, change: impl FnOnce(&mut Setup)) -> Result<Setup> {
+        let _alone = files::lock(computer, "page-setup.lock", true)?;
+        let gone = || Fault::new("the control page is not set up here any more");
+        let mut setup = Setup::read(computer)?.ok_or_else(gone)?;
+        change(&mut setup);
+        setup.write(computer)?;
+        Ok(setup)
+    }
+
     /// The state repository, as `<owner>/<name>`.
     pub fn state_repo(&self) -> &str {
         tables::text(&self.0, "state_repo")
