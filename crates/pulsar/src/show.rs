@@ -163,7 +163,7 @@ fn said(all: &Overview) -> String {
         out.extend(all.repos.iter().map(works));
     }
     if !old.is_empty() {
-        out.push(format!("GitHub gave no new answer for {}, so questions there can be old or missing.", old.join(", ")));
+        out.push(format!("No new answer of GitHub for {}, so questions there can be old or missing.", old.join(", ")));
     }
     if !all.news.is_empty() {
         out.push("\nnews:".into());

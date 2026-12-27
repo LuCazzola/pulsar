@@ -122,7 +122,7 @@ fn a_repository_with_a_damaged_file_holds_up_no_other_one() {
     assert!(said.contains("May I add a package?"), "{said}");
     assert_eq!(said.lines().filter(|line| line.starts_with("demo: 7 of 7 constellations on")).count(), 1, "{said}");
     assert_eq!(said.lines().filter(|line| line.starts_with("other: ") && line.contains("not read: ")).count(), 1, "{said}");
-    assert!(said.contains("GitHub gave no new answer for other,"), "{said}");
+    assert!(said.contains("No new answer of GitHub for other,"), "{said}");
 }
 
 #[test]
