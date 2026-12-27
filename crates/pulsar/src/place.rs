@@ -1,23 +1,17 @@
 //! `pulsar place`: what the person does once for each place, in a terminal. No agent session gets past [`mine`].
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::io::Read;
 use std::time::Duration;
 
-use base::text::plain_line;
-use base::{Computer, Fault, Result, fail, files};
+use base::{Computer, Fault, Result, fail};
 use clap::{Args, Subcommand, ValueEnum};
-use jobs::names::{is_open, words_of};
-use jobs::place::{self, Kind, New, NewBox, NewLimits, Nickname, Place, Private, Share};
-use jobs::reach::{Trouble, Way};
-use jobs::store::State;
-use jobs::there::{self, Seen, There};
-use jobs::{choose, real, step, store, trial};
+use jobs::place::{self, Connect, Kind, Nickname, Person, Place, Private};
+use jobs::reach::Way;
+use jobs::there::There;
+use jobs::{real, trial};
 use rustix::termios::{LocalModes, OptionalActions, SpecialCodeIndex, Termios, tcgetattr, tcsetattr};
 
-/// Between two looks at the test, from the first to the longest. A cluster is asked once a minute.
-const LOOKS: [Duration; 2] = [Duration::from_millis(100), Duration::from_secs(2)];
-const CLUSTER_LOOK: Duration = Duration::from_secs(60);
 const CTRL_C: u8 = 3;
 
 #[derive(Subcommand)]
@@ -52,6 +46,13 @@ pub enum Action {
         name: String,
         /// The repository, as owner/name
         project: String,
+    },
+    /// Show the limits of a place, or change some of them: hours=12 gpus=2
+    Limit {
+        /// The nickname of the place
+        name: String,
+        #[arg(value_name = "NAME=VALUE")]
+        limits: Vec<String>,
     },
     /// Sign in: ssh asks its questions here
     Login { name: String },
@@ -122,17 +123,19 @@ pub fn place(computer: &Computer, action: Action) -> Result<()> {
     if !matches!(action, Action::List) {
         mine()?;
     }
+    let person = Terminal(computer);
     match action {
-        Action::List => list(computer),
+        Action::List => place::list(computer, &person),
         Action::Add(new) => add(computer, *new),
-        Action::Test { name, gpus, image, real: false, .. } => test(computer, &read(computer, &name)?, gpus, &image),
+        Action::Test { name, gpus, image, real: false, .. } => trial::run(computer, &person, &read(computer, &name)?, gpus, &image),
         Action::Test { name, gpus, image, cut, wait, .. } => {
             let (cut, wait) = (Duration::from_secs(cut), Duration::from_secs(60 * wait));
             real_test(computer, &read(computer, &name)?, real::Options { gpus, image, cut, wait })
         }
-        Action::Allow { name, project } => allow(computer, &read(computer, &name)?, &project),
+        Action::Allow { name, project } => place::allow(computer, &person, &read(computer, &name)?, &project),
+        Action::Limit { name, limits } => place::limit(computer, &person, &name, &limits),
         Action::Login { name } => login(computer, &read(computer, &name)?),
-        Action::Remove { name } => remove(computer, &name),
+        Action::Remove { name } => place::remove(computer, &person, &name),
     }
 }
 
@@ -141,6 +144,23 @@ fn mine() -> Result<()> {
         return fail("this is for a person at a terminal: it opens a way to another computer");
     }
     Ok(())
+}
+
+/// The person who typed the command.
+struct Terminal<'a>(&'a Computer);
+
+impl Person for Terminal<'_> {
+    fn tell(&self, line: String) {
+        self.0.tell(line);
+    }
+
+    fn ask(&self, question: &str) -> Option<String> {
+        crate::terminal::ask(question)
+    }
+
+    fn sign_in(&self, way: &Way) -> Result<bool> {
+        way.sign_in()
+    }
 }
 
 fn read(computer: &Computer, name: &str) -> Result<Place> {
@@ -156,154 +176,28 @@ fn pairs(given: Vec<String>, option: &str) -> Result<BTreeMap<String, String>> {
     given.into_iter().map(pair).collect()
 }
 
-/// Write the file, sign in, look, and test the box.
 fn add(computer: &Computer, new: Add) -> Result<()> {
-    let name = Nickname::new(&new.name)?;
-    place::is_free(computer, &name)?;
-    if let Some(wrong) = new.project.iter().find(|project| !place::is_repository(project)) {
-        return fail(format!("`--project {}`: write owner/name", plain_line(wrong)));
-    }
-    if new.jobs == 0 || new.hours <= 0.0 || !new.hours.is_finite() {
-        return fail("`--jobs` and `--hours` must be above 0");
-    }
-    let kind = match () {
-        () if new.slurm => Kind::Slurm,
-        () if !new.ssh.is_empty() => Kind::Ssh,
-        () => Kind::Here,
-    };
     let engine = new.engine.map(|engine| match engine {
         Engine::Bwrap => place::Engine::Bwrap,
         Engine::Docker => place::Engine::Docker,
         Engine::Podman => place::Engine::Podman,
         Engine::Apptainer => place::Engine::Apptainer,
     });
-    let usual = match kind {
-        Kind::Slurm => place::Engine::Apptainer,
-        _ if !new.image.is_empty() => place::Engine::Docker,
-        _ => place::Engine::Bwrap,
-    };
-    let mut folder = new.folder;
-    if folder.is_empty() && kind != Kind::Here {
-        folder = NEUTRAL.into();
-        computer.tell(format!("its jobs go to {NEUTRAL} there: `--folder` names another"));
-    }
-    let settings = New {
-        kind: kind.name(),
-        shares: BTreeMap::new(),
-        about: new.about,
-        private: Private { ssh: new.ssh, folder, account: new.account, partition: new.partition, qos: new.qos, hide: new.hide },
-        r#box: NewBox {
-            kind: engine.unwrap_or(usual).name(),
-            network: new.network,
-            programs: new.programs,
-            images: pairs(new.image, "--image")?,
-        },
+    let asked = Connect {
+        name: new.name,
+        projects: new.project,
+        slurm: new.slurm,
+        private: Private { ssh: new.ssh, folder: new.folder, account: new.account, partition: new.partition, qos: new.qos, hide: new.hide },
+        engine,
+        network: new.network,
+        programs: new.programs,
+        images: pairs(new.image, "--image")?,
         data: pairs(new.data, "--data")?,
-        limits: NewLimits { jobs: new.jobs, hours: new.hours, ..careful_limits(kind, None) },
+        about: new.about,
+        jobs: new.jobs,
+        hours: new.hours,
     };
-    let place = place::add(computer, &name, &settings)?;
-    let place = careful(computer, &place, settings, &new.project)?;
-    computer.tell(format!("written: {}", place::file_of(computer, &name).display()));
-    test(computer, &place, new.gpus, "")
-}
-
-/// What a place gets for each limit that the person did not give: from what the last look found, so that no job fills
-/// the machine.
-fn careful_limits(kind: Kind, seen: Option<&Seen>) -> NewLimits {
-    // A cluster's login computer says nothing about the GPUs of its other computers.
-    let none = kind != Kind::Slurm && seen.is_some_and(|seen| seen.gpus.is_empty());
-    let half = seen.map_or(place::DISK_GB, |seen| (seen.free_kb as f64 / 2e6).floor().max(1.0));
-    NewLimits {
-        jobs: 1,
-        hours: 24.0,
-        gpus: if none { 0 } else { 1 },
-        gpu_hours_week: place::GPU_HOURS_WEEK,
-        disk_gb: place::DISK_GB.min(half),
-        result_gb: 2.0,
-    }
-}
-
-/// Lower the limits of a new place to what its first look finds, name each value that pulsar chose, and give each named
-/// repository the whole of the place: the person typed its name. A place that does not answer keeps the limits.
-fn careful(computer: &Computer, place: &Place, mut settings: New, projects: &[String]) -> Result<Place> {
-    let there = There::new(computer, place);
-    let signed = place.kind() == Kind::Here || there.way().sign_in()?;
-    if let Some(seen) = signed.then(|| there.look().ok()).flatten() {
-        let NewLimits { jobs, hours, .. } = settings.limits;
-        settings.limits = NewLimits { jobs, hours, ..careful_limits(place.kind(), Some(&seen)) };
-    }
-    let limits = &settings.limits;
-    let whole = Share { jobs: f64::from(limits.jobs), gpu_hours_week: limits.gpu_hours_week };
-    settings.shares = projects.iter().map(|project| (project.clone(), whole)).collect();
-    computer.tell(format!(
-        "limits: {} jobs, {} hours, {} GPUs, {} GPU hours a week, {} GB of disk. Change them in the file of the place",
-        limits.jobs, limits.hours, limits.gpus, limits.gpu_hours_week, limits.disk_gb
-    ));
-    place::write(computer, place.name(), &settings)
-}
-
-/// A number that the person types, or the offered one for Enter. A terminal that closes gives no answer.
-fn number(question: &str, offered: f64, above_zero: bool) -> Result<f64> {
-    let Some(typed) = crate::terminal::ask(&format!("{question} [{offered}]: ")) else {
-        return fail("no answer: nothing changed");
-    };
-    if typed.is_empty() {
-        return Ok(offered);
-    }
-    let good = |value: &f64| value.is_finite() && *value >= 0.0 && (!above_zero || *value > 0.0);
-    typed.parse().ok().filter(good).map_or_else(
-        || fail(format!("`{}` is no number {}: nothing changed", plain_line(&typed), if above_zero { "above 0" } else { "from 0 on" })),
-        Ok,
-    )
-}
-
-/// Ask for the limits that the place lacks, then for the share of one repository, and write both.
-fn allow(computer: &Computer, place: &Place, project: &str) -> Result<()> {
-    if !place::is_repository(project) {
-        return fail(format!("`{}` is no repository: write owner/name", plain_line(project)));
-    }
-    let name = place.name();
-    let offered = careful_limits(place.kind(), There::new(computer, place).facts().seen.as_ref());
-    let mut limits = Vec::new();
-    for &lack in place.lacks() {
-        let (value, above_zero) = match lack {
-            "jobs" => (f64::from(offered.jobs), true),
-            "hours" => (offered.hours, true),
-            "gpus" => (f64::from(offered.gpus), false),
-            "gpu_hours_week" => (offered.gpu_hours_week, false),
-            _ => (offered.disk_gb, true),
-        };
-        limits.push((lack, number(&format!("{name} has no limit `{lack}`"), value, above_zero)?));
-    }
-    let of_place = |limit: &str, known: f64| limits.iter().find(|(one, _)| *one == limit).map_or(known, |(_, value)| *value);
-    let before = place.share(project).unwrap_or_else(|| Share {
-        jobs: of_place("jobs", place.limits().jobs),
-        gpu_hours_week: of_place("gpu_hours_week", place.limits().gpu_hours_week),
-    });
-    let share = Share {
-        jobs: number(&format!("Jobs of {project} at the same time"), before.jobs, true)?,
-        gpu_hours_week: number(&format!("GPU hours of {project} in 7 days, 0 for none"), before.gpu_hours_week, false)?,
-    };
-    place::allow(computer, name, &limits, project, share)?;
-    computer.tell(format!("{project} may use {name}: {} jobs at the same time, {} GPU hours in 7 days", share.jobs, share.gpu_hours_week));
-    Ok(())
-}
-
-/// A job at a place with `network = true` can send away what it reads. So the person types the nickname again, once for
-/// each form of the file, before any job goes there.
-fn opens_network(computer: &Computer, place: &Place) -> Result<()> {
-    let (name, there) = (place.name(), There::new(computer, place));
-    if !place.network() || there.facts().shared.as_deref() == Some(place.digest()) {
-        return Ok(());
-    }
-    computer.tell(format!(
-        "{name} gives its jobs the network. A job can then send away its code, its results and each data folder of the file, \
-         and reach other computers in the network of the place."
-    ));
-    if crate::terminal::ask(&format!("Type {name} to allow that: ")).as_deref() != Some(name.as_str()) {
-        return fail(format!("{name} takes no job: its network is not allowed. Set `network = false`, or run `pulsar place test {name}`"));
-    }
-    there.note(|facts| facts.shared = Some(place.digest().into()))
+    place::add(computer, &Terminal(computer), asked, new.gpus)
 }
 
 fn login(computer: &Computer, place: &Place) -> Result<()> {
@@ -316,32 +210,9 @@ fn login(computer: &Computer, place: &Place) -> Result<()> {
             "ssh did not sign in. When the place gives short-lived logins, get one the way its owner says, then run `pulsar place login {name}` again"
         ));
     }
-    look(&there)?;
+    trial::look(&there)?;
     computer.tell(format!("{name} answers. Pulsar uses this login until it ends"));
     Ok(())
-}
-
-/// Look at the place. The person reads here what ssh itself said.
-fn look(there: &There) -> Result<Seen> {
-    let name = there.place().name();
-    there.look().map_err(|trouble| match trouble {
-        Trouble::Away(away) => {
-            let next = if away.login { format!(". Run `pulsar place login {name}`") } else { String::new() };
-            let said: String = away.said.trim().lines().map(|line| format!("\n{}", plain_line(line))).collect();
-            Fault::new(format!("{name}: {}{next}{said}", away.why))
-        }
-        trouble => Fault::new(format!("{name}: {trouble}")),
-    })
-}
-
-/// The image that was named, or the first one of the file. "" for a place with none.
-fn image_of<'a>(place: &'a Place, image: &'a str) -> Result<&'a str> {
-    let images: Vec<&str> = place.images().keys().map(String::as_str).collect();
-    if !image.is_empty() && !images.contains(&image) {
-        let known = if images.is_empty() { "none".into() } else { images.join(", ") };
-        return fail(format!("no image `{image}` in the file: {known}"));
-    }
-    Ok(if image.is_empty() { images.first().copied().unwrap_or("") } else { image })
 }
 
 /// The terminal gives Ctrl-C as a key while this lives. As a signal it would end the program, and leave a job running.
@@ -401,8 +272,8 @@ impl real::Person for AtTerminal<'_> {
 
 /// All steps of the real test, and the report that the person pastes.
 fn real_test(computer: &Computer, place: &Place, mut options: real::Options) -> Result<()> {
-    options.image = image_of(place, &options.image)?.to_string();
-    opens_network(computer, place)?;
+    options.image = trial::image_of(place, &options.image)?.to_string();
+    trial::opens_network(computer, &Terminal(computer), place)?;
     let there = There::new(computer, place);
     let report = {
         let person = AtTerminal { computer, keys: RefCell::new(Some(Keys::new()?)), presses: Cell::new(0) };
@@ -412,123 +283,5 @@ fn real_test(computer: &Computer, place: &Place, mut options: real::Options) -> 
     if !report.passed() {
         return fail(format!("{} did not pass the real test", place.name()));
     }
-    Ok(())
-}
-
-/// The folder of the jobs at another computer that got none: its name says nothing of the person.
-const NEUTRAL: &str = "~/pulsar-jobs";
-
-/// Run the test job, and say what the box holds back.
-fn test(computer: &Computer, place: &Place, gpus: usize, image: &str) -> Result<()> {
-    let (name, there) = (place.name(), There::new(computer, place));
-    opens_network(computer, place)?;
-    if place.kind() != Kind::Here && !there.way().sign_in()? {
-        return fail(format!(
-            "ssh did not sign in to {name}. The file stays: run `pulsar place login {name}`, then `pulsar place test {name}`"
-        ));
-    }
-    let seen = look(&there)?;
-    if let Some(why) = there.unfit(&seen)? {
-        return fail(format!("{name}: {why}"));
-    }
-    let top = there.top();
-    let whole = top.strip_prefix('~').map_or_else(|| top.clone(), |rest| format!("{}{rest}", seen.home));
-    if !seen.user.is_empty() && whole.contains(&seen.user) {
-        computer.tell(
-            "the path of the folder for its jobs holds the name of the user there, and a job can read that path. \
-             A folder that does not name them is set with `--folder`",
-        );
-    }
-    let open: Vec<String> = words_of(computer, place, Some(&seen), &[]).into_iter().filter(|word| is_open(word)).collect();
-    if !open.is_empty() {
-        computer.tell(format!("these private words are too short or too usual to hide: {}", open.join(", ")));
-    }
-    let image = image_of(place, image)?;
-    let mut job = trial::begin(&there, &seen, gpus, image)?;
-    let waits = ". It waits in the queue of the cluster: Ctrl-C leaves it to the timer, and `pulsar place list` shows the result";
-    computer.tell(format!("the test {} is on its way{}", job.id, if place.kind() == Kind::Slurm { waits } else { "" }));
-    let [mut pause, longest] = LOOKS;
-    while job.state.is_active() {
-        let now = step::pass_over(computer, &job.id)?;
-        if now.note != job.note && now.state.is_active() {
-            let note = if now.note.is_empty() { String::new() } else { format!(": {}", now.note) };
-            computer.tell(format!("  {}{note}", now.state.name()));
-        }
-        job = now;
-        if job.state.is_active() {
-            std::thread::sleep(if place.kind() == Kind::Slurm { CLUSTER_LOOK } else { pause });
-            pause = (pause * 2).min(longest);
-        }
-    }
-    for (held, what) in there.facts().verdict {
-        computer.tell(format!("{}  {what}", if held { "pass" } else { "FAIL" }));
-    }
-    if job.state != State::Done || !there.is_ready() {
-        return fail(format!("{name} takes no job. The log: `pulsar job log {}`", job.id));
-    }
-    computer.tell(format!("{name} is ready"));
-    Ok(())
-}
-
-fn list(computer: &Computer) -> Result<()> {
-    let (good, bad) = place::every(computer);
-    for place in &good {
-        let (name, there) = (place.name(), There::new(computer, place));
-        let (facts, ready, closed) = (there.facts(), there.is_ready(), there.closed_because());
-        let state = match &facts.away {
-            Some(away) if away.login => "needs a login".into(),
-            Some(away) => format!("no answer since {}", away.since.chars().take(16).collect::<String>()),
-            None if closed.is_none() => "ready".into(),
-            None if ready => "takes no job".into(),
-            None => "not tested".to_string(),
-        };
-        let allowed: Vec<&str> = place.shares().keys().map(String::as_str).collect();
-        let projects = if allowed.is_empty() { "no project yet".into() } else { allowed.join(", ") };
-        let (kind, engine, jobs) = (place.kind().name(), place.engine().name(), store::active_at(computer, name.as_str()).len());
-        computer.tell(format!("{name:<16} {kind:<6} {engine:<10} {state:<14} {jobs} jobs  for {projects}"));
-        if facts.away.is_none() && !ready {
-            facts.verdict.iter().filter(|(held, _)| !held).for_each(|(_, what)| computer.tell(format!("  FAIL  {what}")));
-            computer.tell(format!("  run `pulsar place test {name}`"));
-        } else if let Some(why) = closed.filter(|_| ready) {
-            computer.tell(format!("  {why}"));
-        }
-        for (project, share) in place.shares() {
-            let used = choose::gpu_hours(&there, Some(project));
-            computer.tell(format!(
-                "  {project}: {} jobs at the same time, {used:.1} of {} GPU hours in the last 7 days",
-                share.jobs, share.gpu_hours_week
-            ));
-        }
-        for project in place.unallowed() {
-            computer.tell(format!("  {project} takes nothing from it: run `pulsar place allow {name} {project}`"));
-        }
-    }
-    for damaged in store::all(computer).1 {
-        computer.tell(format!("{damaged}. No place takes a job until then. The state: {}", computer.state.display()));
-    }
-    for (name, why) in &bad {
-        computer.tell(format!("{:<16} NOT USED: {why}", plain_line(name)));
-    }
-    if good.is_empty() && bad.is_empty() {
-        computer.tell("no place yet: `pulsar place add <nickname>`");
-    }
-    Ok(())
-}
-
-fn remove(computer: &Computer, name: &str) -> Result<()> {
-    let known: BTreeSet<Nickname> = place::names(computer).0.into_iter().collect();
-    let Some(name) = Nickname::new(name).ok().filter(|name| known.contains(name)) else {
-        return fail(format!("no place `{name}` here"));
-    };
-    let busy: Vec<String> = store::active_at(computer, name.as_str()).into_iter().map(|job| job.id).collect();
-    if !busy.is_empty() {
-        return fail(format!("jobs are there: {}. Stop them first with `pulsar job stop <id>`", busy.join(", ")));
-    }
-    if let Ok(place) = Place::read(computer, &name) {
-        There::new(computer, &place).way().sign_out(); // a file with a fault goes too
-    }
-    files::remove(&place::file_of(computer, &name))?;
-    there::forget(computer, &name)?;
-    computer.tell(format!("{name} is removed. Files that jobs left there stay"));
     Ok(())
 }

@@ -1,5 +1,9 @@
 //! The person's file of a place, `~/.config/pulsar/places/<nickname>.toml`, read strictly: with one doubt the place is not
 //! used. Nothing of a repository is read here, so no merge names, adds or widens a place.
+//!
+//! What a person does with a place is a function here, and its test is one in [`trial`]. Each takes its questions and its
+//! words from a [`Person`], so a terminal and a window of the app do the same. Whoever calls them makes sure that a person
+//! is there: no act looks at that itself.
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs::{self, DirBuilder};
@@ -7,16 +11,32 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
+use base::text::plain_line;
 use base::text::{ascii_json, pattern, printable, sha256};
 use base::{Computer, Fault, Result, Table, fail, files, tables};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::reach::Way;
+use crate::there::{self, Seen, There};
+use crate::{choose, store, trial};
+
 /// `places/order.toml` says which place comes first, so no place has this nickname.
 const ORDER: &str = "order";
 /// What comes back from a job always has a limit: this many GB when the file names none.
 const RESULT_GB: f64 = 2.0;
+/// The folder of the jobs at another computer that got none: its name says nothing of the person.
+const NEUTRAL: &str = "~/pulsar-jobs";
+
+/// Who stands before pulsar for an act on a place. No act prints by itself.
+pub trait Person {
+    fn tell(&self, line: String);
+    /// What they typed, "" for the offered answer. None when nobody answers any more.
+    fn ask(&self, question: &str) -> Option<String>;
+    /// Sign in. `ssh` asks questions of its own, so where they show is for the caller to say.
+    fn sign_in(&self, way: &Way) -> Result<bool>;
+}
 
 fn is_nickname(text: &str) -> bool {
     static FORM: LazyLock<Regex> = LazyLock::new(|| pattern("^[a-z][a-z0-9-]{0,30}$"));
@@ -154,7 +174,7 @@ pub struct Share {
     pub gpu_hours_week: f64,
 }
 
-/// A place whose file has no fault. Only [`Place::read`], [`add`] and [`allow`] give one.
+/// A place whose file has no fault. Only [`Place::read`] makes one.
 #[derive(Debug, Clone)]
 pub struct Place {
     name: Nickname,
@@ -541,75 +561,406 @@ fn order(computer: &Computer) -> Result<Vec<String>> {
     Ok(tables::get(&found, "order"))
 }
 
-/// What the person says of a new place. It counts only once [`Place::read`] took the file.
-#[derive(Serialize)]
-pub struct New {
-    pub kind: &'static str,
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    pub shares: BTreeMap<String, Share>,
-    pub about: String,
+/// What the person says of a place that they add. The rest is found.
+pub struct Connect {
+    pub name: String,
+    /// The repositories that may use it.
+    pub projects: Vec<String>,
+    /// Whether the host of `private` is the login computer of a cluster.
+    pub slurm: bool,
     pub private: Private,
-    pub r#box: NewBox,
-    pub data: BTreeMap<String, String>,
-    pub limits: NewLimits,
-}
-
-#[derive(Serialize)]
-pub struct NewBox {
-    pub kind: &'static str,
+    /// None: what suits the kind of the place and its images.
+    pub engine: Option<Engine>,
     pub network: bool,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub programs: Vec<String>,
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub images: BTreeMap<String, String>,
+    pub data: BTreeMap<String, String>,
+    pub about: String,
+    /// At the same time.
+    pub jobs: u32,
+    /// The most for one job.
+    pub hours: f64,
+}
+
+/// The file of a new place. It counts only once [`Place::read`] took it.
+#[derive(Serialize)]
+struct New {
+    kind: &'static str,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    shares: BTreeMap<String, Share>,
+    about: String,
+    private: Private,
+    r#box: NewBox,
+    data: BTreeMap<String, String>,
+    limits: NewLimits,
 }
 
 #[derive(Serialize)]
-pub struct NewLimits {
-    pub jobs: u32,
-    pub hours: f64,
-    pub gpus: u32,
-    pub gpu_hours_week: f64,
-    pub disk_gb: f64,
-    pub result_gb: f64,
+struct NewBox {
+    kind: &'static str,
+    network: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    programs: Vec<String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    images: BTreeMap<String, String>,
+}
+
+#[derive(Serialize)]
+struct NewLimits {
+    jobs: u32,
+    hours: f64,
+    gpus: u32,
+    gpu_hours_week: f64,
+    disk_gb: f64,
+    result_gb: f64,
 }
 
 /// What a new place gets for a limit that the person did not give: careful, so that no job fills a machine.
-pub const GPU_HOURS_WEEK: f64 = 60.0;
-pub const DISK_GB: f64 = 100.0;
+const GPU_HOURS_WEEK: f64 = 60.0;
+const DISK_GB: f64 = 100.0;
 
-/// Set these limits, and give one repository its share. The other settings stay. It writes the file anew: of the
-/// comments, those at its head stay.
-pub fn allow(computer: &Computer, name: &Nickname, limits: &[(&str, f64)], project: &str, share: Share) -> Result<Place> {
-    if !is_repository(project) {
-        return fail(format!("`{}` is no repository: write owner/name", printable_of(project)));
+/// The careful limits, from what the last look found.
+fn careful_limits(kind: Kind, seen: Option<&Seen>) -> NewLimits {
+    // A cluster's login computer says nothing about the GPUs of its other computers.
+    let none = kind != Kind::Slurm && seen.is_some_and(|seen| seen.gpus.is_empty());
+    let half = seen.map_or(DISK_GB, |seen| (seen.free_kb as f64 / 2e6).floor().max(1.0));
+    NewLimits {
+        jobs: 1,
+        hours: 24.0,
+        gpus: if none { 0 } else { 1 },
+        gpu_hours_week: GPU_HOURS_WEEK,
+        disk_gb: DISK_GB.min(half),
+        result_gb: RESULT_GB,
     }
+}
+
+/// Write the file, sign in, look, and test the box.
+pub fn add(computer: &Computer, person: &dyn Person, new: Connect, gpus: usize) -> Result<()> {
+    let name = Nickname::new(&new.name)?;
+    is_free(computer, &name)?;
+    if let Some(wrong) = new.projects.iter().find(|project| !is_repository(project)) {
+        return fail(format!("`--project {}`: write owner/name", plain_line(wrong)));
+    }
+    if new.jobs == 0 || new.hours <= 0.0 || !new.hours.is_finite() {
+        return fail("`--jobs` and `--hours` must be above 0");
+    }
+    let kind = match () {
+        () if new.slurm => Kind::Slurm,
+        () if !new.private.ssh.is_empty() => Kind::Ssh,
+        () => Kind::Here,
+    };
+    let usual = match kind {
+        Kind::Slurm => Engine::Apptainer,
+        _ if !new.images.is_empty() => Engine::Docker,
+        _ => Engine::Bwrap,
+    };
+    let mut private = new.private;
+    if private.folder.is_empty() && kind != Kind::Here {
+        private.folder = NEUTRAL.into();
+        person.tell(format!("its jobs go to {NEUTRAL} there: `--folder` names another"));
+    }
+    let mut settings = New {
+        kind: kind.name(),
+        shares: BTreeMap::new(),
+        about: new.about,
+        private,
+        r#box: NewBox { kind: new.engine.unwrap_or(usual).name(), network: new.network, programs: new.programs, images: new.images },
+        data: new.data,
+        limits: NewLimits { jobs: new.jobs, hours: new.hours, ..careful_limits(kind, None) },
+    };
+    let place = write(computer, &name, &settings)?;
+    // Lower the limits to what the first look finds. A place that does not answer keeps them.
+    let there = There::new(computer, &place);
+    let signed = place.kind() == Kind::Here || person.sign_in(there.way())?;
+    if let Some(seen) = signed.then(|| there.look().ok()).flatten() {
+        settings.limits = NewLimits { jobs: new.jobs, hours: new.hours, ..careful_limits(kind, Some(&seen)) };
+    }
+    // Each named repository gets the whole of the place: the person typed its name.
+    let limits = &settings.limits;
+    let whole = Share { jobs: f64::from(limits.jobs), gpu_hours_week: limits.gpu_hours_week };
+    settings.shares = new.projects.iter().map(|project| (project.clone(), whole)).collect();
+    person.tell(format!(
+        "limits: {} jobs, {} hours, {} GPUs, {} GPU hours a week, {} GB of disk. Change them in the file of the place",
+        limits.jobs, limits.hours, limits.gpus, limits.gpu_hours_week, limits.disk_gb
+    ));
+    let place = write(computer, &name, &settings)?;
+    person.tell(format!("written: {}", file_of(computer, &name).display()));
+    trial::run(computer, person, &place, gpus, "")
+}
+
+/// A number that the person types, or the offered one for no words. Nobody there gives no answer.
+fn number(person: &dyn Person, question: &str, offered: f64, above_zero: bool) -> Result<f64> {
+    let Some(typed) = person.ask(&format!("{question} [{offered}]: ")) else {
+        return fail("no answer: nothing changed");
+    };
+    if typed.is_empty() {
+        return Ok(offered);
+    }
+    let good = |value: &f64| value.is_finite() && *value >= 0.0 && (!above_zero || *value > 0.0);
+    typed.parse().ok().filter(good).map_or_else(
+        || fail(format!("`{}` is no number {}: nothing changed", plain_line(&typed), if above_zero { "above 0" } else { "from 0 on" })),
+        Ok,
+    )
+}
+
+/// Ask for the limits that the place lacks, then for the share of one repository, and write both.
+pub fn allow(computer: &Computer, person: &dyn Person, place: &Place, project: &str) -> Result<()> {
+    if !is_repository(project) {
+        return fail(format!("`{}` is no repository: write owner/name", plain_line(project)));
+    }
+    let name = place.name();
+    let offered = careful_limits(place.kind(), There::new(computer, place).facts().seen.as_ref());
+    let mut limits = Vec::new();
+    for &lack in place.lacks() {
+        let (value, above_zero) = match lack {
+            "jobs" => (f64::from(offered.jobs), true),
+            "hours" => (offered.hours, true),
+            "gpus" => (f64::from(offered.gpus), false),
+            "gpu_hours_week" => (offered.gpu_hours_week, false),
+            _ => (offered.disk_gb, true),
+        };
+        limits.push((lack, number(person, &format!("{name} has no limit `{lack}`"), value, above_zero)?));
+    }
+    let of_place = |limit: &str, known: f64| limits.iter().find(|(one, _)| *one == limit).map_or(known, |(_, value)| *value);
+    let before = place.share(project).unwrap_or_else(|| Share {
+        jobs: of_place("jobs", place.limits().jobs),
+        gpu_hours_week: of_place("gpu_hours_week", place.limits().gpu_hours_week),
+    });
+    let share = Share {
+        jobs: number(person, &format!("Jobs of {project} at the same time"), before.jobs, true)?,
+        gpu_hours_week: number(person, &format!("GPU hours of {project} in 7 days, 0 for none"), before.gpu_hours_week, false)?,
+    };
+    rewrite(computer, name, |settings| {
+        set_limits(settings, &limits);
+        let mut shares = taken(settings, "shares");
+        shares.retain(|one, _| !one.eq_ignore_ascii_case(project));
+        let own = [("jobs", share.jobs), ("gpu_hours_week", share.gpu_hours_week)];
+        shares.insert(
+            project.to_string(),
+            toml::Value::Table(own.map(|(key, value)| (key.to_string(), written(value))).into_iter().collect()),
+        );
+        settings.insert("shares".into(), toml::Value::Table(shares));
+    })?;
+    person.tell(format!("{project} may use {name}: {} jobs at the same time, {} GPU hours in 7 days", share.jobs, share.gpu_hours_week));
+    Ok(())
+}
+
+/// What each limit of [`LIMITS`] means, in its order.
+const MEANS: [(&str, &str); 8] = [
+    ("jobs", "jobs at the same time"),
+    ("hours", "the most hours for one job"),
+    ("gpus", "the most GPUs for one job, 0 for none"),
+    ("cpus", "the most CPUs for one job, 0 for no limit"),
+    ("memory_gb", "the most GB of memory for one job, 0 for no limit"),
+    ("gpu_hours_week", "GPU hours of all jobs in 7 days, 0 for none"),
+    ("disk_gb", "the most GB of disk for one job"),
+    ("result_gb", "the most GB that comes back from one job, 0 for 2"),
+];
+
+/// Each `<name>=<value>` as a limit and its number. One wrong word refuses all of them.
+fn limits_in(words: &[String]) -> Result<Vec<(&'static str, f64)>> {
+    let mut found: Vec<(&'static str, f64)> = Vec::new();
+    for word in words {
+        let shown = printable_of(word);
+        let Some((name, value)) = word.split_once('=') else {
+            return fail(format!("`{shown}`: write <limit>=<number>, such as hours=12: nothing changed"));
+        };
+        let Some(&(name, _)) = MEANS.iter().find(|(one, _)| *one == name) else {
+            let known = MEANS.map(|(name, _)| name).join(", ");
+            return fail(format!("`{}` is no limit: nothing changed. The limits: {known}", printable_of(name)));
+        };
+        if found.iter().any(|(one, _)| *one == name) {
+            return fail(format!("`{name}` is named twice: nothing changed"));
+        }
+        let above_zero = MUST_HAVE.iter().any(|(one, above)| *one == name && *above);
+        let good = |value: &f64| value.is_finite() && value.is_sign_positive() && (!above_zero || *value > 0.0);
+        let Some(value) = value.parse().ok().filter(good) else {
+            let wanted = if above_zero { "above 0" } else { "from 0 on" };
+            return fail(format!("`{shown}`: `{name}` needs a number {wanted}: nothing changed"));
+        };
+        found.push((name, value));
+    }
+    Ok(found)
+}
+
+/// A job that is at the place when a limit gets lower: the watcher reads the file at each look, so a lower time or disk ends
+/// the job, and less room for results drops them. Such a change waits until the job is over.
+fn spares_the_jobs(there: &There, changes: &[(&'static str, f64)], found: &Table) -> Result<()> {
+    let name = there.place().name();
+    let before = |limit: &str| found.get(limit).and_then(Value::as_f64).filter(|value| *value > 0.0);
+    for &(limit, value) in changes {
+        let lower = match limit {
+            "disk_gb" => value < before(limit).unwrap_or(f64::INFINITY),
+            "result_gb" => {
+                let result = |value: Option<f64>| value.filter(|value| *value > 0.0).unwrap_or(RESULT_GB);
+                result(Some(value)) < result(before(limit))
+            }
+            _ => false,
+        };
+        let cut = store::active_at(there.computer(), name.as_str())
+            .into_iter()
+            .find(|job| lower || limit == "hours" && value * 3600.0 < there.allowed_seconds(job) as f64);
+        if let Some(job) = cut {
+            return fail(format!(
+                "job {0} is at {name}, and this `{limit}` is lower than what it has: nothing changed. Wait for its end, or run `pulsar job stop {0}`",
+                job.id
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Show each limit of a place, or with `<name>=<value>` words change these in one step. The place needs no new test.
+pub fn limit(computer: &Computer, person: &dyn Person, name: &str, words: &[String]) -> Result<()> {
+    let name = Nickname::new(name)?;
+    let changes = limits_in(words)?;
+    // While this is held, no pass sends a job to a place.
+    let pass = if changes.is_empty() { None } else { Some(store::lock(computer)?) };
+    let place = Place::read(computer, &name)?;
+    let found = tables::table(&settings_in(&file_of(computer, &name))?, "limits").clone();
+    let of = |limit: &str| found.get(limit).and_then(Value::as_f64);
+    let lacks = |limit: &str| place.lacks().contains(&limit);
+    if changes.is_empty() {
+        for (limit, meaning) in MEANS {
+            let value = match of(limit) {
+                _ if lacks(limit) => "missing".into(),
+                Some(value) => value.to_string(),
+                None => "no line".into(),
+            };
+            person.tell(format!("{limit:<15} {value:<8} {meaning}"));
+        }
+    } else {
+        if pass.as_ref().is_some_and(Option::is_none) {
+            return fail("pulsar looks at the jobs right now: nothing changed. Run it again in a moment");
+        }
+        spares_the_jobs(&There::new(computer, &place), &changes, &found)?;
+        rewrite(computer, &name, |settings| set_limits(settings, &changes))?;
+        for &(limit, value) in &changes {
+            let before = of(limit).map_or_else(|| "missing".into(), |before| before.to_string());
+            person.tell(format!("{limit}: {before} -> {value}"));
+        }
+        for (project, share) in place.shares() {
+            for &(limit, value) in &changes {
+                let own = match limit {
+                    "jobs" => share.jobs,
+                    "gpu_hours_week" => share.gpu_hours_week,
+                    _ => continue,
+                };
+                if value < own {
+                    person.tell(format!("the share of {project} has `{limit}` {own}, above the limit {value}: the limit holds"));
+                }
+            }
+        }
+    }
+    let lacking = Place::read(computer, &name)?.lacks().join("`, `");
+    if !lacking.is_empty() {
+        person.tell(format!("{name} takes no job: it has no limit `{lacking}`"));
+    }
+    Ok(())
+}
+
+/// Each place, whether it is ready, and what each repository used of it.
+pub fn list(computer: &Computer, person: &dyn Person) -> Result<()> {
+    let (good, bad) = every(computer);
+    for place in &good {
+        let (name, there) = (place.name(), There::new(computer, place));
+        let (facts, ready, closed) = (there.facts(), there.is_ready(), there.closed_because());
+        let state = match &facts.away {
+            Some(away) if away.login => "needs a login".into(),
+            Some(away) => format!("no answer since {}", away.since.chars().take(16).collect::<String>()),
+            None if closed.is_none() => "ready".into(),
+            None if ready => "takes no job".into(),
+            None => "not tested".to_string(),
+        };
+        let allowed: Vec<&str> = place.shares().keys().map(String::as_str).collect();
+        let projects = if allowed.is_empty() { "no project yet".into() } else { allowed.join(", ") };
+        let (kind, engine, jobs) = (place.kind().name(), place.engine().name(), store::active_at(computer, name.as_str()).len());
+        person.tell(format!("{name:<16} {kind:<6} {engine:<10} {state:<14} {jobs} jobs  for {projects}"));
+        if facts.away.is_none() && !ready {
+            facts.verdict.iter().filter(|(held, _)| !held).for_each(|(_, what)| person.tell(format!("  FAIL  {what}")));
+            person.tell(format!("  run `pulsar place test {name}`"));
+        } else if let Some(why) = closed.filter(|_| ready) {
+            person.tell(format!("  {why}"));
+        }
+        for (project, share) in place.shares() {
+            let used = choose::gpu_hours(&there, Some(project));
+            person.tell(format!(
+                "  {project}: {} jobs at the same time, {used:.1} of {} GPU hours in the last 7 days",
+                share.jobs, share.gpu_hours_week
+            ));
+        }
+        for project in place.unallowed() {
+            person.tell(format!("  {project} takes nothing from it: run `pulsar place allow {name} {project}`"));
+        }
+    }
+    for damaged in store::all(computer).1 {
+        person.tell(format!("{damaged}. No place takes a job until then. The state: {}", computer.state.display()));
+    }
+    for (name, why) in &bad {
+        person.tell(format!("{:<16} NOT USED: {why}", plain_line(name)));
+    }
+    if good.is_empty() && bad.is_empty() {
+        person.tell("no place yet: `pulsar place add <nickname>`".into());
+    }
+    Ok(())
+}
+
+/// Forget a place, and close the connection to it. What lies there stays.
+pub fn remove(computer: &Computer, person: &dyn Person, name: &str) -> Result<()> {
+    let known: BTreeSet<Nickname> = names(computer).0.into_iter().collect();
+    let Some(name) = Nickname::new(name).ok().filter(|name| known.contains(name)) else {
+        return fail(format!("no place `{name}` here"));
+    };
+    let busy: Vec<String> = store::active_at(computer, name.as_str()).into_iter().map(|job| job.id).collect();
+    if !busy.is_empty() {
+        return fail(format!("jobs are there: {}. Stop them first with `pulsar job stop <id>`", busy.join(", ")));
+    }
+    if let Ok(place) = Place::read(computer, &name) {
+        There::new(computer, &place).way().sign_out(); // a file with a fault goes too
+    }
+    files::remove(&file_of(computer, &name))?;
+    there::forget(computer, &name)?;
+    person.tell(format!("{name} is removed. Files that jobs left there stay"));
+    Ok(())
+}
+
+/// A number as a file holds it: a whole one with no point.
+fn written(value: f64) -> toml::Value {
+    if value.fract() == 0.0 && value.abs() < 1e15 { toml::Value::Integer(value as i64) } else { toml::Value::Float(value) }
+}
+
+/// The table `key` of the settings, taken out. An empty one where there is none.
+fn taken(settings: &mut toml::Table, key: &str) -> toml::Table {
+    match settings.remove(key) {
+        Some(toml::Value::Table(table)) => table,
+        _ => toml::Table::new(),
+    }
+}
+
+fn set_limits(settings: &mut toml::Table, limits: &[(&str, f64)]) {
+    let mut held = taken(settings, "limits");
+    held.extend(limits.iter().map(|(limit, value)| (limit.to_string(), written(*value))));
+    settings.insert("limits".into(), toml::Value::Table(held));
+}
+
+/// Change settings of a file that has no fault. The others stay. It writes the file anew: of the comments, those at its head
+/// stay. A change that gives a fault does not stay.
+fn rewrite(computer: &Computer, name: &Nickname, change: impl FnOnce(&mut toml::Table)) -> Result<()> {
     Place::read(computer, name)?; // a file with a fault is not rewritten
     let file = file_of(computer, name);
     let old = files::text(&file)?.ok_or_else(|| Fault::at(&file, "is not there"))?;
     let mut settings: toml::Table = toml::from_str(&old).map_err(|error| Fault::at(&file, error.message()))?;
-    let number = |value: f64| if value.fract() == 0.0 { toml::Value::Integer(value as i64) } else { toml::Value::Float(value) };
-    let mut table = |key: &str| {
-        let value = settings.entry(key.to_string()).or_insert_with(|| toml::Value::Table(toml::Table::new()));
-        value.as_table_mut().map(std::mem::take).unwrap_or_default()
-    };
-    let (mut held, mut shares) = (table("limits"), table("shares"));
-    held.extend(limits.iter().map(|(limit, value)| (limit.to_string(), number(*value))));
-    shares.retain(|one, _| !one.eq_ignore_ascii_case(project));
-    let own = [("jobs", share.jobs), ("gpu_hours_week", share.gpu_hours_week)];
-    shares.insert(project.to_string(), toml::Value::Table(own.map(|(key, value)| (key.to_string(), number(value))).into_iter().collect()));
-    settings.insert("limits".into(), toml::Value::Table(held));
-    settings.insert("shares".into(), toml::Value::Table(shares));
+    change(&mut settings);
     let head: String = old.lines().take_while(|line| line.starts_with('#')).map(|line| format!("{line}\n")).collect();
     let text = toml::to_string(&settings).map_err(|error| Fault::new(format!("no file can hold these settings: {error}")))?;
     files::write_whole(&file, &format!("{head}{text}"))?;
-    Place::read(computer, name).inspect_err(|_| {
+    Place::read(computer, name).map(drop).inspect_err(|_| {
         let _ = files::write_whole(&file, &old); // the fault that is told is the first one
     })
 }
 
 /// A fault when a place of this name is there.
-pub fn is_free(computer: &Computer, name: &Nickname) -> Result<()> {
+fn is_free(computer: &Computer, name: &Nickname) -> Result<()> {
     let file = file_of(computer, name);
     match fs::symlink_metadata(&file) {
         Ok(_) => fail(format!("{} is there already: change it, then run `pulsar place test {name}`", file.display())),
@@ -618,13 +969,7 @@ pub fn is_free(computer: &Computer, name: &Nickname) -> Result<()> {
 }
 
 /// Write the file of a new place, and read it as each later start does. One with a fault does not stay.
-pub fn add(computer: &Computer, name: &Nickname, new: &New) -> Result<Place> {
-    is_free(computer, name)?;
-    write(computer, name, new)
-}
-
-/// The same for a place that [`add`] wrote a moment ago, with what its first look found.
-pub fn write(computer: &Computer, name: &Nickname, new: &New) -> Result<Place> {
+fn write(computer: &Computer, name: &Nickname, new: &New) -> Result<Place> {
     let settings = toml::to_string(new).map_err(|error| Fault::new(format!("no file can hold these settings: {error}")))?;
     let (file, folder) = (file_of(computer, name), folder(computer));
     DirBuilder::new().recursive(true).mode(0o700).create(&folder).map_err(|error| Fault::at(&folder, error))?;
