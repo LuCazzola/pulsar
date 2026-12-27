@@ -156,7 +156,14 @@ fn install_found(computer: &Computer, found: &Look, fetch: Fetch) -> Result<()> 
             if installed {
                 found.news.iter().for_each(|line| computer.tell(line));
             }
-            linked.map_err(cut)?;
+            // The new program is in its place already, so these are other words than those of `cut`.
+            linked.map_err(|fault| {
+                Fault::new(format!(
+                    "{fault}\nthe program {} is installed, and only the link for a terminal failed.\nRepair what the line above \
+                     names, and run `pulsar update` again, which makes the link",
+                    present(computer)
+                ))
+            })?;
         }
         None => computer.tell(format!("no plugin here names a release of the owner that is newer than {here}: it stays")),
     }
@@ -219,7 +226,10 @@ fn hand_over(computer: &Computer) -> Result<()> {
     if !program.exists() || Command::new(&program).args(["update", "--after"]).status().is_ok_and(|status| status.success()) {
         return Ok(());
     }
-    fail("the plugin and the program are up to date, and the rest of the update did not finish: run `pulsar update` again")
+    fail(format!(
+        "the plugin and the program {} are up to date, and the rest of the update did not finish: run `pulsar update` again",
+        present(computer)
+    ))
 }
 
 /// A program inside a plugin has no seal, so it is never run. Who has one is told why nothing came of it.

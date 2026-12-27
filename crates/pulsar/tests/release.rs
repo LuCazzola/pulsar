@@ -978,6 +978,42 @@ fn the_news_comes_also_when_the_link_for_a_terminal_fails_after_the_install() {
     assert!(said.find("- A new thing.").expect("the news") < said.find("File exists").expect("the fault"), "{said}");
 }
 
+/// The program is in its place then, so the update names it, and not the one before. A second update only makes the link.
+#[test]
+fn a_failed_link_for_a_terminal_names_the_installed_program_and_a_second_update_makes_it() {
+    let here = Here::installed_here();
+    let folder = here.path("home/.local/bin");
+    fs::remove_dir_all(&folder).expect("the folder of the link");
+    fs::write(&folder, "a plain file").expect("a file in its place");
+    here.offers("9.0.0");
+    // The first run installs the program, and the second one finds it installed. Both say the same.
+    for _ in 0..2 {
+        let done = here.update();
+        let said = text(&done);
+        assert!(!done.status.success(), "{said}");
+        assert!(said.contains("the program 9.0.0 is installed, and only the link for a terminal failed"), "{said}");
+        assert!(said.contains(&format!("{}: File exists", folder.join("pulsar").display())), "{said}");
+        assert!(said.contains("run `pulsar update` again, which makes the link"), "{said}");
+        assert!(!said.contains("the program is still"), "{said}");
+    }
+    fs::remove_file(&folder).expect("the repair");
+    let done = here.update();
+    assert!(done.status.success(), "{}", text(&done));
+    assert_eq!(folder.join("pulsar").canonicalize().expect("the link"), here.installed());
+}
+
+#[test]
+fn an_update_whose_new_program_cannot_finish_names_that_program() {
+    let here = Here::installed_here();
+    let new = b"#!/bin/sh\n[ \"$1\" = --version ] && echo 'pulsar 9.0.0' && exit 0\nexit 1\n";
+    here.plugin("9.0.0", &release("9.0.0", new));
+    here.site.put(&download("9.0.0"), new, false);
+    let done = here.update();
+    let said = text(&done);
+    assert!(!done.status.success(), "{said}");
+    assert!(said.contains("the plugin and the program 9.0.0 are up to date"), "{said}");
+}
+
 #[test]
 fn a_take_refuses_another_release_than_the_one_that_the_look_found() {
     let here = Here::installed_here();
