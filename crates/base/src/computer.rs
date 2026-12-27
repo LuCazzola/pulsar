@@ -29,6 +29,8 @@ pub struct Computer {
     look: OnceLock<fn(&str) -> String>,
     /// The lines that a listener has not taken yet. None: nobody listens, and they go out.
     heard: Mutex<Option<Vec<Said>>>,
+    /// Nothing may wait for GitHub: what reads the default branch takes it as the last fetch left it.
+    pub as_fetched: bool,
 }
 
 /// A line for the person, as a listener gets it.
@@ -68,7 +70,15 @@ impl Computer {
     pub fn at(home: &Path, state: PathBuf, config: PathBuf, timer: Systemd, fetch_retries: Vec<u64>) -> Computer {
         let (aside, hushed) = (AtomicBool::new(false), AtomicBool::new(false));
         let (home, look, heard) = (home.into(), OnceLock::new(), Mutex::new(None));
-        Computer { home, state, config, timer, fetch_retries, aside, hushed, look, heard }
+        Computer { home, state, config, timer, fetch_retries, aside, hushed, look, heard, as_fetched: false }
+    }
+
+    /// The same computer for one act that must not wait for GitHub, with words of its own that another thread does not hush.
+    pub fn without_github(&self) -> Computer {
+        let timer = Systemd { units: self.timer.units.clone(), live: self.timer.live };
+        let mut copy = Computer::at(&self.home, self.state.clone(), self.config.clone(), timer, self.fetch_retries.clone());
+        copy.as_fetched = true;
+        copy
     }
 
     /// The state and the keys are this person's alone, whatever umask the shell or the timer has.

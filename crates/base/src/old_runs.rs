@@ -25,7 +25,7 @@ pub(crate) fn hold_off(computer: &Computer) -> Result<Vec<File>> {
     match files::lock(computer, "page.lock", false)? {
         Some(lock) => held.push(lock),
         None if talks(computer) => working.push(
-            "a talk on the control page works: wait for its next question, or end it with `systemctl --user stop pulsar-page.service`"
+            "a talk on the control page works: wait for its next question, or end it with `systemctl --user stop pulsar-page.service 'pulsar-look-*'`"
                 .into(),
         ),
         None => {}

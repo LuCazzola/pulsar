@@ -57,6 +57,8 @@ The last three versions stay. A session keeps the version that it started with. 
 
 **What holds everything back** is in three small modules. `base::pause` has the one pause flag, with the runner's reason when it set the flag. `run::spend` has a ledger of each paid session, written before it starts, so a killed one is not free. `desk::watch` compares GitHub's push record with its own note. It sets the pause first and writes the note after, so a crash between the two tells it again.
 
+**One look at all repositories** (`page::overview`, `pulsar status --all`) reads what this computer knows, and the questions that GitHub gave last. An answer older than 8 minutes is asked again, by one process for each repository, all at the same time. Each is stopped after 20 seconds, because GitHub can take a connection and never answer, and ends by itself when the command is ended before. A file of this computer that is damaged is named, and then the command never says that nothing needs you. While the page's loop works, nothing is asked. An agent's session is refused.
+
 **No stop is silent.** A run that does not start, breaks, or ends with the computer is recorded. The page shows it with its reason. When GitHub itself is out of reach, `pulsar doctor` tells it.
 
 ## The crates
@@ -378,6 +380,8 @@ A move from an older layout is still a text in `/pulsar:init`, with `pulsar comp
 - A request has a fixed shape (`requests::shape`) and is noted before it runs, so a crash never runs it twice. None merges into the default branch.
 - An answer is posted as the person's own comment, never as the app's.
 - A look each minute, and each 5 seconds during an interview. An unchanged branch costs nothing of GitHub's limit.
+
+**A request of the person at this computer** (`requests::local_request`) has the same body, is read by the same `shape` and does the same act as one of the page. It is for a program that the person started, and there is no command for it. It differs in four ways. Who asks is the program that calls, not a seal and GitHub's record of a push. It takes no `page.lock`: each write of the notes, from both ways, takes a short lock of its own. It waits for GitHub only where the act needs it: the rest works from the last fetch and pushes nothing, so the next sync that may ask brings the agents' branch in step. It waits half a second for another change of the settings, which can wait for GitHub, and then says so. Such an act asks GitHub for the login first, for 10 seconds, so a silent GitHub changes nothing. Then it waits 60 seconds at most, and says that the act goes on. And it starts a `page-look` when a talk or a planner waits, because a repository with no phone page has no timer that would.
 
 **A question** (`pulsar ask`) needs a context of 40 to 120 words, and the effect of each choice. The person must be able to answer from the page alone.
 
