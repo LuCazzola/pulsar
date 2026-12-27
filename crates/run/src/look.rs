@@ -17,6 +17,7 @@ use github::writers::comments_of;
 use github::{Gh, Policy};
 use serde_json::{Value, json};
 
+use crate::passes::{self, Part};
 use crate::waiting::{self, AZIMUTH, Tasks};
 
 /// A planning round that ended less than this many seconds ago on this computer is recent enough: a waiting copy skips its own.
@@ -38,11 +39,33 @@ pub enum Sight {
 /// What a pass of a waiting copy starts.
 #[derive(Debug, Default)]
 pub struct Wake {
-    /// The lines with work, by name, each with what the work is. "" is the one line of a constellation without lines.
+    /// The lines whose work starts a session, by name, each with what the work is. "" is the one line of a constellation
+    /// without lines.
     pub lines: BTreeMap<String, String>,
-    pub planner: bool,
+    /// The sessions, as the parts of the pass.
+    pub(crate) parts: Vec<Part>,
     /// What the planner is woken for. It is noted once its session ran.
     pub news: BTreeSet<String>,
+}
+
+/// Which sessions a wake starts: the one decision. The pass starts exactly these, and judges no line and no planner again.
+/// `work` is by line. `planner`: there is news for one, and none plans now. `repaired`: the target branch is red, and another
+/// one repairs it, so no coder of the line without a mark starts.
+fn to_start(parts: Vec<Part>, work: BTreeMap<String, String>, planner: bool, repaired: bool, news: BTreeSet<String>) -> Wake {
+    let any = !work.is_empty();
+    let parts = passes::only(parts, |step, line| {
+        if step.text("can") == "plan" {
+            // It starts for its news, also in a line that has no work.
+            return planner;
+        }
+        let waits = line.map_or(any, |line| work.contains_key(&line.name));
+        waits && !(repaired && step.text("can") == "code" && step.text("mark").is_empty())
+    });
+    // What starts no session is not noted as seen.
+    let works = |part: &Part| part.steps.iter().any(|step| step.text("can") != "plan");
+    let first = parts.iter().any(|part| part.line.is_none() && works(part));
+    let starts = |name: &String| first || parts.iter().any(|part| part.line.as_ref().is_some_and(|line| line.name == *name) && works(part));
+    Wake { lines: work.into_iter().filter(|(name, _)| starts(name)).collect(), parts, news }
 }
 
 /// Whether this run waits when there is nothing for it, and does not end.
@@ -119,7 +142,7 @@ pub fn look(computer: &Computer, clone: &Clone, routine: &Routine, idle: &BTreeM
 
     let tasks = Tasks { computer, clone, repo, url, gh: &gh, policy: &policy };
     let numbers = tasks.takeable(routine.copy(), |_| true)?;
-    let mut wake = Wake::default();
+    let mut found_work = BTreeMap::new();
     let mut lines = routine.lines();
     if lines.is_empty() {
         lines.push(Line { name: String::new(), mark: String::new(), agents: Vec::new() });
@@ -147,7 +170,7 @@ pub fn look(computer: &Computer, clone: &Clone, routine: &Routine, idle: &BTreeM
         }
         let work = work.join("; ");
         if !work.is_empty() && idle.get(&line.name) != Some(&work) {
-            wake.lines.insert(line.name.clone(), work);
+            found_work.insert(line.name.clone(), work);
         }
     }
 
@@ -200,12 +223,13 @@ pub fn look(computer: &Computer, clone: &Clone, routine: &Routine, idle: &BTreeM
         on_person.extend(more);
     }
 
-    let plans = routines::members(computer, routine)?.iter().any(|step| step.text("can") == "plan");
+    let parts = passes::parts(computer, routine)?;
+    let plans = parts.iter().any(|part| part.steps.iter().any(|step| step.text("can") == "plan"));
     let unseen = !news.is_subset(&seen(computer, repo));
-    // While another one has the round, its planner would only find it taken.
-    wake.planner = plans && unseen && !planned_lately(computer, repo) && !elsewhere(Name::PlanRound);
-    wake.news = news;
-    if !wake.lines.is_empty() || wake.planner {
+    // While another one has the round, its planner would only find it taken. The same holds for a coder and a repair.
+    let planner = unseen && !planned_lately(computer, repo) && !elsewhere(Name::PlanRound);
+    let wake = to_start(parts, found_work, planner, red && elsewhere(Name::Repair), news);
+    if wake.parts.iter().any(|part| !part.steps.is_empty()) {
         return Ok(Sight::Wake(wake));
     }
 

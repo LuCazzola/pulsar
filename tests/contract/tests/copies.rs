@@ -511,12 +511,17 @@ fn looks(world: &World, count: usize) {
 
 /// A run whose builder holds its task until the file `go`, and a copy beside it that finds `issues` on GitHub.
 fn beside_a_run(issues: impl Fn(&Stage) -> Vec<Value>) -> (Stage, Running, Running) {
-    let mut world = world!(&config());
-    world.set("PULSAR_LOOK", "1");
+    beside_a_run_of("first = [\"planner\"]\n[branches.build]\nagents = [\"builder\"]\n", &config(), "1", issues)
+}
+
+/// The same with a constellation and settings of the case, and with `look` seconds between two looks of the copy.
+fn beside_a_run_of(table: &str, settings: &str, look: &str, issues: impl Fn(&Stage) -> Vec<Value>) -> (Stage, Running, Running) {
+    let mut world = world!(settings);
+    world.set("PULSAR_LOOK", look);
     world.set("PULSAR_BACKOFF", "1");
     let stage = Stage::new(world);
     let world = &stage.world;
-    world.constellation("dev", "first = [\"planner\"]\n[branches.build]\nagents = [\"builder\"]\n");
+    world.constellation("dev", table);
     world.sync();
     let open = stage.issue(5, bot(), &["ready-for-agent"]);
     world.github.answer("GET /repos/acme/demo/issues", 200, json!([open]));
@@ -527,6 +532,8 @@ fn beside_a_run(issues: impl Fn(&Stage) -> Vec<Value>) -> (Stage, Running, Runni
     world.plays("builder", json!([{"calls": [call(&claims), call(&waits)], "report": "Did it."}, idle()]));
     world.plays("planner-b", json!([idle()]));
     world.plays("builder-b", json!([idle()]));
+    world.plays("reviewer", json!([idle()]));
+    world.plays("reviewer-b", json!([idle()]));
     let first = world.start(&["restless", "dev", "--hours", "1", "--prefer", "Export the list"]);
     world.wait_for("the claim", || stage.locks().iter().any(|lock| lock.contains("/issue-5 ")));
     let found = issues(&stage);
@@ -787,7 +794,78 @@ fn a_line_that_found_the_repair_taken_wakes_when_it_is_free() {
     world.wait_for("the repair", || sessions_of(world, "builder-b").len() == 1);
     assert_eq!(world.pulsar(&["stop", "dev-b"]).code, Some(0));
     let ran = second.end();
-    assert!(!ran.lines_with(&["waits for", "work that another one took"]).is_empty(), "it paused after that pass: {ran:?}");
+    assert!(!ran.lines_with(&["waits for", "nothing that it could start"]).is_empty(), "it paused after that pass: {ran:?}");
     world.write("go", "");
     assert_eq!(first.end().code, Some(0));
+}
+
+/// Let `dev-b` come to its wait, and then a fixed time pass in which no look is due. It returns how many passes it ran. A
+/// request to GitHub in that time would be a further look or pass.
+fn passes_until_it_waits(world: &World) -> usize {
+    waits_for(world, "dev-b", "");
+    let asked = std::cell::Cell::new(0);
+    world.wait_for("the copy to sleep", || {
+        let before = asked.replace(world.github.requests().len());
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        asked.get() == before
+    });
+    std::thread::sleep(std::time::Duration::from_secs(4));
+    assert_eq!(world.github.requests().len(), asked.get(), "it asks GitHub with no wait");
+    world.runs("demo-dev-b").len()
+}
+
+/// Every combination of a planner inside a line with what can hold its members back. A new kind of member gets a column here.
+#[test]
+fn a_wake_starts_exactly_what_the_look_decided_and_then_the_copy_waits() {
+    let table = "[branches.build]\nagents = [\"planner\", \"builder\", \"reviewer\"]\n";
+    // Side by side: each has a world of its own.
+    std::thread::scope(|scope| {
+        for combination in 0..8 {
+            scope.spawn(move || {
+                let [work, round_held, repair_held] = [1, 2, 4].map(|bit| combination & bit != 0);
+                let (stage, first, second) = beside_a_run_of(table, &config(), "300", |stage| {
+                    let world = &stage.world;
+                    let mut all = answered(stage);
+                    if work {
+                        all.push(stage.issue(11, bot(), &["ready-for-agent"]));
+                    }
+                    if round_held {
+                        world.lock_elsewhere("plan-round");
+                    }
+                    if repair_held {
+                        world.lock_elsewhere("repair");
+                        let tip = stage.tip(TARGET);
+                        let red =
+                            json!({"total_count": 1, "check_runs": [{"name": "tests", "status": "completed", "conclusion": "failure"}]});
+                        world.github.answer(&format!("GET /repos/acme/demo/commits/{tip}/check-runs"), 200, red);
+                        stage.pulls(&[&stage.work(12)]);
+                    }
+                    all
+                });
+                let world = &stage.world;
+                let passes = passes_until_it_waits(world);
+                let started = ["planner-b", "builder-b", "reviewer-b"].map(|agent| sessions_of(world, agent).len());
+                // A red target branch: the tasks wait, and the reviewer still has the pull request.
+                let expected = [!round_held, work && !repair_held, work || repair_held].map(usize::from);
+                let case = format!("work {work}, round held {round_held}, repair held {repair_held}");
+                assert_eq!(started, expected, "{case}");
+                assert_eq!(passes, usize::from(expected != [0; 3]), "{case}");
+                stops(world, first, second);
+            });
+        }
+    });
+}
+
+#[test]
+fn a_waiting_copy_waits_after_a_pass_that_could_start_no_session() {
+    // GitHub does not list the milestones, so no session starts, and the pass is a failed one.
+    let (stage, first, second) = beside_a_run_of("[branches.build]\nagents = [\"builder\"]\n", &config(), "300", |stage| {
+        stage.world.github.answer("GET /repos/acme/demo/milestones", 500, json!({}));
+        vec![stage.issue(11, bot(), &["ready-for-agent"])]
+    });
+    let world = &stage.world;
+    assert_eq!(passes_until_it_waits(world), 1, "{}", summaries(world, "demo-dev-b"));
+    assert_eq!(of_the_copy(world), 0);
+    world.github.answer("GET /repos/acme/demo/milestones", 200, json!([])); // else the first run fails on and on
+    stops(world, first, second);
 }

@@ -229,16 +229,18 @@ impl Run<'_> {
             } else if let Some(wake) = wake.filter(|_| passed.blocked.is_empty()) {
                 // A waiting copy does not end here: what gave no work wakes it no more.
                 idle.extend(wake.lines.into_iter().filter(|(line, _)| !passed.unlooked.contains(line)));
-                // Taken between the look and the start: it looks again later, and not at once.
-                if passed.taken {
-                    let waiting = Waiting { since: runs::time(&Zoned::now()), what: "work that another one took".into() };
-                    if self.wait_for_work(&routine, passes, waiting)? {
-                        return end("stopped by the person");
-                    }
-                }
             } else {
                 let why = if passed.blocked.is_empty() { "every agent reports nothing to do".into() } else { passed.blocked.join("; ") };
                 return Ok(End { why, recorded: true });
+            }
+            // The one floor of a waiting copy: after a pass that started no session, whatever the reason, comes a wait. So
+            // passes never follow one another with nothing between them. The same holds after a pass in which an agent found
+            // its work taken and none did any: that line is not noted as seen.
+            if (!passed.started || passed.taken && !passed.worked) && look::waits(self.computer, &routine) {
+                let what = "its next look: the last pass had nothing that it could start".into();
+                if self.wait_for_work(&routine, passes, Waiting { since: runs::time(&Zoned::now()), what })? {
+                    return end("stopped by the person");
+                }
             }
             self.go_on_as_the_new_program(&routine, passes);
         }
