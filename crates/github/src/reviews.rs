@@ -9,13 +9,20 @@ use guard::trust::{Account, Standing};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::data::{self, CheckRun, Pull, Status};
+use crate::data::{self, CheckRun, Comment, Pull, Status};
 use crate::gh::quoted;
 use crate::trust::Whose;
 use crate::{Asks, Gh, Policy};
 
 /// The commit status that lets a pull request merge.
 pub const REVIEW: &str = "pulsar/review";
+/// In the comment of a verdict that sends back, in front of the commit. It counts only with that commit's failed status.
+const SENT_BACK: &str = "<!-- pulsar-sent-back ";
+/// The same for a send-back that is no review round: a conflict, or the CI's own failure.
+const SPARED: &str = "<!-- pulsar-spared ";
+/// So many review rounds, or so many send-backs in a row that are none, and the owner is asked.
+const ROUNDS: usize = 3;
+const SPARED_IN_A_ROW: usize = 5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Checks {
@@ -102,6 +109,111 @@ fn strange_suites(github: &impl Asks, policy: Option<&Policy>, sha: &str) -> Res
         run.event.starts_with("pull_request") && (fork || policy.is_some_and(|policy| !policy.trusts(run.actor.as_ref())))
     };
     Ok(runs.iter().filter(|run| strange(run)).map(|run| run.check_suite_id).collect())
+}
+
+/// The line that a verdict which sends `sha` back ends with.
+pub fn sent_back_mark(sha: &str, is_round: bool) -> String {
+    format!("{}{sha} -->", if is_round { SENT_BACK } else { SPARED })
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Rounds {
+    pub real: usize,
+    /// Send-backs that are no round, since the last one that is.
+    pub spared_in_a_row: usize,
+}
+
+impl Rounds {
+    /// What a builder reads of them, behind the word of the review.
+    pub fn said(&self) -> String {
+        let ask = self.real >= ROUNDS || self.spared_in_a_row >= SPARED_IN_A_ROW;
+        format!(", rounds: {}{}", self.real, if ask { ", ask the owner" } else { "" })
+    }
+}
+
+/// How often a verdict sent this pull request back, before the commit `head`. The comments of the agents name the commits,
+/// also those that a later push dropped, and GitHub says which of them a verdict failed.
+pub fn rounds(github: &impl Asks, policy: &Policy, number: u64, head: &str) -> Result<Rounds> {
+    let comments: Vec<Comment> = github.all(&format!("/issues/{number}/comments"))?;
+    let ours = comments.iter().filter(|one| policy.standing(one.user.as_ref()) == Some(Standing::Agents));
+    let (mut found, mut seen) = (Rounds::default(), BTreeSet::new());
+    for (text, mark, is_round) in ours.flat_map(|one| [(one.text(), SENT_BACK, true), (one.text(), SPARED, false)]) {
+        for sha in text.split(mark).skip(1).filter_map(|rest| rest.split_once(" -->").map(|(sha, _)| sha)) {
+            let whole = sha.len() == 40 && sha.bytes().all(|sign| sign.is_ascii_hexdigit());
+            if sha == head || !whole || !seen.insert((is_round, sha.to_string())) {
+                continue;
+            }
+            let posted: Vec<Status> = github.all(&format!("/commits/{sha}/statuses"))?;
+            if !posted.iter().any(|status| status.context == REVIEW && status.state == "failure") {
+                continue;
+            }
+            if is_round {
+                found = Rounds { real: found.real + 1, spared_in_a_row: 0 };
+            } else {
+                found.spared_in_a_row += 1;
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// Each check of a commit by its name, with how it ended: None while it runs. The review's own status is no check.
+fn ends_of(github: &impl Asks, policy: &Policy, sha: &str) -> Result<Vec<(String, Option<String>)>> {
+    #[derive(Deserialize)]
+    struct Named {
+        name: String,
+        status: String,
+        conclusion: Option<String>,
+    }
+    #[derive(Deserialize)]
+    struct Posted {
+        context: String,
+        state: String,
+    }
+    let posted: Vec<Posted> = github.all_under(&format!("/commits/{sha}/status"), "statuses")?;
+    let found: Vec<Value> = github.all_under(&format!("/commits/{sha}/check-runs"), "check_runs")?;
+    let suite = |check: &Value| check["check_suite"]["id"].as_u64();
+    let strange =
+        if found.iter().any(|check| suite(check).is_some()) { strange_suites(github, Some(policy), sha)? } else { BTreeSet::new() };
+    let ours = found.into_iter().filter(|check| suite(check).is_none_or(|id| !strange.contains(&id)));
+    let runs: Vec<Named> = data::read(ours.collect::<Vec<_>>().into(), "/check-runs")?;
+    let runs = runs.into_iter().map(|run| (run.name, (run.status == "completed").then(|| run.conclusion.unwrap_or_default())));
+    let posted = posted.into_iter().filter(|one| one.context != REVIEW);
+    Ok(runs.chain(posted.map(|one| (one.context, (one.state != "pending").then_some(one.state)))).collect())
+}
+
+/// Whether checks of `sha` failed, and each for the CI's own reasons: it was cancelled, ran out of time or never started, or
+/// the check of its name fails in the newest finished run of `target` too. While a check still runs, nobody knows.
+pub fn failed_by_the_ci(github: &impl Asks, policy: &Policy, sha: &str, target: &str) -> Result<bool> {
+    const PASSED: [&str; 3] = ["success", "neutral", "skipped"];
+    let ends = ends_of(github, policy, sha)?;
+    if ends.iter().any(|(_, end)| end.is_none()) {
+        return Ok(false);
+    }
+    let failed = ends.iter().filter(|(_, end)| end.as_deref().is_some_and(|end| !PASSED.contains(&end)));
+    let mut failed = failed.peekable();
+    if failed.peek().is_none() {
+        return Ok(false);
+    }
+    let own = failed.filter(|(_, end)| !matches!(end.as_deref(), Some("cancelled" | "timed_out" | "startup_failure")));
+    let own: Vec<&String> = own.map(|(name, _)| name).collect();
+    if own.is_empty() {
+        return Ok(true);
+    }
+    #[derive(Deserialize)]
+    struct Commit {
+        sha: String,
+    }
+    let newest: Vec<Commit> = github.get(&format!("/commits?sha={}&per_page=10", quoted(target)))?;
+    for commit in newest {
+        let there = ends_of(github, policy, &commit.sha)?;
+        let finished = there.iter().all(|(_, end)| end.is_some())
+            && there.iter().any(|(_, end)| matches!(end.as_deref(), Some("success" | "failure")));
+        if finished {
+            return Ok(own.iter().all(|name| there.iter().any(|(other, end)| other == *name && end.as_deref() == Some("failure"))));
+        }
+    }
+    Ok(false)
 }
 
 /// The newest review status of a commit. Only this list says who posted a status.

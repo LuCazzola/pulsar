@@ -17,8 +17,10 @@ use contract::GitHub;
 use contract::github::{CLIENT_ID, bot, key, owner, stranger};
 use desk::hands::Environment;
 use desk::{Desk, Hands, Locks, Moment, Name, Project, after};
+use github::Policy;
 use github::api::Api;
 use github::app::Bot;
+use github::reviews::rounds;
 use jobs::place::{Nickname, Place};
 use serde_json::{Value, json};
 
@@ -174,8 +176,8 @@ impl Stage {
             self.answers(&format!("/commits/{sha}/pulls"), json!([one]));
             let runs = match pull.check {
                 "none" => json!([]),
-                "pending" => json!([{"status": "in_progress", "conclusion": null}]),
-                end => json!([{"status": "completed", "conclusion": end}]),
+                "pending" => json!([{"name": "tests", "status": "in_progress", "conclusion": null}]),
+                end => json!([{"name": "tests", "status": "completed", "conclusion": end}]),
             };
             self.answers(&format!("/commits/{sha}/check-runs"), json!({"check_runs": runs}));
             self.answers(&format!("/pulls/{number}/files"), json!([{"filename": format!("src/{number}.py")}]));
@@ -900,6 +902,131 @@ fn a_second_send_back_names_the_rule_that_is_broken() {
     let mut named = plain.clone();
     named["body"] = json!("1. It fails.\n\n## General rule\n\nEach empty input is refused.");
     assert_eq!(reviewer.does(&named), "#9 is sent back");
+}
+
+/// One pull request that the reviewer sends back again and again, with what GitHub keeps of each verdict.
+struct SentBack<'s> {
+    stage: &'s Stage,
+    reviewer: Session<'s>,
+    work: Work,
+    comments: Vec<Value>,
+}
+
+impl<'s> SentBack<'s> {
+    fn new(stage: &'s Stage) -> SentBack<'s> {
+        let work = stage.finished(9);
+        SentBack { stage, reviewer: stage.session("reviewer", "review"), work, comments: Vec::new() }
+    }
+
+    /// The request of one send-back, typed by the reviewer for the head that GitHub has now.
+    fn asks(&self, reason: Option<&str>) -> Value {
+        self.stage.pulls(&[&self.work]);
+        self.stage.answers("/issues/9/comments", json!(self.comments));
+        self.reviewer.types("verdict", 9, false, &[&self.work.sha]);
+        let mut request = verdict(&self.work, false);
+        request["reason"] = json!(reason);
+        request["body"] = json!("1. It fails.\n\n## General rule\n\nEach empty input is refused.");
+        request
+    }
+
+    /// Send it back, keep what was posted, and push the next commit.
+    fn send(&mut self, reason: Option<&str>) -> String {
+        let said = self.reviewer.does(&self.asks(reason));
+        let posted = self.stage.sent("POST", "/issues/9/comments").pop().expect("a comment");
+        self.comments.push(comment_of(bot(), posted["body"].as_str().expect("its text")));
+        let mut status = self.stage.sent("POST", &format!("/statuses/{}", self.work.sha)).pop().expect("a status");
+        status["creator"] = bot();
+        self.stage.answers(&format!("/commits/{}/statuses", self.work.sha), json!([status]));
+        self.work.sha = self.stage.on_github(&self.work.branch, &format!("src/again{}.py", self.comments.len()));
+        said
+    }
+
+    /// What a builder reads behind the word of the review.
+    fn rounds(&self) -> String {
+        self.stage.answers("/issues/9/comments", json!(self.comments));
+        let hands = self.reviewer.hands().expect("the runner's hands");
+        let api = hands.github();
+        let policy = Policy::by_settings(api, &Table::new(), bot()["login"].as_str().expect("a login"), 0).expect("a policy");
+        rounds(api, &policy, 9, "").expect("a count").said()
+    }
+}
+
+/// Two rounds and a conflict ask nobody, and three rounds ask the owner. So do five conflicts with no round between.
+#[test]
+fn a_conflict_uses_up_no_review_round() {
+    let stage = Stage::new();
+    let mut pull = SentBack::new(&stage);
+    pull.send(None);
+    pull.send(None);
+    pull.work.mergeable = false;
+    let said = pull.send(Some("conflict"));
+    assert!(said.contains("no review round"), "{said}");
+    assert!(pull.comments[2]["body"].as_str().expect("its text").contains("Take the target in"));
+    assert_eq!(pull.rounds(), ", rounds: 2");
+    pull.work.mergeable = true;
+    pull.send(None);
+    assert_eq!(pull.rounds(), ", rounds: 3, ask the owner");
+
+    let stage = Stage::new();
+    let mut pull = SentBack::new(&stage);
+    pull.work.mergeable = false;
+    for _ in 0..4 {
+        pull.send(Some("conflict"));
+    }
+    // A real round starts the count in a row again.
+    pull.work.mergeable = true;
+    pull.send(None);
+    pull.work.mergeable = false;
+    for _ in 0..4 {
+        pull.send(Some("conflict"));
+    }
+    assert_eq!(pull.rounds(), ", rounds: 1");
+    pull.send(Some("conflict"));
+    assert_eq!(pull.rounds(), ", rounds: 1, ask the owner");
+}
+
+/// The program sees the same as the reason says, or nothing is posted.
+#[test]
+fn a_reason_that_github_does_not_show_is_refused() {
+    let stage = Stage::new();
+    let mut pull = SentBack::new(&stage);
+    let refused = |pull: &SentBack, reason: &str, words: &str| {
+        pull.reviewer.refused(&pull.asks(Some(reason)), words);
+    };
+    refused(&pull, "conflict", "has no conflict");
+    refused(&pull, "taste", "`conflict` or `ci`");
+    refused(&pull, "ci", "a review round");
+    let mut approval = pull.asks(Some("conflict"));
+    approval["approve"] = json!(true);
+    pull.reviewer.types("verdict", 9, true, &[&pull.work.sha]);
+    pull.reviewer.refused(&approval, "not for an approval");
+
+    // A check that failed here only counts. One that fails on the target too does not.
+    let runs = |sha: &str, all: &[(&str, &str, &str)]| {
+        let all: Vec<Value> = all.iter().map(|(name, status, end)| json!({"name": name, "status": status, "conclusion": end})).collect();
+        stage.answers(&format!("/commits/{sha}/check-runs"), json!({"check_runs": all}));
+    };
+    stage.answers("/commits", json!([{"sha": "a".repeat(40)}, {"sha": "b".repeat(40)}]));
+    runs(&"a".repeat(40), &[("linux", "in_progress", "")]);
+    runs(&"b".repeat(40), &[("linux", "completed", "failure"), ("arm", "completed", "success")]);
+    for own in [
+        &[("arm", "completed", "failure")][..],
+        &[("linux", "completed", "failure"), ("arm", "completed", "failure")],
+        &[("linux", "completed", "failure"), ("arm", "in_progress", "")],
+    ] {
+        let request = pull.asks(Some("ci"));
+        runs(&pull.work.sha, own);
+        pull.reviewer.refused(&request, "a review round");
+    }
+    assert!(stage.sent("POST", "/issues/9/comments").is_empty(), "a refused verdict posts nothing");
+
+    for theirs in [&[("linux", "completed", "failure")][..], &[("arm", "completed", "cancelled"), ("new", "completed", "timed_out")]] {
+        let request = pull.asks(Some("ci"));
+        runs(&pull.work.sha, theirs);
+        assert_eq!(pull.reviewer.does(&request), "#9 is sent back for the CI. This is no review round");
+        pull.work.sha = stage.on_github(&pull.work.branch, &format!("src/{}.py", theirs.len()));
+    }
+    assert_eq!(stage.sent("PATCH", "/issues/9").pop(), Some(json!({"labels": ["changes-requested"]})));
 }
 
 /// With listed security work, a send-back of a task with attack cases names the line that fails, or posts nothing.

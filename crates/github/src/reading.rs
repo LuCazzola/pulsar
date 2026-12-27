@@ -9,7 +9,7 @@ use crate::blocks;
 use crate::data::{Comment, Issue, Pull, Run};
 use crate::gh::quoted;
 use crate::milestones::{is_bucket, rank_of};
-use crate::reviews::review_of;
+use crate::reviews::{review_of, rounds};
 use crate::trust::{Whose, word};
 use crate::writers::{Writers, as_written, comments_of};
 use crate::writing::UNSEEN;
@@ -193,8 +193,10 @@ pub fn pulls(gh: &Gh, policy: &Policy, session: Option<&Session>) -> Result<Vec<
         }
         let (review, checks) = review_of(gh, &pull.head.sha, policy)?;
         let changed = writers.stranger(pull.number).is_some();
+        let back = review == "failure" && policy.whose(pull) == Whose::Agent;
+        let count = if back { rounds(gh, policy, pull.number, "")?.said() } else { String::new() };
         lines.push(format!(
-            "{number} {says}, review: {}, checks: {}, head {}, {} into {}: {}",
+            "{number} {says}, review: {}{count}, checks: {}, head {}, {} into {}: {}",
             if review.is_empty() { "none" } else { &review },
             checks.word(),
             pull.head.sha,

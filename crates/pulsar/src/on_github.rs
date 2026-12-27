@@ -155,6 +155,9 @@ pub enum Command {
         approve: bool,
         #[arg(long)]
         send_back: bool,
+        /// Why a send-back is no review round, `conflict` or `ci`: only when nothing else must change
+        #[arg(long, value_name = "WORD", conflicts_with = "approve")]
+        reason: Option<String>,
         /// What you checked, or the numbered list of what must change
         #[arg(long, value_name = "FILE")]
         text: PathBuf,
@@ -376,9 +379,9 @@ pub fn run(computer: &Computer, command: Command) -> Result<()> {
             let branch = pushing::branch_or_here(here, branch, "pull")?;
             computer.tell(session.ask("pull", json!({"branch": branch, "title": title, "body": text_of(&body)?.trim()}))?);
         }
-        Command::Verdict { number, approve, send_back: _, text, commit } => {
+        Command::Verdict { number, approve, send_back: _, reason, text, commit } => {
             let session = Session::needed("verdict")?;
-            let given = json!({"number": number, "sha": commit, "approve": approve, "body": text_of(&text)?.trim()});
+            let given = json!({"number": number, "sha": commit, "approve": approve, "reason": reason, "body": text_of(&text)?.trim()});
             computer.tell(session.ask("verdict", given)?);
         }
         Command::Merge { number } => computer.tell(Session::needed("merge")?.ask("merge", json!({"number": number}))?),

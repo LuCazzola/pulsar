@@ -262,7 +262,17 @@ fn work_that_was_sent_back_goes_to_review_again_with_a_new_commit_only() {
     let pull = stage.work(5);
     stage.pulls(&[&pull]);
     let sends_back = "pulsar verdict 5 --send-back --text .pulsar-run/say.md";
-    stage.session("reviewer", vec![stage.reads(&pull.sha), stage.file(".pulsar-run/say.md", "The list is empty."), does(sends_back)]);
+    // The pull request merges cleanly, so no reason spares it its round.
+    let spared = format!("{sends_back} --reason conflict");
+    let said = [stage.reads(&pull.sha), stage.file(".pulsar-run/say.md", "The list is empty."), refused(spared), does(sends_back)];
+    stage.session("reviewer", said.into());
+    // The fake GitHub does not list what was posted, so the case hands it back.
+    let posted = stage.world.github.requests().into_iter();
+    let mut posted = posted.filter(|call| call.method == "POST" && call.path == "/repos/acme/demo/issues/5/comments");
+    let verdict = posted.next_back().expect("its comment").body;
+    stage.comments(5, &[(bot(), verdict["body"].as_str().expect("its text"))]);
+    let read = stage.session("builder", vec![does("pulsar pulls")]);
+    assert!(read[0].contains("review: failure, rounds: 1, checks"), "the builder counts by hand: {}", read[0]);
 
     let open = stage.issue(5, bot(), &["changes-requested"]);
     stage.world.github.answer("GET /repos/acme/demo/issues", 200, json!([open]));
