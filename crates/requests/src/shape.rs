@@ -10,6 +10,7 @@ use github::milestones;
 use github::way::{Ask, Collection};
 use jiff::civil::Date;
 use jiff::{SignedDuration, Timestamp};
+use page::seal::Mark;
 use regex::Regex;
 use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Value};
@@ -121,6 +122,8 @@ pub struct Request {
     /// Its word in the page's list, for the log and the results.
     pub kind: &'static str,
     pub act: Act,
+    /// The device that says it sent this. A request with none is done the same way.
+    pub device: Option<Mark>,
 }
 
 /// Declares [`Act`], the list of requests and their reading. Each request stands here once: its word in the page's list, what it
@@ -232,7 +235,8 @@ impl Request {
         };
         let wanted: Vec<&str> = ["v", "id", "made", "do"].into_iter().chain(own.concat()).collect();
         let missing = || wanted.iter().copied().filter(|key| !given.contains_key(*key));
-        match given.keys().map(String::as_str).filter(|key| !wanted.contains(key)).min() {
+        // `device` is the one key that a request may have or not: an older page sends none.
+        match given.keys().map(String::as_str).filter(|key| !wanted.contains(key) && *key != "device").min() {
             Some(odd) => {
                 let first = missing().chain([odd]).min().unwrap_or(odd);
                 return No::because(format!("The request has the wrong keys: {}.", first.chars().take(40).collect::<String>()));
@@ -252,6 +256,10 @@ impl Request {
             };
             No(format!("The request's {key} is not valid.{why}"))
         })?;
+        let device = given.get("device").map(|value| value.as_str().and_then(Mark::read));
+        if device == Some(None) {
+            return No::because("The request's device is not valid.");
+        }
         let Some(made) = made(&given) else { return No::because("The request has no valid time.") };
         if now.duration_since(made.min(pushed)) > VALID {
             return No::because("The request is older than 24 hours, so it was dropped. Send it again.");
@@ -259,7 +267,7 @@ impl Request {
         if made.duration_since(now) > AHEAD {
             return No::because("The request comes from the future: check the clock of the phone or of the computer.");
         }
-        Ok(Request { kind, act })
+        Ok(Request { kind, act, device: device.flatten() })
     }
 }
 

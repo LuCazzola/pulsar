@@ -28,6 +28,8 @@ export class Problem extends Error {
   constructor(kind, wait = 0) { super(kind); this.kind = kind; this.wait = wait; }
 }
 
+// What this device names itself by in a request, as `Mark::of` in crates/page/src/seal.rs makes it. It is a hash of the token, and no proof.
+export const markOf = async token => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`pulsar device ${token}`))).slice(0, 8), b => b.toString(16).padStart(2, '0')).join('');
 const base64 = bytes => btoa(Array.from(bytes, b => String.fromCharCode(b)).join(''));
 const pause = ms => new Promise(done => setTimeout(done, ms));
 
@@ -41,7 +43,7 @@ const nameIn = bytes => {
 
 // `first`: this token is new here, so what it opens is looked at. `secret`: the code of the secret, "" or none from a computer with an older pulsar.
 export async function connect(token, first, secret) {
-  const opens = secret ? await keys(secret) : null;
+  const opens = secret ? await keys(secret) : null, device = await markOf(token);
   async function call(path, {method = 'GET', etag, raw, body, last} = {}) {
     let r;
     try {
@@ -116,9 +118,10 @@ export async function connect(token, first, secret) {
       return new Blob([bytes]);
     },
     // The file of a request, sealed: a request never goes out plain. It is made once, so that a second try sends the same bytes.
-    async seal(place, body) {
+    // `marked`: the computer there takes the mark of the device.
+    async seal(place, body, marked) {
       if (!opens) throw new Problem('nosecret');
-      return base64(await seal(opens, place, body.id, new TextEncoder().encode(JSON.stringify(body))));
+      return base64(await seal(opens, place, body.id, new TextEncoder().encode(JSON.stringify(marked ? {...body, device} : body))));
     },
     // One new file in one commit. The same request can be sent again: its name is its id, and the computer runs an id once.
     async send(place, id, content, last) {
