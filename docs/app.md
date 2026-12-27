@@ -2,7 +2,7 @@
 
 `pulsar open` opens the app in the browser of this computer. After `pulsar install`, the app menu has its icon too. The app shows your [places for jobs](#places), and one place for each later screen.
 
-It runs in the background, and stops after 30 minutes without a request from you. A second `pulsar open` opens one more tab, and the first tab goes on. With no screen, such as in a remote shell, the command says so and ends.
+It runs in the background, and stops after 30 minutes without a request from you. A second `pulsar open` opens one more tab, and the first tab goes on. A tab whose app has stopped says at the next act on Places that the app does not answer. With no screen, such as in a remote shell, the command says so and ends.
 
 ## Places
 

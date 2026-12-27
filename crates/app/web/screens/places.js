@@ -3,16 +3,19 @@
 addScreen("Places", placesScreen);
 
 function placesScreen(screen) {
-  const said = element("div"), list = element("div"), add = element("div");
-  said.className = "said";
-  said.tabIndex = -1;
-  said.setAttribute("aria-live", "polite");
-  screen.append(said, list, add);
+  // The answer to the person's last act, and under it the lines of the long act: a running one never writes over an answer.
+  const answered = region(), work = region(), list = element("div"), add = element("div");
+  screen.append(answered, work, list, add);
   let timer;
 
-  const tell = (title, lines, note) => {
-    said.replaceChildren(element("h3", title), element("pre", lines.join("\n")));
-    if (note) said.append(element("p", note));
+  const tell = (where, title, lines, note) => {
+    where.replaceChildren(element("h3", title), element("pre", lines.join("\n")));
+    if (note) where.append(element("p", note));
+  };
+  // The app stops after a time with no request, and an open tab does not see it: each request can find nobody there.
+  const silent = (where, title, lines, what) => {
+    tell(where, title, lines, "The app does not answer. " + what + " Open it with its icon, or run `pulsar open`.");
+    where.focus();
   };
   const read = async () => JSON.parse(await window.get("/places"));
   const draw = (places) => {
@@ -24,25 +27,54 @@ function placesScreen(screen) {
   };
   // While a long act runs, only its lines change: what the person types elsewhere stays. The places are drawn when the
   // screen opens and when the act ends.
+  let running;
   const watch = async (opened) => {
     clearTimeout(timer);
-    const places = await read(), work = places.work;
-    const running = Boolean(work) && work.ok === null;
-    if (work) tell(work.title, work.lines, running ? "It runs. You can leave this screen." : work.ok ? "Done." : "It did not work.");
+    let places;
+    try {
+      places = await read();
+    } catch {
+      // What ran when the app last answered has no known end.
+      return running
+        ? silent(work, running.title, running.lines, "What it runs may not have ended.")
+        : silent(answered, "No answer", [], "The places are not shown as they are now.");
+    }
+    const last = places.work;
+    running = last && last.ok === null ? last : undefined;
+    if (last) tell(work, last.title, last.lines, running ? "It runs. You can leave this screen." : last.ok ? "Done." : "It did not work.");
     if (opened || !running) draw(places);
-    if (running && said.isConnected) timer = setTimeout(watch, 500);
-    else if (!opened && !running) said.focus();
+    if (running && work.isConnected) timer = setTimeout(watch, 500);
+    else if (!opened && !running) work.focus();
   };
   const act = async (request) => {
-    const answer = await window.send(request);
+    answered.replaceChildren();
+    let answer;
+    try {
+      answer = await window.send(request);
+    } catch {
+      return silent(answered, "No answer", [], "It is not known whether it was done.");
+    }
     if (answer.started) return watch();
-    tell(answer.ok ? "Done" : "Not done", answer.lines);
-    draw(await read());
-    said.focus();
+    tell(answered, answer.ok ? "Done" : "Not done", answer.lines);
+    try {
+      draw(await read());
+    } catch {
+      return silent(answered, answer.ok ? "Done" : "Not done", answer.lines, "The places are not shown as they are now.");
+    }
+    answered.focus();
   };
   add.append(addForm(act));
   watch(true);
 }
+
+// A part that says what happened. A screen reader reads each change.
+const region = () => {
+  const made = element("div");
+  made.className = "said";
+  made.tabIndex = -1;
+  made.setAttribute("aria-live", "polite");
+  return made;
+};
 
 const warning = (text) => {
   const made = element("p", text);

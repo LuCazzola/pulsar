@@ -124,3 +124,57 @@ test('the places show while a test runs', async () => {
   const page = await places({title: 'Test gpu-1', lines: ['the test is on its way'], ok: null});
   assert.match(words(page.screen), /Test gpu-1 the test is on its way It runs\..*gpu-1/);
 });
+
+// The app stops after some idle time, and an open tab meets a `fetch` that rejects.
+const closed = async () => { throw new TypeError('Failed to fetch'); };
+const later = () => new Promise(done => setTimeout(done, 20));
+
+// The screen with a program that each case steers, and a timer that the case fires by hand.
+async function steered(program) {
+  const screen = element('section'), timers = [];
+  const context = vm.createContext({setTimeout: act => timers.push(act), clearTimeout: () => {}});
+  context.window = program;
+  context.document = {createElement: tag => Object.assign(element(tag), {focus() {}, isConnected: true})};
+  vm.runInContext(read('app.js') + read('screens/places.js') + 'screens[0].show', context)(screen);
+  await later();
+  const press = async name => {
+    all(screen).find(one => one.tag === 'button' && (one.attributes['aria-label'] ?? one.textContent) === name).click();
+    await later();
+  };
+  const tick = async () => { timers.shift()(); await later(); };
+  return {screen, press, tick, shown: () => words(screen)};
+}
+const answer = work => async () => JSON.stringify({list: [PLACE], faults: [], damaged: [], work});
+const GONE = /The app does not answer\..*`pulsar open`/;
+
+test('an act says that the app does not answer', async () => {
+  const page = await steered({get: answer(null), send: closed});
+  await page.press('Stop j1');
+  assert.match(page.shown(), GONE);
+  assert.match(page.shown(), /not known whether it was done/);
+});
+
+test('the screen says that the app does not answer when it opens', async () => {
+  const page = await steered({get: closed, send: closed});
+  assert.match(page.shown(), GONE);
+});
+
+test('a test that ran is not shown as ended when the app stops answering', async () => {
+  const program = {get: answer({title: 'Test gpu-1', lines: ['on its way'], ok: null}), send: closed};
+  const page = await steered(program);
+  program.get = closed;
+  await page.tick();
+  assert.match(page.shown(), GONE);
+  assert.match(page.shown(), /Test gpu-1 on its way/);
+  assert.doesNotMatch(page.shown(), /Done\.|It did not work|It runs\./);
+});
+
+test('the answer to an act stays while a test runs', async () => {
+  const program = {get: answer({title: 'Test gpu-1', lines: ['on its way'], ok: null}),
+    send: async () => ({ok: false, lines: ['`jobs` needs a number above 0']})};
+  const page = await steered(program);
+  await page.press('Save limits gpu-1');
+  await page.tick();
+  assert.match(page.shown(), /Not done `jobs` needs a number above 0/);
+  assert.match(page.shown(), /on its way/);
+});
