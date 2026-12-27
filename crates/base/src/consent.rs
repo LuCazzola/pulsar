@@ -471,6 +471,12 @@ fn lived_here(computer: &Computer, repo: &str) -> bool {
     ready || routines::of(computer, repo).iter().any(|routine| routine.constellation().is_some())
 }
 
+/// Note that something waits for the person's yes, so the page and the app show it. The yes, or a later [`check`] that finds
+/// nothing to accept, takes the note away.
+pub(crate) fn waits(computer: &Computer, repo: &str, why: &str) -> Result<()> {
+    trouble::note(computer, repo, KEY, why, None)
+}
+
 /// A fault when the settings on the default branch are not accepted on this computer: then nothing may start.
 pub fn check(computer: &Computer, clone: &Clone) -> Result<()> {
     let repo = &clone.repo;

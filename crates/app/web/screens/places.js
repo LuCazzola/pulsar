@@ -142,16 +142,17 @@ function card(place, act, open) {
   if (place.login) made.append(warning("It needs a login. Run this in a terminal:"), command(place.login));
   const running = place.jobs.filter((job) => job.active).map((job) => job.name);
   made.append(element("p", running.length ? "Runs now: " + running.join(", ") : "Nothing runs now."), weekPart(place));
-  const test = testPart(place, act);
+  const test = testPart(place, act, () => show(true));
   const settings = classed(element("div"), "apart");
   settings.append(test.fields, limitsPart(place, act), sharesPart(place, act), removePart(place, act));
   settings.hidden = !open.has(name);
-  const change = button("Change", name, () => {
-    settings.hidden = !settings.hidden;
-    if (settings.hidden) open.delete(name);
-    else open.add(name);
-    change.setAttribute("aria-expanded", String(!settings.hidden));
-  });
+  const show = (shown) => {
+    settings.hidden = !shown;
+    if (shown) open.add(name);
+    else open.delete(name);
+    change.setAttribute("aria-expanded", String(shown));
+  };
+  const change = button("Change", name, () => show(settings.hidden));
   change.setAttribute("aria-expanded", String(!settings.hidden));
   made.append(box("div", "act", change, test.button), test.result, jobsPart(place, act), settings);
   return made;
@@ -173,7 +174,8 @@ function weekPart(place) {
   return made;
 }
 
-function testPart(place, act) {
+// `reveal` opens the closed fields, for a test that needs one of them first.
+function testPart(place, act, reveal) {
   const name = place.name, result = element("div");
   const words = {never: "Not tested.", failed: "The last test failed.", passed: "The last test passed.",
                  changed: "The file changed since the last test."};
@@ -184,8 +186,14 @@ function testPart(place, act) {
   const typed = field("To allow the network, type the nickname", "", name);
   const fields = row(gpus.wrap);
   if (place.network) fields.append(typed.wrap);
-  return {result, fields, button: button("Test", name, () =>
-    act({act: "test", name, gpus: gpus.input.value, typed: typed.input.value}, [gpus.input, typed.input]))};
+  return {result, fields, button: button("Test", name, () => {
+    if (place.network && !typed.input.value.trim()) {
+      reveal();
+      typed.input.focus();
+      return;
+    }
+    act({act: "test", name, gpus: gpus.input.value, typed: typed.input.value}, [gpus.input, typed.input]);
+  })};
 }
 
 function jobsPart(place, act) {

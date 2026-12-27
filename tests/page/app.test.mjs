@@ -195,10 +195,11 @@ async function places(work) {
     get: async () => JSON.stringify({list: [PLACE], faults: [{name: 'bad', why: 'no kind'}], damaged: [], work}),
     send: async act => (sent.push(JSON.parse(JSON.stringify(act))), {ok: false, lines: ['no']}),
   };
-  context.document = {createElement: tag => Object.assign(element(tag), {focus() {}, isConnected: true})};
+  let focused;
+  context.document = {createElement: tag => Object.assign(element(tag), {focus() { focused = this; }, isConnected: true})};
   vm.runInContext(read('app.js') + read('screens/places.js') + 'screens[0].show', context)(screen);
   await new Promise(done => setTimeout(done, 20));
-  return {screen, sent, nodes: () => all(screen)};
+  return {screen, sent, nodes: () => all(screen), focused: () => focused};
 }
 
 test('the screen of the places names each control, and sends what the person chose', async () => {
@@ -227,6 +228,24 @@ test('the screen of the places names each control, and sends what the person cho
   await press('Remove gpu-1');
   assert.equal(page.sent.length, count, 'it was removed before the yes');
   assert.deepEqual(await press('Yes, remove gpu-1'), {act: 'remove', name: 'gpu-1'});
+});
+
+test('Test of a place with the network leads to the field that allows it', async () => {
+  const page = await places(null);
+  const named = name => page.nodes().find(one => one.attributes['aria-label'] === name);
+  const settings = page.nodes().find(one => one.className === 'apart' && one.hidden);
+  assert.ok(settings, 'the settings are not closed at first');
+  named('Test gpu-1').click();
+  await later();
+  assert.deepEqual(page.sent, [], 'a test with no nickname goes out, and the program can only refuse it');
+  assert.equal(settings.hidden, false);
+  assert.equal(named('Change gpu-1').attributes['aria-expanded'], 'true');
+  const typed = named('To allow the network, type the nickname of gpu-1');
+  assert.equal(page.focused(), typed);
+  typed.value = 'gpu-1';
+  named('Test gpu-1').click();
+  await later();
+  assert.deepEqual(page.sent, [{act: 'test', name: 'gpu-1', gpus: '0', typed: 'gpu-1'}]);
 });
 
 test('the places show while a test runs', async () => {
