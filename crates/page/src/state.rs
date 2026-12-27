@@ -150,23 +150,29 @@ pub fn small(computer: &Computer, repo: &str, full: &str, said: &str) -> Result<
     }))
 }
 
+/// How the last run of a constellation stopped, and since when. None when it worked, or while a run is at work.
+pub(crate) fn stopped(computer: &Computer, routine: &Routine) -> Result<Option<(String, String)>> {
+    let Some(name) = routine.constellation() else { return Ok(None) };
+    let Ok(Some(last)) = runs::last(computer, routine.id()) else { return Ok(None) };
+    let what = match last.text("outcome") {
+        "success" | "paused" => return Ok(None),
+        "preflight-failed" => "did not start",
+        "budget" => "stopped at the budget",
+        "blocked" => "is blocked",
+        _ => "stopped",
+    };
+    if runs::active(computer, routine)?.is_some() {
+        return Ok(None);
+    }
+    let name = name.split('-').map(capital).collect::<Vec<_>>().join("-");
+    Ok(Some((format!("{name} {what}: {}", run_line(last.table(), TROUBLE)), last.text("started").into())))
+}
+
 /// What does not run, and why. That of a run goes away when the next run works.
 fn troubles(computer: &Computer, repo: &str, full: &str, routines: &[Routine]) -> Result<Vec<Value>> {
     let mut found = trouble::noted(computer, repo);
     for routine in routines.iter().filter(|routine| routine.enabled()) {
-        let Some(name) = routine.constellation() else { continue };
-        let Ok(Some(last)) = runs::last(computer, routine.id()) else { continue };
-        let what = match last.text("outcome") {
-            "success" | "paused" => continue,
-            "preflight-failed" => "did not start",
-            "budget" => "stopped at the budget",
-            "blocked" => "is blocked",
-            _ => "stopped",
-        };
-        if runs::active(computer, routine)?.is_none() {
-            let name = name.split('-').map(capital).collect::<Vec<_>>().join("-");
-            found.push((format!("{name} {what}: {}", run_line(last.table(), TROUBLE)), last.text("started").into()));
-        }
+        found.extend(stopped(computer, routine)?);
     }
     Ok(timed(computer, repo, full, found))
 }

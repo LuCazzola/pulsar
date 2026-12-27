@@ -1,15 +1,19 @@
 //! What `pulsar list`, `logs` and `status` show.
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use base::repository::Clone;
 use base::routines::{self, Routine};
 use base::text::{cut, json, plain_line};
-use base::{Computer, Result, Table, limit, local, pause, runs, set, tables, trouble};
+use base::{Computer, Fault, Result, Table, limit, local, pause, runs, set, tables, trouble};
 use github::branches::{self, Look};
 use github::data::Milestone;
 use github::lines::marks;
 use github::milestones::is_bucket;
 use github::{Gh, Policy};
+use jiff::Timestamp;
+use page::Age;
+use page::overview::{self, Ask, Kind, Overview, Repo};
 use page::secret;
 use page::setup::Setup;
 use run::waiting::Tasks;
@@ -121,6 +125,67 @@ pub fn status(computer: &Computer, repo: &str) -> Result<()> {
         Ok(waiting) => waiting.iter().for_each(|text| computer.tell(text)),
     }
     Ok(())
+}
+
+/// The most time that `status --all` waits for GitHub.
+const GITHUB: Duration = Duration::from_secs(20);
+
+/// What needs the person now, then how each repository works.
+pub fn all(computer: &Computer) -> Result<()> {
+    let program = std::env::current_exe().map_err(|error| Fault::new(format!("pulsar does not find its own program: {error}")))?;
+    computer.tell(said(&overview::look(computer, &Ask { program: &program, within: GITHUB })));
+    Ok(())
+}
+
+fn said(all: &Overview) -> String {
+    let since = |since: Option<Timestamp>| since.map_or_else(String::new, |since| format!(", since {}", limit::words(since)));
+    let old: Vec<&str> = all.repos.iter().filter(|repo| repo.questions != Age::Current).map(|repo| repo.name.as_str()).collect();
+    let whole = old.is_empty() && all.repos.iter().all(|repo| repo.faults.is_empty());
+    let first = match all.needs.len() {
+        0 if all.repos.is_empty() => "Nothing needs you: no repository has a routine on this computer.".into(),
+        0 if whole => "Nothing needs you.".into(),
+        0 => "Nothing that this computer could read needs you.".into(),
+        1 => "1 thing needs you:".into(),
+        many => format!("{many} things need you:"),
+    };
+    let mut out = vec![first];
+    for need in &all.needs {
+        let what = match need.kind {
+            Kind::Paused => "paused",
+            Kind::Settings => "settings wait for your yes",
+            Kind::Stopped => "stopped",
+            Kind::Question => "a question",
+        };
+        out.push(format!("\n{}: {what}{}\n  {}\n  next: {}", need.repo, since(need.since), need.text, need.next));
+    }
+    if !all.repos.is_empty() {
+        out.push(String::new());
+        out.extend(all.repos.iter().map(works));
+    }
+    if !old.is_empty() {
+        out.push(format!("GitHub gave no new answer for {}, so questions there can be old or missing.", old.join(", ")));
+    }
+    if !all.news.is_empty() {
+        out.push("\nnews:".into());
+        out.extend(all.news.iter().map(|news| format!("  {}: {}{}", news.repo, news.text, since(news.since))));
+    }
+    out.join("\n")
+}
+
+/// One line for one repository.
+fn works(repo: &Repo) -> String {
+    let mut parts = vec![format!("{} of {} constellations on", repo.on, repo.constellations)];
+    if repo.paused {
+        parts.push("paused".into());
+    }
+    if let Some(until) = repo.waits_until {
+        parts.push(format!("its account waits until {}", limit::words(until)));
+    }
+    if !repo.at_work.is_empty() {
+        parts.push(format!("at work: {}", repo.at_work.join(", ")));
+    }
+    parts.extend(repo.faults.iter().map(|fault| format!("not read: {fault}")));
+    format!("{}: {}", repo.name, parts.join(", "))
 }
 
 /// The branch of each open goal, the same facts that the control page shows.

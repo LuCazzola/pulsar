@@ -105,6 +105,12 @@ enum Command {
     Status {
         #[arg(default_value = "")]
         repo: String,
+        /// What needs you now, in all repositories of this computer
+        #[arg(long, conflicts_with = "repo")]
+        all: bool,
+        /// What `--all` starts for each repository whose questions are old
+        #[arg(long, hide = true, requires = "all", default_value = "")]
+        refresh: String,
     },
     /// Stop every run for a repository
     Pause {
@@ -411,7 +417,13 @@ fn run(computer: &Arc<Computer>, command: Command) -> Result<ExitCode> {
         Command::Review { pr, repo } => review::review(computer, &routines::named_or_here(computer, &repo)?, pr)?.ends(),
         Command::List => show::list(computer)?.ends(),
         Command::Logs { id, n } => show::logs(computer, &id, n)?.ends(),
-        Command::Status { repo } => show::status(computer, &routines::named_or_here(computer, &repo)?)?.ends(),
+        // The other repositories are no business of a session.
+        Command::Status { all: true, .. } if base::computer::in_session_of_an_agent() => {
+            return fail("`pulsar status --all` is the owner's; an agent session reads `pulsar status` of its own repository");
+        }
+        Command::Status { all: true, refresh, .. } if !refresh.is_empty() => ::page::overview::refresh(computer, &refresh)?.ends(),
+        Command::Status { all: true, .. } => show::all(computer)?.ends(),
+        Command::Status { repo, .. } => show::status(computer, &routines::named_or_here(computer, &repo)?)?.ends(),
         Command::Pause { repo } => {
             let repo = pause::known(computer, &repo)?;
             pause::put(computer, &repo)?;
