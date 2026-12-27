@@ -21,6 +21,9 @@ use base::{Computer, Fault, Result, Table, fail, tables};
 use rustix::fs::Mode;
 use serde_json::Value;
 
+use crate::accept::Asked;
+use crate::link::{new_state_repo, state_repo};
+use crate::plan::Number;
 use crate::project::{BRANCH, Project};
 use crate::record::Record;
 
@@ -86,17 +89,57 @@ pub fn shown(command: &[String]) -> String {
 type Gate = std::result::Result<String, Stop>;
 type Make = fn(&mut Setup, &dyn Person) -> std::result::Result<(), Stop>;
 
-/// What only the program that talks to the person can do.
+/// What the link asks its caller. The list is closed: a new one does not compile until each caller answers it.
+pub enum Question<'a> {
+    /// The yes to this plan, before anything changes.
+    Plan { number: &'a Number, plan: &'a Asked },
+    /// Run this command for the person, after their yes. [`Reply::Yes`]: it ran.
+    Command { why: &'a str, command: &'a [String] },
+    /// Make the agents' app with them, when there is a way to do that.
+    App { repo: &'a str },
+    /// Open a page where they see it, when they can see one.
+    Page { address: &'a str },
+    /// Whether they want the control page, in this private repository. It comes before the wait for their merge, and before
+    /// they hear that they can go: after that, nothing asks. [`Reply::Unasked`]: nobody is there to ask.
+    ControlPage { full: &'a str },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reply {
+    Yes,
+    No,
+    /// The question was not put to anybody.
+    Unasked,
+}
+
+/// What happens during a link, as data. Words of a repository or of GitHub in it are plain text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Step {
+    /// A gate was looked at. `command`: what the person can run to go on, empty without one.
+    Gate { name: &'static str, state: State, words: String, command: Vec<String> },
+    /// The pull request of the setup waits for their merge, and the link goes on by itself after it.
+    WaitsForMerge { address: String },
+    /// Nothing more is asked: the checks run, and the timers are made.
+    CanGo,
+    /// What putting the repository on the control page said.
+    ControlPage { said: Vec<String>, faults: Vec<String> },
+    /// A line that a part under the link has for the person, such as which settings this computer took. `fault`: it tells
+    /// of something that is wrong.
+    Said { line: String, fault: bool },
+    /// The gates are done. `yours`: those that wait for the person.
+    End { passed: usize, of: usize, yours: Vec<&'static str>, failed: bool },
+    /// The coding agent's skills. `by_hand`: the commands for the person when it did not take them.
+    Skills { agent: String, by_hand: Vec<String> },
+    /// Where the first milestone is written.
+    FirstMilestone { agent: String, on_page: bool },
+}
+
+/// The caller of a link: whoever can ask the person and show them the steps.
 pub trait Person {
-    /// Show this command and why, and run it after their yes. Whether it ran: not with nobody at the terminal.
-    fn offer(&self, why: &str, command: &[String]) -> bool;
-    /// Make the agents' app with them, when there is a way to do that here.
-    fn make_app(&self, repo: &str) -> Result<()>;
-    /// Open a page where they see it, when they can see one here.
-    fn open_page(&self, address: &str);
-    /// Whether they want the control page, when that is still to ask: None when there is nothing to ask. It comes before
-    /// the wait for their merge, and before they hear that they can go: after that, nothing asks.
-    fn last_question(&self) -> Option<bool>;
+    fn ask(&self, question: Question) -> Result<Reply>;
+    fn tell(&self, step: &Step);
+    /// Whether to wait on for the merge. False ends the wait, and a second link goes on from there.
+    fn waits(&self) -> bool;
 }
 
 /// What a gate needs before it can be looked at.
@@ -106,22 +149,22 @@ enum Needs {
     All,
 }
 
-struct Step {
+struct Gated {
     name: &'static str,
     check: fn(&mut Setup) -> Gate,
     make: Option<Make>,
     needs: Needs,
 }
 
-const fn step(name: &'static str, check: fn(&mut Setup) -> Gate, make: Option<Make>, needs: &'static [&'static str]) -> Step {
-    Step { name, check, make, needs: Needs::These(needs) }
+const fn step(name: &'static str, check: fn(&mut Setup) -> Gate, make: Option<Make>, needs: &'static [&'static str]) -> Gated {
+    Gated { name, check, make, needs: Needs::These(needs) }
 }
 
-const fn after_all(name: &'static str, check: fn(&mut Setup) -> Gate, make: Option<Make>) -> Step {
-    Step { name, check, make, needs: Needs::All }
+const fn after_all(name: &'static str, check: fn(&mut Setup) -> Gate, make: Option<Make>) -> Gated {
+    Gated { name, check, make, needs: Needs::All }
 }
 
-const GATES: [Step; 20] = [
+const GATES: [Gated; 20] = [
     step("tools", computer::tools, None, &[]),
     step("github", computer::github, None, &[]),
     step("sandbox", computer::sandbox, None, &["tools"]),
@@ -144,11 +187,16 @@ const GATES: [Step; 20] = [
     after_all("health", last::health, None),
 ];
 
+/// Whether the person had the command of this stop run.
+fn offer(person: &dyn Person, stop: &Stop) -> bool {
+    matches!(person.ask(Question::Command { why: &plain_line(&stop.why), command: &stop.command }), Ok(Reply::Yes))
+}
+
 /// Before the plan: offer the tools and the GitHub login without which there is none.
 pub fn prepare(person: &dyn Person) {
     for stop in [computer::lacks_packages(), computer::lacks_login()].into_iter().flatten() {
         if !stop.command.is_empty() {
-            person.offer(&stop.why, &stop.command);
+            offer(person, &stop);
         }
     }
 }
@@ -166,7 +214,7 @@ pub enum State {
 }
 
 impl State {
-    fn word(self) -> &'static str {
+    pub fn word(self) -> &'static str {
         match self {
             State::Pass => "pass",
             State::Todo => "todo",
@@ -178,33 +226,38 @@ impl State {
 }
 
 /// Check one gate. With a person, offer them their command and make what is missing, each once, and check again.
-fn settle(setup: &mut Setup, step: &Step, person: Option<&dyn Person>) -> (State, String) {
+fn settle(setup: &mut Setup, step: &Gated, person: Option<&dyn Person>) -> (State, String, Vec<String>) {
     let state = |who| if who == Who::You { State::You } else { State::Fail };
     let (mut offered, mut make) = (Vec::new(), step.make);
     loop {
         let stop = match (step.check)(setup) {
-            Ok(found) => return (State::Pass, found),
+            Ok(found) => return (State::Pass, found, Vec::new()),
             Err(stop) => stop,
         };
         if let Some(person) = person.filter(|_| stop.measured) {
-            if !stop.command.is_empty() && !offered.contains(&stop.command) && person.offer(&stop.why, &stop.command) {
+            if !stop.command.is_empty() && !offered.contains(&stop.command) && offer(person, &stop) {
                 offered.push(stop.command);
                 continue;
             }
             if let Some(make) = make.take() {
                 match make(setup, person) {
                     Ok(()) => continue,
-                    Err(failed) => return (state(failed.who), failed.said()),
+                    Err(failed) => return (state(failed.who), failed.said(), failed.command),
                 }
             }
         }
         let todo = stop.measured && stop.who == Who::Program && make.is_some();
-        return (if todo { State::Todo } else { state(stop.who) }, stop.said());
+        return (if todo { State::Todo } else { state(stop.who) }, stop.said(), stop.command);
     }
 }
 
-/// Go through the gates, and tell each. With a person this changes what is missing; without one it only looks.
-pub fn walk(setup: &mut Setup, person: Option<&dyn Person>) -> Vec<(&'static str, State)> {
+/// Some words of a gate come from the repository and from GitHub.
+pub(crate) fn plain(text: &str) -> String {
+    text.lines().map(plain_line).collect::<Vec<_>>().join("\n")
+}
+
+/// Go through the gates, and tell each. With `change`, ask and make what is missing; without it, only look.
+pub fn walk(setup: &mut Setup, person: &dyn Person, change: bool) -> Vec<(&'static str, State)> {
     let mut states: Vec<(&'static str, State)> = Vec::new();
     for step in &GATES {
         let needed = |name: &str| match step.needs {
@@ -212,17 +265,13 @@ pub fn walk(setup: &mut Setup, person: Option<&dyn Person>) -> Vec<(&'static str
             Needs::All => true,
         };
         let waits = states.iter().find(|(name, state)| *state != State::Pass && needed(name));
-        let (state, found) = match waits {
-            Some((first, _)) => (State::Wait, format!("after {first}")),
-            None => settle(setup, step, person),
+        let (state, found, command) = match waits {
+            Some((first, _)) => (State::Wait, format!("after {first}"), Vec::new()),
+            None => settle(setup, step, change.then_some(person)),
         };
         states.push((step.name, state));
-        if state != State::Wait || person.is_none() {
-            // Some of these words come from the repository and from GitHub.
-            let found = found.lines().map(plain_line).collect::<Vec<_>>().join("\n");
-            let after = if found.is_empty() { String::new() } else { format!(": {found}") };
-            setup.computer.tell(format!("{:5} {}{after}", state.word(), step.name));
-        }
+        let command = command.iter().map(|word| plain(word)).collect();
+        person.tell(&Step::Gate { name: step.name, state, words: plain(&found), command });
     }
     states
 }
@@ -248,10 +297,15 @@ impl<'a> Setup<'a> {
     /// Ask the last question, once for each setup: the record keeps the answer, so a run after a closed terminal asks
     /// nothing again. The answer, false before one.
     pub fn ask_last(&mut self, person: &dyn Person) -> Result<bool> {
+        // A person who has the page was asked before: the repository just goes on it.
         if !self.record.get("page").is_boolean()
-            && let Some(wanted) = person.last_question()
+            && state_repo(self.computer).is_empty()
+            && let Some(full) = new_state_repo(self.project.root())
         {
-            self.record.save([("page", Json::Switch(wanted))])?;
+            match person.ask(Question::ControlPage { full: &plain_line(&full) })? {
+                Reply::Unasked => {}
+                reply => self.record.save([("page", Json::Switch(reply == Reply::Yes))])?,
+            }
         }
         Ok(self.wants_page())
     }

@@ -1,6 +1,6 @@
 //! The plan of a setup: the exact changes under a number, and what the person reads of them.
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use base::ordered::{Json, Ordered};
 use base::repository::COLLECT;
@@ -17,8 +17,6 @@ use crate::project::{BRANCH, Project, Protection, wanted_labels};
 use crate::protection::{App, EVENT, OWNERS, needs_policy, policy};
 use crate::{facts, files as own_files};
 
-/// The program that runs, also after its file was replaced.
-const MYSELF: &str = "/proc/self/exe";
 const DIGITS: usize = 10;
 
 /// The number of a plan: the first digits of the mark of all that the plan says. It is part of a path, so it is nothing else.
@@ -80,7 +78,7 @@ pub fn make(project: &Project, given: &Json) -> Result<Plan> {
     sources.retain(|part, _| given.get(part).is_none());
     let protect = project.protections(App::Planned, answers.second_person)?;
     let events = answers.review.scope == "agents" && needs_policy(&about, |path| project.ask(path))?;
-    let program = fs::read(MYSELF).map_err(|error| Fault::at(Path::new(MYSELF), error))?;
+    let program = fs::read(&project.myself).map_err(|error| Fault::at(&project.myself, error))?;
     let environment = project.environment()?;
     let mut draft = Draft {
         project,

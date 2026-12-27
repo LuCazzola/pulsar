@@ -15,7 +15,7 @@ use repository::templates::SECTION;
 use super::{Gate, Person, Setup, Stop};
 use crate::answers::Answers;
 use crate::files as own_files;
-use crate::project::BRANCH;
+use crate::project::{BRANCH, SELF};
 
 /// Every file of the repository that the setup writes.
 fn managed() -> impl Iterator<Item = &'static str> {
@@ -120,7 +120,8 @@ fn changes(setup: &Setup) -> Result<Vec<own_files::Change>> {
 
 /// The guard's own test: it must refuse an agent's edit of the rules, exit 2.
 fn guard_works(setup: &Setup) -> Result<bool> {
-    let program = setup.computer.program()?;
+    let myself = &setup.project.myself;
+    let program = if myself == std::path::Path::new(SELF) { setup.computer.program()? } else { myself.clone() };
     let event = r#"{"tool_name": "Edit", "tool_input": {"file_path": ".skills/pulsar/RULES.md"}}"#;
     let root = setup.project.root();
     let mut guard = command(&program.display().to_string(), &["role-guard"], Some(root));
