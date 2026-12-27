@@ -765,12 +765,15 @@ fn a_timers_run_has_one_start_over_all_its_rounds() {
     let run = world.start(&["run", "demo-squad"]);
     // The run shows itself on the page too, so a look of the case can find it busy: it looks until the page has the round.
     let shown = |since: &Value| {
-        let running = || squad_of(&page.state())["running"].clone();
+        // One read for each look: the run publishes by itself between two reads.
+        let found = std::cell::RefCell::new(Value::Null);
         world.wait_for("the round on the page", || {
             page.publish();
-            running()["agent"] == "zoe" && running()["since"] != *since
+            found.replace(squad_of(&page.state())["running"].clone());
+            let running = found.borrow();
+            running["agent"] == "zoe" && running["since"] != *since
         });
-        running()
+        found.into_inner()
     };
     let first = shown(&Value::Null);
     // The times are in seconds, so the second round starts in a later one.
@@ -782,6 +785,90 @@ fn a_timers_run_has_one_start_over_all_its_rounds() {
     page.does("copy-stop", json!({"constellation": "squad", "started": start, "undo": false}));
     world.write("go-2", "");
     assert_eq!(run.end().code, Some(0));
+}
+
+/// `git` of the state repository runs `script` at each write of the state.
+fn at_each_write(world: &World, hook: &str, script: &str) {
+    let at = format!("state.git/hooks/{hook}");
+    world.write(&at, &format!("#!/bin/sh\n{script}\n"));
+    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+    std::fs::set_permissions(world.path(&at), mode).expect("a hook");
+}
+
+/// A constellation of `zoe` with two runs at each start.
+fn two_runs() -> World {
+    let world = team();
+    world.constellation("squad", "agents = [\"zoe\"]\nruns = 2\n");
+    world.sync();
+    world
+}
+
+#[test]
+fn a_stop_between_two_runs_of_a_timers_start_is_taken() {
+    let mut world = two_runs();
+    let page = world.with_page();
+    let world = page.world;
+    world.plays("zoe", json!([{"report": "Did it."}, {"report": "Did it."}]));
+    // The first write of the state is the one after the first run. It waits for the case.
+    let (between, go) = (world.path("between"), world.path("go"));
+    let wait = format!(": > '{}'; until [ -e '{}' ]; do sleep 0.05; done", between.display(), go.display());
+    at_each_write(world, "pre-receive", &wait);
+    let run = world.start(&["run", "demo-squad"]);
+    world.wait_for("the moment between the two runs", || between.exists());
+    let stopped = world.pulsar(&["stop", "squad"]);
+    world.write("go", "");
+    assert_eq!(stopped.code, Some(0), "{stopped:?}");
+    assert_eq!(run.end().code, Some(0));
+    assert_eq!(sessions_of(world, "zoe").len(), 1, "no second run starts");
+    let said: Vec<Value> = world.runs("demo-squad").iter().map(|record| record["summary"].clone()).collect();
+    assert_eq!(said.last(), Some(&json!("stopped by the person after run 1 of 2")), "{said:?}");
+}
+
+#[test]
+fn a_timers_start_shows_at_work_from_its_first_session_to_its_end() {
+    let mut world = two_runs();
+    let page = world.with_page();
+    let world = page.world;
+    world.plays("zoe", json!([{"report": "Did it."}, {"report": "Did it."}]));
+    // Each state that is written stays, under `refs/seen/`, in the order of the writes.
+    at_each_write(world, "post-receive", "git update-ref refs/seen/$(printf %03d $(git for-each-ref refs/seen | wc -l)) refs/heads/main");
+    assert_eq!(world.start(&["run", "demo-squad"]).end().code, Some(0));
+    assert_eq!(sessions_of(world, "zoe").len(), 2);
+    let kept = page.git(&["for-each-ref", "--format=%(objectname)", "refs/seen"], "");
+    let running: Vec<Value> = kept
+        .lines()
+        .map(|commit| {
+            page.git(&["update-ref", "refs/heads/main", commit], "");
+            squad_of(&page.state())["running"].clone()
+        })
+        .collect();
+    let (last, before) = running.split_last().expect("the run wrote the state");
+    assert!(!before.is_empty() && before.iter().all(|one| !one.is_null()), "{running:#?}");
+    assert!(last.is_null(), "{running:#?}");
+}
+
+#[test]
+fn each_end_of_a_timers_start_with_two_runs_shows_on_the_page() {
+    let did = || json!({"report": "Did it."});
+    for (end, sessions, stop) in [
+        ("after the last run", json!([did(), did()]), false),
+        ("after a failure", json!([{"error": true}]), false),
+        ("after a run with nothing to do", json!([idle()]), false),
+        ("after a stop", json!([null]), true),
+    ] {
+        let mut world = two_runs();
+        let page = world.with_page();
+        let world = page.world;
+        world.plays("zoe", if stop { json!([held(world, "go")]) } else { sessions });
+        let mut run = world.start(&["run", "demo-squad"]);
+        if stop {
+            run.until("the session", || (!sessions_of(world, "zoe").is_empty()).then_some(()));
+            assert_eq!(world.pulsar(&["stop", "squad"]).code, Some(0));
+            world.write("go", "");
+        }
+        run.end();
+        assert_eq!(squad_of(&page.state())["running"], Value::Null, "{end}");
+    }
 }
 
 #[test]
