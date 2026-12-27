@@ -46,7 +46,7 @@ pub fn look(install: &Install, clone: &Clone, config: &Table, sessions_held: boo
         hub.target(target, &app, report);
     }
     owners_pulls(clone, config, report);
-    hub.plan(report);
+    plan(clone, report);
 
     let readable = "the settings that this computer accepted can be read";
     match consent::accepted_config(install.computer, clone) {
@@ -319,34 +319,32 @@ impl Hub<'_> {
             self.full_name
         )
     }
+}
 
-    /// The labels of the states of a task, and the milestone for what no other one holds.
-    fn plan(&self, report: &mut Report) {
-        // Azimuth makes those of the states itself, with the names that the repository gave them.
-        let azimuth = self.clone.has(&format!("{}:{AZIMUTH}", self.clone.main()));
-        report.mended("labels", || match asked::all(&self.clone.folder, "repos/{owner}/{repo}/labels") {
-            Err(fault) => Found::Wrong(Repair::Person(not_known(&fault))),
-            Ok(there) => {
-                let mut missing = missing_labels(&there, azimuth);
-                missing.sort_unstable();
-                if missing.is_empty() {
-                    Found::Good(String::new())
-                } else {
-                    let words = format!("missing: {}. `pulsar setup` makes them", missing.join(", "));
-                    Found::Wrong(Repair::Pulsar(Act::Labels, words))
-                }
+/// The labels of the states of a task, and the milestone for what no other one holds.
+pub fn plan(clone: &Clone, report: &mut Report) {
+    // Azimuth makes those of the states itself, with the names that the repository gave them.
+    let azimuth = clone.has(&format!("{}:{AZIMUTH}", clone.main()));
+    report.mended("labels", || match asked::all(&clone.folder, "repos/{owner}/{repo}/labels") {
+        Err(fault) => Found::Wrong(Repair::Person(not_known(&fault))),
+        Ok(there) => {
+            let mut missing = missing_labels(&there, azimuth);
+            missing.sort_unstable();
+            if missing.is_empty() {
+                Found::Good(String::new())
+            } else {
+                let words = format!("missing: {}. `pulsar setup` makes them", missing.join(", "));
+                Found::Wrong(Repair::Pulsar(Act::Labels, words))
             }
-        });
-        report.mended(format!("the milestone {BUCKET}"), || {
-            match asked::all(&self.clone.folder, "repos/{owner}/{repo}/milestones?state=open") {
-                Err(fault) => Found::Wrong(Repair::Person(not_known(&fault))),
-                Ok(all) => match bucket(all) {
-                    Some(_) => Found::Good(String::new()),
-                    None => Found::Wrong(Repair::Pulsar(Act::Milestone, "missing: `pulsar setup` makes it".into())),
-                },
-            }
-        });
-    }
+        }
+    });
+    report.mended(format!("the milestone {BUCKET}"), || match asked::all(&clone.folder, "repos/{owner}/{repo}/milestones?state=open") {
+        Err(fault) => Found::Wrong(Repair::Person(not_known(&fault))),
+        Ok(all) => match bucket(all) {
+            Some(_) => Found::Good(String::new()),
+            None => Found::Wrong(Repair::Pulsar(Act::Milestone, "missing: `pulsar setup` makes it".into())),
+        },
+    });
 }
 
 /// How GitHub takes "any source" for a required check. It answers with this one, or with null.
@@ -403,8 +401,9 @@ fn uses_a_secret(text: &str) -> bool {
     static SECRET: LazyLock<Regex> = LazyLock::new(|| {
         pattern(r"(?i)\bsecrets\s*(?:\.\s*([a-z_][a-z0-9_-]*)|\[\s*'([^']*)'|\[)|\bsecrets\s*:\s*inherit\b|\btojson\s*\(\s*secrets\s*\)")
     });
-    let text = without_remarks(text);
-    SECRET.captures_iter(&text).any(|found| {
+    // A `run: |` block knows no comment, and GitHub puts a secret there also behind a `#`. So only a whole line is one.
+    let text: Vec<&str> = text.lines().filter(|line| !line.trim_start().starts_with('#')).collect();
+    SECRET.captures_iter(&text.join("\n")).any(|found| {
         let name = found.get(1).or_else(|| found.get(2));
         !name.is_some_and(|name| name.as_str().eq_ignore_ascii_case("GITHUB_TOKEN"))
     })
@@ -413,8 +412,8 @@ fn uses_a_secret(text: &str) -> bool {
 /// Whether GitHub can start this workflow for a branch of the agents or their pull request. It reads the `on:` block by
 /// its indents, and in doubt says yes: only a list of branches that names none of theirs, or of tags alone, says no.
 /// A list that does not close on its line is not read, so it is a doubt.
-/// For a pull request that list names where it goes, and the collection pull request takes the agents' code into
-/// `default`.
+/// For a pull request and a merge queue that list names where the code goes, and the collection pull request takes the
+/// agents' code into `default`.
 fn starts_on_agents(text: &str, default: &str) -> bool {
     static ON: LazyLock<Regex> = LazyLock::new(|| pattern(r#"^["']?on["']?\s*:(.*)$"#));
     static WORD: LazyLock<Regex> = LazyLock::new(|| pattern("[A-Za-z_]+"));
@@ -455,7 +454,7 @@ fn starts_on_agents(text: &str, default: &str) -> bool {
         }
     }
     triggers.iter().any(|(trigger, under)| {
-        let into = trigger.starts_with("pull_request").then_some(default);
+        let into = (trigger.starts_with("pull_request") || *trigger == "merge_group").then_some(default);
         OF_A_BRANCH.contains(trigger) && reaches_agents(under, into)
     })
 }
@@ -573,6 +572,7 @@ mod tests {
             "on: [issue_comment, pull_request_review_comment]",
             "on:\n  issue_comment:\n  pull_request_review:\n    types: [submitted]\n",
             "on: merge_group",
+            "on:\n  merge_group:\n    branches: [main]\n",
             "on: {push:\n  null}",
             "on:\n  push: {\n    branches: [main]}\n",
             // A list over several lines is not read, so it counts.
@@ -602,10 +602,18 @@ mod tests {
             "${{ toJSON(secrets) }}",
             // In YAML a comment needs a space before its `#`.
             "run: notify --to channel=#dev ${{ secrets.HOOK }}",
+            // A `run: |` block knows no comment, so only a whole line is taken as one.
+            "- run: |\n    gh release create v1 --notes \"Fixes #3\" --key ${{ secrets.DEPLOY }}",
         ] {
             assert!(uses_a_secret(used), "{used}");
         }
-        for none in ["${{ secrets.GITHUB_TOKEN }}", "${{ secrets['github_token'] }}", "# secrets.DEPLOY", "no secrets here"] {
+        for none in [
+            "${{ secrets.GITHUB_TOKEN }}",
+            "${{ secrets['github_token'] }}",
+            "# secrets.DEPLOY",
+            "  # key: ${{ secrets.DEPLOY }}",
+            "no secrets here",
+        ] {
             assert!(!uses_a_secret(none), "{none}");
         }
     }

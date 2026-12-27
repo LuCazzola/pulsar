@@ -1,7 +1,7 @@
 //! A small server on this computer only: the one way in which a browser reaches this program.
 //!
 //! Each program and each user here can connect to it, and so can a box that shares the network. So it bounds what one
-//! request takes of it, in time, in size and in number, and it reads no body.
+//! request takes of it, in time, in size and in number. It reads a body only for one who asked for that with [`Door::with_bodies`].
 use std::collections::VecDeque;
 use std::io::{ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
@@ -30,12 +30,19 @@ const WRITE_TIME: Duration = Duration::from_secs(1);
 pub struct Door {
     listener: TcpListener,
     address: SocketAddr,
+    /// The most bytes of a body. 0 reads none.
+    bodies: usize,
 }
 
-/// The head of one whole request.
-pub struct Request(String);
+/// One whole request: its head, and its body when the door reads bodies.
+pub struct Request(String, Vec<u8>);
 
 impl Request {
+    /// The bytes that follow the head, as many as `Content-Length` says.
+    pub fn body(&self) -> &[u8] {
+        &self.1
+    }
+
     /// The method and the address, as the first line has them.
     pub fn asks(&self) -> (&str, &str) {
         let mut first = self.0.split("\r\n").next().unwrap_or_default().split(' ');
@@ -72,7 +79,13 @@ impl Door {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         listener.set_nonblocking(true)?;
         let address = listener.local_addr()?;
-        Ok(Door { listener, address })
+        Ok(Door { listener, address, bodies: 0 })
+    }
+
+    /// Read a body of at most `most` bytes. A request that names a longer one is dropped.
+    pub fn with_bodies(mut self, most: usize) -> Door {
+        self.bodies = most;
+        self
     }
 
     /// The one name that a request may have in `Host`. A page of the web can point its own name at this computer, and the
@@ -92,7 +105,7 @@ impl Door {
             self.sleep(&waiting);
             for _ in 0..waiting.len() {
                 let Some(open) = waiting.pop_front() else { break };
-                waiting.extend(read(open, &mut take));
+                waiting.extend(read(open, self.bodies, &mut take));
             }
             for _ in 0..NEW {
                 match self.listener.accept() {
@@ -100,7 +113,8 @@ impl Door {
                         if stream.set_nonblocking(true).is_err() {
                             continue;
                         }
-                        waiting.extend(read(Open { stream, held: Vec::new(), since: Instant::now() }, &mut take));
+                        let open = Open { stream, held: Vec::new(), since: Instant::now() };
+                        waiting.extend(read(open, self.bodies, &mut take));
                         if waiting.len() > WAITING {
                             waiting.pop_front();
                         }
@@ -129,17 +143,25 @@ impl Door {
 }
 
 /// Take what came. Gives the connection back while its request is not whole and its time is not over.
-fn read(mut open: Open, take: &mut impl FnMut(Request, TcpStream)) -> Option<Open> {
+fn read(mut open: Open, bodies: usize, take: &mut impl FnMut(Request, TcpStream)) -> Option<Open> {
     let mut part = [0; 2048];
     loop {
-        if open.held.windows(4).any(|four| four == b"\r\n\r\n") {
-            let head = String::from_utf8_lossy(&open.held).split("\r\n\r\n").next().unwrap_or_default().to_string();
-            if open.stream.set_nonblocking(false).is_ok() && open.stream.set_write_timeout(Some(WRITE_TIME)).is_ok() {
-                take(Request(head), open.stream);
+        if let Some(end) = open.held.windows(4).position(|four| four == b"\r\n\r\n") {
+            let head = Request(String::from_utf8_lossy(&open.held[..end]).into_owned(), Vec::new());
+            let length = match head.header("content-length").filter(|_| bodies > 0) {
+                Some(said) => said.parse::<usize>().ok().filter(|length| *length <= bodies)?,
+                None => 0,
+            };
+            let body = &open.held[end + 4..];
+            if body.len() >= length {
+                let request = Request(head.0, body[..length].to_vec());
+                if open.stream.set_nonblocking(false).is_ok() && open.stream.set_write_timeout(Some(WRITE_TIME)).is_ok() {
+                    take(request, open.stream);
+                }
+                return None;
             }
-            return None;
         }
-        if open.held.len() > REQUEST_BYTES || open.since.elapsed() >= REQUEST_TIME {
+        if open.held.len() > REQUEST_BYTES + bodies || open.since.elapsed() >= REQUEST_TIME {
             return None;
         }
         match open.stream.read(&mut part) {
