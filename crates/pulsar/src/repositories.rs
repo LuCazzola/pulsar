@@ -142,7 +142,7 @@ impl Repositories {
                 let shown = plain_line(&folder.display().to_string());
                 Ok(json!({"folder": folder, "shown": shown, "there": at != At::Nothing, "same": at == At::Same}))
             }
-            Repos::Clone { repo } => self.clone(computer, repo),
+            Repos::Clone { repo } => self.clone_and_link(computer, repo),
         }
     }
 
@@ -168,7 +168,7 @@ impl Repositories {
         Ok(json!({"repos": repos}))
     }
 
-    fn clone(&self, computer: &Computer, repo: String) -> Result<Value> {
+    fn clone_and_link(&self, computer: &Computer, repo: String) -> Result<Value> {
         if !held(&self.offered).contains(&repo) {
             return fail("that repository is not in the list from GitHub, so nothing was cloned. Get the list again");
         }
