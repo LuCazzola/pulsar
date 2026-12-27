@@ -34,6 +34,17 @@ pub enum Who {
     You,
 }
 
+/// How the command of a gate can run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Runs {
+    /// By itself: it asks nothing, and shows nothing that the person must read.
+    Here,
+    /// Only in the person's terminal: it asks for a password or a login. Each command is one, unless its gate says more.
+    Terminal,
+    /// It asks for the yes to the settings of this repository. A caller that can show them takes that yes itself.
+    Settings { repo: String },
+}
+
 /// Why a gate does not pass now.
 #[derive(Debug)]
 pub struct Stop {
@@ -41,6 +52,8 @@ pub struct Stop {
     why: String,
     /// What the person can run to go on. A terminal offers it.
     command: Vec<String>,
+    /// How a caller with no terminal can go on with the command.
+    runs: Runs,
     /// Whether the gate measured it. After a fault on the way, nothing is offered and nothing is made.
     measured: bool,
 }
@@ -48,7 +61,7 @@ pub struct Stop {
 impl Stop {
     /// Something is missing, and the program may make it.
     fn missing(why: impl Into<String>) -> Stop {
-        Stop { who: Who::Program, why: why.into(), command: Vec::new(), measured: true }
+        Stop { who: Who::Program, why: why.into(), command: Vec::new(), runs: Runs::Terminal, measured: true }
     }
 
     /// Only the person can go on.
@@ -59,6 +72,16 @@ impl Stop {
     fn run(mut self, command: &[&str]) -> Stop {
         self.command = command.iter().map(ToString::to_string).collect();
         self
+    }
+
+    /// A command that needs no terminal.
+    fn run_here(self, command: &[&str]) -> Stop {
+        Stop { runs: Runs::Here, ..self.run(command) }
+    }
+
+    /// The command that asks for the yes to the settings of `repo`.
+    fn run_accept(self, command: &[&str], repo: &str) -> Stop {
+        Stop { runs: Runs::Settings { repo: repo.to_string() }, ..self.run(command) }
     }
 
     /// As the person reads it.
@@ -94,7 +117,7 @@ pub enum Question<'a> {
     /// The yes to this plan, before anything changes.
     Plan { number: &'a Number, plan: &'a Asked },
     /// Run this command for the person, after their yes. [`Reply::Yes`]: it ran.
-    Command { why: &'a str, command: &'a [String] },
+    Command { why: &'a str, command: &'a [String], runs: &'a Runs },
     /// Make the agents' app with them, when there is a way to do that.
     App { repo: &'a str },
     /// Open a page where they see it, when they can see one.
@@ -189,7 +212,7 @@ const GATES: [Gated; 20] = [
 
 /// Whether the person had the command of this stop run.
 fn offer(person: &dyn Person, stop: &Stop) -> bool {
-    matches!(person.ask(Question::Command { why: &plain_line(&stop.why), command: &stop.command }), Ok(Reply::Yes))
+    matches!(person.ask(Question::Command { why: &plain_line(&stop.why), command: &stop.command, runs: &stop.runs }), Ok(Reply::Yes))
 }
 
 /// Before the plan: offer the tools and the GitHub login without which there is none.
@@ -252,7 +275,7 @@ fn settle(setup: &mut Setup, step: &Gated, person: Option<&dyn Person>) -> (Stat
 }
 
 /// Some words of a gate come from the repository and from GitHub.
-pub(crate) fn plain(text: &str) -> String {
+pub fn plain(text: &str) -> String {
     text.lines().map(plain_line).collect::<Vec<_>>().join("\n")
 }
 

@@ -3,6 +3,7 @@
 use std::fmt;
 use std::fs::{self, File};
 use std::io::ErrorKind;
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -40,11 +41,32 @@ pub fn folder(computer: &Computer, id: &str) -> PathBuf {
     computer.state.join("runs").join(id)
 }
 
-/// The folder of each run of a routine, the oldest first, with its record when it has ended.
+/// The link that names the folder of the run that was made last. It is beside `runs/`, where each entry is a run.
+fn newest(computer: &Computer, id: &str) -> PathBuf {
+    computer.state.join("newest").join(id)
+}
+
+/// Keep which folder was made last. A link has no content, so a full disk or a limit on the size of files still takes it. When
+/// it cannot be made, the names alone give the order.
+fn note_newest(computer: &Computer, id: &str, folder: &Path) {
+    let link = newest(computer, id);
+    let (Some(all), Some(name)) = (link.parent(), folder.file_name()) else { return };
+    let _ = fs::create_dir_all(all);
+    let _ = fs::remove_file(&link);
+    let _ = symlink(name, &link);
+}
+
+/// The folder of each run of a routine, the oldest first, with its record when it has ended. The names are times of the clock of
+/// this computer, which can have been ahead. So the one that was made last comes last, whatever its name says.
 pub fn of(computer: &Computer, id: &str) -> Vec<PathBuf> {
     let there = fs::read_dir(folder(computer, id)).into_iter().flatten().flatten().map(|entry| entry.path());
     let mut found: Vec<PathBuf> = there.filter(|path| path.is_dir()).collect();
     found.sort();
+    if let Ok(name) = fs::read_link(newest(computer, id))
+        && let Some(at) = found.iter().position(|run| run.file_name() == Some(name.as_os_str()))
+    {
+        found[at..].rotate_left(1);
+    }
     found
 }
 
@@ -237,7 +259,10 @@ pub fn new_folder(computer: &Computer, id: &str, started: &Zoned) -> Result<Path
     let mut at = all.join(started.strftime("%Y%m%d-%H%M%S").to_string());
     loop {
         match fs::create_dir(&at) {
-            Ok(()) => return Ok(at),
+            Ok(()) => {
+                note_newest(computer, id, &at);
+                return Ok(at);
+            }
             Err(error) if error.kind() == ErrorKind::AlreadyExists => at.as_mut_os_string().push("x"),
             Err(error) => return Err(Fault::at(&at, error)),
         }

@@ -1,16 +1,14 @@
 //! What a session decides about the work of others: a verdict, a merge, and the points against a result.
-use std::collections::BTreeSet;
-
 use base::text::pattern;
 use base::{Fault, Result, fail};
-use github::data::{Comment, Issue, Pull, Run, Status};
+use github::data::{Comment, Issue, Pull, Run};
 use github::labels::Labels;
 use github::records::signed;
-use github::reviews::{Checks, REVIEW, approval, checks_for, is_approved};
+use github::reviews::{Checks, REVIEW, approval, checks_for, failed_by_the_ci, is_approved, rounds, sent_back_mark};
 use github::trust::Whose;
 use github::way;
 use github::writing::calls_nobody;
-use github::{Asks, Policy, Session, reading};
+use github::{Asks, Session, reading};
 use guard::note::{Note, Role, beside};
 use guard::notebook::{self, Entry};
 use guard::session::runner as memory;
@@ -21,7 +19,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::after::close;
-use crate::commits::{Commits, is_whole, protected};
+use crate::commits::{Commits, protected};
 use crate::desk::no;
 use crate::project::{Now, issue_of, whole_task};
 use crate::request::Target;
@@ -29,14 +27,30 @@ use crate::{Desk, Name};
 
 /// A second try after a cut line comes soon.
 const AGAIN_SECONDS: i64 = 3600;
-/// In the comment of each verdict that sends back, in front of the commit. It counts only with that commit's failed status.
-const SENT_BACK: &str = "<!-- pulsar-sent-back ";
 const HOW_TO_NAME_THE_FAILURE: &str = "security work is listed here, so a send-back names what fails, in a line of its own: \
     `Fails: <the number of a line under \"Attack cases\", or several, such as 1, 2>`, `Fails: check <the first words of an acceptance check>`, or \
     `Fails: the last release refused <what>`. A new form of attack that was open before is a ticket. Nothing was posted";
 const RULE_HEADING: &str = "## General rule";
 const HOW_TO_NAME_THE_RULE: &str = "this pull request was sent back before, so name the general rule that it breaks: the next change \
     then covers each case of it, and not only your last example. Write it under a line `## General rule`. Nothing was posted";
+
+/// Why a send-back is no review round. The reviewer gives it, and GitHub has to say the same.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Spared {
+    Conflict,
+    Ci,
+}
+
+impl Spared {
+    fn named(word: Option<&str>) -> Result<Option<Spared>> {
+        match word {
+            None => Ok(None),
+            Some("conflict") => Ok(Some(Spared::Conflict)),
+            Some("ci") => Ok(Some(Spared::Ci)),
+            Some(_) => fail("the reason of a send-back is `conflict` or `ci`, or none. Nothing was posted"),
+        }
+    }
+}
 
 /// How the merge of one pull request went.
 #[derive(Debug, PartialEq, Eq)]
@@ -62,8 +76,20 @@ impl Desk<'_> {
 
     /// The reviewer's decision, whole: the comment, the status on the commit that was read, and then the merge, or the issue back
     /// to its author.
-    pub(crate) fn verdict(&mut self, now: &Now, number: u64, named: Option<&str>, approve: bool, body: &str) -> Result<String> {
+    pub(crate) fn verdict(
+        &mut self,
+        now: &Now,
+        number: u64,
+        named: Option<&str>,
+        approve: bool,
+        reason: Option<&str>,
+        body: &str,
+    ) -> Result<String> {
         self.is_for(&[Role::Review])?;
+        let reason = Spared::named(reason)?;
+        if approve && reason.is_some() {
+            return fail("a reason is for a send-back, not for an approval. Nothing was posted");
+        }
         let read = memory::decided(self.work, "verdict", number, approve).map_err(no)?;
         let doing = "posting its status";
         let pull = self.reviewed(now, number, doing)?;
@@ -100,20 +126,40 @@ impl Desk<'_> {
                 }
             }
         }
-        // A conflict after the approval is no fault of the work, so it is no review round: no rule, and no marker.
-        let conflict = !approve && pull.mergeable == Some(false) && is_behind_its_approval(now, number, &pull)?;
+        match (reason, pull.mergeable) {
+            (Some(Spared::Conflict), None) => {
+                return fail(format!("GitHub has not said yet whether #{number} merges: try again in a minute. Nothing was posted"));
+            }
+            (Some(Spared::Conflict), Some(true)) => {
+                return fail(format!(
+                    "#{number} has no conflict, so this send-back is a review round: leave the reason out. Nothing was posted"
+                ));
+            }
+            (Some(Spared::Ci), _) if !failed_by_the_ci(now.hands.github(), &now.policy, sha, &pull.base.branch)? => {
+                return fail(format!(
+                    "no failed check of #{number} is the CI's own fault, or one still runs: this send-back is a review round, so leave the \
+                     reason out. Nothing was posted"
+                ));
+            }
+            _ => {}
+        }
+        // A conflict after the approval is no fault of the work either, also when the reviewer gives no reason.
+        let conflict = reason == Some(Spared::Conflict)
+            || !approve && reason.is_none() && pull.mergeable == Some(false) && is_behind_its_approval(now, number, &pull)?;
+        let spared = conflict || reason == Some(Spared::Ci);
         let body = if approve {
             body.to_string()
-        } else if conflict {
-            format!("{}\n\n{}", take_in(&pull.base.branch), body.trim())
+        } else if spared {
+            let said = if conflict { format!("{}\n\n{}", take_in(&pull.base.branch), body.trim()) } else { body.trim().to_string() };
+            format!("{said}\n\n{}", sent_back_mark(sha, false))
         } else {
             if of_an_agent && self.names_no_failure(now, &pull, body)? {
                 return fail(HOW_TO_NAME_THE_FAILURE);
             }
-            if rounds_before(now.hands.github(), &now.policy, number, sha)? > 0 && !names_a_rule(body) {
+            if rounds(now.hands.github(), &now.policy, number, sha)?.real > 0 && !names_a_rule(body) {
                 return fail(HOW_TO_NAME_THE_RULE);
             }
-            format!("{}\n\n{SENT_BACK}{sha} -->", body.trim())
+            format!("{}\n\n{}", body.trim(), sent_back_mark(sha, true))
         };
         self.say(now, number, &body)?;
         // Each send-back posts a failed status: it ends an approval, and marks the commit as decided.
@@ -121,6 +167,8 @@ impl Desk<'_> {
             ("success", approval(number, &pull.base.branch))
         } else if conflict {
             ("failure", "Take the target in".to_string())
+        } else if spared {
+            ("failure", "The CI failed, not the work".to_string())
         } else {
             ("failure", "The reviewer sent it back".to_string())
         };
@@ -141,6 +189,8 @@ impl Desk<'_> {
         }
         Ok(if conflict {
             format!("#{number} goes back to take `{}` in. This is no review round", pull.base.branch)
+        } else if spared {
+            format!("#{number} is sent back for the CI. This is no review round")
         } else {
             format!("#{number} is sent back")
         })
@@ -300,24 +350,6 @@ fn is_behind_its_approval(now: &Now, number: u64, pull: &Pull) -> Result<bool> {
     let needed = base::tables::says(base::tables::table(now.project.settings, "ci").get("runs_checks"));
     let unchecked = needed && matches!(checks_for(now.hands.github(), &now.policy, sha)?, Checks::None);
     Ok(unchecked || is_approved(now.hands.github(), &now.policy, sha, number, &pull.base.branch)?)
-}
-
-/// How often a verdict sent this pull request back, before the commit that is read now. The comments of the agents name the
-/// commits, also those that a later push dropped, and GitHub says which of them a verdict failed.
-pub(crate) fn rounds_before(github: &impl Asks, policy: &Policy, number: u64, head: &str) -> Result<usize> {
-    let comments: Vec<Comment> = github.all(&format!("/issues/{number}/comments"))?;
-    let ours = comments.iter().filter(|one| policy.standing(one.user.as_ref()) == Some(Standing::Agents));
-    let named: BTreeSet<&str> = ours
-        .flat_map(|one| one.text().split(SENT_BACK).skip(1))
-        .filter_map(|rest| rest.split_once(" -->").map(|(sha, _)| sha))
-        .filter(|sha| *sha != head && is_whole(sha))
-        .collect();
-    let mut rounds = 0;
-    for sha in named {
-        let posted: Vec<Status> = github.all(&format!("/commits/{sha}/statuses"))?;
-        rounds += usize::from(posted.iter().any(|status| status.context == REVIEW && status.state == "failure"));
-    }
-    Ok(rounds)
 }
 
 /// Whether the text has the fixed heading, with words under it.

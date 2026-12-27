@@ -16,6 +16,7 @@ use page::store::Store;
 use serde_json::{Value, json};
 use setup::doctor::{self, Act, Found, Line, Repair};
 
+use crate::repositories::Repositories;
 use crate::{phones, terminal};
 
 /// The words with which this program serves the app in the background.
@@ -46,8 +47,14 @@ pub fn open(computer: &Computer) -> Result<()> {
 /// The process behind `open`. A test can make its time shorter, never longer.
 pub fn serve(computer: &Computer) -> Result<()> {
     let shorter = variable("PULSAR_APP_IDLE_SECONDS").and_then(|seconds| seconds.parse().ok()).map(Duration::from_secs);
-    let here =
-        Here { computer, program: computer.running()?, repairs: Mutex::default(), looked: Mutex::default(), update: Mutex::default() };
+    let here = Here {
+        computer,
+        program: computer.running()?,
+        repairs: Mutex::default(),
+        looked: Mutex::default(),
+        update: Mutex::default(),
+        repositories: Repositories::new(),
+    };
     app::serve(computer, &here, env!("CARGO_PKG_VERSION"), shorter.map_or(app::IDLE, |time| time.min(app::IDLE)))
 }
 
@@ -62,6 +69,7 @@ struct Here<'a> {
     looked: Mutex<Option<Instant>>,
     /// What the last look for an update found.
     update: Mutex<Option<install::Look>>,
+    repositories: Repositories,
 }
 
 /// The word of each repair in an address of the app.
@@ -190,6 +198,14 @@ impl app::Pulsar for Here<'_> {
             }
         }
         *looked = Some(Instant::now());
+    }
+
+    fn repos(&self, asked: app::Repos) -> Result<Value> {
+        self.repositories.answer(self.computer, asked)
+    }
+
+    fn linking(&self) -> bool {
+        self.repositories.busy()
     }
 
     fn phones(&self, asked: app::Phones<'_>) -> Result<Value> {

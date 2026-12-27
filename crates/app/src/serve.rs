@@ -15,7 +15,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::places::{self, Lines};
-use crate::{Act, Item, Phones, accounts, drop_code, folder, itself, name, notes, redeem, young};
+use crate::{Act, Item, Phones, Repos, accounts, drop_code, folder, itself, name, notes, redeem, young};
 
 /// The one page that each may see. It does not name pulsar, and holds no data.
 const START: &str = include_str!("../web/start.html");
@@ -42,6 +42,11 @@ pub trait Pulsar: Sync {
     /// Look at each repository for what pulsar can repair alone, for [`Pulsar::start`] to show. It changes nothing, here
     /// or on GitHub.
     fn look_for_repairs(&self);
+    /// What the screens Repositories and Link ask. What it returns goes to the browser, so it holds no token and no
+    /// secret.
+    fn repos(&self, asked: Repos) -> Result<Value>;
+    /// Whether a link runs. The app does not stop by itself then, also with its tab closed.
+    fn linking(&self) -> bool;
     /// What the screen of the phones asks. What it returns goes to the browser, so it holds no token and no secret.
     fn phones(&self, asked: Phones<'_>) -> Result<Value>;
     /// The linked repositories: the full name of each, and its short one.
@@ -108,8 +113,12 @@ pub fn serve(computer: &Computer, pulsar: &dyn Pulsar, version: &str, idle: Dura
                         }
                     }
                 }
-                // What waits for GitHub and a test that runs are not cut off by the end of the app.
-                used.get().elapsed() >= idle && working.load(Ordering::SeqCst) == 0 && !busy(&work) && !own.busy()
+                // What waits for GitHub, a test that runs, a link and an act on pulsar are not cut off by the end of the app.
+                used.get().elapsed() >= idle
+                    && working.load(Ordering::SeqCst) == 0
+                    && !busy(&work)
+                    && !own.busy()
+                    && !pulsar.linking()
             },
             |asked, stream| {
                 if app.answer(scope, asked, stream) {
@@ -175,6 +184,9 @@ impl<'a> App<'a> {
         let path = address.split('?').next().unwrap_or_default();
         if here && path.starts_with("/phones") && self.has_session(&asked) {
             return self.answer_phones(scope, asked, stream);
+        }
+        if here && (path.starts_with("/repositories/") || path.starts_with("/link")) && self.has_session(&asked) {
+            return self.answer_repos(scope, asked, stream);
         }
         match (method, address) {
             ("GET", "/") if here => {
@@ -257,6 +269,26 @@ impl<'a> App<'a> {
             });
         } else {
             tell(stream, self.pulsar.phones(what));
+        }
+        true
+    }
+
+    /// The requests of the screens Repositories and Link.
+    fn answer_repos<'s>(&self, scope: &'s Scope<'s, '_>, asked: Request, stream: TcpStream) -> bool
+    where
+        'a: 's,
+    {
+        let (method, address) = asked.asks();
+        let Some(what) = asked_of_repos(method, address, &asked) else { return refuse(stream) };
+        if what.waits_for_github() {
+            self.beside(scope, asked, stream, |pulsar, asked, stream| {
+                let (method, address) = asked.asks();
+                if let Some(what) = asked_of_repos(method, address, asked) {
+                    tell(stream, pulsar.repos(what));
+                }
+            });
+        } else {
+            tell(stream, self.pulsar.repos(what));
         }
         true
     }
@@ -446,6 +478,41 @@ fn decoded(text: &str) -> Option<String> {
         }
     }
     String::from_utf8(bytes).ok()
+}
+
+/// A header that the page sent percent-encoded, because it can hold any text. None without it, or when it is no text.
+fn words(asked: &Request, name: &str) -> Option<String> {
+    decoded(asked.header(name)?)
+}
+
+/// What a request of the screens Repositories and Link asks. None for any other method or address, or without one of
+/// its words.
+fn asked_of_repos(method: &str, address: &str, asked: &Request) -> Option<Repos> {
+    let word = |name: &str| words(asked, name);
+    let repo = || word("x-repo");
+    Some(match (method, address) {
+        ("GET", "/repositories/list") => Repos::List,
+        ("GET", "/link") => Repos::Progress,
+        // What changes something, or asks GitHub for the person, is never a plain look.
+        ("POST", "/repositories/pause") => Repos::Pause { repo: repo()? },
+        ("POST", "/repositories/resume") => Repos::Resume { repo: repo()?, reason: word("x-reason")? },
+        ("POST", "/repositories/look") => Repos::Look { repo: repo()? },
+        ("POST", "/repositories/open") => Repos::Open { look: word("x-look")?, change: word("x-change")?.parse().ok()? },
+        ("POST", "/repositories/accept") => Repos::Accept { look: word("x-look")?, branch: word("x-branch")? },
+        ("POST", "/repositories/what-goes") => Repos::WhatGoes { repo: repo()? },
+        ("POST", "/repositories/remove") => Repos::Remove { repo: repo()?, seen: word("x-seen")? },
+        ("POST", "/link/start") => Repos::Link { folder: word("x-folder")? },
+        ("POST", "/link/answer") => {
+            let yes = match word("x-yes")?.as_str() {
+                "yes" => true,
+                "no" => false,
+                _ => return None,
+            };
+            Repos::Answer { question: word("x-question")?, yes }
+        }
+        ("POST", "/link/stop") => Repos::StopLink,
+        _ => return None,
+    })
 }
 
 /// What each answer says about who may use it: no other site, in no frame.

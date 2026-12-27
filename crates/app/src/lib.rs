@@ -10,8 +10,8 @@
 //!   to a session, and each other request gets one fixed refusal.
 //! - **The squads are the phone page.** The app serves the page's own files, and gives them a client that asks this
 //!   program instead of GitHub. So there is one set of views, and each request of the page is one of the app.
-//! - **The start screen, the squads, the phones and the screen Pulsar reach pulsar through [`Pulsar`] alone.** So a test
-//!   gives them its own.
+//! - **The start screen, the squads, the phones, the repositories and the screen Pulsar reach pulsar through [`Pulsar`]
+//!   alone.** So a test gives them its own.
 //!   The screens Places and Accounts call `jobs` and
 //!   `setup::account` themselves.
 mod accounts;
@@ -52,6 +52,63 @@ impl Phones<'_> {
     /// Whether the answer needs GitHub, which can be slow or silent.
     fn waits_for_github(&self) -> bool {
         matches!(self, Phones::Computers | Phones::Add { .. } | Phones::LockOut { .. })
+    }
+}
+
+/// What the screens Repositories and Link ask of this computer. Each word in it came from the browser.
+pub enum Repos {
+    /// Each linked repository.
+    List,
+    Pause {
+        repo: String,
+    },
+    /// `reason`: pulsar's own reason that the screen showed, "" for a person's pause.
+    Resume {
+        repo: String,
+        reason: String,
+    },
+    /// Look at the settings that wait for a yes.
+    Look {
+        repo: String,
+    },
+    /// Open one change of the look with this number.
+    Open {
+        look: String,
+        change: usize,
+    },
+    /// Use the settings of the look. `branch`: the new default branch that the person saw, "" without one.
+    Accept {
+        look: String,
+        branch: String,
+    },
+    /// What goes and what stays when the repository is taken off this computer. It changes nothing.
+    WhatGoes {
+        repo: String,
+    },
+    /// Take it off. `seen`: the hash of the text that the person said yes to.
+    Remove {
+        repo: String,
+        seen: String,
+    },
+    /// Start a link of the repository in this folder.
+    Link {
+        folder: String,
+    },
+    /// The steps of the link, and the question that waits.
+    Progress,
+    /// The person's answer to the question with this number.
+    Answer {
+        question: String,
+        yes: bool,
+    },
+    /// End the wait for the merge, or the question.
+    StopLink,
+}
+
+impl Repos {
+    /// Whether the answer needs GitHub or git, which can be slow or silent.
+    fn waits_for_github(&self) -> bool {
+        matches!(self, Repos::Look { .. } | Repos::Accept { .. } | Repos::WhatGoes { .. } | Repos::Remove { .. })
     }
 }
 
