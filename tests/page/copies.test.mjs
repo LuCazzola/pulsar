@@ -18,7 +18,9 @@ function screen(constellation, waiting = [], ui = {}) {
   const state = read({v: 1, written: new Date().toISOString(), repo: 'me/app', constellations: [constellation]});
   const view = ahead(join([{at: 'me/app', state}]), waiting.map(body => ({body, at: 'me/app', phase: 'sent'})));
   const asked = [], act = new Proxy({}, {get: (_, what) => (...words) => asked.push([what, ...words])});
-  const app = {ui: {draft: [], rest: null, until: '2027-01-01T08:00', prefer: '', agent: null, ...ui}, route: {tab: 'stars', rest: []}, width: 360};
+  // What the page keeps of each request that is on its way, with the switch that it moves.
+  const kept = waiting.map(body => ({body, repo: 'me/app', at: 'me/app', phase: 'sent', asked: Date.now(), ...(body.key === 'on' && {keys: ['top me/app nightly'], to: body.value})}));
+  const app = {repo: 'me/app', waiting: kept, ui: {draft: [], rest: null, until: '2027-01-01T08:00', prefer: '', agent: null, ...ui}, route: {tab: 'stars', rest: []}, width: 360};
   const all = [];
   const walk = node => { if (Array.isArray(node)) return node.forEach(walk); if (!node?.tag) return; all.push(node); walk(node.kids); };
   walk(stars(app, view, act));
@@ -29,11 +31,11 @@ function screen(constellation, waiting = [], ui = {}) {
 }
 
 describe('the copies of a constellation', () => {
-  it('one copy looks as before: no letter, no row, and only "Start another" is new', () => {
+  it('one copy has no letter and no row, but the count of copies', () => {
     const {rows, buttons, words} = screen(card());
     assert.deepEqual(rows, []);
     assert.ok(!words.includes('Nightly A'));
-    for (const name of ['Stop after this session', 'Nightly restless', 'Start another Nightly']) assert.ok(name in buttons, name);
+    for (const name of ['Nightly run', 'Nightly restless', 'One more copy of Nightly']) assert.ok(name in buttons, name);
   });
 
   it('each copy has its letter, its end, what goes first, its task and its own stop', () => {
@@ -44,13 +46,13 @@ describe('the copies of a constellation', () => {
     assert.ok('Stop Nightly A' in buttons && 'Undo the stop of Nightly C' in buttons && !('Stop Nightly C' in buttons) && !('Nightly restless' in buttons));
     buttons['Stop Nightly B'].props.onclick();
     assert.deepEqual([asked[0][0], asked[0][2].id], ['stopCopy', 'nightly-b']);
-    buttons['Stop all of Nightly'].props.onclick();
-    assert.equal(asked[1][0], 'stopAll');
+    buttons['Nightly run'].props.onclick();  // the switch at the top ends all of them
+    assert.deepEqual([asked[1][0], asked[1][2]], ['flip', false]);
   });
 
   it('with copies, the card still says what a setting on its way will do', () => {
     const {words} = screen(card({by_hand: false, schedule: '*-*-* 22:30:00', on: true, copies: [copy('b', 6)]}), [{do: 'set', constellation: 'nightly', agent: null, key: 'on', value: false}]);
-    assert.ok(words.includes('Turns off when your computer has it'), words);
+    assert.ok(words.includes('Turning off'), words);
   });
 
   it('a copy that waits says so, with no name before it', () => {
@@ -64,10 +66,10 @@ describe('the copies of a constellation', () => {
     assert.ok(rows[0].includes('Nightly B') && 'Stop Nightly B' in buttons);
   });
 
-  it('the button says why it is off: at the limit, while one starts, and with an older pulsar', () => {
+  it('the card says why no copy more can start: at the limit, while one starts, and with an older pulsar', () => {
     const off = (constellation, waiting) => {
-      const button = screen(constellation, waiting).buttons['Start another Nightly'];
-      return button.props.disabled ? JSON.stringify(button.kids) : '';
+      const {buttons, words} = screen(constellation, waiting);
+      return buttons['One more copy of Nightly'].props.disabled ? words : '';
     };
     assert.equal(off(card()), '');
     assert.match(off(card({most: 2, copies: [copy('b', 6)]})), /2 run at once at most/);
