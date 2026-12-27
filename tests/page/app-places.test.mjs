@@ -8,6 +8,8 @@ import {after, before, describe, it} from 'node:test';
 import {Browser, Page, serve} from './browser.mjs';
 
 const read = name => readFile(new URL(`../../crates/app/web/${name}`, import.meta.url), 'utf8');
+// As the program puts them together: the style of the page with no font, then the layout of the app.
+const style = async () => (await read('../../../web/page.css')).split('\n').filter(line => !line.startsWith('@font-face')).join('\n') + await read('app.css');
 const SCREENS = ['needs', 'repositories', 'phones', 'places', 'accounts', 'pulsar'];
 const LONG = 'x'.repeat(40);
 const REPO = `${'o'.repeat(39)}/${'r'.repeat(60)}`;
@@ -35,7 +37,7 @@ describe('the screen Places of the local app', () => {
     const parts = await Promise.all(['app.js', ...SCREENS.map(name => `screens/${name}.js`)].map(read));
     const stand = `window.get = async address => JSON.stringify(${JSON.stringify(ANSWERS)}[address]);\n`;
     await writeFile(join(folder, 'app.js'), [stand, ...parts, 'start();\n'].join(''));
-    await writeFile(join(folder, 'index.html'), `<!DOCTYPE html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${await read('app.css')}</style><main id="app"></main><script src="app.js"></script>`);
+    await writeFile(join(folder, 'index.html'), `<!DOCTYPE html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${await style()}</style><main id="app"></main><script src="app.js"></script>`);
     site = await serve(folder);
     chrome = new Browser();
   });
@@ -54,6 +56,7 @@ describe('the screen Places of the local app', () => {
     // Enter on the control that `find` gives, which has the focus first.
     const enter = async find => { await page.wait(`!!(${find})`); await page.js(`(${find}).focus()`); await key('Enter', 13, '\r'); };
 
+    await enter(`[...document.querySelectorAll('button')].find(e => e.textContent === 'More')`);
     await enter(`[...document.querySelectorAll('button')].find(e => e.textContent === 'Places')`);
     await page.says('It did not work.');
     await enter(`document.querySelector('summary')`);

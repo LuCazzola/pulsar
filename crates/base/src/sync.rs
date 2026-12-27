@@ -86,11 +86,13 @@ pub fn repository(computer: &Computer, repo: &str, url: &str) -> Result<()> {
     // Without GitHub this works from the last fetch. The next sync that may ask looks for what is new.
     let clone = if computer.as_fetched { Clone::as_fetched(computer, repo)? } else { Clone::open(computer, repo, url)? };
     if let Some(now) = (!computer.as_fetched).then(|| clone.moved_default()).flatten() {
-        return fail(format!(
+        let why = format!(
             "GitHub's default branch is `{now}` now, and this computer works with `{}`: the settings and the protection of the two differ. \
              Look at who changed it, then run `pulsar accept` in a terminal",
             clone.default
-        ));
+        );
+        consent::waits(computer, repo, &why)?;
+        return fail(why);
     }
     let Some(config) = clone.config()? else { return fail(format!("no {CONFIG} on the default branch yet; sync again after it merges")) };
     let sandbox = tables::table(&config, "sandbox");

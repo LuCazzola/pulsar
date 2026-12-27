@@ -3,19 +3,22 @@
 addScreen("Accounts", accountsScreen);
 
 function accountsScreen(screen) {
-  const said = element("div"), list = element("div");
+  const said = classed(element("div"), "said box"), list = classed(element("div"), "cards"), meaning = element("div");
   said.tabIndex = -1;
   said.setAttribute("aria-live", "polite");
-  screen.append(said, list);
+  list.append(classed(element("p", "Reading the accounts. This takes a moment."), "state"));
+  screen.append(said, list, meaning);
 
   const draw = async () => {
     const {repos} = JSON.parse(await window.get("/accounts"));
     list.replaceChildren(...repos.map((repo) => accountCard(repo, act)));
-    if (!repos.length) list.append(element("p", "No repository is linked on this computer yet."));
+    if (!repos.length) list.append(element("p", "No repository is linked on this computer yet. Link one on the screen Repositories."));
+    // What an amount means stands once, and not in each card.
+    meaning.replaceChildren(...[...new Set(repos.map((repo) => repo.meaning).filter(Boolean))].map((text) => classed(element("p", text), "state")));
   };
   // The app stops after a time with no request, and an open tab does not see it: each request can find nobody there.
   const silent = (what) =>
-    element("p", "The app does not answer. " + what + " Open it with its icon, or run `pulsar open`.");
+    box("div", "", element("p", "The app does not answer. " + what + " Open it with its icon, or run this:"), command("pulsar open"));
   const noAnswer = (what) => {
     said.replaceChildren(element("h3", "No answer"), silent(what));
     said.focus();
@@ -27,7 +30,7 @@ function accountsScreen(screen) {
     } catch {
       return noAnswer("It is not known whether it was done.");
     }
-    said.replaceChildren(element("h3", answer.ok ? "Done" : "Not done"), element("p", answer.lines.join(" ")));
+    said.replaceChildren(element("h3", answer.ok ? "Done" : "Not done"), prose("p", answer.lines.join(" ")));
     try {
       await draw();
     } catch {
@@ -35,14 +38,13 @@ function accountsScreen(screen) {
     }
     said.focus();
   };
-  draw().catch(() => noAnswer("The accounts are not shown."));
+  draw().catch(() => {
+    list.replaceChildren();
+    noAnswer("The accounts are not shown.");
+  });
 }
 
-const accountWarning = (text) => {
-  const made = element("p", text);
-  made.className = "warning";
-  return made;
-};
+const accountWarning = (text) => classed(prose("p", text), "warning");
 
 function accountButton(text, of, click) {
   const made = element("button", text);
@@ -53,15 +55,15 @@ function accountButton(text, of, click) {
 }
 
 function accountCard(one, act) {
-  const made = element("article");
-  made.append(element("h3", one.repo));
+  const made = element("article"), head = box("div", "head", element("h3", one.repo));
+  made.append(head);
   if (one.fault) {
     made.append(accountWarning(one.fault));
     return made;
   }
+  head.append(classed(element("span", one.logged_in ? "Logged in" : "Not logged in"), one.logged_in ? "tag good" : "tag bad"));
   made.append(element("p", one.word + ": " + one.folder + (one.usual ? " (the usual one)" : "")));
-  if (one.logged_in) made.append(element("p", "Logged in."));
-  else made.append(accountWarning("Not logged in."), element("code", one.login_step));
+  if (!one.logged_in) made.append(accountWarning(one.login_step));
   if (one.others.length) {
     const label = element("label", "Another " + one.word), choice = element("select");
     choice.setAttribute("aria-label", "Another " + one.word + " for " + one.repo);
@@ -72,10 +74,9 @@ function accountCard(one, act) {
     }
     choice.value = one.others[0];
     label.append(choice);
-    const line = element("div");
-    line.className = "row";
-    line.append(label, accountButton("Move to it", one.repo, () => act({act: "account", repo: one.repo, folder: choice.value})));
-    made.append(line);
+    const move = accountButton("Move to it", one.repo, () => act({act: "account", repo: one.repo, folder: choice.value}));
+    move.className = "single";
+    made.append(label, move);
   }
   made.append(spentPart(one), waitPart(one, act));
   return made;
@@ -88,11 +89,23 @@ function spentPart(one) {
     made.append(accountWarning(spending.fault));
     return made;
   }
-  const list = element("ul");
-  for (const row of spending.rows) list.append(element("li", row.name + ": " + row.today + " today, " + row.week + " in the last 7 days"));
-  made.append(spending.rows.length ? list : element("p", "No session has run here yet."));
+  const table = element("table"), head = element("tr");
+  head.append(element("th", ""), element("th", "Today"), element("th", "7 days"));
+  table.append(head);
+  for (const row of spending.rows) {
+    const line = element("tr");
+    line.append(element("th", row.name), element("td", row.today), element("td", row.week));
+    table.append(line);
+  }
+  made.append(spending.rows.length ? table : element("p", "No session has run here yet."));
   if (spending.budget) made.append(element("p", spending.budget));
-  made.append(element("p", one.meaning));
+  if (spending.budget_usd > 0 && spending.today_usd != null) {
+    const used = element("progress");
+    used.max = spending.budget_usd;
+    used.value = spending.today_usd;
+    used.setAttribute("aria-label", "Spent today of the budget of " + one.repo);
+    made.append(used);
+  }
   return made;
 }
 
@@ -107,6 +120,8 @@ function waitPart(one, act) {
   made.append(accountWarning("A session reached the usage limit. The " + one.word + " " + one.folder + " waits until " + wait.until + "."));
   made.append(element("p", "Waiting for it here: " + wait.repos.join(", ")));
   made.append(element("p", "End the wait only when the " + one.word + " can work again, such as after you bought more use."));
-  made.append(accountButton("End the wait", one.repo, () => act({act: "wait", repo: one.repo})));
+  const end = accountButton("End the wait", one.repo, () => act({act: "wait", repo: one.repo}));
+  end.className = "single";
+  made.append(end);
   return made;
 }

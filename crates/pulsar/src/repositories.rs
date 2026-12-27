@@ -16,7 +16,7 @@ use base::computer::{PersonsUmask, Said as Line, in_session_of_an_agent};
 use base::consent::{self, Look};
 use base::door::secret;
 use base::text::{plain_line, sha256};
-use base::{Computer, Fault, Result, fail, pause, routines};
+use base::{Computer, Fault, Result, fail, pause, routines, trouble};
 use serde_json::{Value, json};
 
 use crate::terminal;
@@ -260,7 +260,8 @@ fn list(computer: &Computer) -> Result<Value> {
             Ok(one) => json!({"word": one.word, "folder": one.folder.display().to_string(), "logged_in": one.logged_in}),
             Err(fault) => json!({"fault": fault.to_string()}),
         };
-        json!({"repo": repo, "paused": paused, "reason": reason, "squads": squads, "account": account})
+        let waits = !trouble::under(computer, repo, "settings").is_empty();
+        json!({"repo": repo, "paused": paused, "reason": reason, "squads": squads, "account": account, "waits": waits})
     });
     Ok(json!({"repos": shown.collect::<Vec<_>>()}))
 }

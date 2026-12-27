@@ -65,7 +65,7 @@ test('each device and computer shows, and what the files say is text', async () 
   assert.ok(said.includes(`${HOSTILE} token ends ${HOSTILE} · signed in last sign of life: ${HOSTILE}`), said);
   assert.ok(said.includes('not known signed in before pulsar kept this list · token ends 2027-01-01 · must sign in again last sign of life: not known'), said);
   assert.ok(said.includes(`${HOSTILE} last sign of life: not known`), said);
-  assert.ok(page.find('button', `Lock out ${HOSTILE}`), 'the button names its device');
+  assert.ok([...page.made.all()].some(one => one.attributes['aria-label'] === `Lock out ${HOSTILE}`), 'the button names its device');
   for (const button of [...page.made.all()].filter(one => one.tag === 'button')) assert.ok(words(button), 'a button has no name');
 });
 
@@ -77,12 +77,12 @@ test('a lock-out says first what follows, and asks only after the yes', async ()
     '/phones/lock-out': {token: 'pulsar-page-lost', tokens: 'https://github.com/settings/personal-access-tokens', notes: []},
   });
   assert.match(words(page.made), /The computers on the page are not known: GitHub does not answer/);
-  page.find('button', 'Lock out lost').heard.click();
+  page.find('button', 'Lock out').heard.click();
   await settle();
   const said = words(page.made);
   for (const part of [/a new secret/, /must scan a new code: laptop\./, /delete the token pulsar-page-lost/]) assert.match(said, part);
   assert.ok(!page.asked.some(one => one.method === 'POST'), 'it was locked out before the yes');
-  page.find('button', 'Yes, lock out lost').heard.click();
+  page.find('button', 'Yes, lock out').heard.click();
   await settle();
   const done = page.asked.find(one => one.method === 'POST');
   assert.deepEqual([done.address, done.headers['X-Name']], ['/phones/lock-out', 'lost']);

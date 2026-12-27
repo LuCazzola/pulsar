@@ -20,7 +20,8 @@ async function repoAsk(method, address, words = {}) {
 }
 
 function repositoriesScreen(screen) {
-  const whole = element("div"), said = element("div"), form = element("form"), link = element("div"), list = element("div");
+  const whole = element("div"), said = classed(element("div"), "said box"), form = classed(element("form"), "box fields");
+  const link = element("div"), list = element("div");
   whole.className = "repos";
   said.tabIndex = -1;
   said.setAttribute("aria-live", "polite");
@@ -30,14 +31,23 @@ function repositoriesScreen(screen) {
   folder.required = true;
   folder.spellcheck = false;
   label.append(folder);
-  const submit = element("button", "Link it");
+  const submit = classed(element("button", "Link it"), "go single");
   submit.type = "submit";
-  form.append(element("h3", "Link a repository"), label, submit);
-  whole.append(said, form, link, element("h3", "Linked here"), list);
+  form.append(label, submit);
+  form.hidden = true;
+  const linkOne = repoButton("Link a repository", "", () => {
+    form.hidden = !form.hidden;
+    linkOne.setAttribute("aria-expanded", String(!form.hidden));
+    if (!form.hidden) folder.focus();
+  });
+  linkOne.className = "go single";
+  linkOne.setAttribute("aria-expanded", "false");
+  list.append(classed(element("p", "Reading the repositories. This takes a moment."), "state"));
+  whole.append(said, box("div", "part", linkOne), form, link, box("div", "part", element("h3", "Linked here"), list));
   screen.append(whole);
 
   const tell = (title, text) => {
-    said.replaceChildren(element("h3", title), element("p", text));
+    said.replaceChildren(element("h3", title), prose("p", text));
     said.focus();
   };
   // Each act says how it ended, and the list is drawn again as it is now.
@@ -63,8 +73,9 @@ function repositoriesScreen(screen) {
   const draw = async () => {
     const {repos, fault} = await repoAsk("GET", "/repositories/list");
     if (fault) throw new Error(fault);
+    list.className = "cards";
     list.replaceChildren(...repos.map((repo) => repoCard(repo, act, open)));
-    if (!repos.length) list.append(element("p", "No repository is linked on this computer yet."));
+    if (!repos.length) list.append(element("p", "No repository is linked on this computer yet. Press Link a repository."));
   };
 
   let seen = "", polling = false;
@@ -89,6 +100,8 @@ function repositoriesScreen(screen) {
     event.preventDefault();
     try {
       await repoAsk("POST", "/link/start", {folder: folder.value});
+      form.hidden = true;
+      linkOne.setAttribute("aria-expanded", "false");
       tell("Started", "The link runs. Its steps come below.");
       seen = "";
       await follow();
@@ -96,37 +109,55 @@ function repositoriesScreen(screen) {
       tell("Not done", fault.message);
     }
   });
-  draw().then(follow).catch((fault) => tell("No answer", fault.message));
+  draw().then(follow).catch((fault) => {
+    list.replaceChildren(classed(element("p", "The repositories are not shown. Open the app again with its icon."), "state"));
+    tell("No answer", fault.message);
+  });
 }
 
 function repoCard(one, act, open) {
-  const made = element("article"), panel = element("div");
-  made.append(element("h3", one.repo));
+  const made = element("article"), panel = classed(element("div"), "said");
+  const active = repoButton("", "", () => (one.paused
+    ? act("/repositories/resume", {repo: one.repo, reason: one.reason})
+    : act("/repositories/pause", {repo: one.repo})));
+  active.className = "sw";
+  active.setAttribute("role", "switch");
+  active.setAttribute("aria-checked", String(!one.paused));
+  active.setAttribute("aria-label", "Active: " + one.repo);
+  made.append(box("div", "head", element("h3", one.repo), active));
   const state = !one.paused ? "Active" : one.reason ? "Stopped by pulsar: " + one.reason : "Paused by you";
-  made.append(element("p", state));
+  made.append(classed(prose("p", state), one.paused ? "tag bad" : "tag good"));
   made.append(element("p", one.squads.length ? "Squads: " + one.squads.join(", ") : "No squad runs here."));
   const account = one.account;
-  made.append(element("p", account.fault || account.word + ": " + account.folder + (account.logged_in ? "" : " (not logged in)")));
-  const row = element("div");
-  row.className = "row";
-  row.append(
-    one.paused
-      ? repoButton("Resume", one.repo, () => act("/repositories/resume", {repo: one.repo, reason: one.reason}))
-      : repoButton("Pause", one.repo, () => act("/repositories/pause", {repo: one.repo})),
-    repoButton("Changed settings", one.repo, () =>
-      open("/repositories/look", {repo: one.repo}, (look) => lookPart(panel, look, act, open))),
-    repoButton("Take it off this computer", one.repo, () =>
-      open("/repositories/what-goes", {repo: one.repo}, ({text, seen}) => {
-        const list = element("pre", text);
-        panel.replaceChildren(
-          list,
-          repoButton("Yes, take it off", one.repo, () => act("/repositories/remove", {repo: one.repo, seen})),
-          repoButton("Keep it", one.repo, () => panel.replaceChildren()),
-        );
-      })),
-  );
-  made.append(row, panel);
+  made.append(classed(prose("p", account.fault || account.word + ": " + account.folder + (account.logged_in ? "" : " (not logged in)")), "state"));
+  const off = repoButton("Take it off this computer", one.repo, () =>
+    open("/repositories/what-goes", {repo: one.repo}, ({text, seen}) => {
+      const keep = repoButton("Keep it", one.repo, () => panel.replaceChildren());
+      const yes = repoButton("Yes, take it off", one.repo, () => act("/repositories/remove", {repo: one.repo, seen}));
+      yes.className = "halt";
+      panel.replaceChildren(element("pre", text), box("div", "act", yes, keep));
+    }));
+  off.className = "halt";
+  const acts = box("div", "act");
+  if (one.waits) {
+    acts.append(repoButton("Changed settings", one.repo, () =>
+      open("/repositories/look", {repo: one.repo}, (look) => lookPart(panel, look, act, open))));
+  }
+  acts.append(more("More for " + one.repo, off));
+  made.append(acts, panel);
   return made;
+}
+
+// The parts of a new value that the old one does not have are marked.
+function compared(title, value, other) {
+  const shown = element("pre");
+  if (value == null) shown.textContent = "not set";
+  else if (other === undefined) shown.textContent = value;
+  else {
+    const had = new Set(String(other ?? "").split(/\n|, /));
+    shown.append(...String(value).split(/(\n|, )/).map((part) => element(had.has(part) || part === "\n" || part === ", " ? "span" : "mark", part)));
+  }
+  return box("div", "", element("strong", title), shown);
 }
 
 // The changed settings: each one is opened by itself, and only then there is a yes.
@@ -137,58 +168,74 @@ function lookPart(panel, look, act, open) {
   }
   const waiting = new Set(look.changes.map((_, number) => number));
   const yes = repoButton(
-    look.branch ? "Use these settings and the branch " + look.branch : "Use these settings",
+    look.branch ? "Use settings and branch" : "Use these settings",
     look.repo,
     () => act("/repositories/accept", {look: look.look, branch: look.branch}),
   );
-  yes.disabled = waiting.size > 0;
+  yes.className = "go single";
+  const why = classed(element("p"), "state");
+  const count = () => {
+    yes.disabled = waiting.size > 0;
+    why.textContent = waiting.size ? "Open " + waiting.size + " more first." : "";
+  };
+  count();
   const changes = look.changes.map((name, number) => {
     const item = element("div"), more = element("div");
-    item.append(
-      repoButton("Open " + name, look.repo, () =>
-        open("/repositories/open", {look: look.look, change: number}, (one) => {
-          if (one.text !== undefined) more.replaceChildren(element("pre", one.text));
-          else
-            more.replaceChildren(
-              element("p", one.sentence || one.name),
-              element("p", "Before: " + (one.before ?? "not set")),
-              element("p", "After: " + (one.after ?? "not set")),
-            );
-          waiting.delete(number);
-          yes.disabled = waiting.size > 0;
-        })),
-      more,
-    );
+    const show = repoButton("Open", "", () =>
+      open("/repositories/open", {look: look.look, change: number}, (one) => {
+        if (one.text !== undefined) more.replaceChildren(element("pre", one.text));
+        else {
+          more.replaceChildren(
+            prose("p", one.sentence || one.name),
+            element("small", one.name),
+            box("div", "sides", compared("Before", one.before), compared("After", one.after, one.before ?? null)),
+          );
+        }
+        waiting.delete(number);
+        count();
+      }));
+    show.setAttribute("aria-label", "Open " + name + " of " + look.repo);
+    item.append(box("div", "head", element("small", name), show), more);
     return item;
   });
   const head = [element("p", "Settings at commit " + look.commit + ". Open each one before you say yes.")];
   if (look.branch) {
     head.push(element("p", "GitHub's default branch is " + look.branch + " now, and it was " + look.old_branch + ". Say yes only when you made this change."));
   }
-  panel.replaceChildren(...head, ...changes, yes);
+  panel.replaceChildren(...head, ...changes, yes, why);
 }
 
-const LINK_STATES = {pass: "Done", todo: "To do", you: "Your turn", FAIL: "Failed", wait: "Waits"};
+// The word and the mark of each state of a step.
+const LINK_STATES = {pass: ["Done", "✓", "done"], todo: ["To do", "○", ""], you: ["Your turn", "→", "yours"],
+  FAIL: ["Failed", "✗", "failed"], wait: ["Waits", "○", ""]};
+// What the two answers to a question do.
+const ANSWERS = {plan: ["Start the link", "Not now"], command: ["Run it", "Not now"], settings: ["Go on", "Not now"],
+  "control-page": ["Set it up", "Not now"]};
 
 // The steps of a link, and the question that waits.
 function linkPart(place, now, act, open) {
+  place.className = "";
   if (!now.running && !now.steps.length && !now.fault) {
     place.replaceChildren();
     return;
   }
-  const steps = element("ul");
+  const steps = classed(element("ul"), "steps");
   for (const step of now.steps) {
     const item = element("li");
-    if (step.kind === "gate") item.append(element("strong", (LINK_STATES[step.state] || step.state) + ": " + step.name), element("span", " " + step.words));
-    else if (step.kind === "merge") item.append(element("span", "Merge the pull request: " + step.address + ". The link goes on by itself after it."));
+    if (step.kind === "gate") {
+      const [word, mark, kind] = LINK_STATES[step.state] || [step.state, "○", ""];
+      item.className = kind;
+      item.append(classed(element("span", mark), "mark"), element("strong", word + ": " + step.name), prose("span", step.words));
+    } else if (step.kind === "merge") item.append(prose("span", "Merge the pull request. The link goes on by itself after it."), githubLink("Open on GitHub", step.address));
     else if (step.kind === "can-go") item.append(element("strong", "You can go now."), element("span", " The checks run, then the timers are made."));
-    else if (step.kind === "command") item.append(element("span", "Run this in a terminal, because " + step.words + ":"));
+    else if (step.kind === "command") item.append(prose("span", "Run this in a terminal, because " + step.words + ":"));
     else if (step.kind === "end") item.append(element("strong", step.passed === step.of ? "All gates pass." : step.passed + " of " + step.of + " gates pass."),
       element("span", step.yours.length ? " Waiting for you: " + step.yours.join(", ") + ". Link it again after that." : ""));
     else if (step.kind === "skills") item.append(element("span", step.command ? "Run in a terminal:" : "The coding agent has pulsar's skills."));
     else if (step.kind === "milestone") item.append(element("span", "The agents work on milestones only: write the first one."));
-    else item.append(element("span", step.words || step.address));
-    if (step.command) item.append(element("code", step.command));
+    else item.append(prose("span", step.words || step.address));
+    if (step.kind === "merge" || step.kind === "command") item.className = "yours";
+    if (step.command) item.append(command(step.command));
     steps.append(item);
   }
   const made = [element("h3", "Link of " + now.folder), steps];
@@ -202,21 +249,25 @@ function linkPart(place, now, act, open) {
     if (question.kind === "settings") {
       const panel = element("div");
       made.push(
-        element("p", "What was merged is not what you said yes to. Read it here and say yes. Then press Yes below, and the link goes on."),
+        element("p", "What was merged is not what you said yes to. Read it here and say yes. Then press Go on below, and the link goes on."),
         repoButton("Show the settings", question.repo, () =>
           open("/repositories/look", {repo: question.repo}, (look) => lookPart(panel, look, act, open))),
         panel,
       );
     }
-    if (question.command) made.push(element("pre", question.command));
-    const answer = (yes) => act("/link/answer", {question: question.number, yes});
-    made.push(repoButton("Yes", "the link", () => answer("yes")), repoButton("No", "the link", () => answer("no")));
+    if (question.command) made.push(command(question.command));
+    const [yes, no] = ANSWERS[question.kind] || ["Yes", "No"];
+    const answer = (said) => act("/link/answer", {question: question.number, yes: said});
+    const first = repoButton(yes, "the link", () => answer("yes"));
+    first.className = "go";
+    made.push(box("div", "act", first, repoButton(no, "the link", () => answer("no"))));
   }
-  if (now.running) made.push(repoButton("Stop waiting", "the link", () => act("/link/stop", {})));
+  if (now.running) made.push(box("div", "apart", repoButton("Stop waiting", "the link", () => act("/link/stop", {}))));
   if (now.fault) {
-    const fault = element("p", now.fault);
+    const fault = prose("p", now.fault);
     fault.className = "warning";
     made.push(fault);
   }
+  place.className = "box";
   place.replaceChildren(...made);
 }
