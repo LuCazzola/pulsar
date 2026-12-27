@@ -585,14 +585,72 @@ echo $n > task-$n.txt && git add task-$n.txt && git commit -q -m task && pulsar 
         })
         .collect();
     stage.pulls(&pulls.iter().collect::<Vec<_>>());
-    let mut steps = vec![stage.file(".pulsar-run/say.md", "I ran the checks: all pass.")];
-    for pull in &pulls {
-        steps.push(stage.reads(&pull.sha));
-        steps.push(does(format!("pulsar verdict {} --approve --text .pulsar-run/say.md", pull.number)));
-    }
-    stage.session("reviewer", steps);
+    // One session for each, in one run.
+    one_scene_for_each(&stage, &pulls);
+    with_a_timer(&stage);
+    let ran = stage.world.pulsar(&["run", "demo-reviewer"]);
+    assert_eq!(ran.code, Some(0), "{ran:?}");
     for pull in &pulls {
         assert_eq!(stage.sent("PUT", &format!("/pulls/{}/merge", pull.number)).len(), 1, "#{} was not merged", pull.number);
+    }
+}
+
+/// The person gives their reviewer a timer of its own: its start then reviews all that waits.
+fn with_a_timer(stage: &Stage) {
+    let agent = "---\nname: reviewer\ncan: review\nmax_minutes: 60\nschedule: *-*-* 02:00:00\n---\nDecide one pull request.\n";
+    stage.world.write("config/demo/agents/reviewer.md", agent);
+    stage.world.sync();
+}
+
+/// Five pull requests wait, and the reviewer runs once: a session for each, one after the other, in one round.
+fn five_wait(budget: &str) -> (Stage, Vec<contract::stage::Pull>) {
+    let stage = Stage::new(world!(&format!("{}{budget}", config())));
+    let pulls: Vec<_> = (9..14).map(|number| stage.work(number)).collect();
+    stage.pulls(&pulls.iter().collect::<Vec<_>>());
+    one_scene_for_each(&stage, &pulls);
+    (stage, pulls)
+}
+
+/// The sessions of the reviewer: each reads and approves the next pull request.
+fn one_scene_for_each(stage: &Stage, pulls: &[contract::stage::Pull]) {
+    let scenes: Vec<Value> = pulls
+        .iter()
+        .map(|pull| {
+            let says = "mkdir -p .pulsar-run && echo 'I ran the checks: all pass.' > .pulsar-run/say.md";
+            let reads = format!("git fetch -q origin && git checkout -q --detach {}", pull.sha);
+            let approves = format!("pulsar verdict {} --approve --text .pulsar-run/say.md", pull.number);
+            let calls: Vec<Value> =
+                [says, &reads, &approves].iter().map(|command| json!({"tool": "Bash", "input": {"command": command}})).collect();
+            json!({"calls": calls, "report": "Decided one.\nLeft: the others."})
+        })
+        .collect();
+    stage.world.plays("reviewer", json!(scenes));
+}
+
+fn approvals(stage: &Stage, pulls: &[contract::stage::Pull]) -> usize {
+    pulls.iter().filter(|pull| !stage.sent("POST", &format!("/statuses/{}", pull.sha)).is_empty()).count()
+}
+
+#[test]
+fn one_run_of_the_reviewer_reviews_all_that_waits_each_in_a_session_of_its_own() {
+    let (stage, pulls) = five_wait("");
+    with_a_timer(&stage);
+    let ran = stage.world.pulsar(&["run", "demo-reviewer"]);
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    assert_eq!(stage.world.worked(), ["reviewer"; 5], "{ran:?}");
+    assert_eq!(approvals(&stage, &pulls), 5, "{ran:?}");
+}
+
+/// The round of a constellation is one, and it holds all five. The budget holds for each session, as for any other.
+#[test]
+fn the_reviews_of_one_round_go_on_until_the_budget_is_spent() {
+    for (budget, sessions) in [("", 5), ("[budget]\nrun_usd = 1\n", 2)] {
+        let (stage, pulls) = five_wait(budget);
+        stage.world.constellation("check", "agents = [\"reviewer\"]\nmax_rounds = 1\n");
+        stage.world.sync();
+        let ran = stage.world.pulsar(&["run", "demo-check"]);
+        assert_eq!(stage.world.worked().len(), sessions, "{budget:?}: {ran:?}");
+        assert_eq!(approvals(&stage, &pulls), sessions, "{budget:?}: {ran:?}");
     }
 }
 

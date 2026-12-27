@@ -195,6 +195,7 @@ impl Stage {
                           "me": 0, "max_tasks": 2});
         fs::write(self.path("run/session.json"), note.to_string()).expect("the note");
         let _ = fs::remove_file(self.path("run/guard.json"));
+        let _ = fs::remove_file(self.path("run/decided.json"));
         let timer = Systemd { units: self.path("units"), live: false };
         let computer = Computer::at(&self.path("home"), self.path("state"), self.path("config"), timer, vec![]);
         let routine = json!({"id": format!("demo-{agent}"), "repo": "demo", "url": URL, "agent": agent, "can": can, "target": TARGET});
@@ -893,6 +894,8 @@ fn a_second_send_back_names_the_rule_that_is_broken() {
     stage.answers(&failed, json!([status]));
     stage.answers("/issues/9/comments", json!([comment_of(bot(), &said)]));
     let plain = verdict(&second, false);
+    // The rework goes to a new session.
+    let reviewer = stage.session("reviewer", "review");
     reviewer.types("verdict", 9, false, &[&second.sha]);
     reviewer.refused(&plain, "general rule");
     for empty in ["## General rule", "## General rule\n\n## Else\nx", "the general rule is x"] {
@@ -936,6 +939,8 @@ impl<'s> SentBack<'s> {
     fn asks(&self, reason: Option<&str>) -> Value {
         self.stage.pulls(&[&self.work]);
         self.stage.answers("/issues/9/comments", json!(self.comments));
+        // A rework comes back to a new session, which has decided nothing.
+        let _ = fs::remove_file(self.stage.path("run/decided.json"));
         self.reviewer.types("verdict", 9, false, &[&self.work.sha]);
         let mut request = verdict(&self.work, false);
         request["reason"] = json!(reason);
@@ -1145,6 +1150,7 @@ fn a_conflict_after_the_approval_is_no_review_round() {
     stage.answers("/issues/9/comments", json!([comment_of(bot(), &comment)]));
     let next = Work { mergeable: true, sha: stage.on_github(&held.branch, "src/again.py"), ..held };
     stage.pulls(&[&next]);
+    let reviewer = stage.session("reviewer", "review");
     reviewer.types("verdict", 9, false, &[&next.sha]);
     assert_eq!(reviewer.does(&verdict(&next, false)), "#9 is sent back");
 }
@@ -2725,7 +2731,6 @@ fn a_task_goes_where_its_milestone_says_and_keeps_that_branch() {
 fn a_task_that_brings_the_next_branch_into_a_goal_merges_with_a_merge_commit() {
     const GOAL: &str = "agents/pulsar/rust";
     let stage = Stage::new();
-    let reviewer = stage.session("reviewer", "review");
     stage.git("run/work", &["push", "-q", "origin", &format!("origin/main:refs/heads/{GOAL}")]);
     // The next branch went on, and the builder of #5 took it in. The builder of #7 did not.
     let next = stage.on_github(TARGET, "src/next.py");
@@ -2743,7 +2748,7 @@ fn a_task_that_brings_the_next_branch_into_a_goal_merges_with_a_merge_commit() {
         let sha = stage.tip(&mine);
         let work = Work { number, branch: mine, sha, base: GOAL.into(), user: bot(), from: 10, mergeable: true, check: "success" };
         stage.pulls(&[&work]);
-        reviewer.approves(&work).expect("an approval");
+        stage.session("reviewer", "review").approves(&work).expect("an approval");
         stage.sent("PUT", &format!("/pulls/{number}/merge"))[0]["merge_method"].clone()
     };
     assert_eq!(how(5, true), "merge");
@@ -2763,7 +2768,7 @@ fn a_task_that_brings_the_next_branch_into_a_goal_merges_with_a_merge_commit() {
     let sha = stage.tip(&mine);
     let behind = Work { number: 9, branch: mine, sha, base: GOAL.into(), user: bot(), from: 10, mergeable: true, check: "success" };
     stage.pulls(&[&behind]);
-    let said = reviewer.approves(&behind).expect("an approval");
+    let said = stage.session("reviewer", "review").approves(&behind).expect("an approval");
     assert!(said.contains(&format!("merge `origin/{GOAL}` into its branch first")), "{said}");
     assert!(stage.sent("PUT", "/pulls/9/merge").is_empty());
 }
@@ -2961,4 +2966,39 @@ fn a_stalled_remote_keeps_no_request_waiting_and_each_lock_still_gets_its_sign()
     assert!(now.iter().all(|(name, sign)| signs[name] != *sign), "{now:?}");
     let lost = desk.locks.take(Name::Issue(2), &session.hands().expect("a token")).expect_err("it is lost");
     assert!(lost.to_string().contains("#2 went to another agent"), "{lost}");
+}
+
+/// What the tests of the first pull request left in the working copy can then disturb no second review.
+#[test]
+fn a_session_decides_one_pull_request() {
+    let stage = Stage::new();
+    let (first, second) = (stage.finished(9), stage.finished(10));
+    stage.pulls(&[&first, &second]);
+    let session = stage.session("reviewer", "review");
+    session.approves(&first).expect("the first verdict");
+    session.types("verdict", second.number, true, &[&second.sha]);
+    session.refused(&verdict(&second, true), "it decides one pull request");
+    session.types("verdict", second.number, false, &[&second.sha]);
+    session.refused(&verdict(&second, false), "it decides one pull request");
+    // The same one again: the answer can be lost on its way.
+    session.approves(&first).expect("the same verdict again");
+    stage.session("reviewer", "review").approves(&second).expect("a new session");
+}
+
+/// Only no note at all says that nothing is decided. And the note is there before anything is posted.
+#[test]
+fn a_decision_that_cannot_be_read_or_did_not_arrive_opens_no_second_one() {
+    let stage = Stage::new();
+    let (first, second) = (stage.finished(9), stage.finished(10));
+    stage.pulls(&[&first, &second]);
+    let session = stage.session("reviewer", "review");
+    fs::write(stage.path("run/decided.json"), "{").expect("a damaged note");
+    session.types("verdict", first.number, true, &[&first.sha]);
+    session.refused(&verdict(&first, true), "is damaged");
+
+    let session = stage.session("reviewer", "review");
+    stage.github.answer("POST /repos/acme/demo/issues/9/comments", 500, json!({"message": "made up"}));
+    assert!(session.approves(&first).is_err(), "the comment did not arrive");
+    session.types("verdict", second.number, true, &[&second.sha]);
+    session.refused(&verdict(&second, true), "it decides one pull request");
 }

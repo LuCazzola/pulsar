@@ -1,5 +1,5 @@
 //! `pulsar run`: the agents of a constellation in their order, one after the other, or one agent alone.
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 use std::fmt;
 use std::fs::File;
 use std::time::Duration;
@@ -10,12 +10,16 @@ use base::runs::{self, After, Alone, AtWork, Ended, How, Note, Outcome, Way};
 use base::text::plain_line;
 use base::{Computer, Fault, Result, Routine, consent, copies, files, limit, pause, routines, sync, tables, trouble};
 use desk::watch::{self, Look, NoAlarm};
+use desk::{Hands, Locks, Name};
+use github::data::Pull;
 use github::milestones::Preference;
+use github::reviews::review_of;
+use github::{Gh, Policy};
 use jiff::{SignedDuration, Timestamp, Zoned};
 use session::agent;
 
 use crate::look::Wake;
-use crate::one::{self, Start};
+use crate::one::{self, Decided, Start};
 use crate::spend::{Budget, Ledger};
 use crate::{after, look, preflight, stop, waiting};
 
@@ -101,7 +105,16 @@ pub fn run(computer: &Computer, id: &str) -> Result<bool> {
     if routine.constellation().is_none() {
         let preference = Preference::default();
         let start = Start { routine: &routine, of: None, preference: &preference, deadline: None, asked_for: None };
-        let (how, _) = alone(computer, &start)?;
+        // A session decides one pull request. With a timer, the next one starts at once while others wait: else they would wait
+        // for the next time of the timer. By hand it is the one session that the person asked for.
+        let timer = !routine.text("schedule").is_empty();
+        let mut seen = BTreeSet::new();
+        let how = loop {
+            let (how, _, decided) = alone_that_decides(computer, &start)?;
+            if !timer || !goes_to_another(computer, &routine, how, decided, &mut seen) {
+                break how;
+            }
+        };
         computer.tell(format!("{id}: {how}"));
         return Ok(matches!(how, How::Success | How::Paused | How::Blocked));
     }
@@ -139,9 +152,14 @@ pub(crate) fn fresh(computer: &Computer, routine: &Routine) -> Result<Option<Rou
 
 /// One agent that no constellation started: how its session ended, and the start of its report or why there was none.
 pub(crate) fn alone(computer: &Computer, start: &Start) -> Result<(How, String)> {
+    alone_that_decides(computer, start).map(|(how, summary, _)| (how, summary))
+}
+
+/// The same, with the pull request that the session decided.
+fn alone_that_decides(computer: &Computer, start: &Start) -> Result<(How, String, Decided)> {
     let routine = start.routine;
     if start.is_paused(computer) {
-        return Ok((How::Paused, String::new()));
+        return Ok((How::Paused, String::new(), None));
     }
     let (mut problems, key) = (preflight::problems(computer, routine), format!("start-{}", routine.id()));
     let (mut spent, mut waits) = (None, None);
@@ -161,23 +179,23 @@ pub(crate) fn alone(computer: &Computer, start: &Start) -> Result<(How, String)>
         let said = format!("The {} did not start: {why}", routine.agent().unwrap_or(routine.id()));
         trouble::note(computer, routine.repo(), &key, &said, Some(NOTE_DAYS))?;
         preflight::refuse(computer, routine, &problems)?;
-        return Ok((How::PreflightFailed, why));
+        return Ok((How::PreflightFailed, why, None));
     }
     trouble::note(computer, routine.repo(), &key, "", None)?;
     if let Some(spent) = spent {
         preflight::refuse_as(computer, routine, &[spent.to_string()], Outcome::Budget)?;
-        return Ok((How::Budget, spent.to_string()));
+        return Ok((How::Budget, spent.to_string(), None));
     }
     if let Some(until) = waits {
         let why = Over::Limited(until).to_string();
         preflight::refuse(computer, routine, std::slice::from_ref(&why))?;
-        return Ok((How::PreflightFailed, why));
+        return Ok((How::PreflightFailed, why, None));
     }
-    let (session, _) = one::session(computer, start)?;
+    let (session, _, decided) = one::session(computer, start)?;
     if let Look::Broken(why) = watch::look(computer, routine.repo(), routine.text("url"))? {
-        return Ok((How::Error, why));
+        return Ok((How::Error, why, None));
     }
-    Ok((session.how, session.summary))
+    Ok((session.how, session.summary, decided))
 }
 
 /// `[budget]` of the settings that this computer accepted.
@@ -293,6 +311,8 @@ struct Log {
     passed: Passed,
     lines: Vec<String>,
     sessions: Vec<runs::Session>,
+    /// The decisions of its review sessions.
+    seen: BTreeSet<(u64, String)>,
 }
 
 /// Agents that run after one another, and again in further rounds.
@@ -428,7 +448,9 @@ impl Pass<'_> {
         let mut steps = &part.steps;
         for round in 1.. {
             let (mut found, mut bad) = (false, false);
-            for step in steps {
+            let mut queue: VecDeque<&Routine> = steps.iter().collect();
+            while let Some(step) = queue.pop_front() {
+                let listed = step;
                 self.wait_turn(step, border)?;
                 if let Some(over) = self.over(step, border, budget)? {
                     self.end(over, log);
@@ -447,7 +469,7 @@ impl Pass<'_> {
                 self.note(Some((&step, false)))?;
                 let of = Some((routine.id(), self.tag(round)));
                 let start = Start { routine: &step, of, preference: &self.preference, deadline: self.deadline, asked_for: None };
-                let (session, over) = one::session(computer, &start)?;
+                let (session, over, decided) = one::session(computer, &start)?;
                 if let Some(over) = over {
                     self.end(over, log);
                     return Ok(false);
@@ -484,7 +506,12 @@ impl Pass<'_> {
                     How::Error | How::Cut | How::Timeout | How::SetupFailed | How::PreflightFailed | How::Budget => bad = true,
                 }
                 log.passed.started |= !matches!(session.how, How::SetupFailed | How::PreflightFailed | How::Budget);
+                let how = session.how;
                 log.sessions.push(in_the_run(&step, session, line));
+                // A session decides one pull request. The next one starts at once for those that wait, and uses up no round.
+                if goes_to_another(computer, &step, how, decided, &mut log.seen) {
+                    queue.push_front(listed);
+                }
             }
             log.passed.worked |= found;
             log.passed.failed |= bad;
@@ -602,6 +629,35 @@ impl Pass<'_> {
         };
         format!("{} {}, {run}, round {round}", self.routine.constellation().unwrap_or_default(), self.started.strftime("%Y-%m-%d %H:%M"))
     }
+}
+
+/// Whether another review session starts now: this one ended well and decided a pull request that no session of this pass
+/// had decided, and one more has no decision. A session that decided nothing starts none, so a pull request whose checks still run starts no session after session. Without
+/// an answer of GitHub none starts either: the next round or run looks again.
+fn goes_to_another(computer: &Computer, step: &Routine, how: How, decided: Decided, seen: &mut BTreeSet<(u64, String)>) -> bool {
+    // Each one counts once, so the sessions of a pass end, whatever GitHub says and whatever a session types.
+    let Some(decided) = decided.filter(|decided| how == How::Success && seen.insert(decided.clone())) else { return false };
+    let waits = || -> Result<bool> {
+        let clone = Clone::open(computer, step.repo(), step.text("url"))?;
+        let gh = Gh::at(&clone.folder);
+        let policy = Policy::accepted(computer, &gh, &clone)?;
+        let hands = Hands::open(computer, step.repo(), step.text("url"))?;
+        // Those that another computer or another copy reviews now.
+        let held = Locks::of(computer, step.repo(), step.id())?.held(&hands)?;
+        let mut open = BTreeSet::new();
+        for pull in gh.all::<Pull>("/pulls?state=open")? {
+            let free = !held.iter().any(|lock| lock.name == Some(Name::Pull(pull.number)));
+            if free && policy.is_reviewed(policy.whose(&pull)) && review_of(&gh, &pull.head.sha, &policy)?.0.is_empty() {
+                open.insert((pull.number, pull.head.sha));
+            }
+        }
+        // The one that it decided waits no more. Else its status did not arrive, and another session could fail in the same way.
+        Ok(!open.contains(&decided) && !open.is_empty())
+    };
+    waits().unwrap_or_else(|fault| {
+        computer.warn(format!("it is not known whether another pull request waits: {}", fault.first_line()));
+        false
+    })
 }
 
 fn first_line(report: &str) -> String {
