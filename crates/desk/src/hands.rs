@@ -260,7 +260,12 @@ fn refusal(said: &str) -> NotPushed {
     }
     let tells = |line: &&str| ["rejected", "remote:", "fatal:", "error:"].iter().any(|sign| line.contains(sign));
     let lines: Vec<&str> = said.lines().map(str::trim).filter(tells).collect();
-    let why = if lines.is_empty() { "no reason given".into() } else { lines[lines.len().saturating_sub(3)..].join("; ") };
+    // With no such line, neither git nor GitHub said why: these are the words of what started or stopped git.
+    if lines.is_empty() {
+        let words = if said.trim().is_empty() { "git said nothing".into() } else { last_line(said) };
+        return NotPushed::Failed(Fault::new(format!("the push failed: {}", plain_line(&words))));
+    }
+    let why = lines[lines.len().saturating_sub(3)..].join("; ");
     let why = format!("GitHub refused the push: {}", cut(&plain_line(&why), 400));
     let low = said.to_lowercase();
     if said.contains("[remote rejected]") && !TROUBLE.iter().any(|sign| low.contains(sign)) {
@@ -291,6 +296,30 @@ mod tests {
         ] {
             assert_eq!(kind(said), is, "{said}");
         }
+    }
+
+    /// The words of `far` and of `base::programs` for a push that GitHub never answered.
+    #[test]
+    fn what_nobody_at_github_said_is_no_refusal_of_github() {
+        for said in [
+            "the time for the calls to GitHub is over",
+            "no end after 10 minutes, so it was stopped",
+            "git: No such file or directory (os error 2)",
+            "",
+        ] {
+            let NotPushed::Failed(fault) = refusal(said) else { panic!("{said}: not a failure") };
+            let why = fault.to_string();
+            let words = if said.is_empty() { "git said nothing" } else { said };
+            assert_eq!(why, format!("the push failed: {words}"));
+        }
+    }
+
+    #[test]
+    fn a_refusal_keeps_the_reason_that_github_gave() {
+        let NotPushed::Declined(why) = refusal("remote: hidden ref\n ! [remote rejected] a -> b (hook declined)") else {
+            panic!("not declined")
+        };
+        assert_eq!(why, "GitHub refused the push: remote: hidden ref; ! [remote rejected] a -> b (hook declined)");
     }
 
     #[test]
