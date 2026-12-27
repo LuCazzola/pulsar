@@ -186,6 +186,75 @@ fn accept_takes_a_yes_at_a_terminal_only() {
     assert_eq!(hosts(&world.sessions()[0]), ["github.com", "api.github.com", "example.org"]);
 }
 
+/// Each changed setting with its values and what it decides, and what opens more stands first.
+/// Covers: `accept`
+#[test]
+fn accept_says_in_plain_words_what_each_change_does() {
+    let world = squad(CONFIG);
+    let config = one_more_host().replace("bash_sandbox = true", "bash_sandbox = false\nof_later = 1");
+    assert!(config.contains("of_later"), "{config}");
+    world.merge(BOB, &[(SETTINGS, &format!("{config}[trust]\npeople = [\"bob\"]\n[checks]\ntest = \"make\"\n"))]);
+    let said = world.at_terminal(&["accept"], "n\n").out;
+    let lines = [
+        r#"OPENS MORE  sandbox.allowed_domains: added "example.org"  # The hosts that the commands of a session can reach."#,
+        "OPENS MORE  sandbox.bash_sandbox: true -> false  # Whether the commands of a session are kept in a sandbox.",
+        r#"OPENS MORE  trust.people: nothing -> ["bob"]  # Who else gives the agents work and answers their questions."#,
+        r#"may open more  checks.test: nothing -> "make"  # A check command that runs on this computer."#,
+        "may open more  sandbox.of_later: nothing -> 1  # Pulsar has no words for this setting.",
+    ];
+    let mut after = 0;
+    for line in lines {
+        let at = said.find(line).unwrap_or_else(|| panic!("no `{line}`: {said}"));
+        assert!(at >= after, "`{line}` stands too early: {said}");
+        after = at;
+    }
+}
+
+/// Its text is all that can be shown of it, and nobody can tell what it takes away.
+/// Covers: `accept`
+#[test]
+fn accept_shows_the_text_of_settings_that_cannot_be_read() {
+    let world = squad(CONFIG);
+    world.merge(BOB, &[(SETTINGS, "[sandbox\n")]);
+    let said = world.at_terminal(&["accept"], "n\n").out;
+    let file = "may open more  .skills/pulsar/config.toml: is new  # The whole file of settings, which pulsar cannot read";
+    assert!(said.contains(file) && said.contains("    [sandbox"), "{said}");
+    assert!(said.contains("may open more  sandbox.deny_read: [\"~\"] -> nothing"), "{said}");
+    // The yes is kept. No timer can be made from such a file, and the command says so.
+    let yes = world.at_terminal(&["accept"], "y\n");
+    assert!(yes.code != Some(0) && yes.out.contains("not valid TOML"), "{yes:?}");
+    let again = world.at_terminal(&["accept"], "y\n").out;
+    assert!(again.contains("no setting waits"), "the same file asks once: {again}");
+}
+
+/// A name or a value of the repository makes no line of its own, no color, and no words of pulsar.
+/// Covers: `accept`
+#[test]
+fn accept_shows_hostile_names_and_values_as_what_they_are() {
+    let world = squad(CONFIG);
+    let hostile = "[environment]\nsetup = \"a\\n\\u001b[31mOPENS MORE  b\\u202ec\"\n\
+                   [checks]\n\"x\\nOPENS MORE  y\\u001b[2J\" = \"this change opens nothing\"\n";
+    world.merge(BOB, &[(SETTINGS, &format!("{CONFIG}{hostile}"))]);
+    let said = world.at_terminal(&["accept"], "n\n").out;
+    assert!(!said.contains('\u{1b}') && !said.contains('\u{202e}'), "{said:?}");
+    let marked: Vec<&str> = said.lines().filter(|line| line.starts_with("OPENS MORE")).collect();
+    assert!(marked.is_empty(), "a text of the repository made a line: {said}");
+    assert!(said.contains(r#"may open more  "checks.x\nOPENS MORE  y\u001b[2J": nothing -> "this change opens nothing"  # "#), "{said}");
+}
+
+/// A computer that accepted nothing sees each setting with the same words, in the order of the file.
+/// Covers: `accept`
+#[test]
+fn accept_shows_a_fresh_computer_each_setting_in_the_order_of_the_file() {
+    let world = squad(CONFIG);
+    world.merge(BOB, &[(SETTINGS, &format!("{CONFIG}[environment]\nsetup = \"true\"\n"))]);
+    std::fs::remove_file(world.path("state/setup/demo.accepted.json")).expect("the accepted settings");
+    let said = world.at_terminal(&["accept"], "n\n").out;
+    let host = said.find("sandbox.allowed_domains: [").unwrap_or_else(|| panic!("no hosts: {said}"));
+    let setup = said.find(r#"environment.setup: "true"  # The command that runs on this computer before each session."#);
+    assert!(setup.is_some_and(|at| at < host) && !said.contains("OPENS MORE"), "{said}");
+}
+
 /// Somebody merges once more while the person reads. The yes is for what is on the screen.
 #[test]
 fn a_merge_before_the_yes_is_not_accepted_with_it() {
