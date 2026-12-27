@@ -238,7 +238,14 @@ pub fn build(computer: &Computer, routines: &[Routine], work: &[Item], media: &[
     let mut parts = Vec::new();
     for routine in routines {
         let Some(name) = routine.constellation().map(slug) else { continue };
-        let agents = members(computer, routine)?.iter().filter_map(|step| step.agent().map(str::to_string)).collect();
+        // A copy that is gone has the members of its original, under its own letter.
+        let letter = routine.copy().filter(|letter| !name.is_empty() && name.ends_with(&format!("-{letter}")));
+        let members = members(computer, routine)?;
+        let agents = members.iter().filter_map(|step| step.agent()).map(|agent| match letter {
+            Some(letter) if !agent.ends_with(&format!("-{letter}")) => format!("{agent}-{letter}"),
+            _ => agent.into(),
+        });
+        let agents = agents.collect();
         let run = ran.last.iter().find(|(one, _)| *one == name).map(|(_, run)| run.clone());
         parts.push(Part { name, agents, run, states: Vec::new(), items: Vec::new() });
     }

@@ -53,6 +53,10 @@ export const LONGEST_BRANCH = 120;
 const wayOf = (w, at) => some(w) ? {branch: str(w.branch, LONGEST_BRANCH), next: str(w.next, LONGEST_BRANCH), main: str(w.main, LONGEST_BRANCH), usual: str(w.usual, LONGEST_BRANCH), ask: str(w.ask, 20), set_branch: str(w.set_branch, LONGEST_BRANCH), set_next: str(w.set_next, LONGEST_BRANCH),
   ahead: Number.isInteger(w.ahead) && w.ahead >= 0 ? w.ahead : null, fault: str(w.fault, 400), changes: rows(w.changes, c => ({number: num(c.number), title: str(c.title), url: at(c.url)}))} : null;
 
+// What a run does now, or null.
+const work = (r, at) => some(r) ? {agent: str(r.agent), since: str(r.since), does: str(r.does), url: at(r.url), restless_until: str(r.restless_until),
+  stops: typeof r.stops === 'string' ? r.stops : r.stopping === true ? 'session' : '', undo: typeof r.stops === 'string', branch: str(r.branch, LONGEST_BRANCH), run: str(r.run, 40), prefer: str(r.prefer, 300)} : null;
+
 // `repo`: the project that the file stands under.
 export function read(raw, repo) {
   raw = obj(raw);
@@ -69,13 +73,13 @@ export function read(raw, repo) {
     troubles: rows(raw.troubles, t => ({text: str(t.text), since: str(t.since), news: str(t.news, 90)})).filter(t => t.text),
     asks: rows(raw.asks, ask).filter(a => a.id),
     constellations: rows(raw.constellations, c => {
-      const r = c.running;
       return {id: str(c.id), own: c.own === true, changed: c.changed === true, does: str(c.does), on: c.on === true, by_hand: c.by_hand === true, schedule: str(c.schedule), timezone: str(c.timezone),
         next: str(c.next), loop: strs(c.loop), first: strs(c.first), lines: rows(c.lines, l => ({id: str(l.id, 40), mark: str(l.mark, 40), agents: strs(l.agents)})).filter(l => l.id && l.agents.length),
         agents: rows(c.agents, a => ({id: str(a.id), harness: str(a.harness), model: str(a.model), effort: str(a.effort), method: str(a.method),
           methods: strs(a.methods), max_minutes: num(a.max_minutes), max_tasks: num(a.max_tasks)})),
-        running: some(r) ? {agent: str(r.agent), since: str(r.since), does: str(r.does), url: at(r.url), restless_until: str(r.restless_until),
-          stops: typeof r.stops === 'string' ? r.stops : r.stopping === true ? 'session' : '', undo: typeof r.stops === 'string', branch: str(r.branch, LONGEST_BRANCH)} : null};
+        running: work(c.running, at),
+        // A computer that knows no copies says no `most`.
+        most: num(c.most), copies: rows(c.copies, x => ({id: str(x.id, 90), letter: str(x.letter, 1), running: work(x.running, at)})).filter(x => x.id && x.letter && x.running)};
     }).filter(c => c.id),
     crew: rows(raw.crew, a => ({id: str(a.id), can: str(a.can), does: str(a.does)})).filter(a => a.id), removed: strs(raw.removed),
     milestones: rows(raw.milestones, m => ({number: num(m.number), short: str(m.short) || str(m.title), title: str(m.title), plain: str(m.plain),
@@ -220,9 +224,12 @@ export function ahead(state, waiting) {
     }
     if (b.do === 'run-once' && c) c.soon = 'Starts soon';
     if (b.do === 'restless' && c) { c.soon = `Restless until ${moment(b.until)}`; c.rest = true; }
+    if (b.do === 'another' && c) c.starting = true;
+    if (b.do === 'copy-stop') s.constellations.filter(x => x.at === p.at).flatMap(x => [{id: x.id, running: x.running}, ...x.copies])
+      .filter(x => x.id === b.constellation && x.running?.run === b.started && x.running.stops !== 'now').forEach(x => Object.assign(x.running, {stops: b.undo ? '' : 'session', asked: true}));
     if (Object.hasOwn(STOPS, b.do) && c?.running && c.running.stops !== 'now') Object.assign(c.running, {stops: STOPS[b.do], asked: true});
     if (b.do === 'constellation-add' && !c) s.constellations.push({id: b.constellation, at: p.at, key: `${p.at} ${b.constellation}`, computer: here?.name, own: true, does: b.does, on: true, by_hand: !b.schedule, schedule: b.schedule,
-      timezone: '', next: '', loop: [], first: [], lines: [], running: null, soon: 'Your computer makes it now',
+      timezone: '', next: '', loop: [], first: [], lines: [], running: null, most: 0, copies: [], soon: 'Your computer makes it now',
       agents: b.agents.map(star)});
     if (b.do === 'constellation-agents' && c && !b.agents.length) c.soon = 'Gets the project’s own agents';
     if (b.do === 'constellation-agents' && c && b.agents.length) Object.assign(c, relined(c, b.agents), {agents: b.agents.map(id => c.agents.find(a => a.id === id) ?? star(id))});
@@ -261,6 +268,9 @@ export function moved(ranked, m, by) {
 
 // What ends a run by the person's wish, in the words of the runner (`Plan` in crates/base/src/runs.rs). `asked`: the computer did not answer yet.
 export const plan = r => word({session: `Stops after ${r.agent ? `the ${r.agent}’s` : 'this'} session`, round: 'Ends after this round', now: 'Ends now'}, r.stops) ?? '';
+
+// The runs of a constellation that go on: the original as A, then its copies. `id` is the name that a request takes.
+export const copiesOf = c => [c.running && {id: c.id, letter: 'A', running: c.running}, ...c.copies].filter(Boolean).map(x => ({...x, letter: x.letter.toUpperCase()}));
 
 // What a person calls a constellation, as the name that the computer gives it.
 export const named = text => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-/, '').slice(0, 40).replace(/-$/, '');

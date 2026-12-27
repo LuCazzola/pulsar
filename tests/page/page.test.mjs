@@ -9,6 +9,7 @@ import {after, before, describe, it} from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {Browser, Page, serve} from './browser.mjs';
 import {CODE, full, GitHub, question, seal, sealFile, sealLink, SECRET, state, TOKEN} from './github.mjs';
+const stamp = () => new Date().toISOString().replace(/\.\d+/, '');
 
 const WEB = fileURLToPath(new URL('../../web', import.meta.url)), PASSWORD = 'tide pool 47 Lamp';
 const KEYS = JSON.parse(await readFile(new URL('requests.json', import.meta.url)));  // a test of crates/requests compares it with the program's list
@@ -718,6 +719,33 @@ describe('the control page', {concurrency: 6, timeout: 120e3}, () => {
     await page.says('Builder in Nightly');
     await page.js(`{const e = document.querySelectorAll('.pan select')[1]; e.value = 'low'; e.dispatchEvent(new Event('change', {bubbles: true}));}`);
     assert.deepEqual(await sent(page), {do: 'set', constellation: 'nightly', agent: 'builder', key: 'effort', value: 'low'});
+  });
+
+  // Two copies, A and B, each with its own task.
+  const copies = more => {
+    const run = (number, task) => ({agent: 'builder', since: stamp(), does: `Works on #${number}: ${task}`, url: `https://github.com/me/app/issues/${number}`, restless_until: '2027-01-01T08:00:00Z',
+      stops: '', branch: 'agents/pulsar/main', run: `2026-12-27T0${number}:00:00Z`, prefer: ''});
+    const [one] = state().constellations;
+    return state({asks: [], constellations: [{...one, running: run(5, 'The list'), most: 4, copies: [{id: 'nightly-b', letter: 'b', running: run(6, 'The map')}], ...more}]});
+  };
+  it('two copies each show their own task, and one of them stops alone', async t => {
+    const page = await signed(t, {github: new GitHub(copies())});
+    await tab(page, 'stars');
+    for (const words of ['Nightly A', 'Works on #5: The list', 'Nightly B', 'Works on #6: The map', 'Stop all', 'Start another']) await page.wait(`document.querySelector('.map').textContent.toLowerCase().includes(${JSON.stringify(words.toLowerCase())})`);
+    await page.press('Stop Nightly B');
+    assert.deepEqual(await sent(page), {do: 'copy-stop', constellation: 'nightly-b', started: '2026-12-27T06:00:00Z', undo: false});
+  });
+
+  it('one more copy is started with an end and what goes first, and two taps start one', async t => {
+    const page = await signed(t, {github: new GitHub(copies({copies: []}))});
+    await tab(page, 'stars');
+    assert.equal(await page.js(`document.querySelectorAll('.copy').length`), 0, 'one copy has no row of its own');
+    await page.press('Start another Nightly');
+    await page.press('Start another');
+    await page.wait(`document.querySelector('.rl.more').disabled`);
+    const {until, ...asked} = await sent(page);
+    assert.ok(Date.parse(until) > Date.now());
+    assert.deepEqual(asked, {do: 'another', constellation: 'nightly', prefer: null, after: '2026-12-27T05:00:00Z'});
   });
 
   it('news stands apart from what stopped, and only news can be closed', async t => {

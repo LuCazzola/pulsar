@@ -1,7 +1,7 @@
 // The page's life: signing in, the password, reading the state, holding and sending requests, and drawing.
 import {h, show} from './dom.js';
 import {connect, counts, release} from './github.js';
-import {ahead, cap, cut, date, HOLD, IDLE, join, MERGE, moment, named, proper, pull, read, reply, request, schedule, settle, slot, sum, timer} from './logic.js';
+import {ahead, cap, copiesOf, cut, date, HOLD, IDLE, join, MERGE, moment, named, proper, pull, read, reply, request, schedule, settle, slot, sum, timer} from './logic.js';
 import {tend} from './media.js';
 import {space} from './sky.js';
 import * as vault from './vault.js';
@@ -343,6 +343,20 @@ const act = app.act = {
   moveTask: (c, t, line) => ask('task-line', {number: t.number, mark: line.mark}, `#${t.number} goes to ${cap(line.id)}`, {at: c.at}),
   once: c => ask('run-once', {constellation: c.id}, `${proper(c.id)} starts once`, {at: c.at}),
   restless(c) { const until = new Date(app.ui.until).toISOString(); app.ui.rest = null; ask('restless', {constellation: c.id, until, prefer: Number(app.ui.prefer) || app.ui.prefer || null}, `${proper(c.id)} is restless until ${moment(until)}`, {at: c.at}); },
+  another(c) {
+    const until = new Date(app.ui.until).toISOString(), after = copiesOf(c).map(x => x.running.run).sort().at(-1);
+    app.ui.rest = null;
+    ask('another', {constellation: c.id, until, prefer: Number(app.ui.prefer) || app.ui.prefer || null, after}, `One more ${proper(c.id)} starts`, {at: c.at});
+  },
+  stopCopy: (c, x) => ask('copy-stop', {constellation: x.id, started: x.running.run, undo: false}, `${proper(c.id)} ${x.letter} stops after this session`, {at: c.at}),
+  stopAll: c => copiesOf(c).filter(x => !['session', 'now'].includes(x.running.stops)).forEach(x => act.stopCopy(c, x)),
+  copyGoesOn(c, x) {
+    const ours = p => p.repo === app.repo && p.at === c.at && p.body.do === 'copy-stop' && p.body.constellation === x.id && !p.body.undo;
+    const unsent = app.waiting.some(p => ours(p) && ['held', 'unsent'].includes(p.phase));
+    take(p => ours(p) && ['held', 'unsent'].includes(p.phase));
+    if (unsent) { save(); draw(); }
+    else ask('copy-stop', {constellation: x.id, started: x.running.run, undo: true}, `${proper(c.id)} ${x.letter}: undo the stop`, {at: c.at, now: true});
+  },
   // The constellations are edited as a draft: nothing goes out before "Save". Each entry is a request that waits.
   draft(at, what, keys, label) {
     const body = {do: what, ...keys}, gone = what === 'constellation-remove';

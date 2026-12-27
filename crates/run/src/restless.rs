@@ -87,7 +87,10 @@ pub fn restless(computer: &Computer, asked: &Asked) -> Result<bool> {
     if asked.going_on.is_none() {
         stop::forget(computer, &id)?; // the updated program goes on with what the person wished for this run
     }
-    let run = Run { computer, asked, deadline: given.deadline()?, waits: waits() };
+    // An updated program goes on with the same run.
+    let since = asked.going_on.as_ref().and_then(|_| runs::noted_since(computer, &id));
+    let since = since.unwrap_or_else(|| runs::time(&Zoned::now()));
+    let run = Run { computer, asked, deadline: given.deadline()?, since, waits: waits() };
     look::prefer(computer, &id, Some(&run.preference(&routine).words))?;
     let ended = run.to_its_end(routine.clone());
     look::prefer(computer, &id, None)?;
@@ -146,10 +149,21 @@ struct Run<'a> {
     computer: &'a Computer,
     asked: &'a Asked,
     deadline: Zoned,
+    since: String,
     waits: Vec<u64>,
 }
 
 impl Run<'_> {
+    fn way(&self, pass: u32) -> Way {
+        Way::Restless {
+            run: pass,
+            until: runs::time(&self.deadline),
+            goal: self.asked.goal.clone(),
+            since: self.since.clone(),
+            prefer: self.asked.prefer.clone(),
+        }
+    }
+
     fn to_its_end(&self, mut routine: Routine) -> Result<End> {
         let end = |why: &str| Ok(End { why: why.into(), recorded: false });
         let mut passes = self.asked.going_on.as_ref().map_or(0, |before| before.passes);
@@ -194,6 +208,7 @@ impl Run<'_> {
             }
             since = None;
             passes = passes.saturating_add(1);
+            let began = Zoned::now();
             let passed = match synced {
                 Ok(()) => {
                     let done = self.pass(&routine, passes, wake.as_ref());
@@ -223,6 +238,10 @@ impl Run<'_> {
                     return end("its last pass failed, and its time is over before the next try");
                 }
                 self.computer.tell(format!("pass {passes} had only failures: waiting {} min before the next", wait.as_secs() / 60));
+                let next = limit::words(Timestamp::now() + wait);
+                let why = format!("its last pass had only failures, and the next starts at {next}");
+                // The note keeps the start of that pass, so `[budget] run_usd` still counts what it spent.
+                self.say_it_waits(&routine, passes, why, &began)?;
                 if self.stopped_during(wait, &routine)? {
                     return end("stopped by the person");
                 }
@@ -272,8 +291,8 @@ impl Run<'_> {
 
     /// Say that it waits, and wait until the next look. A stop returns true.
     fn wait_for_work(&self, routine: &Routine, passes: u32, waiting: Waiting) -> Result<bool> {
-        let way = Way::Restless { run: passes, until: runs::time(&self.deadline), goal: self.asked.goal.clone() };
-        let note = Note { way, started: runs::time(&Zoned::now()), at_work: None, waiting: Some(waiting.clone()) };
+        let way = self.way(passes);
+        let note = Note { way, started: runs::time(&Zoned::now()), held: None, at_work: None, waiting: Some(waiting.clone()) };
         let before = runs::active(self.computer, routine)?;
         runs::write_note(self.computer, routine.id(), &note)?;
         if before.is_none_or(|before| base::tables::text(&before, "waiting_for") != waiting.what) {
@@ -286,7 +305,7 @@ impl Run<'_> {
     }
 
     fn pass(&self, routine: &Routine, number: u32, only: Option<&Wake>) -> Result<Passed> {
-        let way = Way::Restless { run: number, until: runs::time(&self.deadline), goal: self.asked.goal.clone() };
+        let way = self.way(number);
         let preference = self.preference(routine);
         Pass {
             computer: self.computer,
@@ -335,10 +354,7 @@ impl Run<'_> {
             if told != Some(until) {
                 told = Some(until);
                 self.computer.tell(format!("{}: waiting until then", Over::Limited(until)));
-                let way = Way::Restless { run: passes, until: runs::time(&self.deadline), goal: self.asked.goal.clone() };
-                let note = Note { way, started: runs::time(&Zoned::now()), at_work: None, waiting: None };
-                runs::write_note(self.computer, routine.id(), &note)?;
-                preflight::show_on_the_page(self.computer, routine.repo());
+                self.say_it_waits(routine, passes, Over::Limited(until).to_string(), &Zoned::now())?;
             }
             if stop::ends(self.computer, routine.id(), After::Round)? {
                 return Ok(Some("stopped by the person".into()));
@@ -347,6 +363,14 @@ impl Run<'_> {
             std::thread::sleep(left.min(LOOK));
         }
         Ok(None)
+    }
+
+    /// The note and the page say why no agent starts now, and until when.
+    fn say_it_waits(&self, routine: &Routine, passes: u32, why: String, started: &Zoned) -> Result<()> {
+        let note = Note { way: self.way(passes), started: runs::time(started), held: Some(why), at_work: None, waiting: None };
+        runs::write_note(self.computer, routine.id(), &note)?;
+        preflight::show_on_the_page(self.computer, routine.repo());
+        Ok(())
     }
 
     /// Wait. A stop or a pause ends the wait. A stop returns true.
