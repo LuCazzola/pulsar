@@ -137,13 +137,11 @@ pub fn connect(computer: &Computer, wish: &Wish, person: &Person) -> Result<Conn
     {
         Secret::give_up(computer)?;
     }
+    // A secret that this computer did not have is not the one of its devices: the next one was made, or typed.
+    let had_secret = Secret::read(computer)?.is_some();
     let (secret, is_new) = secret::of_the_page(computer, &others, person.code)?;
     let name = name_it(computer, wish.name, &state, &before, &secret.keys(), person)?;
     person.passed("the name of this computer on the page", &name);
-    let mut repos = if ["", &full].contains(&setup.state_repo()) { setup.repos() } else { Vec::new() };
-    repos.push(wish.repo.into());
-    repos.sort();
-    repos.dedup();
     secret.keep(computer)?;
     person.passed("the page is sealed: GitHub cannot read it", "");
     // One that cannot be read is replaced first. Then only what belongs here changes, on top of what is there now.
@@ -157,11 +155,18 @@ pub fn connect(computer: &Computer, wish: &Wish, person: &Person) -> Result<Conn
             now.0.remove("site");
             now.0.insert("address".into(), address);
         }
+        // The repositories as they are now: another process may have changed the list while the person was asked.
+        let mut repos = if ["", &full].contains(&now.state_repo()) { now.repos() } else { Vec::new() };
+        repos.push(wish.repo.into());
+        repos.sort();
+        repos.dedup();
         now.0.insert("state_repo".into(), full.clone().into());
         now.0.insert("repos".into(), repos.into());
+        if !had_secret {
+            devices::all_again(now);
+        }
         if is_new {
             // A device that was signed in before has no secret. The next sign-in says so.
-            devices::all_again(now);
             now.0.insert("sign_in_needed".into(), true.into());
         }
     })?;
@@ -239,12 +244,11 @@ pub fn new_secret(computer: &Computer, person: &Person) -> Result<Setup> {
 pub fn take_off(computer: &Computer, repo: &str) -> Result<String> {
     let Some(setup) = Setup::read(computer)? else { return Ok(format!("{repo}: the control page was not set up here")) };
     let was_shown = setup.shows(repo);
-    let left: Vec<String> = setup.repos().into_iter().filter(|one| one != repo).collect();
-    let is_last = left.is_empty();
     let setup = Setup::update(computer, |setup| {
+        let left: Vec<String> = setup.repos().into_iter().filter(|one| one != repo).collect();
         setup.0.insert("repos".into(), left.into());
     })?;
-    if is_last {
+    if setup.repos().is_empty() {
         computer.timer.remove(TIMER)?;
     }
     if was_shown && let Err(fault) = routines::address_of(computer, repo).and_then(|url| publish::release(computer, &setup, &url)) {

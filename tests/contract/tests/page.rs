@@ -1761,3 +1761,43 @@ fn the_devices_are_listed_and_a_lost_one_is_locked_out() {
     assert_eq!(listed.code, Some(0), "{listed:?}");
     assert!(listed.out.contains("phone") && listed.out.contains("computers on the page are not known"), "{}", listed.out);
 }
+
+/// The secret that another computer replaced opens no device of it. `pulsar page --off` can run while `pulsar page` asks.
+#[test]
+fn a_computer_that_takes_a_replaced_secret_marks_its_devices() {
+    let mut world = world!();
+    world.with_work();
+    let page = world.with_page();
+    page.look();
+    assert_eq!(page.other_computer().publish().code, Some(0)); // the computer that has the secret
+    let world = page.world;
+    signs_in(world, &[("nickname", "laptop")], &good_phone(world, "d"));
+    let code = std::fs::read_to_string(world.path("config/page.key")).expect("the secret").trim().to_string();
+    let file = || serde_json::from_str::<Value>(&std::fs::read_to_string(world.path("config/page.json")).expect("page.json")).expect("JSON");
+    let repos = |list: &[&str]| {
+        let mut setup = file();
+        setup["repos"] = json!(list);
+        world.write("config/page.json", &setup.to_string());
+    };
+
+    world.write("config/page.key", "changed\n");
+    repos(&["demo", "gone"]);
+    let steps = [("type that code here", code.as_str()), ("Make one more", "n")];
+    // Another process takes a repository off while the code is asked for.
+    let mut asked = 0;
+    let ran = at_terminal_meanwhile(world, &["page", "--repo", "demo", "--name", "Vega"], &steps, || {
+        asked += 1;
+        if asked == 1 {
+            repos(&["demo"]);
+        }
+    });
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    assert_eq!(file()["repos"], json!(["demo"]), "what another process took off is back");
+
+    let listed = page.pulsar(&["page", "--devices"]);
+    assert!(listed.out.lines().any(|line| line.contains("laptop") && line.contains("must sign in again")), "{}", listed.out);
+    // It takes its own name once more.
+    signs_in(world, &[("nickname", "laptop")], &good_phone(world, "e"));
+    let listed = page.pulsar(&["page", "--devices"]);
+    assert!(listed.out.lines().any(|line| line.contains("laptop") && line.contains("good until")), "{}", listed.out);
+}
