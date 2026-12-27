@@ -1,7 +1,11 @@
 //! The part of the state that GitHub knows: the questions, the milestones, the tasks, and what came of them. It costs calls, so
 //! the last answer is kept in `github.json`, and the page shows it while GitHub does not answer.
+//!
+//! The page's loop, a refresh of the app and `pulsar status --all` all ask. One lock for each repository lets one of them at
+//! a time ask and write `github.json` and `github.note`.
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::fs::File;
+use std::path::{Path, PathBuf};
 
 use base::computer::seconds_now;
 use base::repository::Clone;
@@ -38,6 +42,8 @@ const ASKED_SECONDS: f64 = 7.0 * 86400.0;
 const OLD_SECONDS: f64 = 8.0 * 60.0;
 /// After a repository could not be read, the time to the next try.
 const AGAIN_SECONDS: f64 = 5.0 * 60.0;
+/// Refreshes that are asked within this time make one look at GitHub.
+const TOGETHER_SECONDS: f64 = 1.0;
 
 /// Both programs keep it in this form.
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
@@ -80,20 +86,55 @@ pub struct Task {
 }
 
 /// What GitHub says now. When it does not answer, what it said last, and the page tells the person.
+///
+/// While another process asks about this repository, this one does not wait, because a GitHub that hangs must hold up no
+/// loop. It gives what GitHub said last, and notes that the loop asks again: the other one may have asked too early.
 pub fn now(computer: &Computer, repo: &str, url: &str) -> Result<Known> {
     let folder = computer.state.join("page").join(repo);
+    let Some(_alone) = hold(&folder, false)? else {
+        files::write_whole(&folder.join("github.again"), "")?;
+        return Ok(last_said(&folder.join("github.json")));
+    };
+    asked_now(computer, repo, url)
+}
+
+/// Bring the kept answer of GitHub up to date, for a refresh. It waits while another process asks, and asks nothing more
+/// when that look began no earlier than this refresh was asked.
+pub(crate) fn renew(computer: &Computer, repo: &str, url: &str) -> Result<()> {
+    let asked = seconds_now();
+    let folder = computer.state.join("page").join(repo);
+    let _alone = hold(&folder, true)?;
+    let began = files::note(&folder.join("github.note")).get("began").and_then(Value::as_f64);
+    // A time in the future is of a clock that went back since.
+    if began.is_some_and(|began| (asked - TOGETHER_SECONDS..=seconds_now()).contains(&began)) {
+        return Ok(());
+    }
+    asked_now(computer, repo, url).map(drop)
+}
+
+/// The right to ask about one repository. None when another process has it and `wait` is off.
+fn hold(folder: &Path, wait: bool) -> Result<Option<File>> {
+    files::lock_at(&folder.join("github.lock"), wait)
+}
+
+/// Ask and keep the answer. The caller holds the repository's lock.
+fn asked_now(computer: &Computer, repo: &str, url: &str) -> Result<Known> {
+    let folder = computer.state.join("page").join(repo);
     let (file, note) = (folder.join("github.json"), folder.join("github.note"));
+    let began = seconds_now();
+    files::remove(&folder.join("github.again"))?;
     match read(computer, repo, url) {
         Ok(known) => {
             files::write_whole(&file, &json(&known))?;
             // Python makes another mark of the runs, so its loop reads GitHub once more.
-            files::write_whole(&note, &json(&json!({"at": seconds_now(), "runs": runs_mark(computer, repo)})))?;
+            files::write_whole(&note, &json(&json!({"at": seconds_now(), "began": began, "runs": runs_mark(computer, repo)})))?;
             trouble::note(computer, repo, "github", "", None)?;
             Ok(known)
         }
         Err(fault) => {
             let mut before = files::note(&note);
             before.insert("failed".into(), seconds_now().into());
+            before.insert("began".into(), began.into());
             files::write_whole(&note, &json(&before))?;
             let (full, why) = (routines::full_name(url), fault.first_line());
             let said = format!("This computer cannot read {full}, so the tasks and questions here can be old. {why}");
@@ -146,6 +187,7 @@ pub(crate) fn kept(computer: &Computer, repo: &str, url: &str, again: bool) -> R
     let folder = computer.state.join("page").join(repo);
     let (file, note) = (folder.join("github.json"), files::note(&folder.join("github.note")));
     let number = |key: &str| note.get(key).and_then(Value::as_f64).unwrap_or(0.0);
+    let again = again || folder.join("github.again").exists();
     let due = again
         || !file.exists()
         || tables::text(&note, "runs") != runs_mark(computer, repo)
@@ -206,20 +248,21 @@ fn read(computer: &Computer, repo: &str, url: &str) -> Result<Known> {
     let merged = merged(&gh, &policy, &closed)?;
     let open_pulls = pulls.len();
     pulls.extend(closed);
-    let mut asked = Asked::of(computer, repo);
+    let asked = Asked::of(computer, repo);
     let numbers = asked.numbers();
+    let mut answered = Vec::new();
     let mut work = items(&open.moved, &pulls, &policy, &numbers);
     for number in numbers {
         let Ok(comments) = comments_of(&gh, number) else { continue }; // one that is gone does not hold the state up
         let said = said(&comments, &policy);
         if !said.is_empty() && !a_question_waits(&comments, &policy) {
-            asked.close(number);
+            answered.push(number);
         }
         for item in work.iter_mut().filter(|item| item.number == number || item.issue == Some(number)) {
             item.hears(&said[said.len().saturating_sub(SAID_SHOWN)..]);
         }
     }
-    asked.write()?;
+    asked.answered(computer, repo, &answered)?;
     open.tasks.truncate(TASKS_SHOWN);
     let config = clone.config()?.unwrap_or_default();
     let all_milestones: Vec<Milestone> = gh.all("/milestones?state=open")?;
@@ -463,6 +506,7 @@ pub fn open_questions(computer: &Computer, repo: &str) -> Vec<u64> {
 
 /// Note that the person asked about an issue or a pull request, and that the question waits for a reply.
 pub fn note_question(computer: &Computer, repo: &str, number: u64) -> Result<()> {
+    let _alone = Asked::hold(computer, repo)?;
     let mut asked = Asked::of(computer, repo);
     asked.notes.insert(number, json!({"at": seconds_now(), "open": true}));
     asked.write()
@@ -489,15 +533,50 @@ impl Asked {
         self.notes.keys().copied().collect()
     }
 
-    fn close(&mut self, number: u64) {
-        if let Some(note) = self.notes.get_mut(&number) {
-            note["open"] = false.into();
+    /// Held around each change of the file, never around a call to GitHub.
+    fn hold(computer: &Computer, repo: &str) -> Result<Option<File>> {
+        files::lock_at(&computer.state.join("page").join(repo).join("questions.lock"), true)
+    }
+
+    /// Close the questions that have a reply. It reads the file again: since `self` was read, the person may have asked
+    /// about one of them again, and that question still waits.
+    fn answered(&self, computer: &Computer, repo: &str, numbers: &[u64]) -> Result<()> {
+        let _alone = Asked::hold(computer, repo)?;
+        let mut kept = Asked::of(computer, repo);
+        for number in numbers {
+            if let Some(note) = kept.notes.get_mut(number)
+                && self.notes.get(number).is_some_and(|seen| seen["at"] == note["at"])
+            {
+                note["open"] = false.into();
+            }
         }
+        kept.write()
     }
 
     fn write(&self) -> Result<()> {
         let notes: Table = self.notes.iter().map(|(number, note)| (number.to_string(), note.clone())).collect();
         if notes == files::note(&self.file) { Ok(()) } else { files::write_whole(&self.file, &json(&notes)) }
+    }
+}
+
+#[cfg(test)]
+mod asked_tests {
+    use base::systemd::Systemd;
+
+    use super::*;
+
+    #[test]
+    fn a_reply_closes_no_question_that_was_asked_after_the_look_began() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let at = folder.path();
+        let computer = Computer::at(at, at.join("state"), at.join("config"), Systemd { units: at.join("units"), live: false }, vec![]);
+        note_question(&computer, "demo", 4).expect("noted");
+        note_question(&computer, "demo", 5).expect("noted");
+        let seen = Asked::of(&computer, "demo");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        note_question(&computer, "demo", 5).expect("noted again");
+        seen.answered(&computer, "demo", &[4, 5]).expect("written");
+        assert_eq!(open_questions(&computer, "demo"), [5]);
     }
 }
 
