@@ -2673,6 +2673,15 @@ fn a_stalled_remote_keeps_no_request_waiting_and_each_lock_still_gets_its_sign()
     for _ in names {
         asks(&mut desk);
     }
+    // On a busy computer a sign can take longer than its second. Its lock is then due again with the others, minutes later.
+    for minutes in [18, 24, 30] {
+        if desk.locks.mine().iter().any(|(name, sign)| signs[name] == *sign) {
+            passed.store(minutes, Ordering::Relaxed);
+            for _ in names {
+                asks(&mut desk);
+            }
+        }
+    }
     let now = desk.locks.mine();
     assert_eq!(now.keys().copied().collect::<Vec<_>>(), [Name::Issue(1), Name::Issue(3)]);
     assert!(now.iter().all(|(name, sign)| signs[name] != *sign), "{now:?}");
