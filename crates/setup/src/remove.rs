@@ -2,8 +2,11 @@
 //! Nothing of it on GitHub goes but what this computer told the control page.
 //!
 //! What brings timers back goes first, and what asks GitHub goes last. Each step takes what is there, so a command that
-//! was cut in the middle ends the same way at the next start. The name of the repository here stays: it keeps the
-//! agents' key from a second repository of that name, and it is how the command finds this one without its checkout.
+//! was cut in the middle ends the same way at the next start. The accepted settings go only after the last routine: a
+//! `sync` of a repository that has a routine and no accepted settings takes the ones it finds, as for an old install,
+//! so a timer that stayed would run settings that nobody here said yes to. The name of the repository here stays: it
+//! keeps the agents' key from a second repository of that name, and it is how the command finds this one without its
+//! checkout.
 use std::fs::{self, File};
 use std::path::Path;
 use std::time::Duration;
@@ -120,12 +123,12 @@ fn shown(computer: &Computer, target: &Target) -> String {
 fn take_off(computer: &Computer, target: &Target, page_lock: Option<PageLock>) -> Result<Option<String>> {
     let Target { repo, url } = target;
     routines::take_name(computer, repo, url)?;
-    for file in ["json", "accepted.json"] {
-        files::remove(&computer.state.join("setup").join(format!("{repo}.{file}")))?;
-    }
+    let setup = computer.state.join("setup");
+    files::remove(&setup.join(format!("{repo}.json")))?;
     for routine in routines::of(computer, repo) {
         take_routine(computer, &routine)?;
     }
+    files::remove(&setup.join(format!("{repo}.accepted.json")))?;
     let copies = computer.state.join("copies").join(repo);
     match fs::remove_dir_all(&copies) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(Fault::at(&copies, error)),

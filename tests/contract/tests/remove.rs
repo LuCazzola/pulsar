@@ -4,6 +4,7 @@ use std::fs::{self, File};
 use std::path::Path;
 
 use contract::page::{STATE_REPOSITORY, at_terminal_meanwhile};
+use contract::world::{BOB, CONFIG};
 use contract::{Ran, World, world};
 use serde_json::json;
 
@@ -218,6 +219,37 @@ fn a_removal_that_was_cut_goes_on_and_ends_the_same_way() {
     let again = says_yes(&world, &["setup", "remove", "demo"]);
     assert_eq!(again.code, Some(0), "{}", again.out);
     assert_gone(&world);
+}
+
+/// The accepted settings go after the timers: a timer that stays must not take what somebody else merged.
+/// Covers: setup remove
+#[test]
+fn a_removal_that_stops_in_the_middle_accepts_no_settings_of_somebody_else() {
+    let world = linked();
+    let opened = CONFIG.replace("deny_read = [\"~\"]", "deny_read = []");
+    assert_ne!(opened, CONFIG);
+    world.merge(BOB, &[(".skills/pulsar/config.toml", &opened)]);
+    let accepted = || fs::read_to_string(world.path("state/setup/demo.accepted.json")).expect("what was accepted");
+    let before = accepted();
+    let refused = || {
+        let synced = world.pulsar(&["sync"]);
+        assert_ne!(synced.code, Some(0), "{synced:?}");
+        assert!(synced.err.contains("you did not accept that"), "{synced:?}");
+        assert_eq!(accepted(), before);
+    };
+    refused();
+    // The timers cannot be taken away: the command fails, or dies there.
+    let systemctl = world.path("bin/systemctl");
+    let stand_in = fs::read_link(&systemctl).expect("the stand-in");
+    for script in ["exit 1", "kill -9 $PPID"] {
+        world.program("systemctl", script);
+        let stopped = world.at_terminal(&["setup", "remove", "demo"], "y\n");
+        assert_ne!(stopped.code, Some(0), "{script}: {}", stopped.out);
+        assert!(!named(&world, "units", "pulsar-demo-morning").is_empty(), "{script}: the timer stays");
+        fs::remove_file(&systemctl).expect("the script");
+        std::os::unix::fs::symlink(&stand_in, &systemctl).expect("the stand-in again");
+        refused();
+    }
 }
 
 /// Covers: setup remove
