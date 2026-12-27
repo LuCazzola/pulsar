@@ -334,8 +334,8 @@ fn a_restless_run_between_two_programs_is_not_taken_for_a_dead_one() {
     let mut world = world!();
     let (page, first) = between_two_programs(&mut world);
     let world = page.world;
-    world.plays("zoe-b", json!([held(&world, "go-zoe-b"), held(&world, "go-zoe-c"), idle()]));
-    let second = started(&world, &["--another"], "zoe-b");
+    world.plays("zoe-b", json!([held(world, "go-zoe-b"), held(world, "go-zoe-c"), idle()]));
+    let second = started(world, &["--another"], "zoe-b");
     replace_installed_with_a_slow_one(world);
     world.write("go-zoe", "");
     world.wait_for("the new program", || world.path("between").is_file());
@@ -343,7 +343,7 @@ fn a_restless_run_between_two_programs_is_not_taken_for_a_dead_one() {
     let note = world.path("state/active/demo-squad.json");
     let alive = |look: &str| {
         assert!(note.is_file(), "{look} took the note away");
-        let told = summaries(&world, "demo-squad");
+        let told = summaries(world, "demo-squad");
         assert!(!told.contains("ended"), "{look} recorded an end: {told}");
     };
     let status = world.pulsar(&["status"]);
@@ -356,13 +356,13 @@ fn a_restless_run_between_two_programs_is_not_taken_for_a_dead_one() {
     assert!(squad.is_some_and(|squad| !squad["running"].is_null()), "the page says it does not run: {state:#}");
     alive("the page");
     world.write("go-zoe-b", "");
-    world.wait_for("the next session of the copy", || sessions_of(&world, "zoe-b").len() == 2);
+    world.wait_for("the next session of the copy", || sessions_of(world, "zoe-b").len() == 2);
     alive("its sibling");
 
     world.write("up", "");
     let ran = first.end();
     assert_eq!(ran.code, Some(0), "{ran:?}");
-    ends_well(&world, second, "zoe-c");
+    ends_well(world, second, "zoe-c");
 }
 
 #[test]
@@ -377,7 +377,7 @@ fn a_run_that_died_between_two_programs_gets_its_end() {
     world.write("up", "");
     let status = world.pulsar(&["status"]);
     assert!(status.code == Some(0) && !status.out.contains("at work"), "{status:?}");
-    let told = summaries(&world, "demo-squad");
+    let told = summaries(world, "demo-squad");
     assert!(told.contains("the run ended in the middle"), "{told}");
 }
 
