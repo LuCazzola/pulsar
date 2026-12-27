@@ -238,7 +238,16 @@ impl Request {
             }
             None => {}
         }
-        let act = act(kind, &Keys(&given)).map_err(|Wrong(key)| No(format!("The request's {key} is not valid.")))?;
+        let act = act(kind, &Keys(&given)).map_err(|Wrong(key)| {
+            let why = if ["branch", "next"].contains(&key)
+                && given.get(key).and_then(Value::as_str).is_some_and(|text| text.len() > Collection::LONGEST)
+            {
+                format!(" A branch name has at most {} signs.", Collection::LONGEST)
+            } else {
+                String::new()
+            };
+            No(format!("The request's {key} is not valid.{why}"))
+        })?;
         let Some(made) = made(&given) else { return No::because("The request has no valid time.") };
         if now.duration_since(made.min(pushed)) > VALID {
             return No::because("The request is older than 24 hours, so it was dropped. Send it again.");

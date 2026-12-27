@@ -9,7 +9,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use base::text::{pattern, slug};
+use base::text::{cut, pattern, plain_line, slug};
 use base::{Fault, Result, fail, pause, routines, runs};
 use github::Asks;
 use github::asking::{ANSWERS, runner};
@@ -17,6 +17,7 @@ use github::data::Issue;
 use guard::note::Role;
 use guard::{Refused, session::runner as memory};
 use jobs::asked;
+use jobs::names::Leaving;
 use serde_json::Value;
 
 use crate::project::{Now, PREFIX, Project};
@@ -25,6 +26,12 @@ use crate::{Locks, Name, NotTaken};
 
 /// From one look for requests to the next.
 const PAUSE: Duration = Duration::from_millis(100);
+/// What all git calls of one new sign of a lock may take together. A request can arrive while it runs, and waits for it first:
+/// with the 187 seconds of its own fetch, that stays below the 240 seconds that its session waits. The login before those
+/// calls asks GitHub's API twice, each for 30 seconds at most, which this does not count.
+const RENEW: Duration = Duration::from_secs(40);
+/// The most characters of one entry in the runner's log. It can quote a request, which may be long.
+const LOGGED: usize = 4000;
 
 /// The runner's side for one session.
 pub struct Desk<'a> {
@@ -46,6 +53,8 @@ pub struct Desk<'a> {
     also: Vec<String>,
     /// The tasks that the present request claimed.
     claimed: Vec<u64>,
+    /// [`RENEW`], or what a test puts in its place.
+    renewal: Duration,
 }
 
 /// It answers where the folder is, and how full.
@@ -72,6 +81,7 @@ impl<'a> Desk<'a> {
             scratch: None,
             also: Vec::new(),
             claimed: Vec::new(),
+            renewal: RENEW,
         })
     }
 
@@ -84,6 +94,12 @@ impl<'a> Desk<'a> {
     /// The session has a scratch folder for each task.
     pub fn with_scratch(mut self, bring: Box<Bring<'a>>) -> Desk<'a> {
         self.scratch = Some(bring);
+        self
+    }
+
+    /// The same with a shorter time for a new sign of a lock, for a test.
+    pub fn renews_within(mut self, time: Duration) -> Desk<'a> {
+        self.renewal = time;
         self
     }
 
@@ -101,7 +117,10 @@ impl<'a> Desk<'a> {
         };
         match come() {
             Ok(said) => self.also.extend(said),
-            Err(fault) => self.also.push(format!("#{task} has no scratch folder now: {}", fault.first_line())),
+            Err(fault) => {
+                let why = self.fit(&fault.to_string());
+                self.also.push(format!("#{task} has no scratch folder now: {}", why.lines().next().unwrap_or("")));
+            }
         }
     }
 
@@ -143,14 +162,10 @@ impl<'a> Desk<'a> {
         self.work.parent().unwrap_or(self.work)
     }
 
-    /// One look: new signs of the locks when it is time, and an answer to each new request. A panic in one is a fault of the
-    /// runner, and stops neither the next one nor the signs.
+    /// One look: an answer to each new request, and then one new sign of a lock when one is due. So a request waits for one
+    /// sign at most, however many locks there are. A panic in one is a fault of the runner, and stops neither the next one
+    /// nor the signs.
     pub fn look(&mut self) {
-        let hands = &self.project.hands;
-        let signs = catch_unwind(AssertUnwindSafe(|| self.locks.renew(hands)));
-        if let Ok(Err(why)) = signs {
-            self.warn(&format!("the locks: {why}"));
-        }
         for name in runner::waiting(self.work) {
             if !self.seen.insert(name.clone()) {
                 continue;
@@ -160,7 +175,7 @@ impl<'a> Desk<'a> {
             let done = catch_unwind(AssertUnwindSafe(|| self.answer(&name)));
             let done =
                 done.unwrap_or_else(|_| fail("the runner has a fault of its own. Look at GitHub before you try again: it may be done"));
-            let (ok, mut text) = done.map_or_else(|fault| (false, fault.to_string()), |text| (true, text));
+            let (ok, mut text) = done.map_or_else(|fault| (false, self.fit(&fault.to_string())), |text| (true, text));
             for task in std::mem::take(&mut self.claimed) {
                 if ok && let Ok(now) = self.project.open() {
                     self.scratch_of(&now, task);
@@ -178,10 +193,29 @@ impl<'a> Desk<'a> {
                 self.warn(&fault.to_string());
             }
         }
+        let (hands, time) = (&self.project.hands, self.renewal);
+        let signed = catch_unwind(AssertUnwindSafe(|| self.locks.renew_one(hands, time)));
+        if let Ok(Err(why)) = signed {
+            self.warn(&format!("the locks: {why}"));
+        }
     }
 
+    /// Words about a fault as a session may read them: it can copy them into a public issue. Where they name this computer
+    /// or a place, the whole text goes to the runner's log instead.
+    pub(crate) fn fit(&self, words: &str) -> String {
+        let repository = routines::full_name(self.project.routine.text("url"));
+        let said = Leaving::here(self.project.computer, &repository).fit(words);
+        if said != words {
+            self.warn(words);
+        }
+        said
+    }
+
+    /// An entry of the runner's log. It can quote a session, so a terminal obeys no sign of it, and none of its further
+    /// lines begins like one of the runner.
     fn warn(&self, what: &str) {
-        self.project.computer.warn(format!("{}: {what}", self.project.routine.id()));
+        let lines: Vec<String> = what.lines().map(plain_line).collect();
+        self.project.computer.warn(format!("{}: {}", self.project.routine.id(), cut(&lines.join("\n    "), LOGGED)));
     }
 
     fn answer(&mut self, name: &str) -> Result<String> {
