@@ -317,8 +317,10 @@ impl State {
         let count = row.count;
         let tag = random::<4>()?;
         self.put(book, Row { job: format!("~{tag}"), ..row.clone() })?;
-        // A runner that answers nothing may have queued the job, and so may one that says it failed. It answers the requests of a
-        // session in their order, so what it says of the name comes after it is done with the start.
+        // A runner that answers nothing may have queued the job, and so may one that says it failed. A question about the name is
+        // still not too early. The runner does one request at a time, and `ask` takes away a request that was not read before
+        // it returns. So a question asked after the start returned is answered after that start is done, or the start never runs.
+        // The requests have no order of their own: their names are random.
         let (started, unsure) = match book.start_job(form, &row.commit, &tag) {
             Ok(started) => (Some(started), None),
             Err(No::NotAsked(fault)) => return Err(fault),
