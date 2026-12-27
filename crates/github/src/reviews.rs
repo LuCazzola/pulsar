@@ -1,13 +1,15 @@
 //! What a review and the checks say of a commit, what each open pull request waits for, and the owner's own approval.
+use std::collections::BTreeSet;
+
 use base::repository::{Clone as Cached, collection};
 use base::text::{cut, plain_line};
 use base::{Computer, Fault, Result, Table, consent, fail, tables};
 use guard::role::touches;
-use guard::trust::Standing;
+use guard::trust::{Account, Standing};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::data::{CheckRun, Pull, Status};
+use crate::data::{self, CheckRun, Pull, Status};
 use crate::gh::quoted;
 use crate::trust::Whose;
 use crate::{Asks, Gh, Policy};
@@ -53,10 +55,48 @@ impl Checks {
     }
 }
 
-/// What the checks of a commit say.
+/// What the checks of a commit say. Those that a pull request from a fork started on it say nothing.
 pub fn checks_of(github: &impl Asks, sha: &str) -> Result<Checks> {
+    checks(github, None, sha)
+}
+
+/// The same, and those that a stranger's pull request between two branches of this repository started say nothing either.
+pub fn checks_for(github: &impl Asks, policy: &Policy, sha: &str) -> Result<Checks> {
+    checks(github, Some(policy), sha)
+}
+
+fn checks(github: &impl Asks, policy: Option<&Policy>, sha: &str) -> Result<Checks> {
     let now: Vec<Status> = github.all_under(&format!("/commits/{sha}/status"), "statuses")?;
-    Ok(Checks::of(&github.all_under::<CheckRun>(&format!("/commits/{sha}/check-runs"), "check_runs")?, &now))
+    let found: Vec<Value> = github.all_under(&format!("/commits/{sha}/check-runs"), "check_runs")?;
+    // A check names its suite, and a workflow run says who started the suite and from where.
+    let suite = |check: &Value| check["check_suite"]["id"].as_u64();
+    let strange = if found.iter().any(|check| suite(check).is_some()) { strange_suites(github, policy, sha)? } else { BTreeSet::new() };
+    let ours = found.into_iter().filter(|check| suite(check).is_none_or(|id| !strange.contains(&id)));
+    let runs: Vec<CheckRun> = data::read(ours.collect::<Vec<_>>().into(), "/check-runs")?;
+    Ok(Checks::of(&runs, &now))
+}
+
+/// The check suites of the workflow runs that a pull request from a fork, or one of a stranger, started on this commit.
+/// Such a pull request can stand on any branch, so GitHub runs other checks for it than for the agents' own.
+fn strange_suites(github: &impl Asks, policy: Option<&Policy>, sha: &str) -> Result<BTreeSet<u64>> {
+    #[derive(Deserialize)]
+    struct Repo {
+        id: u64,
+    }
+    #[derive(Deserialize)]
+    struct Started {
+        check_suite_id: u64,
+        event: String,
+        actor: Option<Account>,
+        repository: Repo,
+        head_repository: Option<Repo>,
+    }
+    let runs: Vec<Started> = github.all_under(&format!("/actions/runs?head_sha={}", quoted(sha)), "workflow_runs")?;
+    let strange = |run: &Started| {
+        let fork = run.head_repository.as_ref().is_none_or(|from| from.id != run.repository.id);
+        run.event.starts_with("pull_request") && (fork || policy.is_some_and(|policy| !policy.trusts(run.actor.as_ref())))
+    };
+    Ok(runs.iter().filter(|run| strange(run)).map(|run| run.check_suite_id).collect())
 }
 
 /// The newest review status of a commit. Only this list says who posted a status.
@@ -70,7 +110,7 @@ pub(crate) fn last_review(github: &impl Asks, sha: &str) -> Result<Option<Status
 pub fn review_of(gh: &Gh, sha: &str, policy: &Policy) -> Result<(String, Checks)> {
     let ours = |status: &Status| matches!(policy.standing(status.creator.as_ref()), Some(Standing::Agents | Standing::Owner));
     let review = last_review(gh, sha)?.filter(ours).map(|status| status.state);
-    Ok((review.unwrap_or_default(), checks_of(gh, sha)?))
+    Ok((review.unwrap_or_default(), checks_for(gh, policy, sha)?))
 }
 
 /// The words of the reviewer's approval. A status is a commit's, and two pull requests can have one commit: so they name the

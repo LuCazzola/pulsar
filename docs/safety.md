@@ -108,6 +108,12 @@ Anyone can open an issue, comment, or send a pull request from a fork on a publi
 - Only you open the pull request that brings the agents' work into your branch, or the runner under your login. A `pulsar/review` status counts only from the agents' app or from you.
 - The runs of the CI are shown without their titles, because a fork chooses those.
 - A blocked issue goes back into the queue on a comment of the agents or of a trusted person only (`pulsar unblock`).
+- A task that waits for a stranger's issue stays blocked when only a stranger closed it.
+- The page shows no title of a stranger's merged pull request, and `pulsar issue <n>` names no file of one.
+- A check run counts for nothing when its workflow run is of a pull request from a fork. In a review, the same holds for a pull request that a stranger opened between two branches that are there.
+  - GitHub's [check runs](https://docs.github.com/en/rest/checks/runs) page says that the Checks API looks for pushes in the repository of the check alone, so a fork's run has no branch there. This note is from memory of that page, and no fork was tried for real.
+  - A check of another program than GitHub Actions belongs to no workflow run, and counts as before.
+  - Where the runner carries one collection branch into the next, only a fork's runs are left out.
 - `gh api` shows a session only the parts of its own repo that no stranger writes. Another repo, and a page of github.com, are refused.
 
 ## Other people who can push

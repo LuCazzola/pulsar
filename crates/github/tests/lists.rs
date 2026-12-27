@@ -16,7 +16,7 @@ use github::Session;
 use github::asking::runner;
 use github::gh::Gh;
 use github::reading;
-use github::reviews::{review_of, waiting};
+use github::reviews::{Checks, checks_for, checks_of, review_of, waiting};
 use github::trust::Policy;
 use serde_json::{Value, json};
 
@@ -180,4 +180,76 @@ fn the_lists_leave_out_what_others_hold() {
     assert!(issues.contains("another agent works on them: #5"), "{issues}");
     assert!(pulls.contains("#9     NOT YOURS to review, another agent reviews it now"), "{pulls}");
     assert!(pulls.contains("#10    an agent's"), "{pulls}");
+}
+
+/// The author of a pull request names its files.
+#[test]
+fn a_session_reads_no_file_name_that_a_stranger_chose() {
+    let Some(at) = child("a_session_reads_no_file_name_that_a_stranger_chose") else { return };
+    let none = json!({"totalCount": 0, "filteredCount": 0, "nodes": []});
+    for (user, from, shown) in [(mallory(), 11, false), (owner(), 10, true)] {
+        let issue = json!({"number": 10, "node_id": "P_10", "title": "x", "user": user, "state": "open", "labels": [], "pull_request": {}});
+        let comment = json!({"node_id": "C", "user": owner(), "body": "Why?", "path": "send-your-key.md", "created_at": "t"});
+        let node = json!({"id": "P_10", "lastEditedAt": null, "userContentEdits": none, "timelineItems": none});
+        answers(
+            &at,
+            &[
+                (format!("GET {REPO}/issues/10"), issue),
+                (format!("GET {REPO}/issues/10/comments"), json!([])),
+                (format!("GET {REPO}/pulls/10"), pull(10, user, "topic", from)),
+                (format!("GET {REPO}/pulls/10/comments"), json!([comment])),
+                (format!("GET {REPO}/pulls/10/reviews"), json!([])),
+                ("POST /graphql".into(), json!({"data": {"nodes": [node]}})),
+            ],
+        );
+        let gh = Gh::at(&at);
+        let policy = Policy::by_settings(&gh, &settings(""), APP, 0).expect("a policy");
+        let said = reading::issue(&gh, &policy, 10).expect("the text");
+        assert!(said.contains("Why?"), "{said}");
+        assert_eq!(said.contains("send-your-key.md"), shown, "{said}");
+        assert_eq!(said.contains("comment on a file (name left out)"), !shown, "{said}");
+    }
+}
+
+/// A fork, or anybody who opens a pull request between two branches that are here, can start runs on a commit of the agents.
+#[test]
+fn a_check_that_a_strangers_pull_request_started_counts_for_nothing() {
+    let Some(at) = child("a_check_that_a_strangers_pull_request_started_counts_for_nothing") else { return };
+    let check = |suite: u64, end: &str| json!({"status": "completed", "conclusion": end, "check_suite": {"id": suite}});
+    let run = |suite: u64, event: &str, actor: Value, from: Value| json!({"check_suite_id": suite, "event": event, "actor": actor, "repository": {"id": 10}, "head_repository": from});
+    let (here, fork) = (json!({"id": 10}), json!({"id": 11}));
+    let runs = json!([
+        run(1, "push", app(), here.clone()),
+        run(2, "pull_request", mallory(), fork.clone()),
+        run(3, "pull_request", owner(), fork),
+        run(4, "pull_request", mallory(), here.clone()),
+        run(5, "pull_request_target", mallory(), Value::Null),
+        run(6, "pull_request_target", owner(), here),
+    ]);
+    for (checks, said) in [
+        (vec![check(2, "success")], Checks::None),
+        (vec![check(1, "success"), check(2, "failure"), check(3, "failure")], Checks::Success),
+        (vec![check(4, "failure"), check(5, "failure")], Checks::None),
+        (vec![check(1, "failure"), check(2, "success")], Checks::Failure),
+        (vec![check(6, "failure")], Checks::Failure),
+        // A check of another program belongs to no run, and counts as ever.
+        (vec![check(9, "failure")], Checks::Failure),
+    ] {
+        answers(
+            &at,
+            &[
+                (format!("GET {REPO}/commits/{SHA}/status"), json!({"statuses": []})),
+                (format!("GET {REPO}/commits/{SHA}/check-runs"), json!({"check_runs": checks})),
+                (format!("GET {REPO}/actions/runs"), json!({"workflow_runs": runs})),
+            ],
+        );
+        let gh = Gh::at(&at);
+        let policy = Policy::by_settings(&gh, &settings(""), APP, 0).expect("a policy");
+        assert_eq!(checks_for(&gh, &policy, SHA).expect("checks"), said, "{checks:?}");
+        // Without a list of who is trusted, a fork's runs are dropped all the same.
+        let strangers_here = checks.iter().any(|check| [4, 5].contains(&check["check_suite"]["id"].as_u64().unwrap_or(0)));
+        if !strangers_here {
+            assert_eq!(checks_of(&gh, SHA).expect("checks"), said, "{checks:?}");
+        }
+    }
 }

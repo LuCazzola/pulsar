@@ -203,7 +203,7 @@ fn read(computer: &Computer, repo: &str, url: &str) -> Result<Known> {
     trouble::note(computer, repo, "merge-question", &unsaid.join(" "), Some(1))?;
     open.asks.sort_by(|one, other| tables::text(one, "asked").cmp(tables::text(other, "asked")));
     let closed: Vec<Pull> = gh.get("/pulls?state=closed&sort=updated&direction=desc&per_page=100")?;
-    let merged = merged(&closed);
+    let merged = merged(&gh, &policy, &closed)?;
     let open_pulls = pulls.len();
     pulls.extend(closed);
     let mut asked = Asked::of(computer, repo);
@@ -436,11 +436,23 @@ fn milestones(all: Vec<Milestone>) -> Vec<Value> {
     all.iter().map(shown).collect()
 }
 
-fn merged(closed: &[Pull]) -> Vec<Value> {
+fn merged(gh: &Gh, policy: &Policy, closed: &[Pull]) -> Result<Vec<Value>> {
     let mut merged: Vec<(String, &Pull)> = closed.iter().filter_map(|pull| Some((iso(pull.merged_at.as_deref()?)?, pull))).collect();
     merged.sort_by(|(one, _), (other, _)| other.cmp(one));
-    let shown = |(when, pull): &(String, &Pull)| json!({"number": pull.number, "title": cut(&pull.title, LINE), "when": when, "url": pull.html_url});
-    merged.iter().take(MERGED_SHOWN).map(shown).collect()
+    merged.truncate(MERGED_SHOWN);
+    // The page never shows the words of somebody who is not trusted. A fork's author can change a title after the merge.
+    let trusted = |pull: &Pull| policy.trusts(pull.user.as_ref()) || pull.user.as_ref().is_some_and(|user| policy.trust.is_me(user));
+    let writers = Writers::of_pulls(gh, policy, merged.iter().map(|(_, pull)| *pull).filter(|pull| trusted(pull)))?;
+    let shown = |(when, pull): &(String, &Pull)| {
+        let strange = match (trusted(pull), writers.stranger(pull.number)) {
+            (false, _) => Some("opened"),
+            (true, Some(_)) => Some("changed"),
+            (true, None) => None,
+        };
+        let title = strange.map_or_else(|| cut(&pull.title, LINE), |what| format!("({what} by somebody who is not trusted)"));
+        json!({"number": pull.number, "title": title, "when": when, "url": pull.html_url})
+    };
+    Ok(merged.iter().map(shown).collect())
 }
 
 /// The issues and pull requests where a question of the person has no reply yet, the lowest number first.
