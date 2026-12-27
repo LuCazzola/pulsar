@@ -286,5 +286,5 @@ pub fn of_the_others(computer: &Computer, routine: &Routine) -> String {
     if said.is_empty() {
         return said;
     }
-    format!("Other copies run beside this one. Cut tasks that serve their wishes too; your own list and ranking stay.{said}")
+    format!("Other copies run beside this one. Cut tasks that serve their wishes too; your own priorities and ranking stay.{said}")
 }
