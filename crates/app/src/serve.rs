@@ -3,8 +3,8 @@ use std::collections::HashSet;
 use std::fs::File;
 use std::net::TcpStream;
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, Scope};
 use std::time::{Duration, Instant};
 
@@ -13,6 +13,7 @@ use base::text::sha256;
 use base::{Computer, Fault, Result, files};
 use serde_json::{Value, json};
 
+use crate::places::{self, Act, Lines};
 use crate::{Answers, Phones, drop_code, folder, name, notes, redeem, young};
 
 /// The one page that each may see. It does not name pulsar, and holds no data.
@@ -44,10 +45,11 @@ pub fn serve(computer: &Computer, version: &str, idle: Duration, phones: &Answer
     }
     let door = Door::open().map_err(|error| Fault::new(format!("this computer opens no page: {error}")))?;
     files::write_private(&port, &door.port().to_string())?;
-    let working = Arc::new(AtomicUsize::new(0));
-    let mut app = App { computer, version, phones, host: door.host(), sessions: HashSet::new(), working: working.clone() };
+    let (working, work) = (Arc::new(AtomicUsize::new(0)), Arc::new(Mutex::new(None)));
+    let mut app =
+        App { computer, version, phones, host: door.host(), sessions: HashSet::new(), working: working.clone(), work: work.clone() };
     let (used, swept) = (std::cell::Cell::new(Instant::now()), std::cell::Cell::new(Instant::now()));
-    // What waits for GitHub is answered from a thread of its own, and the app ends only after it.
+    // What waits for GitHub and a long act run beside the server, and the app ends only after them.
     thread::scope(|scope| {
         door.serve(
             || {
@@ -61,8 +63,8 @@ pub fn serve(computer: &Computer, version: &str, idle: Duration, phones: &Answer
                         }
                     }
                 }
-                // What waits for GitHub is not cut off by the end of the app.
-                used.get().elapsed() >= idle && working.load(Ordering::SeqCst) == 0
+                // What waits for GitHub and a test that runs are not cut off by the end of the app.
+                used.get().elapsed() >= idle && working.load(Ordering::SeqCst) == 0 && !busy(&work)
             },
             |asked, stream| {
                 if app.answer(scope, asked, stream) {
@@ -85,6 +87,20 @@ fn alone(lock: &Path) -> Result<Option<File>> {
     Ok(None)
 }
 
+/// The long act that runs, or the last one that ran.
+struct Work {
+    title: String,
+    lines: Lines,
+    /// None while it runs, then whether it went well.
+    ok: Option<bool>,
+}
+
+type Slot = Arc<Mutex<Option<Work>>>;
+
+fn busy(work: &Slot) -> bool {
+    work.lock().unwrap_or_else(PoisonError::into_inner).as_ref().is_some_and(|work| work.ok.is_none())
+}
+
 struct App<'a> {
     computer: &'a Computer,
     version: &'a str,
@@ -95,6 +111,7 @@ struct App<'a> {
     sessions: HashSet<String>,
     /// How many requests are answered beside the server now.
     working: Arc<AtomicUsize>,
+    work: Slot,
 }
 
 impl<'a> App<'a> {
@@ -121,10 +138,18 @@ impl<'a> App<'a> {
                 }
                 None => refuse(stream),
             },
-            ("GET", address @ ("/app.js" | "/app.css" | "/state")) if here && self.has_session(&asked) => {
+            ("POST", "/act") if here && self.has_session(&asked) => match act_of(&asked) {
+                Some(act) => {
+                    send(stream, "application/json", &self.act(scope, act).to_string());
+                    true
+                }
+                None => refuse(stream),
+            },
+            ("GET", address @ ("/app.js" | "/app.css" | "/state" | "/places")) if here && self.has_session(&asked) => {
                 match address {
                     "/app.js" => send(stream, "text/javascript", SCRIPT),
                     "/app.css" => send(stream, "text/css", STYLE),
+                    "/places" => send(stream, "application/json", &self.places().to_string()),
                     _ => send(stream, "application/json", &self.state().to_string()),
                 }
                 true
@@ -157,6 +182,34 @@ impl<'a> App<'a> {
         true
     }
 
+    /// A quick act is done at once. A long one starts, and the screen asks for its lines with the state.
+    fn act<'s>(&mut self, scope: &'s Scope<'s, '_>, act: Act) -> Value
+    where
+        'a: 's,
+    {
+        let computer = self.computer;
+        let lines = Lines::default();
+        if !act.is_long() {
+            let done = places::act(computer, act, &lines);
+            return json!({"ok": done.is_ok(), "lines": ended(&lines, done)});
+        }
+        if busy(&self.work) {
+            return json!({"ok": false, "lines": ["another test runs: wait for its end"]});
+        }
+        let work = Work { title: act.title(), lines: lines.clone(), ok: None };
+        *self.work.lock().unwrap_or_else(PoisonError::into_inner) = Some(work);
+        let slot = self.work.clone();
+        scope.spawn(move || {
+            let done = places::act(computer, act, &lines);
+            let ok = done.is_ok();
+            ended(&lines, done);
+            if let Some(work) = slot.lock().unwrap_or_else(PoisonError::into_inner).as_mut() {
+                work.ok = Some(ok);
+            }
+        });
+        json!({"ok": true, "started": true})
+    }
+
     fn open_session(&mut self, asked: &Request) -> Option<String> {
         if !redeem(self.computer, asked.header("x-code")?) {
             return None;
@@ -174,6 +227,38 @@ impl<'a> App<'a> {
     fn state(&self) -> Value {
         json!({"version": self.version})
     }
+
+    /// The screen Places, with the lines of the act that runs or ran last.
+    fn places(&self) -> Value {
+        let mut shown = places::view(self.computer);
+        let work = self.work.lock().unwrap_or_else(PoisonError::into_inner);
+        shown["work"] = json!(work.as_ref().map(|work| json!({"title": work.title, "lines": places::said(&work.lines), "ok": work.ok})));
+        shown
+    }
+}
+
+/// The lines of an act that ended, with its fault at the end.
+fn ended(lines: &Lines, done: Result<()>) -> Vec<String> {
+    if let Err(fault) = done {
+        lines.lock().unwrap_or_else(PoisonError::into_inner).push(fault.to_string());
+    }
+    places::said(lines)
+}
+
+/// The act of a request. It comes in a header, percent-encoded, because this server reads no body.
+fn act_of(asked: &Request) -> Option<Act> {
+    let mut left = asked.header("x-act")?.bytes();
+    let mut bytes = Vec::new();
+    while let Some(byte) = left.next() {
+        if byte != b'%' {
+            bytes.push(byte);
+            continue;
+        }
+        let digit = |one: Option<u8>| char::from(one?).to_digit(16);
+        let (high, low) = (digit(left.next())?, digit(left.next())?);
+        bytes.push(u8::try_from(16 * high + low).ok()?);
+    }
+    serde_json::from_slice(&bytes).ok()
 }
 
 /// One request that is answered beside the server. It is counted until it is dropped.
