@@ -323,6 +323,8 @@ impl Attempt<'_> {
             timed.0.insert("started".into(), now.timestamp().as_second().into());
             timed.0.insert("ends".into(), end.timestamp().as_second().into());
         }
+        // So that `pulsar issues` lists the tasks of this run's milestones first.
+        timed.0.insert("first_milestones".into(), self.start.preference.names.clone().into());
         let policy = Reach {
             agent: agent.as_ref(),
             settings: &settings,

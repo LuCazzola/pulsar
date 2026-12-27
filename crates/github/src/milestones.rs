@@ -238,6 +238,8 @@ pub struct Preference {
     pub words: String,
     /// It takes the place of the owner's ranking.
     pub instead: bool,
+    /// The preferred milestones, by title. `pulsar issues` lists their tasks first.
+    pub names: Vec<String>,
 }
 
 impl Preference {
@@ -250,16 +252,42 @@ impl Preference {
                 "In this run the ranks and due dates of milestones and the numbers of issues set no order. {order} A red branch, review \
                  rounds, a cut session and `Prio:CRITICAL` keep their place."
             );
-            return Preference { words, instead: true };
+            return Preference { words, instead: true, names: Vec::new() };
         }
         let words = format!(
-            "The owner prefers progress on these milestones in this run: {}. This is a preference, not a rule (see \"Preferences\" in the \
-             protocol): where the order of work leaves you a choice, take what serves one of them first. When they have nothing ready, or \
-             they are done, take other work as usual.",
+            "The owner prefers progress on these milestones in this run: {}. They go before the ranking, and `pulsar issues` lists their \
+             tasks first (see \"Preferences\" in the protocol). When they have nothing ready, take other work.",
             names.join("; ")
         );
-        Preference { words, instead: false }
+        Preference { words, instead: false, names: names.iter().map(ToString::to_string).collect() }
     }
+}
+
+/// The lines of `pulsar issues` for a run that prefers these milestones: `Prio:CRITICAL`, then their tasks in the order of the
+/// names, then the rest as it was. With no task of these names, nothing moves.
+pub fn preferred_first(mut lines: Vec<String>, names: &[String]) -> Vec<String> {
+    // A task is `#<number> [<milestone>] [<labels>] <title>`. The title is last, so what a title says moves nothing.
+    let task = |line: &str| line.strip_prefix('#').and_then(|line| line.split_once('[')).map(|(_, of)| of.to_string());
+    let named = |of: &str| {
+        let is = |name: &String| {
+            let (title, rest) = of.split_at_checked(name.len()).unwrap_or_default();
+            title.eq_ignore_ascii_case(name) && rest.starts_with("] [")
+        };
+        names.iter().position(is)
+    };
+    let critical = |of: &str| {
+        let labels = of.split_once("] [").and_then(|(_, rest)| rest.split_once("] "));
+        labels.is_some_and(|(labels, _)| labels.split(", ").any(|label| label == "Prio:CRITICAL"))
+    };
+    if lines.iter().any(|line| task(line).is_some_and(|of| named(&of).is_some())) {
+        // The sort keeps the order among equals. A line that is no task, such as what is left out, stays last.
+        lines.sort_by_cached_key(|line| match task(line) {
+            Some(of) if critical(&of) => (0, 0),
+            Some(of) => named(&of).map_or((2, 0), |at| (1, at)),
+            None => (3, 0),
+        });
+    }
+    lines
 }
 
 fn with_rank(description: &str, rank: Option<u32>) -> String {
@@ -565,9 +593,32 @@ mod tests {
         let of = |names: &[&str]| Preference::of(&names.iter().map(ToString::to_string).collect::<Vec<_>>());
         assert_eq!(of(&[""]), Preference::default());
         let named = of(&["Export", "Import"]);
-        assert!(named.words.contains("in this run: Export; Import. This is a preference") && !named.instead);
+        assert!(named.words.contains("in this run: Export; Import. They go before the ranking") && !named.instead);
         let fast = of(&["*fast"]);
         assert!(fast.words.contains("set no order. Go for the most merged work") && fast.instead);
+    }
+
+    #[test]
+    fn preferred_milestones_go_first_after_what_is_critical() {
+        let lines: Vec<String> = [
+            "#1     [Alpha] [ready-for-agent] One",
+            "#2     [Beta] [ready-for-agent] Two [Gamma] [Prio:CRITICAL] ",
+            "#3     [Gamma] [ready-for-agent] Three",
+            "#4     [Issueless] [bug, Prio:CRITICAL] Four",
+            "#5     [Gamma] [ready-for-agent] Five",
+            "left out, another agent works on them: #6",
+        ]
+        .map(String::from)
+        .into();
+        let order = |names: &[&str]| {
+            let names = Preference::of(&names.iter().map(ToString::to_string).collect::<Vec<_>>()).names;
+            let sorted = preferred_first(lines.clone(), &names);
+            sorted.iter().map(|line| line[..2].to_string()).collect::<Vec<_>>().join(" ")
+        };
+        assert_eq!(order(&["Gamma", "beta"]), "#4 #3 #5 #2 #1 le");
+        for none in [&[][..], &["*any"], &["*fast"], &["*even"], &["Bet"], &["no open one"]] {
+            assert_eq!(order(none), "#1 #2 #3 #4 #5 le", "{none:?}");
+        }
     }
 
     #[test]

@@ -1321,3 +1321,68 @@ fn a_waiting_copy_waits_after_a_pass_that_could_start_no_session() {
     world.github.answer("GET /repos/acme/demo/milestones", 200, json!([])); // else the first run fails on and on
     stops(world, first, second);
 }
+
+/// Covers: `restless`
+#[test]
+fn a_copy_takes_the_tasks_of_its_own_priorities_first_and_then_helps() {
+    let mut world = world!(&config());
+    world.set("PULSAR_LOOK", "1");
+    world.set("PULSAR_BACKOFF", "1");
+    let stage = Stage::new(world);
+    let world = &stage.world;
+    world.constellation("dev", "agents = [\"builder\"]\n");
+    world.sync();
+    // #1 and #2 are of the first milestone by rank, #3 and #4 of the second.
+    let of = |number: u64, title: &str| json!({"number": number, "title": title, "description": format!("Text.\n\nRank: {number}")});
+    let open: Vec<Value> = (1..=4)
+        .map(|number| {
+            let mut issue = stage.issue(number, bot(), &["ready-for-agent"]);
+            issue["milestone"] = if number <= 2 { of(1, "Alpha") } else { of(2, "Beta") };
+            issue
+        })
+        .collect();
+    world.github.answer("GET /repos/acme/demo/issues", 200, json!(open));
+    // It takes the first task of its list that nobody has, and waits until the case lets it go.
+    let takes = |go: &str| {
+        let act = stage.script(&format!(
+            r#"for n in $(pulsar issues | sed -n 's/^#\([0-9]*\).*/\1/p'); do
+  [ -n "$(git ls-remote origin "refs/heads/agents/pulsar/*/issue-$n")" ] && continue
+  git switch -q -c agents/pulsar/$PULSAR_AGENT/issue-$n --no-track origin/{TARGET}
+  pulsar push && break
+done
+until [ -e '{}' ]; do sleep 0.05; done
+"#,
+            world.path(go).display()
+        ));
+        json!({"report": "Did it.", "calls": [{"tool": "Bash", "input": {"command": act.command}, "inside": act.inside}]})
+    };
+    world.plays("builder", json!([takes("go-1"), takes("go-2"), takes("go-3"), idle()]));
+    world.plays("builder-b", json!([takes("go-b"), idle()]));
+    let claimed = |agent: &str| {
+        let mine = format!("refs/heads/agents/pulsar/{agent}/issue-");
+        let of = |line: &String| line.strip_prefix(&mine)?.split(' ').next()?.parse::<u32>().ok();
+        stage.refs().iter().filter_map(of).collect::<Vec<_>>()
+    };
+    let words = ["restless", "dev", "--hours", "1", "--prefer"];
+    let first = world.start(&[&words[..], &["Alpha"]].concat());
+    world.wait_for("the first claim", || !claimed("builder").is_empty());
+    assert_eq!(claimed("builder"), [1]);
+    let second = world.start(&[&words[..], &["Beta", "--another"]].concat());
+    world.wait_for("the claim of the copy", || !claimed("builder-b").is_empty());
+    assert_eq!(claimed("builder-b"), [3], "the copy did not begin with its own milestone");
+    // The copy keeps its task, so the last one of its milestone is free for the first run once its own are taken.
+    world.write("go-1", "");
+    world.wait_for("the second claim", || claimed("builder").len() == 2);
+    assert_eq!(claimed("builder"), [1, 2]);
+    world.write("go-2", "");
+    world.wait_for("the third claim", || claimed("builder").len() == 3);
+    assert_eq!(claimed("builder"), [1, 2, 4], "it did not help the other one");
+
+    world.github.answer("GET /repos/acme/demo/issues", 200, json!([]));
+    world.write("go-3", "");
+    world.write("go-b", "");
+    for run in [first, second] {
+        let ran = run.end();
+        assert_eq!(ran.code, Some(0), "{ran:?}");
+    }
+}
