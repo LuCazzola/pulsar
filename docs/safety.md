@@ -175,7 +175,7 @@ What is not covered:
 
 | Lock | It stops |
 |---|---|
-| A code in a private file | Another user who wants a session. The code is 48 letters, opens one session, and lasts 60 seconds. It is on no command line, in no log and in no output. |
+| A code in a private file | Another user who wants a session. The code is 48 characters, opens one session, and lasts 60 seconds. It is on no command line, in no log and in no output. |
 | A header for the session | Another site in your browser. It cannot send the header to the app, and it gets no permission to read an answer. No cookie is used. |
 | The name in `Host` | A site that points its own name at this computer. |
 | One fixed refusal | Each request without a session. It does not name pulsar, and the start page does not either. |

@@ -238,6 +238,7 @@ Do this on each computer. Nothing goes by itself: the timers and the app's key s
 3. The agents' GitHub App: on GitHub, "Settings", "Developer settings", "GitHub Apps". Delete it there. Its key then opens nothing.
 4. `~/.config/pulsar` holds the key and this computer's settings. `~/.local/share/pulsar` holds the program, the run records,
    the accepted settings, its own clones and the old texts of your milestones. Delete both, and `~/.local/bin/pulsar`.
+   The app menu's icon is `~/.local/share/applications/pulsar.desktop` and `~/.local/share/icons/hicolor/scalable/apps/pulsar.svg`.
 5. The plugin: `claude plugin uninstall pulsar@lucazzola`.
 6. In the repository: `.skills/pulsar/`, `.github/workflows/pulsar-owner.yml`, and pulsar's lines in `CLAUDE.md`, also in
    `.claude/settings.json` when an older version wrote them. Take the status `pulsar/review` out of the branch protection, else no pull request merges.

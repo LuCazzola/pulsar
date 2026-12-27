@@ -63,7 +63,10 @@ pub fn start(computer: &Computer, program: &Path, words: &[&str]) -> Result<u16>
     command.spawn().map_err(|error| Fault::at(program, format!("the app did not start: {error}")))?;
     let end = Instant::now() + START_TIME;
     while Instant::now() < end {
-        if let Some(port) = running(computer)? {
+        // The new app writes its port after it has its lock. Only then is the lock looked at, so no look takes it first.
+        if fs::exists(folder(computer).join(name("port"))).is_ok_and(|there| there)
+            && let Some(port) = running(computer)?
+        {
             return Ok(port);
         }
         thread::sleep(Duration::from_millis(10));

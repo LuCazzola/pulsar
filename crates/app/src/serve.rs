@@ -1,6 +1,9 @@
 //! What the app answers, and when it stops.
 use std::collections::HashSet;
+use std::fs::File;
 use std::net::TcpStream;
+use std::path::Path;
+use std::thread;
 use std::time::{Duration, Instant};
 
 use base::door::{self, Door, Request, secret};
@@ -30,7 +33,7 @@ const SWEEP: Duration = Duration::from_secs(1);
 /// Serve the app until no request of the person came for `idle`. When another one serves already, end at once.
 pub fn serve(computer: &Computer, version: &str, idle: Duration) -> Result<()> {
     let folder = folder(computer);
-    let Some(_alone) = files::lock_at(&folder.join(name("lock")), false)? else { return Ok(()) };
+    let Some(_alone) = alone(&folder.join(name("lock")))? else { return Ok(()) };
     let port = folder.join(name("port"));
     files::remove(&port)?;
     // A code of an app that is gone opens nothing.
@@ -62,6 +65,17 @@ pub fn serve(computer: &Computer, version: &str, idle: Duration) -> Result<()> {
         },
     );
     files::remove(&port)
+}
+
+/// The lock of the one app. A look of `pulsar open` holds it for a moment, so it is asked for a few times.
+fn alone(lock: &Path) -> Result<Option<File>> {
+    for _ in 0..10 {
+        if let Some(held) = files::lock_at(lock, false)? {
+            return Ok(Some(held));
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    Ok(None)
 }
 
 struct App<'a> {

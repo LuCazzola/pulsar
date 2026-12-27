@@ -58,7 +58,8 @@ pub fn install(computer: &Computer) -> Result<()> {
         computer.tell(format!("installed {}, version {}, from {}", installed.display(), Version::mine(), me.display()));
     }
     link_for_terminal(computer)?;
-    menu_entry(computer)
+    icon_in_the_menu(computer);
+    Ok(())
 }
 
 /// `pulsar update`: the coding agent updates its plugin, and what that plugin brings becomes the installed program.
@@ -146,7 +147,8 @@ fn take(computer: &Computer, release: &Release, here: &Version, fetch: Fetch) ->
         }
     }
     link_for_terminal(computer)?;
-    menu_entry(computer)
+    icon_in_the_menu(computer);
+    Ok(())
 }
 
 /// The newest release that a plugin names. A file that cannot be read is a fault when it should be newer than `here`.
@@ -405,6 +407,13 @@ fn folder_for_terminal(computer: &Computer) -> PathBuf {
 pub fn in_terminal(computer: &Computer) -> Option<PathBuf> {
     let link = folder_for_terminal(computer).join("pulsar");
     (link.is_symlink() && claude_code::same(&link, &computer.installed())).then_some(link)
+}
+
+/// A computer whose menu cannot be written has the program all the same.
+fn icon_in_the_menu(computer: &Computer) {
+    if let Err(fault) = menu_entry(computer) {
+        computer.warn(format!("the app menu gets no icon: {fault}"));
+    }
 }
 
 /// The line by which an entry of the app menu is known as pulsar's own.
