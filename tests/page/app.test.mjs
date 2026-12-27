@@ -105,3 +105,42 @@ test('the screen of the accounts names each control, and sends what the person c
   assert.deepEqual(await press('Move to it of demo'), {act: 'account', repo: 'demo', folder: '/home/a/.claude-two'});
   assert.deepEqual(await press('End the wait of demo'), {act: 'wait', repo: 'demo'});
 });
+
+// The app stops after a time with no request, and an open tab does not see it: each request can find nobody there.
+const GONE = /The app does not answer\..*`pulsar open`/;
+const closed = async () => { throw new TypeError('Failed to fetch'); };
+
+async function accounts(program) {
+  const screen = element('section'), context = vm.createContext({});
+  context.window = program;
+  context.document = {createElement: tag => Object.assign(element(tag), {focus() {}})};
+  vm.runInContext(read('app.js') + read('screens/accounts.js') + 'screens[0].show', context)(screen);
+  const wait = () => new Promise(done => setTimeout(done, 20));
+  await wait();
+  const press = async name => { all(screen).find(one => one.attributes['aria-label'] === name).click(); await wait(); };
+  return {press, shown: () => words(screen)};
+}
+const listed = async () => JSON.stringify({repos: [REPO]});
+
+test('the screen of the accounts says that the app does not answer when it opens', async () => {
+  const page = await accounts({get: closed, send: closed});
+  assert.match(page.shown(), GONE);
+});
+
+test('an act on an account says that the app does not answer', async () => {
+  for (const name of ['Move to it of demo', 'End the wait of demo']) {
+    const page = await accounts({get: listed, send: closed});
+    await page.press(name);
+    assert.match(page.shown(), GONE);
+    assert.match(page.shown(), /not known whether it was done/);
+  }
+});
+
+test('an answer stays when the app stops before the accounts are drawn again', async () => {
+  const program = {get: listed, send: async () => ({ok: true, lines: ['demo moved.']})};
+  const page = await accounts(program);
+  program.get = closed;
+  await page.press('Move to it of demo');
+  assert.match(page.shown(), /Done demo moved\./);
+  assert.match(page.shown(), GONE);
+});

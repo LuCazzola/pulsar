@@ -13,13 +13,29 @@ function accountsScreen(screen) {
     list.replaceChildren(...repos.map((repo) => accountCard(repo, act)));
     if (!repos.length) list.append(element("p", "No repository is linked on this computer yet."));
   };
-  const act = async (request) => {
-    const answer = await window.send(request);
-    said.replaceChildren(element("h3", answer.ok ? "Done" : "Not done"), element("p", answer.lines.join(" ")));
-    await draw();
+  // The app stops after a time with no request, and an open tab does not see it: each request can find nobody there.
+  const silent = (what) =>
+    element("p", "The app does not answer. " + what + " Open it with its icon, or run `pulsar open`.");
+  const noAnswer = (what) => {
+    said.replaceChildren(element("h3", "No answer"), silent(what));
     said.focus();
   };
-  draw();
+  const act = async (request) => {
+    let answer;
+    try {
+      answer = await window.send(request);
+    } catch {
+      return noAnswer("It is not known whether it was done.");
+    }
+    said.replaceChildren(element("h3", answer.ok ? "Done" : "Not done"), element("p", answer.lines.join(" ")));
+    try {
+      await draw();
+    } catch {
+      said.append(silent("The accounts are not shown as they are now."));
+    }
+    said.focus();
+  };
+  draw().catch(() => noAnswer("The accounts are not shown."));
 }
 
 const accountWarning = (text) => {
