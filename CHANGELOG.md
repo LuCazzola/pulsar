@@ -2,7 +2,7 @@
 
 What changed in each release, newest first. `/pulsar:init` reads this file when it updates a repository where pulsar is already installed.
 
-## 0.5.0
+## 0.4.1
 
 **New**
 
