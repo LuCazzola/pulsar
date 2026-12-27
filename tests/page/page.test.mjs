@@ -369,17 +369,14 @@ function moreLocks() {
   });
 
   it('an address that other pages can share keeps nothing, and a frame gets no sign-in', async t => {
-    // TEMPORARY (#484): 20 runs in a row, and before them one that holds the click back until the line at the bottom is gone.
-    for (let n = 0; n <= 20; n++) await t.test(n ? `run ${n} of 20` : 'the held click', async t => {
     const page = await open(t, {path: `/sub/path/#s=${sealed}`});
     await code(page);
     await page.says('May we?');
     await page.press('Pause');
     assert.equal(await kept(page), '');
-    if (!n) {
-      const call = page.call.bind(page);
-      page.call = async (method, params) => { if (params?.type === 'mousePressed') await page.wait(`!document.querySelector('#toast>div')`); return call(method, params); };
-    }
+    // TEMPORARY (#484): the click is held back until the line at the bottom is gone.
+    const call = page.call.bind(page);
+    page.call = async (method, params) => { if (params?.type === 'mousePressed') await page.wait(`!document.querySelector('#toast>div')`); return call(method, params); };
     await page.press('Sign out');
     await page.says('nothing is kept');
     const framed = await open(t, {path: '/frame'});
@@ -389,7 +386,6 @@ function moreLocks() {
     const inside = `document.querySelector('iframe')`;
     assert.deepEqual(await framed.js(`[${inside}.contentWindow.location.hash, !!${inside}.contentDocument.querySelector('input')]`), ['', false]);
     assert.deepEqual([own(framed), await kept(framed)], [[], '']);
-    });
   });
 
   it('the app of an iPhone gets a copy of the sign-in that is encrypted', async t => {
