@@ -15,6 +15,8 @@ use session::WorkingCopy;
 const BIG_FOLDER: u64 = 200_000;
 /// A session's own folder in its working copy. Git ignores it, and it can hold copies that the session made.
 const SCRATCH: &str = ".pulsar-run";
+/// More commits of its own than this, and a repository in such a folder stays without a further question.
+const MANY_COMMITS: usize = 500;
 
 /// `[limits]`, in GB.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -131,12 +133,27 @@ fn all_pushed(work: &WorkingCopy, folder: &Path) -> bool {
 fn is_pushed(work: &WorkingCopy, repository: &Path) -> bool {
     let Ok(copy) = WorkingCopy::at(repository) else { return false };
     let second = fs::symlink_metadata(repository.join(".git")).is_ok_and(|about| about.is_file());
-    let questions: [&[&str]; 3] =
-        [&["status", "--porcelain"], &["stash", "list"], &["log", "-1", "--format=%h", "HEAD", "--branches", "--not", "--remotes"]];
-    questions.iter().all(|question| {
-        let said = if second { work.git_in_tree(&copy, question) } else { copy.git(question) };
+    let ask = |question: &[&str]| if second { work.git_in_tree(&copy, question) } else { copy.git(question) };
+    let unchanged = [["status", "--porcelain"], ["stash", "list"]].iter().all(|question| {
+        let said = ask(question);
         said.ok && said.text().is_empty()
-    })
+    });
+    let own = ask(&["log", "--format=%H", "HEAD", "--branches", "--not", "--remotes"]);
+    unchanged && own.ok && is_on_a_remote(work, &own.text())
+}
+
+/// Whether the working copy has each of these commits, and a remote of it too. A shared clone knows the local branches of the
+/// copy only: what the copy has from its remote alone looks new there.
+fn is_on_a_remote(work: &WorkingCopy, commits: &str) -> bool {
+    let commits: Vec<&str> = commits.split_whitespace().collect();
+    if commits.is_empty() {
+        return true;
+    }
+    if commits.len() > MANY_COMMITS {
+        return false;
+    }
+    let said = work.git(&[&["log", "-1", "--format=%h"], &commits[..], &["--not", "--remotes"]].concat());
+    said.ok && said.text().is_empty()
 }
 
 /// Delete the large folders that git ignores, such as an environment or a second working tree, from a finished run. Tracked and
@@ -271,6 +288,31 @@ mod tests {
         fs::write(tree.join("new"), "work").expect("a file");
         assert_eq!(drop_from(&work), [""; 0], "a new file");
         fs::remove_file(tree.join("new")).expect("it was there");
+        assert_eq!(drop_from(&work), [".pulsar-run/before"]);
+    }
+
+    /// The command of the protocol for the "before" copy.
+    #[test]
+    fn a_shared_clone_goes_when_it_holds_nothing_new() {
+        let (_folder, work) = made();
+        let at = work.folder();
+        // The commit of "before" is often one that only a branch of the remote holds here.
+        git(at, &["checkout", "-q", "--detach"]);
+        git(at, &["commit", "-q", "--allow-empty", "-m", "theirs"]);
+        git(at, &["push", "-q", "origin", "HEAD:refs/heads/theirs"]);
+        git(at, &["clone", "-q", "--shared", "--no-checkout", ".", ".pulsar-run/before"]);
+        let copy = at.join(".pulsar-run/before");
+        let theirs = work.git(&["rev-parse", "refs/remotes/origin/theirs"]).text();
+        git(&copy, &["checkout", "-q", "--detach", &theirs]);
+        git(at, &["checkout", "-q", "-"]);
+        big(&copy.join(".venv"));
+        fs::write(copy.join(".git/info/exclude"), ".venv/\n").expect("a file");
+        fs::write(copy.join("new"), "work").expect("a file");
+        assert_eq!(drop_from(&work), [""; 0], "a new file");
+        fs::remove_file(copy.join("new")).expect("it was there");
+        git(&copy, &["commit", "-q", "--allow-empty", "-m", "only here"]);
+        assert_eq!(drop_from(&work), [""; 0], "a commit of its own");
+        git(&copy, &["reset", "-q", "--hard", &theirs]);
         assert_eq!(drop_from(&work), [".pulsar-run/before"]);
     }
 
