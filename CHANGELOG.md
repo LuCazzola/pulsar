@@ -46,6 +46,7 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 - Where the checks did not pass on this computer, the refusal says so and names `pulsar setup`.
 - `pulsar install` names the process of a run also when one read of the system's lock list misses its lock.
 - A session's guard reads a label in other letters as the same label, such as `AFK` for `afk`. A task in the queue gets no new text without its numbered list of attack cases, and no text from a pipe.
+- A constellation with `runs` above 1 stays at work between two runs of one start. Before, the page called it idle there, a Stop was refused, and a stop after a run could leave it shown at work.
 
 ## 0.4.0 (2026-12-26)
 
