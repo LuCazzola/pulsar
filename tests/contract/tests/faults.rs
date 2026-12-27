@@ -280,3 +280,68 @@ fn a_run_that_left_no_record_is_the_one_that_status_speaks_of() {
     assert_eq!(status.lines_with(&["left no record"]).len(), 1, "{status:?}");
     assert!(!status.out.contains("did not start") && !status.out.contains("preflight-failed"), "{status:?}");
 }
+
+/// `git` as GitHub's silence leaves it: a fetch brings nothing, and does not end. It names a child of its own in `left`.
+fn silent_fetch(world: &World) {
+    let left = world.path("left").display().to_string();
+    world.program("git", &format!("case \" $* \" in *\" fetch \"*) sleep 60 & echo $! > {left}; wait ;; esac; exec /usr/bin/git \"$@\""));
+}
+
+/// Covers: run, status
+#[test]
+fn a_silent_git_fetch_is_ended_leaves_no_child_and_is_told_until_github_answers() {
+    let mut world = world!();
+    world.agent("zoe", "code");
+    world.constellation("squad", "agents = [\"zoe\"]\n");
+    world.sync();
+    world.plays("zoe", json!([idle()]));
+    world.set("PULSAR_SILENCE", "2");
+    silent_fetch(&world);
+    let begin = Instant::now();
+    let ran = world.pulsar(&["run", "demo-squad"]);
+    assert!(begin.elapsed() < Duration::from_secs(30), "{:?}: {ran:?}", begin.elapsed());
+    assert!(ran.code != Some(0) && world.sessions().is_empty(), "{ran:?}");
+    let child = fs::read_to_string(world.path("left")).expect("the fetch started");
+    assert!(!std::path::Path::new(&format!("/proc/{}", child.trim())).exists(), "a child stays behind: {child}");
+    let status = world.pulsar(&["status"]);
+    let [line] = &status.lines_with(&["GitHub does not answer"])[..] else { panic!("one line: {status:?}") };
+    assert!(line.contains("`git`") && line.contains("since "), "{line}");
+
+    world.program("git", "exec /usr/bin/git \"$@\"");
+    let status = world.pulsar(&["status"]);
+    assert!(status.code == Some(0) && !status.out.contains("GitHub does not answer"), "{status:?}");
+}
+
+/// Covers: run
+#[test]
+fn a_fetch_that_is_slow_and_still_brings_data_is_not_ended() {
+    let mut world = world!();
+    world.agent("zoe", "code");
+    world.constellation("squad", "agents = [\"zoe\"]\n");
+    world.sync();
+    world.plays("zoe", json!([idle()]));
+    world.set("PULSAR_SILENCE", "2");
+    // It takes 3 seconds, more than the time of silence, and says something twice a second.
+    let slow = "case \" $* \" in *\" fetch \"*) for n in 1 2 3 4 5 6; do echo . >&2; sleep 0.5; done ;; esac; exec /usr/bin/git \"$@\"";
+    world.program("git", slow);
+    let ran = world.pulsar(&["run", "demo-squad"]);
+    assert_eq!((ran.code, world.worked().len()), (Some(0), 1), "{ran:?}");
+    let status = world.pulsar(&["status"]);
+    assert!(!status.out.contains("GitHub does not answer"), "{status:?}");
+}
+
+/// Covers: status
+#[test]
+fn a_silent_gh_is_ended_and_is_told_until_github_answers() {
+    let mut world = world!();
+    world.agent("zoe", "code");
+    world.constellation("squad", "agents = [\"zoe\"]\n");
+    world.sync();
+    world.set("PULSAR_SILENCE", "1");
+    world.program("gh", "exec sleep 60");
+    let begin = Instant::now();
+    let status = world.pulsar(&["status"]);
+    assert!(begin.elapsed() < Duration::from_secs(40), "{:?}: {status:?}", begin.elapsed());
+    let [line] = &status.lines_with(&["GitHub does not answer"])[..] else { panic!("one line: {status:?}") };
+    assert!(line.contains("`gh`"), "{line}");
+}
