@@ -10,12 +10,13 @@ use base::{Computer, Fault, Result, files, trouble};
 use github::Policy;
 use jiff::Timestamp;
 use page::PageLock;
+use page::devices;
 use page::secret::Secret;
 use talk::Talks;
 
 use crate::acts::{Actions, Offer};
 use crate::book::{Book, Known, Outcome};
-use crate::inbox::{self, StateFiles};
+use crate::inbox::{self, Came, Letter, StateFiles};
 use crate::shape::Id;
 use crate::{No, Request};
 
@@ -94,6 +95,7 @@ impl Desk<'_> {
                 Claim::New(claim) => {
                     let end = match &one.request {
                         Ok(request) => {
+                            self.seen(request, &one.letter);
                             let (end, github) = self.run(request, &one.login);
                             handled.github |= github;
                             end
@@ -198,6 +200,14 @@ impl Desk<'_> {
             }
             Ok(())
         })
+    }
+
+    /// Note the sign of life of the device that the request names. It holds up no request: a fault is only told.
+    fn seen(&self, request: &Request, letter: &Letter) {
+        let (Some(mark), Came::From(_, pushed)) = (&request.device, &letter.came) else { return };
+        if let Err(fault) = devices::note_request(self.computer, mark, *pushed) {
+            self.computer.warn(format!("The time of a device's last request is not noted: {fault}"));
+        }
     }
 
     /// What came of a request, and whether GitHub changed. Whatever goes wrong is an answer, also a panic.

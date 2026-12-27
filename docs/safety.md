@@ -320,6 +320,8 @@ The thief can also put back an old state with an old question about a merge, unt
 
 **With the secret too.** Somebody who holds an unlocked device of yours, or the token and the secret, can do all that the page does: answer and ask the agents in your name, start and stop runs and jobs, change settings and milestones, and use up your plan up to your `[budget]`. No request merges into your default branch, or changes trust, the sandbox, protected files, accounts or tokens. That somebody also reads all that the page shows. That includes parts of your project: the questions and the draft of an interview, and what an answer about a job tells of its log, some sentences at a time. The limits below make this slow. They do not stop it.
 
+**What a request tells of its device.** A request holds a mark: a part of a hash of the device's token, inside the seal. From it nobody finds the token, and without the secret nobody reads it. The mark is **no proof**: each device has the same secret, so one could send the mark of another one. The time of the last request in `pulsar page --devices` is a help for you, and no guard rests on it.
+
 **A device with no secret** is one that signed in with a computer of an older pulsar. It sends nothing. It still shows a plain state, so until you scan a new code on it, the thief can show it an invented computer, or change the words of a question there.
 
 What limits an interview:

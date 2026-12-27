@@ -2,7 +2,7 @@
 //! what an agent shows. `attacks/requests.rs` has the requests that are refused.
 use std::path::{Path, PathBuf};
 
-use contract::github::{bot, owner};
+use contract::github::{bot, owner, stranger};
 use contract::page::{
     Page, Phone, STATE_REPOSITORY, at_terminal, at_terminal_meanwhile, comments, files_with, hours, is_owners, issue, misfits, noted, pull,
     written,
@@ -31,7 +31,7 @@ fn contract() -> Value {
     let time = json!({"any of": ["null", "time"]});
     json!({
         "goal": {"any of": ["null", {"milestone": "whole", "name": "text", "cause": "text", "text": "text", "since": time, "url": "text", "old": "yes or no"}]},
-        "v": "whole", "written": "time", "repo": "text", "runner": "text", "paused": "yes or no",
+        "v": "whole", "written": "time", "repo": "text", "runner": "text", "marks": "yes or no", "paused": "yes or no",
         "computers": [{"id": "text", "name": "text", "serves": "yes or no", "seen": "time"}],
         "troubles": [{"text": "text", "since": "time"}],
         "available": {
@@ -1760,6 +1760,78 @@ fn the_devices_are_listed_and_a_lost_one_is_locked_out() {
     let listed = page.pulsar(&["page", "--devices"]);
     assert_eq!(listed.code, Some(0), "{listed:?}");
     assert!(listed.out.contains("phone") && listed.out.contains("computers on the page are not known"), "{}", listed.out);
+}
+
+/// The mark that the page of a device makes of its token.
+fn mark_of(token: &str) -> String {
+    let hash = ring::digest::digest(&ring::digest::SHA256, format!("pulsar device {token}").as_bytes());
+    hash.as_ref()[..8].iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+#[test]
+fn a_request_gives_its_device_a_sign_of_life_and_no_other_one() {
+    let mut world = world!();
+    world.with_work();
+    let page = world.with_page();
+    page.look();
+    let world = page.world;
+    let file = || std::fs::read_to_string(world.path("config/page.json")).expect("page.json");
+    let token = good_phone(world, "d");
+    signs_in(world, &[("nickname", "laptop")], &token);
+    let mark = mark_of(&token);
+    let line = || {
+        let listed = page.pulsar(&["page", "--devices"]);
+        assert_eq!(listed.code, Some(0), "{listed:?}");
+        assert!(listed.out.contains("Only a request counts") && !listed.out.contains(&token), "{}", listed.out);
+        listed.out.lines().find(|line| line.trim_start().starts_with("laptop")).unwrap_or("").to_string()
+    };
+    assert!(line().ends_with("no request yet"), "{}", line());
+
+    // A request with no device, as an older page sends it, and one of an unknown device are done as before.
+    let before = file();
+    for keys in [json!({}), json!({"device": "0123456789abcdef"})] {
+        let id = page.asks("pause", keys);
+        page.look();
+        assert_eq!(page.result(&id).map(|(ok, _)| ok), Some(true));
+    }
+    assert_eq!(file(), before, "no sign of life, and no device joins the list");
+
+    // What is no mark is refused.
+    for strange in [json!("../../etc/passwd"), json!("\u{1b}[2J0123456789ab"), json!("a".repeat(400)), json!(7), json!(null)] {
+        let id = page.asks("resume", json!({"device": strange}));
+        page.look();
+        let (ok, said) = page.result(&id).expect("an answer");
+        assert!(!ok && said.contains("device is not valid"), "{strange}: {said}");
+    }
+    // Neither is a request of a stranger, or one without the seal, a sign of life.
+    let request = page.request("resume", json!({"device": mark}));
+    page.send(&stranger(), &request);
+    page.look();
+    let request = page.request("resume", json!({"device": mark}));
+    let id = request["id"].as_str().expect("its id");
+    page.push_bytes(&owner(), &[(page.place_of(id), request.to_string().into_bytes())]);
+    page.look();
+    assert_eq!(file(), before);
+    assert!(line().ends_with("no request yet"), "{}", line());
+
+    let id = page.asks("resume", json!({"device": mark}));
+    page.look();
+    assert_eq!(page.result(&id).map(|(ok, _)| ok), Some(true));
+    assert!(line().contains("last request: 20") && line().ends_with(" UTC"), "{}", line());
+    assert!(!file().contains(&token) && !page.state().to_string().contains(&token), "the token is kept");
+    assert!(!page.state().to_string().contains(&mark), "the state names the device");
+
+    // Locked out: its request is refused, and it does not come back into the list.
+    let request = page.request("pause", json!({"device": mark}));
+    let old = request["id"].as_str().expect("its id");
+    let sealed = page.sealed(&page.place, old, &request.to_string());
+    let done = at_terminal(world, &["page", "--lock-out", "laptop"], &[("Lock out", "y")]);
+    assert_eq!(done.code, Some(0), "{done:?}");
+    page.push_bytes(&owner(), &[(page.place_of(old), sealed)]);
+    page.look();
+    assert!(!page.files().iter().any(|file| file.contains(old)), "the request of the old device stays");
+    assert_eq!(line(), "");
+    assert!(!file().contains(&mark), "{}", file());
 }
 
 /// The secret that another computer replaced opens no device of it. `pulsar page --off` can run while `pulsar page` asks.

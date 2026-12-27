@@ -64,7 +64,7 @@ export function read(raw, repo) {
   if (raw.v !== VERSION) throw Object.assign(new Error('version'), {kind: 'version'});
   const ready = obj(raw.available);
   return {
-    written: str(raw.written), repo: str(raw.repo), runner: str(raw.runner), paused: raw.paused === true, waits_until: str(raw.waits_until, 40),
+    written: str(raw.written), repo: str(raw.repo), runner: str(raw.runner), marks: raw.marks === true, paused: raw.paused === true, waits_until: str(raw.waits_until, 40),
     goal: some(raw.goal) && str(raw.goal.text) ? {cause: str(raw.goal.cause, 10), text: str(raw.goal.text, 300), since: str(raw.goal.since, 40),
       url: at(raw.goal.url), old: raw.goal.old === true} : null,
     agents: rows(ready.agents, a => ({id: str(a.id), name: str(a.name) || str(a.id), ready: a.ready === true, why_not: str(a.why_not),
