@@ -39,7 +39,10 @@ fn note_of_the_wait(world: &World) -> (std::path::PathBuf, Value) {
 /// written on another clock. The clock of this computer stays as it is.
 fn moved(world: &World, key: &str, seconds: i64) {
     let (note, mut kept) = note_of_the_wait(world);
-    kept[key] = json!(kept[key].as_i64().expect("a number of the note") + seconds);
+    // A note of an older version has `until` alone. The case then shows what that version does.
+    if let Some(number) = kept[key].as_i64() {
+        kept[key] = json!(number + seconds);
+    }
     fs::write(note, kept.to_string()).expect("the note");
 }
 
