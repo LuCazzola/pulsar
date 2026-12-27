@@ -67,7 +67,7 @@ The program reads and writes the files of 0.3, so an update keeps everything. It
 
 | Crate | For | May import |
 |---|---|---|
-| `crates/app` | the local app: the server on this computer, its codes and sessions, its page, and what each screen shows and does. What the screen Phones asks goes to the program through a type of this crate | `crates/base` and `crates/jobs` |
+| `crates/app` | the local app: the server on this computer, its codes and sessions, its page, and what each screen shows and does. What the screen Phones asks goes to the program through a type of this crate | `crates/base`, `crates/jobs` and `crates/setup` |
 | `crates/base` | the files of this computer, settings, team, routines, timers, the cache clone, what this computer accepted, the small server on this computer | no other crate of ours |
 | `crates/desk` | what the runner does on GitHub with its own token: what a session asks for, the locks of several computers, and the watch over the default branch | `crates/base`, `crates/github`, `crates/guard` and `crates/jobs` |
 | `crates/github` | issues, pull requests, runs, records, notebooks and milestones, whose word counts, the pull request of the collected work, the loop on one number, and the app: how it is made, its checks and its tokens | `crates/base` and `crates/guard` |
