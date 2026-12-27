@@ -317,7 +317,7 @@ export function preferred(prefer, milestones) {
 
 // --- About when a goal is done, and its last week, in words.
 const plural = (n, one, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
-export function ending(e) {
+export function doneBy(e) {
   if (!e) return '';
   const waits = e.waits ? `${plural(e.waits, 'task')} ${e.waits === 1 ? 'waits' : 'wait'} for you` : '';
   const span = e.few ? 'Too little to say when it is done' : !e.low ? ''

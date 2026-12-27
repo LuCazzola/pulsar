@@ -519,6 +519,49 @@ function moreLocks() {
     }
   });
 
+  it('the report has the last week beside the 24 hours, and each goal says about when it is done', async t => {
+    const goal = more => ({...state().milestones[0], ...more});
+    const milestones = [goal({ends: {waits: 1, few: false, low: 1, high: 3}}), goal({number: 8, short: 'Young', ends: {waits: 0, few: true, low: null, high: null}}), goal({number: 9, short: 'Done', done: 2})];
+    const of = (number, more) => ({number, count: 0, merged: [], sent_back: 0, uncounted: 0, cost_usd: null, cost_partial: false, questions: 0, waited_hours: 0, ...more});
+    const week = {partial: false, goals: [of(7, {count: 150, merged: [{number: 41, url: 'https://github.com/me/app/pull/41'}], sent_back: 3, cost_usd: 12.5, questions: 2, waited_hours: 5}), of(8)]};
+    const page = await signed(t, {github: new GitHub(state({milestones, week}))}), {github} = page;
+    await tab(page, 'report');
+    for (const said of ['Last 24 hours', 'Last week', '150 changes merged', 'Sent back 3 times', 'Cost $12.50', '2 questions waited 5 hours for you', '#41', 'and 149 more', 'Cost not known', 'Costs are of the sessions of this project’s computer only.']) await page.says(said);
+    assert.ok(!(await page.text()).includes('$0'), 'a cost that is not known is told as 0');
+    await tab(page, 'work');
+    await page.says('Done in 1 to 3 days. 1 task waits for you');
+    await page.says('Too little to say when it is done');
+    assert.equal((await page.text()).match(/Done in|Too little/g).length, 2, 'a finished goal has a span');
+    // A state of an older pulsar has neither, and the page shows no fault.
+    github.change({week: undefined, milestones: [goal()]});
+    await later(page, 1);
+    await page.wait(`!document.body.textContent.includes('Done in')`);
+    await tab(page, 'report');
+    await page.says('Last 24 hours');
+    assert.ok(!(await page.text()).includes('Last week'));
+    assert.deepEqual(page.errors, []);
+  });
+
+  it('500 merged changes and 10 repositories draw in 1 second or less on a slow phone', async t => {
+    const url = 'https://github.com/me/app/pull/5', title = 'A change with a title as long as most are, of one line';
+    const numbers = Array.from({length: 500}, (_, n) => ({number: n + 1, title, when: stamp(), url}));
+    const goals = Array.from({length: 10}, (_, n) => ({...state().milestones[0], number: n + 1, short: `Goal ${n + 1}`, ends: {waits: 1, few: false, low: 2, high: 9}}));
+    const week = {partial: false, goals: goals.map(g => ({number: g.number, count: 50, merged: numbers.slice(0, 30), sent_back: 4, uncounted: 0, cost_usd: 3, cost_partial: false, questions: 1, waited_hours: 2}))};
+    const large = state({milestones: goals, merged: numbers, week}), github = new GitHub(large);
+    for (let n = 1; n < 10; n++) github.others[`o${n}/app`] = {...large, repo: `o${n}/app`};
+    const page = await signed(t, {github});
+    await page.wait(`document.querySelector('.which select')?.querySelectorAll('option').length === 10`);
+    await page.call('Emulation.setCPUThrottlingRate', {rate: 4});
+    const read = await inPage(page, 'logic', `const start = performance.now(); m.join([{at: 'a', state: m.read(${JSON.stringify(large)}, 'me/app')}]); return performance.now() - start;`);
+    for (const [name, drawn] of [['report', '.week'], ['work', '.mrow']]) {
+      const draw = await page.js(`new Promise((done, fail) => { const start = performance.now(); location.hash = '${name}';
+        const look = () => { if (performance.now() - start > 10e3) return fail(new Error('never drawn')); if (!document.querySelector('${drawn}')) return setTimeout(look, 0); void document.body.offsetHeight; done(performance.now() - start); }; look(); })`);
+      assert.ok(read + draw <= 1000, `${name}: ${Math.round(read)} ms to read and ${Math.round(draw)} ms to draw`);
+      t.diagnostic(`${name}: ${Math.round(read)} ms to read, ${Math.round(draw)} ms to draw, 4 times slower than here`);
+    }
+    assert.deepEqual(page.errors, []);
+  });
+
   it('what is read from the state has no hidden direction, no other version and no handler', async t => {
     const page = await open(t);
     assert.equal(await inPage(page, 'logic', `return m.read({v: 1, repo: 'a\\u202eb\\u0000c\\u2066d'}).repo;`), 'abcd');
