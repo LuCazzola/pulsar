@@ -11,10 +11,11 @@ use std::time::{Duration, Instant};
 use base::door::{self, Door, Request, secret};
 use base::text::sha256;
 use base::{Computer, Fault, Result, files};
+use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::places::{self, Act, Lines};
-use crate::{Phones, drop_code, folder, name, notes, redeem, young};
+use crate::places::{self, Lines};
+use crate::{Phones, accounts, drop_code, folder, name, notes, redeem, young};
 
 /// The one page that each may see. It does not name pulsar, and holds no data.
 const START: &str = include_str!("../web/start.html");
@@ -172,15 +173,20 @@ impl<'a> App<'a> {
             },
             ("POST", "/act") if here && self.has_session(&asked) => match act_of(&asked) {
                 Some(act) => {
-                    send(stream, "application/json", &self.act(scope, act).to_string());
+                    let done = match act {
+                        Asked::Places(act) => self.act(scope, act),
+                        Asked::Accounts(act) => accounts::done(self.computer, act),
+                    };
+                    send(stream, "application/json", &done.to_string());
                     true
                 }
                 None => refuse(stream),
             },
-            ("GET", address @ ("/app.js" | "/app.css" | "/places")) if here && self.has_session(&asked) => {
+            ("GET", address @ ("/app.js" | "/app.css" | "/places" | "/accounts")) if here && self.has_session(&asked) => {
                 match address {
                     "/app.js" => send(stream, "text/javascript", SCRIPT),
                     "/app.css" => send(stream, "text/css", STYLE),
+                    "/accounts" => send(stream, "application/json", &accounts::view(self.computer).to_string()),
                     _ => send(stream, "application/json", &self.places().to_string()),
                 }
                 true
@@ -237,7 +243,7 @@ impl<'a> App<'a> {
     }
 
     /// A quick act is done at once. A long one starts, and the screen asks for its lines with the state.
-    fn act<'s>(&mut self, scope: &'s Scope<'s, '_>, act: Act) -> Value
+    fn act<'s>(&mut self, scope: &'s Scope<'s, '_>, act: places::Act) -> Value
     where
         'a: 's,
     {
@@ -346,8 +352,16 @@ fn ended(lines: &Lines, done: Result<()>) -> Vec<String> {
     places::said(lines)
 }
 
-/// The act of a request of the screen Places. It comes in a header, percent-encoded.
-fn act_of(asked: &Request) -> Option<Act> {
+/// What `POST /act` can ask: an act of one of these screens. Each list refuses another word, and one key more.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Asked {
+    Places(places::Act),
+    Accounts(accounts::Act),
+}
+
+/// The act of a request. It comes in a header, percent-encoded.
+fn act_of(asked: &Request) -> Option<Asked> {
     let mut left = asked.header("x-act")?.bytes();
     let mut bytes = Vec::new();
     while let Some(byte) = left.next() {

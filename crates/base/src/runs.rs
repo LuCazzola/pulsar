@@ -326,7 +326,15 @@ fn note_path(computer: &Computer, id: &str) -> PathBuf {
     computer.state.join("active").join(format!("{id}.json"))
 }
 
+/// The caller is the run, and holds the lock of its constellation. So a note of another process is that of a run that
+/// died: its record comes first, because this note takes its place.
 pub fn write_note(computer: &Computer, id: &str, note: &Note) -> Result<()> {
+    if let Some(left) = read_note(&note_path(computer, id)).ok().flatten() {
+        let process = serde_json::from_value::<Process>(Value::Object(left));
+        if process.is_ok_and(|process| !process.lives()) {
+            write_stop(computer, id, &[ENDED_OUTSIDE.into()], Outcome::Error)?;
+        }
+    }
     let mut written = serde_json::to_value(note).unwrap_or_default();
     if let Value::Object(written) = &mut written {
         let (Way::Start { since, .. } | Way::Restless { since, .. }) = &note.way;

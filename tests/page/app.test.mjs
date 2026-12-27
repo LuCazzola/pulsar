@@ -86,8 +86,8 @@ test('a code opens the app, with its version and a place for each screen', async
   assert.equal(page.title(), 'Pulsar');
   assert.equal(words(top), 'Pulsar version <b>9.9.9</b>', 'what the computer says is text');
   assert.deepEqual(menu.children.map(one => one.textContent), ['Needs you', 'Squads', 'Repositories', 'Phones', 'Places', 'Accounts', 'Pulsar']);
-  menu.children[5].click();
-  assert.match(words(place), /^Accounts This screen comes later\. .*`pulsar account/);
+  menu.children[6].click();
+  assert.match(words(place), /^Pulsar This screen comes later\. .*`pulsar /);
 });
 
 test('a tab that is loaded again keeps its session, and one with none asks nothing', async () => {
@@ -100,6 +100,83 @@ test('a tab that is loaded again keeps its session, and one with none asks nothi
   assert.equal(words(gone.app), 'Open this page again with its icon.');
 });
 
+// The screen Accounts against answers of the form that the program gives. What it looks like needs a real browser.
+const REPO = {
+  repo: 'demo', word: 'Claude account', folder: '/home/a/.claude', usual: true, logged_in: false,
+  login_step: 'Run in a terminal, and log in: claude', others: ['/home/a/.claude-two', '/home/a/<img src=x>'],
+  meaning: 'On a subscription it is no bill.',
+  spending: {rows: [{name: 'All of it', today: 'not known', week: '$2.00'}], budget: null},
+  wait: {until: '27 December, 19:00', repos: ['demo', 'other']},
+};
+const all = node => [node, ...node.children.flatMap(all)];
+
+test('the screen of the accounts names each control, and sends what the person chose', async () => {
+  const sent = [], screen = element('section');
+  const context = vm.createContext({});
+  context.window = {
+    get: async () => JSON.stringify({repos: [REPO, {repo: 'broken', fault: 'it cannot be read'}]}),
+    send: async act => (sent.push(JSON.parse(JSON.stringify(act))), {ok: false, lines: ['no']}),
+  };
+  context.document = {createElement: tag => Object.assign(element(tag), {focus() {}})};
+  vm.runInContext(read('app.js') + read('screens/accounts.js') + 'screens[0].show', context)(screen);
+  await new Promise(done => setTimeout(done, 20));
+  const shown = words(screen);
+  for (const part of ['demo', 'Not logged in.', 'log in: claude', '<img src=x>', 'not known today, $2.00 in the last 7 days',
+    'waits until 27 December, 19:00', 'demo, other', 'End the wait only when', 'it cannot be read']) {
+    assert.ok(shown.includes(part), part);
+  }
+  assert.ok(!all(screen).some(one => one.type === 'password'), 'the app asks for a password');
+  for (const tag of ['button', 'select']) {
+    assert.ok(all(screen).filter(one => one.tag === tag).every(one => one.attributes['aria-label']), `${tag} with no name`);
+  }
+  const press = async name => {
+    all(screen).find(one => one.attributes['aria-label'] === name).click();
+    await new Promise(done => setTimeout(done, 20));
+    return sent.at(-1);
+  };
+  assert.deepEqual(await press('Move to it of demo'), {act: 'account', repo: 'demo', folder: '/home/a/.claude-two'});
+  assert.deepEqual(await press('End the wait of demo'), {act: 'wait', repo: 'demo'});
+});
+
+// The app stops after a time with no request, and an open tab does not see it: each request can find nobody there.
+const GONE = /The app does not answer\..*`pulsar open`/;
+const closed = async () => { throw new TypeError('Failed to fetch'); };
+
+async function accounts(program) {
+  const screen = element('section'), context = vm.createContext({});
+  context.window = program;
+  context.document = {createElement: tag => Object.assign(element(tag), {focus() {}})};
+  vm.runInContext(read('app.js') + read('screens/accounts.js') + 'screens[0].show', context)(screen);
+  const wait = () => new Promise(done => setTimeout(done, 20));
+  await wait();
+  const press = async name => { all(screen).find(one => one.attributes['aria-label'] === name).click(); await wait(); };
+  return {press, shown: () => words(screen)};
+}
+const listed = async () => JSON.stringify({repos: [REPO]});
+
+test('the screen of the accounts says that the app does not answer when it opens', async () => {
+  const page = await accounts({get: closed, send: closed});
+  assert.match(page.shown(), GONE);
+});
+
+test('an act on an account says that the app does not answer', async () => {
+  for (const name of ['Move to it of demo', 'End the wait of demo']) {
+    const page = await accounts({get: listed, send: closed});
+    await page.press(name);
+    assert.match(page.shown(), GONE);
+    assert.match(page.shown(), /not known whether it was done/);
+  }
+});
+
+test('an answer stays when the app stops before the accounts are drawn again', async () => {
+  const program = {get: listed, send: async () => ({ok: true, lines: ['demo moved.']})};
+  const page = await accounts(program);
+  program.get = closed;
+  await page.press('Move to it of demo');
+  assert.match(page.shown(), /Done demo moved\./);
+  assert.match(page.shown(), GONE);
+});
+
 // The screen Places against answers of the form that the program gives. What it looks like needs a real browser.
 const PLACE = {
   name: 'gpu-1', kind: 'ssh', engine: 'podman', network: true, about: '<img src=x>', state: 'needs a login', why: 'not tested',
@@ -109,7 +186,6 @@ const PLACE = {
   shares: [{project: 'acme/demo', jobs: 1, gpu_hours_week: 60, used: 2}], unallowed: [],
   jobs: [{id: 'j1', name: 'train', state: 'running', repo: 'demo', issue: 5, note: '', active: true, stopping: false}],
 };
-const all = node => [node, ...node.children.flatMap(all)];
 
 async function places(work) {
   const sent = [], screen = element('section');
@@ -155,7 +231,6 @@ test('the places show while a test runs', async () => {
 });
 
 // The app stops after some idle time, and an open tab meets a `fetch` that rejects.
-const closed = async () => { throw new TypeError('Failed to fetch'); };
 const later = () => new Promise(done => setTimeout(done, 20));
 
 // The screen with a program that each case steers, and a timer that the case fires by hand.
@@ -174,7 +249,6 @@ async function steered(program) {
   return {screen, press, tick, shown: () => words(screen)};
 }
 const answer = work => async () => JSON.stringify({list: [PLACE], faults: [], damaged: [], work});
-const GONE = /The app does not answer\..*`pulsar open`/;
 
 test('an act says that the app does not answer', async () => {
   const page = await steered({get: answer(null), send: closed});

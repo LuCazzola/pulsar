@@ -107,7 +107,7 @@ Anyone can open an issue, comment, or send a pull request from a fork on a publi
 - A person who can push but is not in `[trust]` is a stranger too. The agents do not read, review or merge a pull request of theirs.
 - Only you open the pull request that brings the agents' work into your branch, or the runner under your login. A `pulsar/review` status counts only from the agents' app or from you.
 - The runs of the CI are shown without their titles, because a fork chooses those.
-- A blocked issue goes back into the queue on a comment of the agents or of a trusted person only (`pulsar unblock`).
+- A blocked issue goes back into the queue on a comment of the agents or of a trusted person only (`pulsar unblock`). The runner does the same after a pass, and asks GitHub who changed a comment that was changed. When a stranger did, or GitHub does not say who, the runner frees nothing there.
 - A task that waits for a stranger's issue stays blocked when only a stranger closed it.
 - The page shows no title of a stranger's merged pull request, and `pulsar issue <n>` names no file of one.
 - A check run counts for nothing when its workflow run is of a pull request from a fork. In a review, the same holds for a run that a stranger caused with a pull request between two branches that are there, such as when they open it.
@@ -191,6 +191,7 @@ What is not covered:
 | Limits | Many requests or open connections. The oldest request that is not whole goes first, so your own gets in. |
 | The owner's command | An agent session that types `pulsar open`. |
 | No secret in an answer | A tab that is looked at later. The screen Phones gets no token, no secret of the page and no 12 characters. It gets the drawing of the code, which the browser's own 12 characters open. |
+| One strict list of acts | A request with another act, or with one key more. An account is one that the screen offered, so the app takes no path. An agent's session changes no account and ends no wait. No answer holds a part of a login file. |
 | One strict list of acts | A request with another act, or with one key more. Each act is the function of the terminal's command, with its refusals: a place with the network takes a job only after you typed its nickname. |
 | The list of requests | A request that the phone page could not send. The app's requests are read by the same code. |
 | Names from a list | A repository that is not linked, and a picture whose name is not the hash of one. |
@@ -198,7 +199,7 @@ What is not covered:
 
 What it does not cover:
 
-- **A program that runs as you**, outside every box, can read the file with the code. Through the app it can do what `pulsar place` does at your terminal.
+- **A program that runs as you**, outside every box, can read the file with the code. Through the app it can move a repository to another account and end a wait, as at your terminal. It can also do what `pulsar place` does.
 - **The browser of this computer** holds the token that you paste, and makes the 12 characters. An extension that reads your pages reads both.
 - **A box that shares the network**, such as the setup of a repository or a job at a place with `network = true`, can connect. It gets what each stranger gets.
 - **A box that sends requests without end** can slow your tab. It cannot get a session.
@@ -276,6 +277,15 @@ What it does not cover:
   **A file is judged only when the command cannot change it first.** The guard reads it before the command runs. So a call that queues a task, gives it a milestone or gives a queued one a new text refuses a file with anything beside it but a `cd`. A bare redirect, as `> file`, counts as a command. The same holds for a redirect of the call itself, and for a relative name after a `cd` to another folder, or behind `env -C`. It also holds for a file of a comment, a label or a ref. Another new text of `gh issue create` or `edit` passes as before, so its `@name` is read from the file as it was. So does a new issue from a file of `--input`, unless the file as it is now queues it or gives it a milestone.
 
   **A new text and a place in the queue in one line.** Each call is judged by what GitHub has before the line runs. So when one call gives an issue a new text and another queues the same issue, the new text is judged like that of a queued task, in either order.
+
+  **The runner reads what is in the queue.** A command can write the file of a new issue after the guard read it. So after each pass the runner reads each task of the agents that has `ready-for-agent`. It goes to `needs-triage`, and a comment says why, in these cases:
+
+  - It has no text.
+  - The finish line of its milestone is closed, and its text proves no "Done when" line of it.
+  - Its attack cases are no numbered list, and security work is listed for it.
+  - A line under "How to work" of its milestone cannot be read, and the rules above need it.
+
+  A claim asks the same, so no session takes such a task before the runner sees it. A task that a person wrote is not looked at. The task with the label `chores` needs no `Proves:` line, because the runner makes it of small ones. A session can give its own task that label, and this line then does not hold for it.
 
   Behind `env -S`, `watch`, `parallel`, `xargs`, `find -exec`, `ssh`, `su`, `runuser`, `sg`, `script`, `tmux` and `screen`, a text that names `gh` or one of the two scripts is refused, written out or not. The guard does not open these texts. It does read the text of `sh -c` and `flock -c`. `ssh`, `su`, `runuser`, `sg`, `script` and `tmux` also run their input. So a text that names `gh` or a script is refused when the call writes it into that input, by a pipe, `<<<` or a here-document. `ssh` and `watch` join their words, so a `gh` call behind them with a quoted blank or another sign of the shell is refused. Behind `xargs` and `find -exec`, a text that a reading program gets still passes, as in `xargs grep 'gh api'`.
 

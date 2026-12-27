@@ -251,7 +251,7 @@ fn step(there: &There, job: &mut Job, word: &str) -> Answer<()> {
     if stopping {
         there.stop(job)?; // at each look: the first one can come before the job has begun to run
     }
-    let disk = there.place().limits().disk_gb;
+    let disk = there.allowed_disk_gb(job);
     if disk > 0.0 && found.kb as f64 > disk * 1e6 && !stopping {
         store::stop(computer, job, &format!("it used more than {disk} GB of the disk"))?;
     }
@@ -301,6 +301,10 @@ fn send(there: &There, job: &mut Job) -> Answer<()> {
     };
     if !job.begun {
         cleared.send(job)?;
+        // What a record already says counts for nothing: only the place gives it.
+        (job.granted_seconds, job.granted_disk_gb) = (None, None);
+        job.granted_seconds = Some(there.allowed_seconds(job));
+        job.granted_disk_gb = Some(there.allowed_disk_gb(job));
         job.begun = true; // noted first: from here on the job can run, whatever we hear
         save(computer, Some(there), job)?;
     }
@@ -514,6 +518,56 @@ mod tests {
             look(there, &mut late);
             assert_eq!(acts().matches("stop").count(), 2, "{}", acts());
         });
+    }
+
+    /// A job that the place starts now, with the limits of this place.
+    fn started_at(limits: &str) -> Job {
+        far(&place("ssh", "bwrap", limits), &says("old\\n"), |there, _, _| {
+            let mut job = job(there, "j00000001", State::Sending);
+            look(there, &mut job);
+            assert_eq!(job.state, State::Running, "{}", job.note);
+            job
+        })
+    }
+
+    /// Why a look at a job that runs for half an hour and has 3 MB ends it, when the person lowered both limits to less.
+    fn stopped_by_lower_limits(mut job: Job) -> Option<String> {
+        job.started = (jiff::Timestamp::now() - jiff::SignedDuration::from_mins(30)).to_string();
+        let lower = place("ssh", "bwrap", "hours = 0.001\ndisk_gb = 0.001\n");
+        far(&lower, &says("state alive\\nkb 3000\\n\\ntail\\n"), |there, _, _| {
+            fs::create_dir_all(job.folder(there.computer())).expect("a folder");
+            look(there, &mut job);
+            store::stopping(there.computer(), &job)
+        })
+    }
+
+    #[test]
+    fn a_limit_that_is_lowered_later_ends_no_job_that_runs_and_counts_for_the_next() {
+        assert_eq!(stopped_by_lower_limits(started_at("")), None);
+        let next = started_at("hours = 0.001\ndisk_gb = 0.001\n");
+        assert_eq!(stopped_by_lower_limits(next), Some(OUT_OF_TIME.into()));
+    }
+
+    /// A record from before has no note of what it was given.
+    #[test]
+    fn a_record_with_no_grant_is_read_and_ends_by_the_limit_of_today() {
+        let mut old = serde_json::to_value(started_at("")).expect("a record");
+        let kept = old.as_object_mut().expect("a table");
+        kept.remove("granted_seconds");
+        kept.remove("granted_disk_gb");
+        let old: Job = serde_json::from_value(old).expect("an old record");
+        assert_eq!(stopped_by_lower_limits(old), Some(OUT_OF_TIME.into()));
+    }
+
+    #[test]
+    fn a_record_with_more_than_its_place_allows_at_the_start_gets_what_the_place_allows() {
+        let given = far(&place("ssh", "bwrap", "hours = 1\ndisk_gb = 2\n"), &says("old\\n"), |there, _, _| {
+            let mut job = job(there, "j00000001", State::Sending);
+            (job.granted_seconds, job.granted_disk_gb) = (Some(1_000_000), Some(1000.0));
+            look(there, &mut job);
+            job
+        });
+        assert_eq!((given.granted_seconds, given.granted_disk_gb), (Some(3600), Some(2.0)));
     }
 
     #[test]

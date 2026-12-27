@@ -1,6 +1,6 @@
 # The local app
 
-`pulsar open` opens the app in the browser of this computer. After `pulsar install`, the app menu has its icon too. It starts on what needs you now, runs your squads, and has the screens [Phones](#phones) and [Places](#places). The other screens come later.
+`pulsar open` opens the app in the browser of this computer. After `pulsar install`, the app menu has its icon too. It starts on what needs you now, runs your squads, and has the screens [Phones](#phones) and [Places](#places), and your [accounts](#accounts). The other screens come later.
 
 It runs in the background, and stops after 30 minutes without a request. A tab that you see on the start screen or on the squads asks by itself, so close the tabs or hide them. A second `pulsar open` opens one more tab, and the first tab goes on. With no screen, such as in a remote shell, the command says so and ends.
 
@@ -21,6 +21,16 @@ There you add a place, test it, change its limits and shares, stop a job, and re
 The app asks for no passphrase. A place that needs a login shows `pulsar place login <nickname>` to run in a terminal. The real test with a cut line (`pulsar place test <nickname> --real`) stays in the terminal too.
 
 Not tried for real: no real computer over SSH and no cluster was added from the app. The cases use stand-ins.
+
+## Accounts
+
+The screen Accounts shows each linked repository with its account and whether that account has a login. An account without one shows the command to run in a terminal. The app asks for no password.
+
+There you move a repository to another account that pulsar finds on this computer. The next session uses it, and a session that runs keeps its own. A folder at another place stays with `pulsar account <folder>` in the terminal.
+
+It shows what was spent today and in the last 7 days, with the budget of a day beside it. While an account waits for its usage limit, the screen shows until when, and who waits. A button ends the wait.
+
+Not tried for real: no real login and no real usage limit. No browser has shown the screen, so its look at 320 and at 1440 pixels is not checked.
 
 ## How you get in
 
@@ -61,11 +71,11 @@ A command for you is in the app, or stays in the terminal.
 | `pulsar logs` | Terminal only: the report under Squads says what each run did. |
 | `pulsar status` | In the app: the place Needs you. The settings in use are in the terminal. |
 | `pulsar pause` | In the app: the place Squads. |
-| `pulsar resume` | In the app: the place Squads. |
+| `pulsar resume` | In the app: the place Squads. The place Accounts ends a wait for a usage limit. |
 | `pulsar stop` | In the app: the place Squads. |
 | `pulsar set` | In the app: the place Squads. |
 | `pulsar accept` | Not yet: the place Repositories (#440). |
-| `pulsar account` | Not yet: the place Accounts (#444). |
+| `pulsar account` | The place Accounts. A folder that pulsar does not find stays in the terminal. |
 | `pulsar available` | Terminal only: it answers another program. |
 | `pulsar app` | Not yet: the place Repositories (#440). |
 | `pulsar agent` | Terminal only: it checks a file that you write. |
