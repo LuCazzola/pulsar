@@ -53,14 +53,14 @@ A [job](jobs.md) is a command that an agent wrote. It can run on another compute
 **What this does not cover**
 
 - **A user in the `docker` group is as strong as root** on that computer. The options are fixed, but a hole in Docker is a hole here. A user of its own does not help against that.
-- **`bwrap` has no limit of memory, CPUs or processes**, also when your file names one. Only a container has, and a cluster for memory and CPUs.
+- **`bwrap` has no limit of memory, CPUs or processes**, also when your file names one. Apptainer has none either. Only Docker and Podman have, and a cluster for memory and CPUs.
 - **A hole in the kernel or in the GPU's driver** lets a job out of each of these boxes.
 - **With `network = true`** a job can send away its code and your data. It can also reach other computers in the network of the place. With `bwrap` it reaches the servers on that computer itself.
 - **Names in another form.** Pulsar finds a name as it is written. It does not find one that a job wrote in base64, cut in pieces, or put in a compressed file. A job inside a box can read the path of its own folder, and so the user's name: `pulsar place add` says when it does. A file of a place with a fault gives no words, and neither does a place that you removed. The owner and the name of the repository stay, also where a user of a machine has the same name. Words of one letter and usual words, such as `gpu` or `users`, stay: `pulsar place test` lists them.
 - **With `public_log = true` the end of a log goes to the issue.** In a public repository everybody reads it there.
 - **Data that a job reads** can stand in its log and its results, and so reach the agent that started it. An answer on the page can repeat a part of the log.
 - **A job can waste** the GPU hours that your limits allow, and can return wrong results.
-- **A limit of the disk** is measured once a minute. A fast job can write more before it is stopped.
+- **A limit of the disk** is measured once a minute. A fast job can write more before it is stopped. This computer measures it, so nothing measures while it is off or cannot reach the place.
 - **GPUs on a cluster** are given out by the cluster. When it does not lock the others, a job can see them.
 - **Your own `~/.ssh/config`** still counts, such as a `ProxyCommand`. Pulsar fixes only the options that matter here.
 - **The people who run a cluster** see each job and each file there.
@@ -224,7 +224,7 @@ What it does not cover:
 - **No answer from GitHub about the workflows** stops nothing. The other questions to GitHub do.
 - **A runner that is stopped** takes its session with it, but it ends at once and tidies nothing: the session's temp folder stays, and its token for GitHub lives on until it expires, within an hour.
 - **A program that starts its own session** (`setsid`) can outlive the agent's session. It stays in the sandbox, also when that session is resumed in the same copy. It can still change the files there while the new session works.
-- **Other repositories inside a folder that you open** in `setup_writes` are looked for four levels deep only.
+- **Other repositories inside a folder that you open** in `setup_writes` are looked for four levels deep, and in the first 20,000 folders, only.
 - **Two people with pulsar on one repository** must name each other in `[trust] people`. Else each one's runner closes the other's pull request of the agents' work.
 - **Your own git filters.** A `.gitattributes` in the repository can choose one that you installed, such as git LFS. It runs as you when pulsar makes a copy.
 - **Git that the coding agent runs itself**, outside the sandbox. Pulsar keeps git's settings from the session, and refuses a command in `.git` or in a repository that the session made. A disguised `cd`, or a second working tree that is changed after the check, gets past that. Whether the coding agent then starts a program from there is not known.
