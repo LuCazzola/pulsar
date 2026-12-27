@@ -6,6 +6,7 @@
 //! - [`hosted`] is what GitHub holds: the locks on the branches, the workflows, the labels.
 //! - [`page`] is the control page: its private repository, and who keeps it going.
 //! - [`repair()`] does one of the repairs that need no decision. It is the only part that changes anything more.
+//! - [`repairable`] says which of them are due, and changes nothing at all.
 //!
 //! An item is good only when something said so. What gave no answer is a [`Found::Wrong`] or a [`Found::Note`].
 mod computer;
@@ -181,6 +182,25 @@ pub fn look(computer: &Computer, checkout: &Path, plugin: Option<&Path>, mend: b
     timers(&install, &mut report);
     page::look(&install, clone.as_ref().ok(), &mut report);
     Ok(())
+}
+
+/// What [`repair()`] can do now for the repository that `checkout` belongs to, with the words for the person. It asks, and
+/// changes nothing, here or on GitHub: no sync, no trial of what a token may do, no lock. So it may run by a clock.
+pub fn repairable(computer: &Computer, checkout: &Path) -> Result<Vec<(Act, String)>> {
+    let url = address(checkout)?;
+    let repo = routines::short_name(computer, &url)?;
+    let clone = Clone::as_fetched(computer, &repo)?;
+    let install = Install { computer, repo: &repo, url: &url, full_name: routines::full_name(&url) };
+    let mut found = Vec::new();
+    let mut hear = |line: Line| {
+        if let Found::Wrong(Repair::Pulsar(act, words)) = line.found {
+            found.push((act, format!("{}: {words}", line.item)));
+        }
+    };
+    let mut report = Report { hear: &mut hear, mend: None };
+    hosted::plan(&clone, &mut report);
+    page::repairable(&install, &mut report);
+    Ok(found)
 }
 
 fn timers(install: &Install, report: &mut Report) {

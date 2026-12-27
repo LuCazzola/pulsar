@@ -39,10 +39,7 @@ pub fn look(install: &Install, clone: Option<&Clone>, report: &mut Report) {
     let closed = preflight::page_is_closed(install.computer, install.repo, install.url);
     report.done("no agent session reaches the state repository", closed);
 
-    report.mended("this computer looks for the page's requests", || match install.computer.timer.has(TIMER) {
-        true => Found::Good(String::new()),
-        false => Found::Wrong(Repair::Pulsar(Act::PageTimer, "run `pulsar page`".into())),
-    });
+    looks_for_requests(install, report);
     last_written(install, &state, report);
     if let Some(org) = Some(tables::text(&setup.0, "site")).filter(|org| !org.is_empty()) {
         report.done("nothing else is at the page's address", site::is_fit(org));
@@ -83,8 +80,30 @@ fn repository(install: &Install, state: &StateBox, report: &mut Report) {
         None => report.good(only, ""),
         Some(odd) => report.note(only, format!("{} is not of pulsar. It stays there, and stops nothing", plain_line(odd))),
     }
+    on_the_page(install, state, report);
+}
+
+/// The two items of the page that pulsar can repair, without the rest of the look.
+pub fn repairable(install: &Install, report: &mut Report) {
+    let Ok(Some(setup)) = Setup::read(install.computer) else { return };
+    if !setup.shows(install.repo) {
+        return;
+    }
+    looks_for_requests(install, report);
+    on_the_page(install, &StateBox::of(install.computer, setup.state_repo()), report);
+}
+
+fn looks_for_requests(install: &Install, report: &mut Report) {
+    report.mended("this computer looks for the page's requests", || match install.computer.timer.has(TIMER) {
+        true => Found::Good(String::new()),
+        false => Found::Wrong(Repair::Pulsar(Act::PageTimer, "run `pulsar page`".into())),
+    });
+}
+
+fn on_the_page(install: &Install, state: &StateBox, report: &mut Report) {
+    const ITEM: &str = "this computer is on the page";
     match publish::place_of(install.computer, install.url) {
-        Ok(place) => report.mended("this computer is on the page", || {
+        Ok(place) => report.mended(ITEM, || {
             // Anew each time: a repair writes between two looks.
             match state.fetch(&publish::written_blobs(state)) {
                 Ok(tree) if tree.files.contains_key(&format!("{place}/state.json")) => Found::Good(String::new()),
@@ -95,7 +114,7 @@ fn repository(install: &Install, state: &StateBox, report: &mut Report) {
                 Err(fault) => Found::Wrong(Repair::Person(fault.to_string())),
             }
         }),
-        Err(fault) => report.wrong("this computer is on the page", fault.to_string()),
+        Err(fault) => report.wrong(ITEM, fault.to_string()),
     }
 }
 

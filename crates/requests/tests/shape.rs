@@ -344,3 +344,15 @@ fn a_copy_is_started_and_stopped_by_a_name_that_is_a_name_and_the_limit_is_no_se
     many["copies"] = json!(9);
     assert_eq!(ask(many), "The request has the wrong keys: copies.");
 }
+
+/// The app has repairs, which are no request: a file of the state repository that asks for one is refused here, where each
+/// file is read.
+#[test]
+fn what_only_the_app_does_is_no_request() {
+    let id = "00000000-0000-4000-8000-000000000001";
+    for kind in ["repair", "refresh"] {
+        let one = json!({"v": 1, "id": id, "made": now().to_string(), "do": kind, "act": "labels"});
+        let read = Request::read(one.to_string().as_bytes(), &Id::of(id).expect("an id"), now(), now());
+        assert_eq!(read.expect_err("no request").to_string(), "Pulsar does not know this request.", "{kind}");
+    }
+}
