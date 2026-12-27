@@ -12,7 +12,7 @@ use run::stop;
 
 use crate::person::Person;
 use crate::shape::{Act, AgentSetting, Name, Number, Prefer, Setting};
-use crate::{Desk, No};
+use crate::{Desk, No, take_back};
 
 /// The longest restless run that the page can start.
 const RESTLESS_DAYS: i64 = 7;
@@ -115,6 +115,12 @@ impl<'a> Actions<'a> {
             Act::Answer { ask, value, head } => {
                 self.github = true;
                 self.person(login).answer(&self.base(), ask, value, head)
+            }
+            Act::TakeBack { number, reason } => {
+                let back = take_back::Back { computer, repo, policy: self.desk.policy, gh: self.gh(), login };
+                let said = back.take(*number, reason)?;
+                self.github = true;
+                Ok(said)
             }
             Act::AskAbout { item, text, at } => {
                 let said = self.person(login).ask_about(item, text, *at)?;

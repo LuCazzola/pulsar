@@ -212,6 +212,8 @@ requests! {
     "job-ask" => JobAsk { job: String = matching(&JOB), text: Words = words(1, 2000) };
     /// `since` is the time of the news as the person saw it, so that newer news under that name stays.
     "news-close" => NewsClose { news: Name = name, since: String = matching(&SINCE) };
+    /// Undo one merged change of the agents, and open its task again with the reason.
+    "take-back" => TakeBack { number: Number = number, reason: Words = words(1, 2000) };
 }
 
 /// The word of each request that there is.

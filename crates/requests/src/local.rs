@@ -69,6 +69,7 @@ fn needs_github(act: &Act) -> bool {
         | Act::MilestoneClose { .. }
         | Act::MilestoneDue { .. }
         | Act::MilestoneWay { .. }
+        | Act::TakeBack { .. }
         | Act::TalkCreate { .. } => true,
         Act::Restless { prefer, .. } | Act::Another { prefer, .. } => matches!(prefer, Prefer::Milestone(_)),
         Act::Pause
