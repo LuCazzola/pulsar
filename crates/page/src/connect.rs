@@ -9,6 +9,7 @@ use github::{Gh, Policy, data};
 use guard::trust::Account;
 use serde_json::json;
 
+use crate::devices;
 use crate::github_api::{ask, make};
 use crate::publish::{self, place_of};
 use crate::secret::{self, Keys, Secret};
@@ -136,22 +137,39 @@ pub fn connect(computer: &Computer, wish: &Wish, person: &Person) -> Result<Conn
     {
         Secret::give_up(computer)?;
     }
+    // A secret that this computer did not have is not the one of its devices: the next one was made, or typed.
+    let had_secret = Secret::read(computer)?.is_some();
     let (secret, is_new) = secret::of_the_page(computer, &others, person.code)?;
     let name = name_it(computer, wish.name, &state, &before, &secret.keys(), person)?;
     person.passed("the name of this computer on the page", &name);
-    let mut repos = if ["", &full].contains(&setup.state_repo()) { setup.repos() } else { Vec::new() };
-    repos.push(wish.repo.into());
-    repos.sort();
-    repos.dedup();
-    setup.0.insert("state_repo".into(), full.clone().into());
-    setup.0.insert("repos".into(), repos.into());
-    if is_new {
-        // A device that was signed in before has no secret. The next sign-in says so.
-        setup.0.insert("sign_in_needed".into(), true.into());
-    }
     secret.keep(computer)?;
     person.passed("the page is sealed: GitHub cannot read it", "");
-    setup.write(computer)?;
+    // One that cannot be read is replaced first. Then only what belongs here changes, on top of what is there now.
+    if !matches!(Setup::read(computer), Ok(Some(_))) {
+        setup.0.insert("state_repo".into(), full.clone().into());
+        setup.write(computer)?;
+    }
+    let address = wish.address.map(|_| setup.0.get("address").cloned().unwrap_or_default());
+    let setup = Setup::update(computer, |now| {
+        if let Some(address) = address {
+            now.0.remove("site");
+            now.0.insert("address".into(), address);
+        }
+        // The repositories as they are now: another process may have changed the list while the person was asked.
+        let mut repos = if ["", &full].contains(&now.state_repo()) { now.repos() } else { Vec::new() };
+        repos.push(wish.repo.into());
+        repos.sort();
+        repos.dedup();
+        now.0.insert("state_repo".into(), full.clone().into());
+        now.0.insert("repos".into(), repos.into());
+        if !had_secret {
+            devices::all_again(now);
+        }
+        if is_new {
+            // A device that was signed in before has no secret. The next sign-in says so.
+            now.0.insert("sign_in_needed".into(), true.into());
+        }
+    })?;
     publish::publish_after_the_loop(computer, &setup, wish.repo)?;
     person.passed("the state is written", &format!("{}/state.json", place_of(computer, &url)?));
     let env = [("PATH".to_string(), routines::unit_path(computer))];
@@ -192,11 +210,9 @@ fn name_it(computer: &Computer, wanted: &str, state: &StateBox, before: &Tree, k
 /// GitHub may take to show it.
 pub fn give_site(computer: &Computer, org: &str, wait: std::time::Duration, person: &Person) -> Result<()> {
     let is_there = site::publish(computer, org, wait)?;
-    let mut setup = Setup::read(computer)?.unwrap_or_default();
     let address = site::address_of(org);
     let more = [("site", org.to_string()), ("address", address.clone()), ("site_files", site::stamp_of(&site::files_of(org)))];
-    setup.0.extend(more.map(|(key, value)| (key.to_string(), value.into())));
-    setup.write(computer)?;
+    Setup::update(computer, |setup| setup.0.extend(more.map(|(key, value)| (key.to_string(), value.into()))))?;
     let later = if is_there { "" } else { " (GitHub shows it in a few minutes)" };
     person.passed("the page has an address of its own", &format!("{address}{later}"));
     Ok(())
@@ -206,11 +222,13 @@ pub fn give_site(computer: &Computer, org: &str, wait: std::time::Duration, pers
 /// nor on another computer once it has read the note. Returns the setup, whose devices all sign in again.
 pub fn new_secret(computer: &Computer, person: &Person) -> Result<Setup> {
     let shown = Setup::read(computer)?.filter(|setup| !setup.repos().is_empty());
-    let Some(mut setup) = shown else { return fail("the control page is not set up here: run `pulsar page`") };
+    let Some(setup) = shown else { return fail("the control page is not set up here: run `pulsar page`") };
     let old = Secret::need(computer)?;
     let late = publish::change_secret(computer, &setup, &old, &Secret::new()?)?;
-    setup.0.insert("sign_in_needed".into(), true.into());
-    setup.write(computer)?;
+    let setup = Setup::update(computer, |setup| {
+        devices::all_again(setup);
+        setup.0.insert("sign_in_needed".into(), true.into());
+    })?;
     for late in late {
         (person.hears)(&format!("note  the new secret holds, and this state is written later: {late}"));
     }
@@ -224,13 +242,13 @@ pub fn new_secret(computer: &Computer, person: &Person) -> Result<Setup> {
 
 /// No page for this repository from this computer any more. Another computer can take it at once. Returns what the person hears.
 pub fn take_off(computer: &Computer, repo: &str) -> Result<String> {
-    let Some(mut setup) = Setup::read(computer)? else { return Ok(format!("{repo}: the control page was not set up here")) };
+    let Some(setup) = Setup::read(computer)? else { return Ok(format!("{repo}: the control page was not set up here")) };
     let was_shown = setup.shows(repo);
-    let left: Vec<String> = setup.repos().into_iter().filter(|one| one != repo).collect();
-    let is_last = left.is_empty();
-    setup.0.insert("repos".into(), left.into());
-    setup.write(computer)?;
-    if is_last {
+    let setup = Setup::update(computer, |setup| {
+        let left: Vec<String> = setup.repos().into_iter().filter(|one| one != repo).collect();
+        setup.0.insert("repos".into(), left.into());
+    })?;
+    if setup.repos().is_empty() {
         computer.timer.remove(TIMER)?;
     }
     if was_shown && let Err(fault) = routines::address_of(computer, repo).and_then(|url| publish::release(computer, &setup, &url)) {

@@ -4,6 +4,7 @@ use base::text::slug;
 use base::{Computer, Result};
 use github::gh::quoted;
 use jiff::Zoned;
+use page::devices::{Devices, NAME_MOST};
 use page::qr;
 use page::seal::Link;
 use page::secret::Secret;
@@ -24,11 +25,19 @@ pub struct SignIn<'a> {
     pub was_used: bool,
     /// What opens the sealed page. The device gets it with the token.
     pub secret: &'a Secret,
+    /// The devices that signed in from here: a nickname of one that is signed in is not taken twice.
+    pub devices: &'a Devices,
+}
+
+/// A device that signed in: its nickname, and the last day of its token.
+pub struct SignedIn {
+    pub device: String,
+    pub ends: String,
 }
 
 impl SignIn<'_> {
-    /// Take the person from no token to a phone that is signed in. Returns the last day of the token, None without a new one.
-    pub fn run(&self, computer: &Computer) -> Result<Option<String>> {
+    /// Take the person from no token to a phone that is signed in. None without a new one.
+    pub fn run(&self, computer: &Computer) -> Result<Option<SignedIn>> {
         let today = Zoned::now().date().to_string();
         let is_good = self.known > today.as_str();
         if is_good && !says_yes(&format!("\nA sign-in is good until {}. Make one more, for another device?", self.known)) {
@@ -38,7 +47,10 @@ impl SignIn<'_> {
         if !is_good && self.was_used && says_yes(again) {
             return Ok(None);
         }
-        let device = nickname();
+        let device = nickname(self.devices);
+        if self.devices.named.iter().any(|one| one.name == device) {
+            computer.tell(format!("GitHub takes each name once: delete the old token pulsar-page-{device} first:\n{TOKENS}"));
+        }
         let (login, name) = self.full.split_once('/').unwrap_or((self.full, ""));
         let form = form(login, name, &device);
         computer.tell(format!(
@@ -67,7 +79,7 @@ impl SignIn<'_> {
             computer.tell(format!(
                 "This computer did not keep the token. To end this sign-in, delete pulsar-page-{device} on GitHub:\n{TOKENS}"
             ));
-            return Ok(Some(ends));
+            return Ok(Some(SignedIn { device, ends }));
         }
         computer.tell("No phone is signed in. Go on at any time with: pulsar page");
         Ok(None)
@@ -89,12 +101,21 @@ pub fn show_secret(secret: &Secret) -> Result<()> {
 }
 
 /// The person's word for the device. The token gets it as its name on GitHub, which takes each name once.
-fn nickname() -> String {
-    let usual = format!("phone-{}", Zoned::now().strftime("%m-%d"));
-    let question = format!("\nA nickname for the device, such as phone or laptop. The token gets it as its name. [{usual}] ");
-    let said: String = slug(&ask(&question).unwrap_or_default()).chars().take(28).collect();
-    let said = said.trim_end_matches('-');
-    if said.is_empty() { usual } else { said.into() }
+fn nickname(devices: &Devices) -> String {
+    let mut usual = devices.free_name(&format!("phone-{}", Zoned::now().strftime("%m-%d")));
+    let mut question = format!("\nA nickname for the device, such as phone or laptop. The token gets it as its name. [{usual}] ");
+    loop {
+        let said: String = slug(&ask(&question).unwrap_or_default()).chars().take(NAME_MOST).collect();
+        let said = said.trim_end_matches('-');
+        if said.is_empty() {
+            return usual;
+        }
+        if !devices.is_taken(said) {
+            return said.into();
+        }
+        usual = devices.free_name(said);
+        question = format!("`{said}` is a device that is signed in already. Another nickname? [{usual}] ");
+    }
 }
 
 /// GitHub's form, with all filled in that a link can fill. The choice of the repository is not in it.
@@ -163,7 +184,7 @@ mod tests {
     fn a_nickname_fits_in_the_name_of_the_token() {
         // `nickname` reads this program's input, so the test starts itself again with another one.
         if let Ok(wanted) = std::env::var("PULSAR_TEST_NICKNAME") {
-            let name = nickname();
+            let name = nickname(&Devices::default());
             assert!(if wanted.is_empty() { name.starts_with("phone-") } else { name == wanted }, "{name}");
             return;
         }

@@ -21,7 +21,7 @@ const HOUR: f64 = 3600.0;
 /// After an update of pulsar, the page that pulsar hosts gets the new files, with no step of a person. Only the installed
 /// program does that: one that somebody runs by hand publishes nothing alone.
 pub fn renew_site(computer: &Computer) -> Result<()> {
-    let Some(mut setup) = Setup::read(computer)? else { return Ok(()) };
+    let Some(setup) = Setup::read(computer)? else { return Ok(()) };
     let org = tables::text(&setup.0, "site").to_string();
     if org.is_empty() {
         return Ok(());
@@ -32,13 +32,15 @@ pub fn renew_site(computer: &Computer) -> Result<()> {
     if seconds_now() - looked < if is_old { HOUR } else { DAY } {
         return Ok(());
     }
-    setup.0.insert("site_looked".into(), seconds_now().into());
-    setup.write(computer)?;
+    let setup = Setup::update(computer, |setup| {
+        setup.0.insert("site_looked".into(), seconds_now().into());
+    })?;
     let done = if is_old {
         site::publish(computer, &org, Duration::ZERO).and_then(|_| {
-            let mut now = connect::after_connect(computer)?;
-            now.0.insert("site_files".into(), stamp.into());
-            now.write(computer)
+            Setup::update(computer, |now| {
+                now.0.insert("site_files".into(), stamp.into());
+            })
+            .map(drop)
         })
     } else {
         site::is_fit(&org) // once a day: whether the page is still alone at its address
