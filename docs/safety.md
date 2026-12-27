@@ -54,14 +54,14 @@ A [job](jobs.md) is a command that an agent wrote. It can run on another compute
 **What this does not cover**
 
 - **A user in the `docker` group is as strong as root** on that computer. The options are fixed, but a hole in Docker is a hole here. A user of its own does not help against that.
-- **`bwrap` has no limit of memory, CPUs or processes**, also when your file names one. Only a container has, and a cluster for memory and CPUs.
+- **`bwrap` has no limit of memory, CPUs or processes**, also when your file names one. Apptainer has none either. Only Docker and Podman have, and a cluster for memory and CPUs.
 - **A hole in the kernel or in the GPU's driver** lets a job out of each of these boxes.
 - **With `network = true`** a job can send away its code and your data. It can also reach other computers in the network of the place. With `bwrap` it reaches the servers on that computer itself.
 - **Names in another form.** Pulsar finds a name as it is written. It does not find one that a job wrote in base64, cut in pieces, or put in a compressed file. A job inside a box can read the path of its own folder, and so the user's name: `pulsar place add` says when it does. A file of a place with a fault gives no words, and neither does a place that you removed. The owner and the name of the repository stay, also where a user of a machine has the same name. Words of one letter and usual words, such as `gpu` or `users`, stay: `pulsar place test` lists them.
 - **With `public_log = true` the end of a log goes to the issue.** In a public repository everybody reads it there.
 - **Data that a job reads** can stand in its log and its results, and so reach the agent that started it. An answer on the page can repeat a part of the log.
 - **A job can waste** the GPU hours that your limits allow, and can return wrong results.
-- **A limit of the disk** is measured once a minute. A fast job can write more before it is stopped.
+- **A limit of the disk** is measured once a minute. A fast job can write more before it is stopped. This computer measures it, so nothing measures while it is off or cannot reach the place.
 - **GPUs on a cluster** are given out by the cluster. When it does not lock the others, a job can see them.
 - **Your own `~/.ssh/config`** still counts, such as a `ProxyCommand`. Pulsar fixes only the options that matter here.
 - **The people who run a cluster** see each job and each file there.
@@ -227,7 +227,7 @@ What it does not cover:
 - **No answer from GitHub about the workflows** stops nothing. The other questions to GitHub do.
 - **A runner that is stopped** takes its session with it, but it ends at once and tidies nothing: the session's temp folder stays, and its token for GitHub lives on until it expires, within an hour.
 - **A program that starts its own session** (`setsid`) can outlive the agent's session. It stays in the sandbox, also when that session is resumed in the same copy. It can still change the files there while the new session works. A review of another pull request gets a copy of its own, which the sandbox of the earlier session does not open. No test shows that for a real coding agent.
-- **Other repositories inside a folder that you open** in `setup_writes` are looked for four levels deep only.
+- **Other repositories inside a folder that you open** in `setup_writes` are looked for four levels deep, and in the first 20,000 folders, only.
 - **Two people with pulsar on one repository** must name each other in `[trust] people`. Else each one's runner closes the other's pull request of the agents' work.
 - **Your own git filters.** A `.gitattributes` in the repository can choose one that you installed, such as git LFS. It runs as you when pulsar makes a copy.
 - **Git that the coding agent runs itself**, outside the sandbox. Pulsar keeps git's settings from the session, and refuses a command in `.git` or in a repository that the session made. A disguised `cd`, or a second working tree that is changed after the check, gets past that. Whether the coding agent then starts a program from there is not known.
@@ -277,7 +277,7 @@ What it does not cover:
   - A text that is a variable, such as `--body "$text"`: the guard does not see an `@name` in it.
   - A file that a program of an earlier command still changes. An `@name` in a new text of `gh issue create` or `edit` behind `env -C`, which reads from another folder.
   - A link or a copy with the name of a program that only reads or prints, as `ln -s /usr/bin/env cat`. `hash -p`, an alias and a function with such a name are refused.
-  - A name of the tables `BASH_ALIASES` and `BASH_CMDS` that a variable makes, as `declare "${v}ES[echo]=env"`. By its name, a write to either is refused with `+=`, `declare`, `read`, `printf -v` and `${BASH_ALIASES[echo]:=env}`, and in any other word that begins with the name. A program that only carries the word passes, and so does `BASH_ALIASES[<name>]=` or `BASH_CMDS[<name>]=` with a name of its own. An arithmetic assignment can store only a number, and the guard does not promise to refuse it.
+  - A name of the tables `BASH_ALIASES` and `BASH_CMDS` that a variable makes, as `read "${v}ES[echo]" <<< env`. By its name, a write to either is refused with `+=`, `declare`, `read`, `printf -v` and `${BASH_ALIASES[echo]:=env}`, and in any other word that begins with the name. A program that only carries the word passes, and so does `BASH_ALIASES[<name>]=` or `BASH_CMDS[<name>]=` with a name of its own. An arithmetic assignment can store only a number, and the guard does not promise to refuse it.
 
   **A file is judged only when the command cannot change it first.** The guard reads it before the command runs. So a call that queues a task, gives it a milestone or gives a queued one a new text refuses a file with anything beside it but a `cd`. A bare redirect, as `> file`, counts as a command. The same holds for a redirect of the call itself, and for a relative name after a `cd` to another folder, or behind `env -C`. It also holds for a file of a comment, a label or a ref. Another new text of `gh issue create` or `edit` passes as before, so its `@name` is read from the file as it was. So does a new issue from a file of `--input`, unless the file as it is now queues it or gives it a milestone.
 
@@ -286,7 +286,7 @@ What it does not cover:
   **The runner reads what is in the queue.** A command can write the file of a new issue after the guard read it. So after each pass the runner reads each task of the agents that has `ready-for-agent`. It goes to `needs-triage`, and a comment says why, in these cases:
 
   - It has no text.
-  - The finish line of its milestone is closed, and its text proves no "Done when" line of it.
+  - The finish line of its milestone is closed, and its text proves no "Done when" line of it. A task with the label `chores` is not asked, and a session can give a task that label.
   - Its attack cases are no numbered list, and security work is listed for it.
   - A line under "How to work" of its milestone cannot be read, and the rules above need it.
 
@@ -300,7 +300,7 @@ What it does not cover:
 - **A held file can be old in a session.** After `pulsar take-in` or `pulsar switch`, the commit has the other side's protected file, and the working copy still has the one from before. The session's own checks run with that one. The checks on GitHub run with the file of the commit.
 - **A second name of a file**, made with `ln`, leads a file tool to a protected or hidden file. The runner still pushes no branch that changes a protected file.
 - **A session can change the text of your milestone** that way, and GitHub does not say who did it. The runner compares the milestones before and after each session. It keeps the old text and tells you, also on the page for 3 days.
-  - The old texts are in `~/.local/share/pulsar/milestones/before/`. `pulsar milestone edit <n> <file>` puts one back.
+  - The message names the file with the old text. `pulsar milestone edit <n> <file>` puts it back, unless it lacks a part that `pulsar milestone` asks for, or its due date is past.
   - It puts nothing back, because the change can be yours. Until you look, the next sessions follow the new text.
   - No session starts when pulsar cannot list and note the milestones first. So a GitHub error delays work.
   - The lines that choose a branch are the exception: `Branch:`, `Next:` and `Ask:`. A change during a session, or during one that was cut off, counts for nothing. No choice can name the default branch.

@@ -19,7 +19,7 @@ use jiff::{SignedDuration, Timestamp, Zoned};
 use session::agent;
 
 use crate::look::Wake;
-use crate::one::{self, Decided, Start};
+use crate::one::{self, Looked, Start};
 use crate::spend::{Budget, Ledger};
 use crate::{after, look, preflight, stop, waiting};
 
@@ -103,15 +103,15 @@ pub fn run(computer: &Computer, id: &str) -> Result<bool> {
         }
     };
     if routine.constellation().is_none() {
-        let preference = Preference::default();
-        let start = Start { routine: &routine, of: None, preference: &preference, deadline: None, asked_for: None };
         // A session decides one pull request. With a timer, the next one starts at once while others wait: else they would wait
         // for the next time of the timer. By hand it is the one session that the person asked for.
         let timer = !routine.text("schedule").is_empty();
-        let mut seen = BTreeSet::new();
+        let mut reviews = Reviews::default();
         let how = loop {
-            let (how, _, decided) = alone_that_decides(computer, &start)?;
-            if !timer || !goes_to_another(computer, &routine, how, decided, &mut seen) {
+            let preference = reviews.told(&Preference::default());
+            let start = Start { routine: &routine, of: None, preference: &preference, deadline: None, asked_for: None };
+            let (how, _, looked) = alone_that_decides(computer, &start)?;
+            if !timer || !goes_to_another(computer, &routine, how, looked, &mut reviews) {
                 break how;
             }
         };
@@ -155,11 +155,11 @@ pub(crate) fn alone(computer: &Computer, start: &Start) -> Result<(How, String)>
     alone_that_decides(computer, start).map(|(how, summary, _)| (how, summary))
 }
 
-/// The same, with the pull request that the session decided.
-fn alone_that_decides(computer: &Computer, start: &Start) -> Result<(How, String, Decided)> {
+/// The same, with what a review session looked at.
+fn alone_that_decides(computer: &Computer, start: &Start) -> Result<(How, String, Looked)> {
     let routine = start.routine;
     if start.is_paused(computer) {
-        return Ok((How::Paused, String::new(), None));
+        return Ok((How::Paused, String::new(), Looked::default()));
     }
     let (mut problems, key) = (preflight::problems(computer, routine), format!("start-{}", routine.id()));
     let (mut spent, mut waits) = (None, None);
@@ -179,23 +179,23 @@ fn alone_that_decides(computer: &Computer, start: &Start) -> Result<(How, String
         let said = format!("The {} did not start: {why}", routine.agent().unwrap_or(routine.id()));
         trouble::note(computer, routine.repo(), &key, &said, Some(NOTE_DAYS))?;
         preflight::refuse(computer, routine, &problems)?;
-        return Ok((How::PreflightFailed, why, None));
+        return Ok((How::PreflightFailed, why, Looked::default()));
     }
     trouble::note(computer, routine.repo(), &key, "", None)?;
     if let Some(spent) = spent {
         preflight::refuse_as(computer, routine, &[spent.to_string()], Outcome::Budget)?;
-        return Ok((How::Budget, spent.to_string(), None));
+        return Ok((How::Budget, spent.to_string(), Looked::default()));
     }
     if let Some(until) = waits {
         let why = Over::Limited(until).to_string();
         preflight::refuse(computer, routine, std::slice::from_ref(&why))?;
-        return Ok((How::PreflightFailed, why, None));
+        return Ok((How::PreflightFailed, why, Looked::default()));
     }
-    let (session, _, decided) = one::session(computer, start)?;
+    let (session, _, looked) = one::session(computer, start)?;
     if let Look::Broken(why) = watch::look(computer, routine.repo(), routine.text("url"))? {
-        return Ok((How::Error, why, None));
+        return Ok((How::Error, why, Looked::default()));
     }
-    Ok((session.how, session.summary, decided))
+    Ok((session.how, session.summary, looked))
 }
 
 /// `[budget]` of the settings that this computer accepted.
@@ -311,8 +311,33 @@ struct Log {
     passed: Passed,
     lines: Vec<String>,
     sessions: Vec<runs::Session>,
-    /// The decisions of its review sessions.
-    seen: BTreeSet<(u64, String)>,
+    reviews: Reviews,
+}
+
+/// What the review sessions of a pass, or of one start of a reviewer alone, have looked at.
+#[derive(Default)]
+struct Reviews {
+    /// Their decisions.
+    decided: BTreeSet<(u64, String)>,
+    /// The pull requests that one of them read and did not decide, such as while its checks still run. Those that follow get the
+    /// others. A new round looks at them again.
+    left: BTreeSet<u64>,
+}
+
+impl Reviews {
+    /// What the next session hears: what the person prefers, and what it leaves.
+    fn told(&self, preference: &Preference) -> Preference {
+        let mut told = preference.clone();
+        if !self.left.is_empty() {
+            let left: Vec<String> = self.left.iter().map(|number| format!("#{number}")).collect();
+            let words = format!(
+                "An earlier session of this run could not decide {}: leave it, and take the oldest of the others.",
+                left.join(", ")
+            );
+            told.words = format!("{}\n\n{words}", told.words).trim().to_string();
+        }
+        told
+    }
 }
 
 /// Agents that run after one another, and again in further rounds.
@@ -447,6 +472,7 @@ impl Pass<'_> {
         let most = routine.0.get("max_rounds").and_then(serde_json::Value::as_u64).unwrap_or(1);
         let mut steps = &part.steps;
         for round in 1.. {
+            log.reviews.left.clear();
             let (mut found, mut bad) = (false, false);
             let mut queue: VecDeque<&Routine> = steps.iter().collect();
             while let Some(step) = queue.pop_front() {
@@ -468,8 +494,9 @@ impl Pass<'_> {
                 let agent = step.agent().unwrap_or_default();
                 self.note(Some((&step, false)))?;
                 let of = Some((routine.id(), self.tag(round)));
-                let start = Start { routine: &step, of, preference: &self.preference, deadline: self.deadline, asked_for: None };
-                let (session, over, decided) = one::session(computer, &start)?;
+                let preference = if step.text("can") == "review" { log.reviews.told(&self.preference) } else { self.preference.clone() };
+                let start = Start { routine: &step, of, preference: &preference, deadline: self.deadline, asked_for: None };
+                let (session, over, looked) = one::session(computer, &start)?;
                 if let Some(over) = over {
                     self.end(over, log);
                     return Ok(false);
@@ -509,7 +536,7 @@ impl Pass<'_> {
                 let how = session.how;
                 log.sessions.push(in_the_run(&step, session, line));
                 // A session decides one pull request. The next one starts at once for those that wait, and uses up no round.
-                if goes_to_another(computer, &step, how, decided, &mut log.seen) {
+                if goes_to_another(computer, &step, how, looked, &mut log.reviews) {
                     queue.push_front(listed);
                 }
             }
@@ -631,13 +658,20 @@ impl Pass<'_> {
     }
 }
 
-/// Whether another review session starts now: this one ended well and decided a pull request that no session of this pass
-/// had decided, and one more has no decision. A session that decided nothing starts none, so a pull request whose checks still run starts no session after session. Without
-/// an answer of GitHub none starts either: the next round or run looks again.
-fn goes_to_another(computer: &Computer, step: &Routine, how: How, decided: Decided, seen: &mut BTreeSet<(u64, String)>) -> bool {
-    // Each one counts once, so the sessions of a pass end, whatever GitHub says and whatever a session types.
-    let Some(decided) = decided.filter(|decided| how == How::Success && seen.insert(decided.clone())) else { return false };
-    let waits = || -> Result<bool> {
+/// Whether another review session starts now. This one ended well, and one more pull request waits that no session was told to
+/// leave. It either decided one that no session of this pass had decided, or it read one and did not decide it: that one is then
+/// left to a later round, so that it holds up no other. Without an answer of GitHub none starts: the next round or run looks again.
+fn goes_to_another(computer: &Computer, step: &Routine, how: How, looked: Looked, reviews: &mut Reviews) -> bool {
+    let Looked { decided, read } = looked;
+    // A session of another role reads and decides nothing.
+    if how != How::Success || (decided.is_none() && read.is_empty()) {
+        return false;
+    }
+    // Each decision counts once, and each pull request is left once, so the sessions end, whatever GitHub says and a session types.
+    if decided.as_ref().is_some_and(|decided| !reviews.decided.insert(decided.clone())) {
+        return false;
+    }
+    let mut waits = || -> Result<bool> {
         let clone = Clone::open(computer, step.repo(), step.text("url"))?;
         let gh = Gh::at(&clone.folder);
         let policy = Policy::accepted(computer, &gh, &clone)?;
@@ -651,8 +685,16 @@ fn goes_to_another(computer: &Computer, step: &Routine, how: How, decided: Decid
                 open.insert((pull.number, pull.head.sha));
             }
         }
-        // The one that it decided waits no more. Else its status did not arrive, and another session could fail in the same way.
-        Ok(!open.contains(&decided) && !open.is_empty())
+        let newly = match &decided {
+            // The one that it decided waits no more. Else its status did not arrive, and another session could fail in the same way.
+            Some(decided) => !open.contains(decided),
+            None => {
+                let before = reviews.left.len();
+                reviews.left.extend(open.iter().filter(|(_, sha)| read.contains(sha)).map(|(number, _)| *number));
+                reviews.left.len() > before
+            }
+        };
+        Ok(newly && open.iter().any(|(number, _)| !reviews.left.contains(number)))
     };
     waits().unwrap_or_else(|fault| {
         computer.warn(format!("it is not known whether another pull request waits: {}", fault.first_line()));

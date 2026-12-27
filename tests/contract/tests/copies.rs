@@ -654,6 +654,49 @@ fn the_reviews_of_one_round_go_on_until_the_budget_is_spent() {
     }
 }
 
+/// The budget ends the chain of a reviewer with a timer of its own too.
+#[test]
+fn the_reviews_of_a_timer_go_on_until_the_budget_of_the_day_is_spent() {
+    let (stage, pulls) = five_wait("[budget]\ndaily_usd = 1\n");
+    with_a_timer(&stage);
+    let ran = stage.world.pulsar(&["run", "demo-reviewer"]);
+    assert_eq!(stage.world.worked().len(), 2, "{ran:?}");
+    assert_eq!(approvals(&stage, &pulls), 2, "{ran:?}");
+}
+
+/// Pull requests whose checks still run get no decision. They hold up none of the others, and the chain still ends.
+#[test]
+fn a_review_that_decides_nothing_holds_up_no_other_one() {
+    for (waiting, sessions, approved) in [(1, 2, 1), (2, 2, 0)] {
+        let stage = Stage::new(world!(&config()));
+        let mut pulls: Vec<_> = (9..11).map(|number| stage.work(number)).collect();
+        pulls.iter_mut().take(waiting).for_each(|pull| pull.check = "pending");
+        stage.pulls(&pulls.iter().collect::<Vec<_>>());
+        let scenes: Vec<Value> = pulls
+            .iter()
+            .enumerate()
+            .map(|(at, pull)| {
+                let reads = format!("git fetch -q origin && git checkout -q --detach {}", pull.sha);
+                let mut calls = vec![reads];
+                if at >= waiting {
+                    calls.push("mkdir -p .pulsar-run && echo 'I ran the checks: all pass.' > .pulsar-run/say.md".into());
+                    calls.push(format!("pulsar verdict {} --approve --text .pulsar-run/say.md", pull.number));
+                }
+                let calls: Vec<Value> = calls.iter().map(|command| json!({"tool": "Bash", "input": {"command": command}})).collect();
+                json!({"calls": calls, "report": "Read one."})
+            })
+            .collect();
+        stage.world.plays("reviewer", json!(scenes));
+        stage.world.constellation("check", "agents = [\"reviewer\"]\nmax_rounds = 1\n");
+        stage.world.sync();
+        let ran = stage.world.pulsar(&["run", "demo-check"]);
+        let had = stage.world.sessions();
+        assert_eq!((had.len(), approvals(&stage, &pulls)), (sessions, approved), "{waiting}: {ran:?}");
+        let second = had[1]["prompt"].as_str().expect("a prompt");
+        assert!(second.contains("could not decide #9"), "{second}");
+    }
+}
+
 #[test]
 fn a_copy_starts_no_session_for_the_task_that_another_holds() {
     let mut world = world!(&config());

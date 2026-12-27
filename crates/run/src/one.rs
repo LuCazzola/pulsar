@@ -78,12 +78,18 @@ impl Start<'_> {
     }
 }
 
-/// The pull request that a review session decided, with its commit.
-pub(crate) type Decided = Option<(u64, String)>;
+/// What a review session looked at. Both are empty for every other session.
+#[derive(Default)]
+pub(crate) struct Looked {
+    /// The pull request that it decided, with its commit.
+    pub decided: Option<(u64, String)>,
+    /// The commits that it checked out, as its guard noted them.
+    pub read: Vec<String>,
+}
 
 /// Run one session to its end. Its record is written, but for one that a pause or another start of the same agent held back. The
 /// second answer says why no session started, when the time or the usage limit held it back only after its setup.
-pub(crate) fn session(computer: &Computer, start: &Start) -> Result<(Alone, Option<Over>, Decided)> {
+pub(crate) fn session(computer: &Computer, start: &Start) -> Result<(Alone, Option<Over>, Looked)> {
     let (id, started) = (start.routine.id(), Zoned::now());
     let (by, tag) = match &start.of {
         Some((by, tag)) => (Some(by.to_string()), tag.clone()),
@@ -103,9 +109,9 @@ pub(crate) fn session(computer: &Computer, start: &Start) -> Result<(Alone, Opti
         limit: false,
     };
     if start.is_paused(computer) {
-        return Ok((held(How::Paused), None, None));
+        return Ok((held(How::Paused), None, Looked::default()));
     }
-    let Some(_alone) = files::lock(computer, &format!("{id}.lock"), false)? else { return Ok((held(How::Busy), None, None)) };
+    let Some(_alone) = files::lock(computer, &format!("{id}.lock"), false)? else { return Ok((held(How::Busy), None, Looked::default())) };
     record_the_stopped(computer, id);
     let folder = runs::new_folder(computer, id, &started)?;
     let folder = folder.canonicalize().map_err(|error| Fault::at(&folder, error))?;
@@ -120,7 +126,7 @@ pub(crate) fn session(computer: &Computer, start: &Start) -> Result<(Alone, Opti
         tag: &tag,
         folder: &folder,
         over: None,
-        decided: None,
+        looked: Looked::default(),
         not_kept: Vec::new(),
     };
     let mut record = held(How::PreflightFailed);
@@ -132,7 +138,7 @@ pub(crate) fn session(computer: &Computer, start: &Start) -> Result<(Alone, Opti
     (record.how, record.ended, record.summary) = (how, runs::time(&Zoned::now()), summary);
     runs::write_alone(&folder, &record)?;
     keep_the_last(computer, id);
-    Ok((record, attempt.over, attempt.decided))
+    Ok((record, attempt.over, attempt.looked))
 }
 
 /// Take what the session showed for the control page, before a large folder of its working copy goes. A fault there is no fault of
@@ -297,7 +303,7 @@ struct Attempt<'a> {
     folder: &'a Path,
     /// Why the session was held back right before its start.
     over: Option<Over>,
-    decided: Decided,
+    looked: Looked,
     /// What the record says of the scratch folders.
     not_kept: Vec<String>,
 }
@@ -545,7 +551,8 @@ impl Attempt<'_> {
         let unheard = handover.filter(|_| never_started);
         // One answer for the note and for the locks: the next session needs both, or neither.
         let cut = is_cut(how, lost || unheard.is_some()).then(|| noted(desk.locks.mine()));
-        self.decided = desk.decided();
+        let read = tables::get(&files::note(&around.join("guard.json")), "read");
+        self.looked = Looked { decided: desk.decided(), read };
         self.is_over(desk, cut.is_some());
         if let Err(fault) = ledger.end(spending, usd) {
             computer.warn(format!("the cost of the session is not noted, so it counts as one that told none: {fault}"));
