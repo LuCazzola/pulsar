@@ -278,7 +278,12 @@ pub fn run(computer: &Computer, command: Command) -> Result<()> {
         Command::Issues { milestone, closed } => {
             let session = Session::here()?;
             let lines = policy(session.as_ref()).and_then(|policy| reading::issues(&gh, &policy, session.as_ref(), milestone, closed));
-            tell_all(computer, &lines.map_err(after("could not read the issues and their authors".into()))?);
+            let mut lines = lines.map_err(after("could not read the issues and their authors".into()))?;
+            // One milestone, or what is closed, is a question about the past or one goal: no order of work.
+            if let Some(session) = session.as_ref().filter(|_| milestone.is_none() && !closed) {
+                lines = milestones::preferred_first(lines, &session.first_milestones()?);
+            }
+            tell_all(computer, &lines);
         }
         Command::Pulls => {
             let session = Session::here()?;

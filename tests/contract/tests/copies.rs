@@ -1,5 +1,6 @@
 //! Copies of a constellation side by side: `restless --another`.
 use contract::github::{bot, owner, stranger};
+use contract::page::Page;
 use contract::stage::{Act, TARGET, config, does};
 use contract::world::Running;
 use contract::{Stage, World, json_file, world};
@@ -49,7 +50,8 @@ fn started(world: &World, more: &[&str], agent: &str) -> Running {
 }
 
 /// Wait until `lacks` names nothing, which these runs bring about together. No run says which copy it carries, so a failure
-/// shows what each of them said. `go` are the files that let their held sessions end.
+/// shows what each of them said, and before that where `status` saw each one stand. `go` are the files that let their held
+/// sessions end.
 fn together(world: &World, mut runs: Vec<Running>, go: &[&str], lacks: impl Fn() -> Vec<String>) -> Vec<Running> {
     // As long as `World::wait_for` waits.
     let patience = std::env::var("CONTRACT_PATIENCE").ok().map_or(50, |seconds| seconds.parse().expect("seconds"));
@@ -62,13 +64,15 @@ fn together(world: &World, mut runs: Vec<Running>, go: &[&str], lacks: impl Fn()
             return runs;
         }
         if !all_go_on || Instant::now() >= end {
+            let stood = world.pulsar(&["status"]).out; // before anything lets a run go on
+            world.github.answer("GET /repos/acme/demo/issues", 200, json!([])); // so that a copy that waits ends too
             for file in go {
                 world.write(file, "");
             }
             let said: Vec<_> = runs.into_iter().map(Running::end).collect();
             // A copy that was only slow has come by now, so name those that never did.
             let never = Some(lacks()).filter(|never| !never.is_empty()).unwrap_or(missing);
-            panic!("still not: {}. The runs said {said:#?}", never.join(", "));
+            panic!("still not: {}. Status then said:\n{stood}\nThe runs said {said:#?}", never.join(", "));
         }
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -297,6 +301,89 @@ fn a_killed_copy_leaves_a_record_and_the_next_with_its_letter_goes_on() {
     ends_well(&world, first, "zoe");
 }
 
+/// Put a program in the place of the installed one that starts a restless run only once the file `up` is there. Until then the
+/// run that took it up is a process without its lock.
+fn replace_installed_with_a_slow_one(world: &World) {
+    let (part, up) = (world.path("state/bin/.new"), world.path("up"));
+    let script = format!(
+        "#!/bin/sh\nif [ \"$1\" = restless ]; then echo $$ > '{}'; while [ ! -e '{}' ]; do sleep 0.05; done; fi\nexec '{}' \"$@\"\n",
+        world.path("between").display(),
+        up.display(),
+        contract::program::under_test().display()
+    );
+    contract::world::write_program(&part, script);
+    std::fs::set_permissions(&part, std::os::unix::fs::PermissionsExt::from_mode(0o755)).expect("a program can start");
+    std::fs::rename(&part, world.path("state/bin/pulsar")).expect("an installed program");
+}
+
+/// A team with a page, whose restless run takes up a new program after its first pass and is now between the two.
+fn between_two_programs(world: &mut World) -> (Page<'_>, Running) {
+    let page = world.with_page();
+    let world = page.world;
+    world.agent("zoe", "code");
+    world.constellation("squad", "agents = [\"zoe\"]\n");
+    world.sync();
+    world.plays("zoe", json!([held(world, "go-zoe"), idle()]));
+    let installed = world.pulsar(&["install"]);
+    assert_eq!(installed.code, Some(0), "{installed:?}");
+    let mut run = world.start_installed(&["restless", "squad", "--hours", "1"]);
+    run.until("the session of zoe", || (!sessions_of(world, "zoe").is_empty()).then_some(()));
+    (page, run)
+}
+
+/// Each look at a run that is between two programs: of the person, of the page and of a sibling.
+#[test]
+fn a_restless_run_between_two_programs_is_not_taken_for_a_dead_one() {
+    let mut world = world!();
+    let (page, first) = between_two_programs(&mut world);
+    let world = page.world;
+    world.plays("zoe-b", json!([held(world, "go-zoe-b"), held(world, "go-zoe-c"), idle()]));
+    let second = started(world, &["--another"], "zoe-b");
+    replace_installed_with_a_slow_one(world);
+    world.write("go-zoe", "");
+    world.wait_for("the new program", || world.path("between").is_file());
+
+    let note = world.path("state/active/demo-squad.json");
+    let alive = |look: &str| {
+        assert!(note.is_file(), "{look} took the note away");
+        let told = summaries(world, "demo-squad");
+        assert!(!told.contains("ended"), "{look} recorded an end: {told}");
+    };
+    let status = world.pulsar(&["status"]);
+    assert!(status.code == Some(0) && status.out.contains("at work"), "{status:?}");
+    alive("pulsar status");
+    let published = page.publish();
+    assert_eq!(published.code, Some(0), "{published:?}");
+    let state = page.state();
+    let squad = state["constellations"].as_array().and_then(|all| all.iter().find(|one| one["id"] == "squad"));
+    assert!(squad.is_some_and(|squad| !squad["running"].is_null()), "the page says it does not run: {state:#}");
+    alive("the page");
+    world.write("go-zoe-b", "");
+    world.wait_for("the next session of the copy", || sessions_of(world, "zoe-b").len() == 2);
+    alive("its sibling");
+
+    world.write("up", "");
+    let ran = first.end();
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    ends_well(world, second, "zoe-c");
+}
+
+#[test]
+fn a_run_that_died_between_two_programs_gets_its_end() {
+    let mut world = world!();
+    let (page, first) = between_two_programs(&mut world);
+    let world = page.world;
+    replace_installed_with_a_slow_one(world);
+    world.write("go-zoe", "");
+    world.wait_for("the new program", || world.path("between").is_file());
+    drop(first); // it is killed
+    world.write("up", "");
+    let status = world.pulsar(&["status"]);
+    assert!(status.code == Some(0) && !status.out.contains("at work"), "{status:?}");
+    let told = summaries(world, "demo-squad");
+    assert!(told.contains("the run ended in the middle"), "{told}");
+}
+
 #[test]
 fn a_copy_stays_itself_after_an_update_of_the_program() {
     let world = team();
@@ -409,7 +496,9 @@ fn a_task_branch_is_made_in_one_step_while_gits_settings_are_locked() {
 
 #[test]
 fn three_copies_take_six_tasks_and_each_is_done_once() {
-    let stage = Stage::new(world!(&config()));
+    let mut world = world!(&config());
+    world.set("PULSAR_LOOK", "1"); // else a copy that found nothing to take looks again only after minutes
+    let stage = Stage::new(world);
     let world = &stage.world;
     world.constellation("dev", "agents = [\"builder\"]\n");
     world.sync();
@@ -441,9 +530,9 @@ echo $n > task-$n.txt && git add task-$n.txt && git commit -q -m task && pulsar 
     let words = |more: &[&'static str]| [&["restless", "dev", "--hours", "1"], more].concat();
     let mut runs = Vec::new();
     for (at, agent) in agents.into_iter().enumerate() {
-        let mut run = world.start(&words(if at == 0 { &[] } else { &["--another"] }));
-        run.until(&format!("the session of {agent}"), || (!sessions_of(world, agent).is_empty()).then_some(()));
-        runs.push(run);
+        runs.push(world.start(&words(if at == 0 { &[] } else { &["--another"] })));
+        // Its session, before the next copy starts.
+        runs = together(world, runs, &["go-1", "go-2"], || without_session(world, &[agent], 1));
     }
     let claims = || stage.locks().iter().filter(|lock| lock.contains("/issue-")).count();
     for round in 1..=2 {
@@ -676,12 +765,15 @@ fn a_timers_run_has_one_start_over_all_its_rounds() {
     let run = world.start(&["run", "demo-squad"]);
     // The run shows itself on the page too, so a look of the case can find it busy: it looks until the page has the round.
     let shown = |since: &Value| {
-        let running = || squad_of(&page.state())["running"].clone();
+        // One read for each look: the run publishes by itself between two reads.
+        let found = std::cell::RefCell::new(Value::Null);
         world.wait_for("the round on the page", || {
             page.publish();
-            running()["agent"] == "zoe" && running()["since"] != *since
+            found.replace(squad_of(&page.state())["running"].clone());
+            let running = found.borrow();
+            running["agent"] == "zoe" && running["since"] != *since
         });
-        running()
+        found.into_inner()
     };
     let first = shown(&Value::Null);
     // The times are in seconds, so the second round starts in a later one.
@@ -693,6 +785,90 @@ fn a_timers_run_has_one_start_over_all_its_rounds() {
     page.does("copy-stop", json!({"constellation": "squad", "started": start, "undo": false}));
     world.write("go-2", "");
     assert_eq!(run.end().code, Some(0));
+}
+
+/// `git` of the state repository runs `script` at each write of the state.
+fn at_each_write(world: &World, hook: &str, script: &str) {
+    let at = format!("state.git/hooks/{hook}");
+    world.write(&at, &format!("#!/bin/sh\n{script}\n"));
+    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+    std::fs::set_permissions(world.path(&at), mode).expect("a hook");
+}
+
+/// A constellation of `zoe` with two runs at each start.
+fn two_runs() -> World {
+    let world = team();
+    world.constellation("squad", "agents = [\"zoe\"]\nruns = 2\n");
+    world.sync();
+    world
+}
+
+#[test]
+fn a_stop_between_two_runs_of_a_timers_start_is_taken() {
+    let mut world = two_runs();
+    let page = world.with_page();
+    let world = page.world;
+    world.plays("zoe", json!([{"report": "Did it."}, {"report": "Did it."}]));
+    // The first write of the state is the one after the first run. It waits for the case.
+    let (between, go) = (world.path("between"), world.path("go"));
+    let wait = format!(": > '{}'; until [ -e '{}' ]; do sleep 0.05; done", between.display(), go.display());
+    at_each_write(world, "pre-receive", &wait);
+    let run = world.start(&["run", "demo-squad"]);
+    world.wait_for("the moment between the two runs", || between.exists());
+    let stopped = world.pulsar(&["stop", "squad"]);
+    world.write("go", "");
+    assert_eq!(stopped.code, Some(0), "{stopped:?}");
+    assert_eq!(run.end().code, Some(0));
+    assert_eq!(sessions_of(world, "zoe").len(), 1, "no second run starts");
+    let said: Vec<Value> = world.runs("demo-squad").iter().map(|record| record["summary"].clone()).collect();
+    assert_eq!(said.last(), Some(&json!("stopped by the person after run 1 of 2")), "{said:?}");
+}
+
+#[test]
+fn a_timers_start_shows_at_work_from_its_first_session_to_its_end() {
+    let mut world = two_runs();
+    let page = world.with_page();
+    let world = page.world;
+    world.plays("zoe", json!([{"report": "Did it."}, {"report": "Did it."}]));
+    // Each state that is written stays, under `refs/seen/`, in the order of the writes.
+    at_each_write(world, "post-receive", "git update-ref refs/seen/$(printf %03d $(git for-each-ref refs/seen | wc -l)) refs/heads/main");
+    assert_eq!(world.start(&["run", "demo-squad"]).end().code, Some(0));
+    assert_eq!(sessions_of(world, "zoe").len(), 2);
+    let kept = page.git(&["for-each-ref", "--format=%(objectname)", "refs/seen"], "");
+    let running: Vec<Value> = kept
+        .lines()
+        .map(|commit| {
+            page.git(&["update-ref", "refs/heads/main", commit], "");
+            squad_of(&page.state())["running"].clone()
+        })
+        .collect();
+    let (last, before) = running.split_last().expect("the run wrote the state");
+    assert!(!before.is_empty() && before.iter().all(|one| !one.is_null()), "{running:#?}");
+    assert!(last.is_null(), "{running:#?}");
+}
+
+#[test]
+fn each_end_of_a_timers_start_with_two_runs_shows_on_the_page() {
+    let did = || json!({"report": "Did it."});
+    for (end, sessions, stop) in [
+        ("after the last run", json!([did(), did()]), false),
+        ("after a failure", json!([{"error": true}]), false),
+        ("after a run with nothing to do", json!([idle()]), false),
+        ("after a stop", json!([null]), true),
+    ] {
+        let mut world = two_runs();
+        let page = world.with_page();
+        let world = page.world;
+        world.plays("zoe", if stop { json!([held(world, "go")]) } else { sessions });
+        let mut run = world.start(&["run", "demo-squad"]);
+        if stop {
+            run.until("the session", || (!sessions_of(world, "zoe").is_empty()).then_some(()));
+            assert_eq!(world.pulsar(&["stop", "squad"]).code, Some(0));
+            world.write("go", "");
+        }
+        run.end();
+        assert_eq!(squad_of(&page.state())["running"], Value::Null, "{end}");
+    }
 }
 
 #[test]
@@ -714,6 +890,8 @@ fn a_copy_that_waits_after_a_failed_pass_says_so() {
     let does = running["does"].as_str().expect("what it does");
     assert!(does.starts_with("Waits: its last pass had only failures, and the next starts at "), "{running:#}");
     assert_eq!((&running["agent"], &running["url"]), (&json!(""), &json!("")));
+    let status = world.pulsar(&["status"]);
+    assert!(!status.lines_with(&["no session starts: its last pass had only failures, and the next starts at "]).is_empty(), "{status:?}");
     // Its stop ends the wait, not 10 minutes later. The original goes on meanwhile.
     assert_eq!(world.pulsar(&["stop", "squad-b"]).code, Some(0));
     assert_eq!(second.end().code, Some(0));
@@ -769,11 +947,24 @@ fn looks(world: &World, count: usize) {
 
 /// A run whose builder holds its task until the file `go`, and a copy beside it that finds `issues` on GitHub.
 fn beside_a_run(issues: impl Fn(&Stage) -> Vec<Value>) -> (Stage, Running, Running) {
-    beside_a_run_of("first = [\"planner\"]\n[branches.build]\nagents = [\"builder\"]\n", &config(), "1", issues)
+    beside_a_run_of(PLANS_AND_BUILDS, &config(), "1", issues)
 }
+
+const PLANS_AND_BUILDS: &str = "first = [\"planner\"]\n[branches.build]\nagents = [\"builder\"]\n";
 
 /// The same with a constellation and settings of the case, and with `look` seconds between two looks of the copy.
 fn beside_a_run_of(table: &str, settings: &str, look: &str, issues: impl Fn(&Stage) -> Vec<Value>) -> (Stage, Running, Running) {
+    beside_a_preferring_run("Export the list", table, settings, look, issues)
+}
+
+/// The same, where the first run prefers `wish`.
+fn beside_a_preferring_run(
+    wish: &str,
+    table: &str,
+    settings: &str,
+    look: &str,
+    issues: impl Fn(&Stage) -> Vec<Value>,
+) -> (Stage, Running, Running) {
     let mut world = world!(settings);
     world.set("PULSAR_LOOK", look);
     world.set("PULSAR_BACKOFF", "1");
@@ -792,7 +983,7 @@ fn beside_a_run_of(table: &str, settings: &str, look: &str, issues: impl Fn(&Sta
     world.plays("builder-b", json!([idle()]));
     world.plays("reviewer", json!([idle()]));
     world.plays("reviewer-b", json!([idle()]));
-    let first = world.start(&["restless", "dev", "--hours", "1", "--prefer", "Export the list"]);
+    let first = world.start(&["restless", "dev", "--hours", "1", "--prefer", wish]);
     world.wait_for("the claim", || stage.locks().iter().any(|lock| lock.contains("/issue-5 ")));
     let found = issues(&stage);
     world.github.answer("GET /repos/acme/demo/issues", 200, json!(found));
@@ -931,6 +1122,65 @@ fn a_waiting_planner_starts_for_an_answer_and_hears_the_priorities_of_the_others
     assert!(prompt.contains("Export the list"), "{prompt}");
     looks(world, 3);
     assert_eq!((sessions_of(world, "builder-b").len(), sessions_of(world, "planner-b").len()), (0, 1));
+    stops(world, first, second);
+}
+
+/// The prompt of the first planner of a waiting copy that hears of the owner's answer.
+fn planner_of_a_copy(stage: &Stage, agents: &[&str]) -> (String, String) {
+    let world = &stage.world;
+    let all = answered(stage);
+    world.github.answer("GET /repos/acme/demo/issues", 200, json!(all));
+    let first = || world.sessions().into_iter().find(|session| agents.iter().any(|agent| session["agent"] == *agent));
+    world.wait_for("the planner of a copy", || first().is_some());
+    let session = first().expect("its session");
+    let text = |key: &str| session[key].as_str().expect("a text").to_string();
+    (text("agent"), text("prompt"))
+}
+
+#[test]
+fn a_planner_reads_the_order_of_another_copy_as_a_wish_and_keeps_its_own_ranking() {
+    let (stage, first, second) = beside_a_preferring_run("*fast", PLANS_AND_BUILDS, &config(), "1", blocked_on_the_held_one);
+    let world = &stage.world;
+    let ranked = json!([{"number": 1, "title": "Export the list", "description": "Text.\n\nRank: 1", "state": "open"}]);
+    world.github.answer("GET /repos/acme/demo/milestones", 200, ranked);
+    waits_for(world, "dev-b", "#6");
+    let (_, prompt) = planner_of_a_copy(&stage, &["planner-b"]);
+    assert!(prompt.contains("The owner ranks the milestones"), "{prompt}");
+    assert!(prompt.contains("Copy `dev` wants the most merged work") && !prompt.contains("set no order"), "{prompt}");
+    stops(world, first, second);
+}
+
+#[test]
+fn a_planner_reads_the_wish_of_each_other_copy_and_which_copy_has_it() {
+    let (stage, first, second) = beside_a_run(blocked_on_the_held_one);
+    let world = &stage.world;
+    for agent in ["planner-c", "builder-c", "reviewer-c"] {
+        world.plays(agent, json!([idle()]));
+    }
+    waits_for(world, "dev-b", "#6");
+    let goal = ["--prefer", "A fast start", "--goal", "Ship the export."];
+    let third = world.start(&[&["restless", "dev", "--another", "--hours", "1"][..], &goal].concat());
+    waits_for(world, "dev-c", "#6");
+    let (agent, prompt) = planner_of_a_copy(&stage, &["planner-b", "planner-c"]);
+    assert!(prompt.contains("Copy `dev` wants progress on: Export the list."), "{prompt}");
+    let of_the_third = "Copy `dev-c` wants progress on: A fast start. Copy `dev-c` has the goal: Ship the export.";
+    // The second copy prefers nothing, so no sentence is about it.
+    assert!(!prompt.contains("Copy `dev-b`"), "{prompt}");
+    assert_eq!(prompt.contains(of_the_third), agent == "planner-b", "{agent}: {prompt}");
+    assert_eq!(world.pulsar(&["stop", "dev-c"]).code, Some(0));
+    assert_eq!(third.end().code, Some(0));
+    stops(world, first, second);
+}
+
+#[test]
+fn a_note_of_priorities_from_before_an_update_stops_nothing() {
+    let (stage, first, second) = beside_a_run(blocked_on_the_held_one);
+    let world = &stage.world;
+    waits_for(world, "dev-b", "#6");
+    world.write("state/prefers/demo-dev.json", r#"{"words": "In this run the ranks set no order."}"#);
+    let (_, prompt) = planner_of_a_copy(&stage, &["planner-b"]);
+    // Words that were written for another run are not passed on, and with no wish the prompt says nothing of copies.
+    assert!(!prompt.contains("set no order") && !prompt.contains("Other copies run beside"), "{prompt}");
     stops(world, first, second);
 }
 
@@ -1142,4 +1392,69 @@ fn a_waiting_copy_waits_after_a_pass_that_could_start_no_session() {
     assert_eq!(of_the_copy(world), 0);
     world.github.answer("GET /repos/acme/demo/milestones", 200, json!([])); // else the first run fails on and on
     stops(world, first, second);
+}
+
+/// Covers: `restless`
+#[test]
+fn a_copy_takes_the_tasks_of_its_own_priorities_first_and_then_helps() {
+    let mut world = world!(&config());
+    world.set("PULSAR_LOOK", "1");
+    world.set("PULSAR_BACKOFF", "1");
+    let stage = Stage::new(world);
+    let world = &stage.world;
+    world.constellation("dev", "agents = [\"builder\"]\n");
+    world.sync();
+    // #1 and #2 are of the first milestone by rank, #3 and #4 of the second.
+    let of = |number: u64, title: &str| json!({"number": number, "title": title, "description": format!("Text.\n\nRank: {number}")});
+    let open: Vec<Value> = (1..=4)
+        .map(|number| {
+            let mut issue = stage.issue(number, bot(), &["ready-for-agent"]);
+            issue["milestone"] = if number <= 2 { of(1, "Alpha") } else { of(2, "Beta") };
+            issue
+        })
+        .collect();
+    world.github.answer("GET /repos/acme/demo/issues", 200, json!(open));
+    // It takes the first task of its list that nobody has, and waits until the case lets it go.
+    let takes = |go: &str| {
+        let act = stage.script(&format!(
+            r#"for n in $(pulsar issues | sed -n 's/^#\([0-9]*\).*/\1/p'); do
+  [ -n "$(git ls-remote origin "refs/heads/agents/pulsar/*/issue-$n")" ] && continue
+  git switch -q -c agents/pulsar/$PULSAR_AGENT/issue-$n --no-track origin/{TARGET}
+  pulsar push && break
+done
+until [ -e '{}' ]; do sleep 0.05; done
+"#,
+            world.path(go).display()
+        ));
+        json!({"report": "Did it.", "calls": [{"tool": "Bash", "input": {"command": act.command}, "inside": act.inside}]})
+    };
+    world.plays("builder", json!([takes("go-1"), takes("go-2"), takes("go-3"), idle()]));
+    world.plays("builder-b", json!([takes("go-b"), idle()]));
+    let claimed = |agent: &str| {
+        let mine = format!("refs/heads/agents/pulsar/{agent}/issue-");
+        let of = |line: &String| line.strip_prefix(&mine)?.split(' ').next()?.parse::<u32>().ok();
+        stage.refs().iter().filter_map(of).collect::<Vec<_>>()
+    };
+    let words = ["restless", "dev", "--hours", "1", "--prefer"];
+    let first = world.start(&[&words[..], &["Alpha"]].concat());
+    world.wait_for("the first claim", || !claimed("builder").is_empty());
+    assert_eq!(claimed("builder"), [1]);
+    let second = world.start(&[&words[..], &["Beta", "--another"]].concat());
+    world.wait_for("the claim of the copy", || !claimed("builder-b").is_empty());
+    assert_eq!(claimed("builder-b"), [3], "the copy did not begin with its own milestone");
+    // The copy keeps its task, so the last one of its milestone is free for the first run once its own are taken.
+    world.write("go-1", "");
+    world.wait_for("the second claim", || claimed("builder").len() == 2);
+    assert_eq!(claimed("builder"), [1, 2]);
+    world.write("go-2", "");
+    world.wait_for("the third claim", || claimed("builder").len() == 3);
+    assert_eq!(claimed("builder"), [1, 2, 4], "it did not help the other one");
+
+    world.github.answer("GET /repos/acme/demo/issues", 200, json!([]));
+    world.write("go-3", "");
+    world.write("go-b", "");
+    for run in [first, second] {
+        let ran = run.end();
+        assert_eq!(ran.code, Some(0), "{ran:?}");
+    }
 }

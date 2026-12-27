@@ -2,10 +2,11 @@
 
 What changed in each release, newest first. `/pulsar:init` reads this file when it updates a repository where pulsar is already installed.
 
-## Not released yet
+## 0.5.0
 
 **New**
 
+- The milestones that a run prefers now go before your ranking, and `pulsar issues` in its sessions lists their tasks first. So two copies with different priorities work on two goals, and each helps the other when its own has nothing ready. A red branch and `Prio:CRITICAL` still come first.
 - In the app, "Start another" starts one more copy of a constellation. Its card then shows each copy with its letter, its end, what goes first, its task and its own stop, and "Stop all".
 - A copy with nothing to do waits without a session, and looks at GitHub every 5 minutes. So does the first run while a copy goes on. It goes on when a task is ready, a pull request waits or the planner has something new. It ends when each open task is done or waits for you. `pulsar status` and the page say since when it waits, and for what. One copy repairs a red target branch.
 - `pulsar restless <constellation> --hours <n> --another` starts one more copy beside a run that goes on, with its own hours, priorities and stop. Its names end in a letter, such as `builder-b`. At most 4 run at once; `copies = <n>` in this computer's file for the repository changes that. A second start without `--another` now ends at once, also while a timer's pass runs: before, it waited.
@@ -19,6 +20,10 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 
 **Changed**
 
+- The runner answers a session before it gives a new sign of its locks, and signs one lock at a time. So a slow line makes no answer come too late.
+- A refusal of the runner names no folder, user or computer of yours. The whole text stays in its log.
+- A loop keeps the row of a try when nobody knows whether its job started, and `--judge` looks for the job. A damaged record of a job no longer reads as "no job started": `--judge` then says what you do with the record.
+- When your change makes a new session start in place of a cut one, what the cut one left reaches it also when a start is refused first: by the setup, a pause or a usage limit. Before, it was lost.
 - The protocol copies the "before" commit with a shared clone. `git worktree add` fails in a session's sandbox. The clean-up of a full disk judges such a clone by what the working copy has on GitHub.
 - The texts that each session reads are 30% shorter: the protocol and the files of the planner, the reviewer and the builder. An agent that you changed yourself stays as it is. The agents now name Claude Opus 5.6.
 - A session's first `git checkout -b` or `git switch -c` makes its branch in one step, also inside the sandbox. The branch gets no upstream.
@@ -46,6 +51,16 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 - Where the checks did not pass on this computer, the refusal says so and names `pulsar setup`.
 - `pulsar install` names the process of a run also when one read of the system's lock list misses its lock.
 - A session's guard reads a label in other letters as the same label, such as `AFK` for `afk`. A task in the queue gets no new text without its numbered list of attack cases, and no text from a pipe.
+
+**Fixed**
+
+- The runner's log says that GitHub refused a push only when git or GitHub said so. A push that had no time, had no end or could not start git now names that cause.
+- A constellation with `runs` above 1 stays at work between two runs of one start. Before, the page called it idle there, a Stop was refused, and a stop after a run could leave it shown at work.
+- A planner reads what another copy prefers as the wish of that copy, and no longer as an order for its own run. So a copy with `*fast`, `*any` or `*even` does not switch off your ranking in the others.
+- `pulsar status` says why a run starts no session, such as after a failed pass or for a usage limit. Before, it said `at work: it starts`.
+- A branch name of a goal has 120 signs at most. A longer one is refused, so the control page never writes a cut name into a goal.
+- What a cut session left reaches a later session also when the coding agent of a new one fails at its start. Before, it was lost.
+- A restless run that takes up an update is no longer recorded as dead by a look that comes at that moment.
 
 ## 0.4.0 (2026-12-26)
 

@@ -91,7 +91,7 @@ pub fn restless(computer: &Computer, asked: &Asked) -> Result<bool> {
     let since = asked.going_on.as_ref().and_then(|_| runs::noted_since(computer, &id));
     let since = since.unwrap_or_else(|| runs::time(&Zoned::now()));
     let run = Run { computer, asked, deadline: given.deadline()?, since, waits: waits() };
-    look::prefer(computer, &id, Some(&run.preference(&routine).words))?;
+    look::prefer(computer, &id, Some((&run.preference(&routine), &asked.goal)))?;
     let ended = run.to_its_end(routine.clone());
     look::prefer(computer, &id, None)?;
     let stop = match &ended {
@@ -392,8 +392,8 @@ impl Run<'_> {
     /// the program there takes the place of this process, with the same deadline. It does so after a pass, so also a link that
     /// always leads elsewhere holds up no work.
     ///
-    /// Until the new one has the lock, nobody holds it. The note of the run stays there: when the new one does not get so far,
-    /// the next look at the constellation records that its run died.
+    /// Until the new one has the lock, nobody holds it. The note of the run stays there, and names this process, which the new
+    /// one is too. When the process ends before that, the next look at the constellation records that its run died.
     fn go_on_as_the_new_program(&self, routine: &Routine, passes: u32) {
         let installed = self.computer.installed();
         let is_installed = self.computer.program().is_ok_and(|program| program == installed);

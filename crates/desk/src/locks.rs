@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::str::FromStr;
 use std::sync::LazyLock;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use base::text::{pattern, plain_line, random, slug};
 use base::trouble::time;
@@ -267,14 +267,15 @@ impl<'a> Locks<'a> {
         worst
     }
 
-    /// The same for one lock, the next that is due, with `within` for all its calls: who waits meanwhile waits that long at
-    /// most. One that got no sign is due again with the others.
+    /// The same for one lock, the next that is due, with `within` for the login and all calls after it: no call to GitHub
+    /// starts later. One that got no sign is due again with the others.
     pub fn renew_one(&mut self, hands: impl FnOnce() -> Result<Hands>, within: Duration) -> Result<(), NotTaken> {
         if self.due.is_empty() && !self.is_time()? {
             return Ok(());
         }
         let Some(name) = self.due.pop_first().filter(|name| self.mine.contains_key(name)) else { return Ok(()) };
-        self.take(name, &hands()?.within(within))
+        let end = Instant::now() + within;
+        self.take(name, &hands()?.until(end))
     }
 
     /// Whether new signs are due. Then each lock of ours waits for one.

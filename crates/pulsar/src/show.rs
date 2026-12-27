@@ -205,8 +205,10 @@ fn constellation(computer: &Computer, routine: &Routine, name: &str) -> Result<(
         let plan = if plan.is_empty() { plan } else { format!(". {name} {plan}") };
         let waits = tables::text(&active, "waiting_for");
         let since = tables::text(&active, "waiting_since");
-        computer.tell(match waits {
-            "" => format!("  at work: {}{plan}", or(tables::text(&active, "agent"), "it starts")),
+        // `held`: a usage limit or a failed pass holds the run back, so nothing of it is at work.
+        computer.tell(match (waits, tables::text(&active, "held")) {
+            ("", "") => format!("  at work: {}{plan}", or(tables::text(&active, "agent"), "it starts")),
+            ("", held) => format!("  no session starts: {held}{plan}"),
             _ => format!("  waits since {since} for {waits}{plan}"),
         });
     }

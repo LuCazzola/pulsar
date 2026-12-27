@@ -24,9 +24,14 @@ const GITHUB: &str = "https://github.com/";
 const FETCH_TRY: u64 = 60;
 /// A fetch that failed is made again this often at most. With the usual waits, all tries take 187 seconds at most, and a
 /// session waits 240 for its answer.
-/// A new sign of a lock runs between the requests, under a limit for its git calls (`RENEW` in `desk.rs`), so a request
-/// waits for that and its own fetch.
+/// A new sign of a lock runs between the requests, under a limit of its own (`RENEW` in `desk.rs`), so a request waits for
+/// that and its own fetch.
 const FETCH_AGAIN: usize = 2;
+/// What git says when a reference goes away while it fetches, such as a lock that another copy frees. The whole fetch fails
+/// then, and the next one sees what is there.
+const GONE: &str = "not our ref";
+/// A try of a fetch that ends so is made again at once, this often at most, within the time of that try.
+const AT_ONCE: usize = 2;
 /// The owner's other ways to GitHub. Nothing that acts as the app has them.
 const OWNERS_LOGIN: [&str; 5] = ["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "SSH_AUTH_SOCK", "SSH_ASKPASS"];
 /// What git may keep of its own variables: the person's settings, and the way through their network. The others name another
@@ -91,9 +96,9 @@ impl Hands {
         Ok(Hands { address: format!("{GITHUB}{}.git", github.repository()), github, env, waits, end: None, private })
     }
 
-    /// The same with `time` for all its calls to GitHub together, and one try for each.
-    pub(crate) fn within(mut self, time: Duration) -> Hands {
-        (self.end, self.waits) = (Some(Instant::now() + time), Vec::new());
+    /// The same, where all calls to GitHub end by `end`, and none waits for a later try.
+    pub(crate) fn until(mut self, end: Instant) -> Hands {
+        (self.end, self.waits) = (Some(end), Vec::new());
         self
     }
 
@@ -181,19 +186,35 @@ impl Tray<'_> {
         if said.ok { Ok(said.text()) } else { fail(format!("git failed ({}): {}", args.join(" "), last_line(&said.err))) }
     }
 
-    /// A call of git to GitHub, with one more try after each of the `waits` while it fails ([`far`]).
-    fn far(&self, args: &[&str], spec: &str, waits: &[u64], seconds: u64) -> Result<Said> {
+    /// A call of git to GitHub, with one more try after each of the `waits` while it fails ([`far`]). A try that ends with
+    /// [`GONE`] is made again at once, `again` times at most. None starts after the end of the hands.
+    fn far(&self, args: &[&str], spec: &str, waits: &[u64], seconds: u64, again: usize) -> Result<Said> {
         let (private, secret) = (&self.hands.private, self.hands.github.secret());
         let lost = |error: std::io::Error| Fault::at(private, error);
         let mut login = tempfile::Builder::new().prefix("login-").tempfile_in(private).map_err(lost)?;
         login.write_all(format!("username=x-access-token\npassword={secret}\n").as_bytes()).map_err(lost)?;
-        let mut said = far(waits, || {
+        let call = |until: Instant| {
+            let until = self.hands.end.map_or(until, |end| end.min(until));
+            let left = until.saturating_duration_since(Instant::now()).as_secs_f64().ceil() as u64;
+            if left == 0 {
+                return Said { err: "the time for the calls to GitHub is over".into(), ..Said::default() };
+            }
             let mut git = self.command();
             // The empty one takes away the person's own. The other answers for GitHub alone.
             git.args(["-c", "credential.helper=", "-c", &format!("credential.{GITHUB}.helper={}", helper(&login))]);
             git.args(args).args([&self.hands.address, spec]);
-            let left = self.hands.end.map(|end| end.saturating_duration_since(Instant::now()).as_secs_f64().ceil() as u64);
-            end_of(git, Some(left.map_or(seconds, |left| seconds.min(left))))
+            end_of(git, Some(left))
+        };
+        let mut said = far(waits, || {
+            let until = Instant::now() + Duration::from_secs(seconds);
+            let mut said = call(until);
+            for _ in 0..again {
+                if said.ok || !said.err.contains(GONE) {
+                    break;
+                }
+                said = call(until);
+            }
+            said
         });
         said.err = said.err.replace(secret, "(hidden)"); // git has no reason to say it
         Ok(said)
@@ -201,7 +222,7 @@ impl Tray<'_> {
 
     /// Bring what `spec` names from GitHub. A call that failed is made again: it changes nothing there.
     pub fn fetch(&self, spec: &str) -> Result<()> {
-        let said = self.far(&["fetch", "-q", "--no-tags"], spec, &self.hands.waits, FETCH_TRY)?;
+        let said = self.far(&["fetch", "-q", "--no-tags"], spec, &self.hands.waits, FETCH_TRY, AT_ONCE)?;
         if said.ok { Ok(()) } else { fail(format!("git fetch failed: {}", last_line(&said.err))) }
     }
 
@@ -218,7 +239,7 @@ impl Tray<'_> {
     fn pushed(&self, commit: &str, to: &str, lease: &str, more: &[&str]) -> Result<(), NotPushed> {
         let lease = format!("--force-with-lease={to}:{lease}");
         // One try: after a cut line nobody knows whether GitHub took it, and a second push would call that one another's.
-        let said = self.far(&[&["push", "-q", &lease], more].concat(), &format!("{commit}:{to}"), &[], ASK);
+        let said = self.far(&[&["push", "-q", &lease], more].concat(), &format!("{commit}:{to}"), &[], ASK, 0);
         let said = said.map_err(NotPushed::Failed)?;
         if said.ok { Ok(()) } else { Err(refusal(&said.err)) }
     }
@@ -239,7 +260,12 @@ fn refusal(said: &str) -> NotPushed {
     }
     let tells = |line: &&str| ["rejected", "remote:", "fatal:", "error:"].iter().any(|sign| line.contains(sign));
     let lines: Vec<&str> = said.lines().map(str::trim).filter(tells).collect();
-    let why = if lines.is_empty() { "no reason given".into() } else { lines[lines.len().saturating_sub(3)..].join("; ") };
+    // With no such line, neither git nor GitHub said why: these are the words of what started or stopped git.
+    if lines.is_empty() {
+        let words = if said.trim().is_empty() { "git said nothing".into() } else { last_line(said) };
+        return NotPushed::Failed(Fault::new(format!("the push failed: {}", plain_line(&words))));
+    }
+    let why = lines[lines.len().saturating_sub(3)..].join("; ");
     let why = format!("GitHub refused the push: {}", cut(&plain_line(&why), 400));
     let low = said.to_lowercase();
     if said.contains("[remote rejected]") && !TROUBLE.iter().any(|sign| low.contains(sign)) {
@@ -270,6 +296,30 @@ mod tests {
         ] {
             assert_eq!(kind(said), is, "{said}");
         }
+    }
+
+    /// The words of `far` and of `base::programs` for a push that GitHub never answered.
+    #[test]
+    fn what_nobody_at_github_said_is_no_refusal_of_github() {
+        for said in [
+            "the time for the calls to GitHub is over",
+            "no end after 10 minutes, so it was stopped",
+            "git: No such file or directory (os error 2)",
+            "",
+        ] {
+            let NotPushed::Failed(fault) = refusal(said) else { panic!("{said}: not a failure") };
+            let why = fault.to_string();
+            let words = if said.is_empty() { "git said nothing" } else { said };
+            assert_eq!(why, format!("the push failed: {words}"));
+        }
+    }
+
+    #[test]
+    fn a_refusal_keeps_the_reason_that_github_gave() {
+        let NotPushed::Declined(why) = refusal("remote: hidden ref\n ! [remote rejected] a -> b (hook declined)") else {
+            panic!("not declined")
+        };
+        assert_eq!(why, "GitHub refused the push: remote: hidden ref; ! [remote rejected] a -> b (hook declined)");
     }
 
     #[test]

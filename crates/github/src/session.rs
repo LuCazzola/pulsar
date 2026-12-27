@@ -74,6 +74,16 @@ impl Session {
         Ok(format!("**{agent}** · {tag} · {}", Zoned::now().strftime("%Y-%m-%d %H:%M")))
     }
 
+    /// The milestones that this run prefers, by title. Their tasks stand first in `pulsar issues`.
+    pub fn first_milestones(&self) -> Result<Vec<String>> {
+        #[derive(Deserialize)]
+        struct First {
+            #[serde(default)]
+            first_milestones: Vec<String>,
+        }
+        Ok(self.read::<First>()?.first_milestones)
+    }
+
     /// Which tasks are this session's. None for one that reads all, such as a planner or a reviewer.
     pub fn mark(&self) -> Result<Option<Mark>> {
         #[derive(Deserialize)]

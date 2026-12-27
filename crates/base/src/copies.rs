@@ -3,13 +3,14 @@
 //! A copy is there only as long as the restless run that a person started for it. It has a note, and routines that are
 //! rebuilt from those of the original at each sync, with no timer. So it has the rights and the settings of its original
 //! from one source, and its names give it its own locks, branches and history.
-use std::fs::{self, File};
+use std::fs::File;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
 use crate::lines::Line;
 use crate::routines::{self, Routine, agent_in};
+use crate::runs::Process;
 use crate::text::slug;
 use crate::{Computer, Fault, Result, fail, files, local, runs, text};
 
@@ -22,7 +23,8 @@ struct Note {
     constellation: String,
     letter: char,
     /// The process of its run. An update keeps it, and gives the lock back for a moment.
-    pid: u32,
+    #[serde(flatten)]
+    process: Option<Process>,
 }
 
 /// A copy that began. Its run holds the lock as long as this is there.
@@ -53,14 +55,10 @@ fn alone(computer: &Computer, repo: &str) -> Result<Option<File>> {
     files::lock(computer, &format!("copies-{repo}.lock"), true)
 }
 
-/// Whether its run is over: nobody holds its lock, and its process is gone.
+/// Whether its run is over.
 fn is_over(computer: &Computer, repo: &str, note: &Note) -> Result<bool> {
-    let name = format!("{}.lock", id(repo, &format!("{}-{}", note.constellation, note.letter)));
-    if files::lock(computer, &name, false)?.is_none() {
-        return Ok(false);
-    }
-    let words = fs::read(format!("/proc/{}/cmdline", note.pid)).unwrap_or_default();
-    Ok(!words.split(|byte| *byte == 0).any(|word| word == b"restless"))
+    let name = format!("{}-{}", note.constellation, note.letter);
+    Ok(runs::over(computer, &id(repo, &name), || note.process)?.is_some())
 }
 
 /// How many of a constellation run at once at most, the original among them. The person alone sets it.
@@ -212,7 +210,7 @@ pub fn begin(computer: &Computer, original: &Routine) -> Result<Begun> {
         let Some(lock) = files::lock(computer, &format!("{}.lock", id(repo, &format!("{name}-{letter}"))), false)? else {
             continue;
         };
-        let note = Note { constellation: name.into(), letter, pid: std::process::id() };
+        let note = Note { constellation: name.into(), letter, process: Process::this() };
         files::write_whole(&note_path(computer, repo, name, letter), &text::json(&note))?;
         let routine = write(computer, repo, &note)?.into_iter().next();
         let Some(routine) = routine else {
@@ -230,7 +228,7 @@ pub fn end(computer: &Computer, routine: &Routine) -> Result<()> {
     let Some(letter) = routine.copy().and_then(|letter| letter.chars().next()) else { return Ok(()) };
     let _alone = alone(computer, repo)?;
     let constellation = routine.original().to_string();
-    take_away(computer, repo, &Note { constellation, letter, pid: 0 })
+    take_away(computer, repo, &Note { constellation, letter, process: None })
 }
 
 /// The id of the original of the constellation with the id `id`, which counts what all its copies cost.

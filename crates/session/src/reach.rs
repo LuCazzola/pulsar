@@ -187,6 +187,10 @@ impl Reach<'_> {
         if !strict.is_empty() {
             note["strict"] = json!(strict);
         }
+        // `pulsar issues` lists the tasks of these milestones first.
+        if let Some(first) = routine.0.get("first_milestones").filter(|first| first.as_array().is_some_and(|names| !names.is_empty())) {
+            note["first_milestones"] = first.clone();
+        }
         // The guard reads the times of a session from here. A routine that has none leaves them out.
         for key in ["started", "ends"] {
             if let Some(time) = routine.0.get(key) {
