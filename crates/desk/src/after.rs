@@ -19,7 +19,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::project::{Now, PREFIX, whole_task};
-use crate::review::{Merging, merge_one, rounds_before};
+use crate::review::{Merging, merge_one};
 use crate::{Locks, Project};
 
 /// Merge what the reviewer approved and GitHub did not merge then: no reviewer looks at an approved commit again. One line for
@@ -80,7 +80,7 @@ pub fn collect_chores(project: &Project, red: bool) -> Vec<String> {
 /// How often a verdict sent a pull request back, in all.
 pub fn sent_back(github: &impl Asks, policy: &Policy, number: u64) -> Result<usize> {
     // No commit is left out: no head has an empty name.
-    rounds_before(github, policy, number, "")
+    Ok(github::reviews::rounds(github, policy, number, "")?.real)
 }
 
 /// Close the task of each pull request of the agents that merged into the target, and free what waited for it. This finds

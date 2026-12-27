@@ -24,9 +24,10 @@ Then, with the text in a file:
 
 - **Approve:** `pulsar verdict <n> --approve --text <file>`, saying what you checked. The runner merges it, or says that it waits for the owner.
 - **Send back:** `pulsar verdict <n> --send-back --text <file>`, a numbered list of required changes, each with its evidence.
+- **No review round:** add `--reason conflict` or `--reason ci`, only when nothing else must change.
 
 **The human's own pull request** is yours only with `[review] scope = "all"`. The human merges it. It may change protected files: no reason to hold it.
 
-**An approved one that did not merge:** give GitHub's words in your summary, since the runner tries again. With `mergeable` `false`, send it back: no review round.
+**An approved one that did not merge:** give GitHub's words in your summary, since the runner tries again. With `mergeable` `false`, send it back.
 
 Doubt means send back. A check that you could not run failed.
