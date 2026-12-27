@@ -374,9 +374,6 @@ function moreLocks() {
     await page.says('May we?');
     await page.press('Pause');
     assert.equal(await kept(page), '');
-    // TEMPORARY (#484): the click is held back until the line at the bottom is gone.
-    const call = page.call.bind(page);
-    page.call = async (method, params) => { if (params?.type === 'mousePressed') await page.wait(`!document.querySelector('#toast>div')`); return call(method, params); };
     await page.press('Sign out');
     await page.says('nothing is kept');
     const framed = await open(t, {path: '/frame'});
