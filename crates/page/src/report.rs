@@ -121,7 +121,7 @@ impl Item {
 }
 
 /// The issue that a pull request is about.
-fn issue_of(pull: &Pull) -> Option<u64> {
+pub(crate) fn issue_of(pull: &Pull) -> Option<u64> {
     static FIXES: LazyLock<Regex> = LazyLock::new(|| pattern(r"\bFixes #(\d+)"));
     static BRANCH: LazyLock<Regex> = LazyLock::new(|| pattern(r"/issue-(\d+)"));
     let found = FIXES.captures(pull.body.as_deref().unwrap_or("")).or_else(|| BRANCH.captures(&pull.head.branch));

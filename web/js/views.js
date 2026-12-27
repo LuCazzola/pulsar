@@ -7,7 +7,7 @@ import {acts, back, bar, dim, empty, field, gh, head, link, live, menu, number, 
 import {there} from './vault.js';
 import {endless, icon, mark, moon, star, thinking, trace} from './sky.js';
 import {SOURCE, STATE_REPO, TOKENS} from './github.js';
-import {ago, ahead, arranged, behind, cap, copiesOf, cut, date, DAYS, daysLeft, dayname, goodDate, headline, isOld, local, LONGEST_BRANCH, moment, morning, moved, named, pendingSwitch, place, plan, pull, proper, ranks, relined, runs, same, schedule, second, short, since, SOON, switchKey, timer, waitsUntil, word} from './logic.js';
+import {ago, ahead, arranged, behind, cap, copiesOf, cut, date, DAYS, daysLeft, dayname, ending, goodDate, headline, isOld, local, LONGEST_BRANCH, moment, morning, moved, named, pendingSwitch, place, plan, pull, proper, ranks, relined, runs, same, schedule, second, short, since, SOON, switchKey, timer, waitsUntil, weekly, word} from './logic.js';
 
 const WEEK = 7 * 864e5;
 // Whether a computer is paused, or will be: a request that is on its way counts, and the words say that it is not there yet.
@@ -356,7 +356,19 @@ export function report(app, view, act) {
     view.report.map(p => { const top = [h('h3', null, proper(p.constellation), on(view, p)), h('small', null, p.line)], key = `p ${p.at} ${p.constellation}`;
       return p.items.length ? h('details', {class: 'proc', key}, h('summary', null, top), p.items.map(i => result(app, act, i))) : h('section', {class: 'proc', key}, top); }),
     quiet.length > 0 && h('section', {class: 'proc', key: 'quiet'}, h('h3', null, 'Did not run'), h('small', null, quiet.map(c => proper(c.id) + on(view, c)).join(', '))),
-    !view.report.length && !quiet.length && h('p', {class: 'dim proc', key: 'none'}, 'Nothing ran.')];
+    !view.report.length && !quiet.length && h('p', {class: 'dim proc', key: 'none'}, 'Nothing ran.'),
+    week(view)];
+}
+
+// The last week of each goal. A state of an older pulsar has none, and then nothing is said.
+function week(view) {
+  const goals = view.week?.goals.map(g => [g, view.milestones.find(m => m.number === g.number)]).filter(([, m]) => m);
+  if (!goals?.length) return null;
+  const whose = view.computers.length > 1 ? 'the computers that write here' : 'this project’s computer';
+  return [h('h2', {class: 'rh', key: 'wh'}, 'Last week'),
+    goals.map(([g, m]) => h('section', {class: 'proc week', key: `w ${g.number}`}, h('h3', null, m.short), weekly(g).map(line => h('small', {key: line}, line)),
+      g.count > 0 && h('p', null, g.merged.map((p, i) => [i > 0 && ' ', link(p.url, `#${p.number}`)]), g.count > g.merged.length && ` and ${g.count - g.merged.length} more`))),
+    h('p', {class: 'dim', key: 'of'}, `Costs are of the sessions of ${whose} only.`, view.week.partial && ' The week was too large to read whole, so its numbers are too low.')];
 }
 
 const SHOWS = {image: 'picture', compare: 'picture', video: 'video', chart: 'chart'};
@@ -389,7 +401,7 @@ export function work(app, view, act) {
     many && h('p', {class: 'dim', key: 'how'}, 'The agents work on number 1 first. Two with the same number are equally important.'),
     groups.map((group, n, all) => group.map(x => h('div', {class: 'mrow rank', key: `m${x.number}`},
       h('b', {class: 'nr', 'aria-label': `Rank ${n + 1}`}, n + 1),
-      h(order ? 'div' : 'button', {type: !order && 'button', class: 'open', onclick: order ? null : () => act.go(`work/${x.number}`)}, h('b', null, x.short), !order && x.plain && h('span', null, x.plain), h('small', null, far(x), date(x.due) && `, due ${date(x.due)}`), !order && x.way && h('small', {class: 'on'}, onBranch(x.way))),
+      h(order ? 'div' : 'button', {type: !order && 'button', class: 'open', onclick: order ? null : () => act.go(`work/${x.number}`)}, h('b', null, x.short), !order && x.plain && h('span', null, x.plain), h('small', null, far(x), date(x.due) && `, due ${date(x.due)}`), !order && x.ends && h('small', null, ending(x.ends)), !order && x.way && h('small', {class: 'on'}, onBranch(x.way))),
       order && h('div', {class: 'move'}, [[-1, 'higher', 'M4 10l5-5 5 5'], [1, 'lower', 'M4 6l5 5 5-5']].map(([by, word, d]) =>
         h('button', {type: 'button', 'aria-label': `${x.short}: ${word}`, disabled: group.length < 2 && !all[n + by], onclick: () => act.move(moved(groups, x, by))}, h('svg', {viewBox: '0 0 18 16', 'aria-hidden': 'true'}, h('path', {d}))))),
       bar(x.done, x.total)))),
@@ -453,7 +465,7 @@ function milestone(app, view, act, m) {
   return h('div', {class: 'mile', key: `m${m.number}`}, h('div', {class: 'hd'}, back('work', 'Milestones'), head(m.short),
     menu(`More about ${m.short}`, [press(closing ? 'Tap again to close' : 'Close it', () => { if (closing) { app.ui.closing = null; act.close(m); } else { app.ui.closing = m.number; act.redo(); } }, 'halt'),
       dim(m.done < m.total ? 'When you close it, its open tasks go to the general list.' : 'It stays open until you close it, because work can come back.')], {key: `close ${m.number}`})), h('p', null, m.plain),
-    h('div', {class: 'far'}, bar(m.done, m.total), h('small', null, far(m))),
+    h('div', {class: 'far'}, bar(m.done, m.total), h('small', null, far(m)), m.ends && h('small', null, ending(m.ends))),
     m.done_when.length > 0 && [h('h3', null, 'Done when'), h('ul', null, m.done_when.map(x => h('li', null, x)))],
     branches(app, act, m),
     acts(press(open ? 'Go on' : 'Change it', () => act.go(open ? `work/talk/${open.id}` : `work/${m.number}/change`), null, {'aria-label': open ? 'Go on with the planner' : 'Change with the planner'}), link(m.url, 'GitHub', {class: 'btn'})));

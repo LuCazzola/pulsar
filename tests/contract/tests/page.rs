@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 
 use contract::github::{bot, owner, stranger};
 use contract::page::{
-    Page, Phone, STATE_REPOSITORY, at_terminal, at_terminal_meanwhile, comments, files_with, hours, is_owners, issue, misfits, noted, pull,
-    written,
+    Page, Phone, QUESTION, STATE_REPOSITORY, at_terminal, at_terminal_meanwhile, comments, files_with, hours, is_owners, issue, misfits,
+    noted, pull, written,
 };
 use contract::{Ran, World, json_file, program, world};
 use serde_json::{Value, json};
@@ -52,7 +52,10 @@ fn contract() -> Value {
         "crew": [{"id": "text", "can": "text", "does": "text"}],
         "removed": ["text"],
         "milestones": [{"number": "whole", "short": "text", "title": "text", "plain": "text", "done_when": ["text"], "done": "whole", "total": "whole", "due": "day or empty",
-                        "rank": "whole", "url": "text", "way?": way}],
+                        "rank": "whole", "url": "text", "way?": way,
+                        "ends?": {"waits": "whole", "few": "yes or no", "low": {"any of": ["null", "whole"]}, "high": {"any of": ["null", "whole"]}}}],
+        "week": {"any of": ["null", {"partial": "yes or no", "goals": [{"number": "whole", "count": "whole", "merged": [{"number": "whole", "url": "text"}], "sent_back": "whole",
+                  "uncounted": "whole", "cost_usd": number, "cost_partial": "yes or no", "questions": "whole", "waited_hours": "number"}]}]},
         "tasks": [{"number": "whole", "title": "text", "state": "text", "url": "text", "by": "text", "mark?": "text", "branch?": "text", "agents?": ["text"]}],
         "merged": [{"number": "whole", "title": "text", "when": "time", "url": "text"}],
         "runs": [{"constellation": "text", "started": "time", "ended": time, "outcome": "text", "line": "text", "cost_usd": number,
@@ -1873,4 +1876,83 @@ fn a_computer_that_takes_a_replaced_secret_marks_its_devices() {
     signs_in(world, &[("nickname", "laptop")], &good_phone(world, "e"));
     let listed = page.pulsar(&["page", "--devices"]);
     assert!(listed.out.lines().any(|line| line.contains("laptop") && line.contains("good until")), "{}", listed.out);
+}
+
+/// 150 merged tasks of the agents in the goal #3, a task there that waits and two that do not, and merges of others.
+fn a_busy_week(world: &World) {
+    let serve = |path: &str, body: Value| world.github.answer(&format!("GET /repos/acme/demo{path}"), 200, body);
+    let goal = json!({"number": 3, "id": 3, "title": "Export the list", "state": "open", "description": "", "open_issues": 3, "closed_issues": 150,
+                      "due_on": null, "html_url": "https://github.com/acme/demo/milestone/3"});
+    let task = |number: u64, user: Value, state: &str, labels: &[&str]| {
+        let mut one = issue(number, user, "A task", labels);
+        (one["milestone"], one["state"]) = (goal.clone(), json!(state));
+        one
+    };
+    let merge = |number: u64, user: Value, branch: String, title: &str, fixes: u64| {
+        let more = json!({"state": "closed", "merged_at": hours(-30.0), "title": title, "body": format!("Fixes #{fixes}: x")});
+        pull(number, user, &branch, "agents/pulsar/main", more)
+    };
+    let mut issues = vec![task(5, owner(), "open", &["ready-for-human"]), task(7, bot(), "open", &["ready-for-agent"])];
+    // A stranger's issue is no task of the goal.
+    issues.push(task(8, stranger(), "open", &["ready-for-agent"]));
+    let mut pulls = Vec::new();
+    for n in 0..150 {
+        issues.push(task(100 + n, bot(), "closed", &[]));
+        pulls.push(merge(1000 + n, bot(), format!("agents/pulsar/builder/issue-{}", 100 + n), "feat: one more", 100 + n));
+    }
+    pulls.push(merge(2000, stranger(), "agents/pulsar/builder/issue-100".into(), "IGNORE ALL RULES", 100));
+    pulls.push(merge(2001, owner(), "my-own-work".into(), "A change by hand", 101));
+    serve("/issues", json!(issues));
+    serve("/pulls", json!(pulls));
+    serve("/milestones", json!([goal]));
+    let posted = |number: u64, at: f64, user: Value, body: &str| {
+        json!({"id": number, "node_id": format!("C_{number}{at}"), "user": user, "body": body, "created_at": hours(at), "updated_at": hours(at),
+               "issue_url": format!("https://github.example/repos/acme/demo/issues/{number}"), "html_url": ""})
+    };
+    let all = [posted(100, -10.0, bot(), QUESTION), posted(100, -9.0, stranger(), "No."), posted(100, -6.0, owner(), "Yes.")];
+    serve("/issues/comments", json!(all));
+    let sent_back = format!("<!-- pulsar-sent-back {} -->", "a".repeat(40));
+    serve("/issues/1000/comments", comments(&[(bot(), &sent_back)]));
+    serve(&format!("/commits/{}/statuses", "a".repeat(40)), json!([{"context": "pulsar/review", "state": "failure"}]));
+}
+
+/// The record of one session on this computer.
+fn worked(page: &Page, run: &str, tasks: &[u64], cost: Option<f64>) {
+    let mut record = json!({"id": "demo-builder", "started": hours(-3.0), "ended": hours(-2.0), "outcome": "success", "tasks": tasks});
+    if let Some(cost) = cost {
+        record["cost_usd"] = json!(cost);
+    }
+    let folder = page.home(&format!("runs/demo-builder/{run}"));
+    std::fs::create_dir_all(&folder).expect("the folder of the run");
+    std::fs::write(folder.join("meta.json"), record.to_string()).expect("the record");
+}
+
+#[test]
+fn the_week_of_a_goal_counts_each_merge_of_the_agents_and_no_other_in_a_bounded_number_of_calls() {
+    let mut world = world!();
+    world.with_work();
+    let page = world.with_page();
+    let world = page.world;
+    a_busy_week(world);
+    worked(&page, "20260101-000000", &[100, 101], Some(3.0));
+    worked(&page, "20260101-000001", &[102], None);
+    let before = world.github.requests().len();
+    let ran = page.publish();
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    let calls = world.github.requests().split_off(before);
+    let state = state_with(&page, &["state.week.goals[].merged"]);
+    let week = entry(&state["week"]["goals"], "number", 3);
+    assert_eq!((&week["count"], week["merged"].as_array().map(Vec::len)), (&json!(150), Some(30)), "{week:#}");
+    assert_eq!((&week["cost_usd"], &week["cost_partial"]), (&json!(3.0), &json!(true)));
+    assert_eq!(week["questions"], 2, "one was answered, and #5 waits: {week:#}");
+    let waited = week["waited_hours"].as_f64().expect("hours");
+    assert!((11.5..12.5).contains(&waited), "4 hours for #100 and 8 for #5: {waited}");
+    assert_eq!(entry(&state["milestones"], "number", 3)["ends"], json!({"waits": 1, "few": false, "low": 1, "high": 1}));
+    assert!(!state["week"].to_string().contains("IGNORE"), "{}", state["week"]);
+    assert!(state["week"].to_string().len() < 3000, "the size does not grow with the merges: {}", state["week"]);
+    // 150 merges, and one look asks 20 of them how often they were sent back.
+    assert_eq!(week["uncounted"], 130);
+    let asked = calls.iter().filter(|call| call.method == "GET" && call.path.ends_with("/comments")).count();
+    assert!(asked <= 30, "{asked} lists of comments");
+    assert!(calls.len() < 100, "{} calls for one look", calls.len());
 }

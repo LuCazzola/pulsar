@@ -25,6 +25,7 @@ use crate::plain::{LINE, capital};
 use crate::report::{self, run_line};
 use crate::store::{Kept, Store};
 use crate::times::{is_recent, iso, iso_or_empty};
+use crate::week;
 
 const RUNS_SHOWN: usize = 20;
 const TROUBLE: usize = 400;
@@ -124,6 +125,7 @@ pub fn build(computer: &Computer, repo: &str, full: &str, known: &Known, depth: 
         "jobs": jobs, "places": jobs_view::places(computer, full)?,
     });
     state["goal"] = json!(goal::here(computer, repo, known.goal.clone()));
+    state["week"] = json!(known.week.as_ref().map(|week| week::told(computer, &history, week)));
     // Only while it waits: the page hides it once the moment passed. A note that cannot be read is told by the run.
     if let Ok(Some(until)) = agent::named("").and_then(|agent| limit::until(computer, &agent.account(computer, repo)?)) {
         state["waits_until"] = until.to_string().into();
@@ -159,7 +161,7 @@ pub fn small(computer: &Computer, repo: &str, full: &str, said: &str) -> Result<
         "troubles": timed(computer, repo, full, found),
         "available": {"agents": [], "accounts": []},
         "asks": [], "constellations": [], "crew": [], "removed": [], "milestones": [], "tasks": [], "merged": [], "runs": [],
-        "report": [], "talks": [], "results": [], "jobs": [], "places": [], "goal": null,
+        "report": [], "talks": [], "results": [], "jobs": [], "places": [], "goal": null, "week": null,
     }))
 }
 
