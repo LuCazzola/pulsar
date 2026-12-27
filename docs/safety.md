@@ -217,6 +217,7 @@ What it does not cover:
 - **The setup sandbox shares the network with your computer.** A package that the setup installs can reach a server on `localhost`, and a socket without a file, such as that of an X server. A session cannot.
 - **Submodules, git LFS and `pre-commit install` in the setup.** They change git's own folder, so the setup fails, with that reason. Pulsar does not fetch submodules or LFS files for you.
 - **A workflow that asks for `write` itself.** Nothing starts while GitHub gives every workflow a login that writes, unless a person must approve each change of your branch. A workflow file can still ask for that login. `pulsar doctor` names each one.
+- **A workflow that uses a secret** can run the agents' code, which can then read the secret. `pulsar doctor` names each one that can start on their branches. It reads the workflow files of the default branch, not the actions that they call.
 - **No answer from GitHub about the workflows** stops nothing. The other questions to GitHub do.
 - **A runner that is stopped** takes its session with it, but it ends at once and tidies nothing: the session's temp folder stays, and its token for GitHub lives on until it expires, within an hour.
 - **A program that starts its own session** (`setsid`) can outlive the agent's session. It stays in the sandbox, also when that session is resumed in the same copy. It can still change the files there while the new session works.
