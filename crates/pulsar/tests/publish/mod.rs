@@ -9,6 +9,7 @@ use super::{Here, download, program, says, text};
 const SCRIPT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../scripts/publish.sh");
 const OLD: &str = "0.4.0";
 const NEW: &str = "9.0.0";
+const INSTALLER: &str = "echo 'checks the seal'\n";
 
 /// What `gh` answers. A file in `$HOME/github` cuts or changes an answer.
 const GH: &str = r#"#!/bin/sh
@@ -55,10 +56,12 @@ case "$1 $2" in
 "attestation verify")
     [ ! -e "$at/no-command" ] || exit 1
     if [ "$3" = --help ]; then
-        printf '      %s string\n' --repo --signer-workflow --source-digest --source-ref | grep -vF -e " $(truth no-flag none) "
+        printf '      %s string\n' --repo --signer-workflow --source-digest --source-ref --deny-self-hosted-runners | grep -vF -e " $(truth no-flag none) "
         exit 0
     fi
     [ ! -e "$at/no-attestation" ] || exit 1
+    # As GitHub: a machine that the owner of the repository added gets a good attestation too, and only this option refuses it.
+    case " $* " in *" --deny-self-hosted-runners "*) [ ! -e "$at/own-machine" ] || exit 1 ;; esac
     asks --source-digest "$(truth built-from "$(git -C "$bare" rev-parse 'refs/tags/v9.0.0^{commit}')")" "$@"
     asks --source-ref "$(truth built-ref refs/tags/v9.0.0)" "$@"
     asks --signer-workflow "$(truth built-by LuCazzola/pulsar/.github/workflows/release.yml)" "$@" ;;
@@ -92,6 +95,8 @@ impl Owner {
                 (".claude-plugin/plugin.json", format!("{{\"version\": \"{OLD}\"}}\n")),
                 ("templates/pulsar/config.toml", format!("{version}  # of the plugin\n")),
                 ("release/keys", owner.here.keys.clone()),
+                ("release/installer.sh", INSTALLER.into()),
+                ("install.sh", "echo 'checks no seal'\n".into()),
             ],
         );
         owner.repository(
@@ -212,6 +217,7 @@ fn one_command_makes_a_release_that_an_update_finds_and_a_cut_leaves_no_half_of_
         ("cut-push", "tag", "did not take the tag"),
         ("cut-build", "", "are not there yet"),
         ("no-attestation", "", "does not attest"),
+        ("own-machine", "", "does not attest"),
         ("built-from", "0123456789012345678901234567890123456789", "does not attest"),
         ("built-ref", "refs/heads/other", "does not attest"),
         ("built-by", "LuCazzola/pulsar/.github/workflows/other.yml", "does not attest"),
@@ -228,6 +234,8 @@ fn one_command_makes_a_release_that_an_update_finds_and_a_cut_leaves_no_half_of_
         let (release, sig) = (owner.file("pulsar", ".claude-plugin/release"), owner.file("pulsar", ".claude-plugin/release.sig"));
         assert_eq!(release.is_some(), sig.is_some(), "{file} {content}");
         assert_eq!(release.is_some(), content.starts_with("skills"), "{file} {content}");
+        // The installer that asks for a seal is never public before there is one.
+        assert_eq!(owner.file("pulsar", "install.sh").as_deref() == Some(INSTALLER), release.is_some(), "{file} {content}");
         fs::remove_file(here.path("home/github").join(file)).expect("the cut");
     }
 
@@ -323,6 +331,7 @@ fn a_gh_without_attestations_stops_the_release_before_it_changes_anything() {
         ("no-flag", "--signer-workflow", "has no `--signer-workflow`"),
         ("no-flag", "--source-digest", "has no `--source-digest`"),
         ("no-flag", "--source-ref", "has no `--source-ref`"),
+        ("no-flag", "--deny-self-hosted-runners", "has no `--deny-self-hosted-runners`"),
     ] {
         owner.cut(file, content);
         let done = owner.publish();
@@ -330,4 +339,17 @@ fn a_gh_without_attestations_stops_the_release_before_it_changes_anything() {
         assert_eq!(owner.published(), before, "{file} {content}");
         fs::remove_file(owner.here.path("home/github").join(file)).expect("the cut");
     }
+}
+
+#[test]
+fn an_installer_without_a_key_stops_the_release_before_it_changes_anything() {
+    let owner = Owner::new();
+    let seed = owner.here.path("seed-pulsar");
+    fs::write(seed.join("release/installer.sh"), "    keys=\"\"\n").expect("a file");
+    owner.git(&seed, &["commit", "-qam", "no key"]);
+    owner.move_main();
+    let before = owner.published();
+    let done = owner.publish();
+    assert!(!done.status.success() && text(&done).contains("release/installer.sh has no key"), "{}", text(&done));
+    assert_eq!(owner.published(), before);
 }
