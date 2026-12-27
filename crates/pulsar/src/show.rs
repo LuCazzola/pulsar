@@ -203,7 +203,12 @@ fn constellation(computer: &Computer, routine: &Routine, name: &str) -> Result<(
     if let Some(active) = runs::active(computer, routine)? {
         let plan = runs::planned_end(computer, routine.id(), &active)?;
         let plan = if plan.is_empty() { plan } else { format!(". {name} {plan}") };
-        computer.tell(format!("  at work: {}{plan}", or(tables::text(&active, "agent"), "it starts")));
+        let waits = tables::text(&active, "waiting_for");
+        let since = tables::text(&active, "waiting_since");
+        computer.tell(match waits {
+            "" => format!("  at work: {}{plan}", or(tables::text(&active, "agent"), "it starts")),
+            _ => format!("  waits since {since} for {waits}{plan}"),
+        });
     }
     Ok(())
 }

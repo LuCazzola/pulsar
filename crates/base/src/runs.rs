@@ -286,6 +286,20 @@ pub struct Note {
     /// None before the first agent.
     #[serde(flatten)]
     pub at_work: Option<AtWork>,
+    /// Set while a copy waits for work.
+    #[serde(flatten)]
+    pub waiting: Option<Waiting>,
+}
+
+/// A copy that waits, without a session.
+#[derive(Debug, Clone, Serialize)]
+pub struct Waiting {
+    /// The [`time`] since when.
+    #[serde(rename = "waiting_since")]
+    pub since: String,
+    /// What it waits for, in words.
+    #[serde(rename = "waiting_for")]
+    pub what: String,
 }
 
 fn note_path(computer: &Computer, id: &str) -> PathBuf {

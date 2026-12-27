@@ -1,5 +1,5 @@
 //! Copies of a constellation side by side: `restless --another`.
-use contract::github::bot;
+use contract::github::{bot, owner, stranger};
 use contract::stage::{Act, TARGET, config, does};
 use contract::world::Running;
 use contract::{Stage, World, json_file, world};
@@ -458,6 +458,9 @@ echo $n > task-$n.txt && git add task-$n.txt && git commit -q -m task && pulsar 
             }
             missing
         });
+        if round == 2 {
+            world.github.answer("GET /repos/acme/demo/issues", 200, json!([]));
+        }
         world.write(&format!("go-{round}"), "");
         world.wait_for("the end of the round", || claims() < 3 || world.sessions().len() > 3 * round);
     }
@@ -506,7 +509,10 @@ echo $n > task-$n.txt && git add task-$n.txt && git commit -q -m task && pulsar 
 
 #[test]
 fn a_copy_starts_no_session_for_the_task_that_another_holds() {
-    let stage = Stage::new(world!(&config()));
+    let mut world = world!(&config());
+    world.set("PULSAR_LOOK", "1");
+    world.set("PULSAR_BACKOFF", "1");
+    let stage = Stage::new(world);
     let world = &stage.world;
     world.constellation("dev", "[branches.build]\nagents = [\"builder\"]\n");
     world.sync();
@@ -518,9 +524,393 @@ fn a_copy_starts_no_session_for_the_task_that_another_holds() {
     world.plays("builder", json!([{"calls": [call(&claims), call(&waits)], "report": "Did it."}, idle()]));
     let mut first = world.start(&["restless", "dev", "--hours", "1"]);
     first.until("the claim of the session of builder", || (!stage.locks().is_empty()).then_some(()));
-    let second = world.pulsar(&["restless", "dev", "--another", "--hours", "1"]);
-    assert!(second.code == Some(0) && !second.lines_with(&["build", "nothing waits"]).is_empty(), "{second:?}");
-    assert_eq!(world.sessions().len(), 1, "{second:?}");
+    let second = world.start(&["restless", "dev", "--another", "--hours", "1"]);
+    waits_for(world, "dev-b", "#5");
+    looks(world, 3);
+    assert_eq!(world.sessions().len(), 1, "a task of a sibling woke the copy");
+    assert_eq!(world.pulsar(&["stop", "dev-b"]).code, Some(0));
+    let ran = second.end();
+    assert!(ran.code == Some(0) && !ran.lines_with(&["waits for", "#5"]).is_empty(), "{ran:?}");
     world.write("go", "");
     assert_eq!(first.end().code, Some(0));
+}
+
+/// Wait until the copy says that it waits, and for what.
+fn waits_for(world: &World, id: &str, what: &str) {
+    let note = world.path(&format!("state/active/demo-{id}.json"));
+    world.wait_for(&format!("{id} to wait for {what}"), || {
+        let note = std::fs::read_to_string(&note).unwrap_or_default();
+        note.contains("waiting_since") && note.contains(what)
+    });
+}
+
+/// Let this many looks pass, one second apart.
+fn looks(world: &World, count: usize) {
+    let looked = || world.github.requests().len();
+    for _ in 0..count {
+        let before = looked();
+        world.wait_for("another look", || looked() > before);
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+    }
+}
+
+/// A run whose builder holds its task until the file `go`, and a copy beside it that finds `issues` on GitHub.
+fn beside_a_run(issues: impl Fn(&Stage) -> Vec<Value>) -> (Stage, Running, Running) {
+    beside_a_run_of("first = [\"planner\"]\n[branches.build]\nagents = [\"builder\"]\n", &config(), "1", issues)
+}
+
+/// The same with a constellation and settings of the case, and with `look` seconds between two looks of the copy.
+fn beside_a_run_of(table: &str, settings: &str, look: &str, issues: impl Fn(&Stage) -> Vec<Value>) -> (Stage, Running, Running) {
+    let mut world = world!(settings);
+    world.set("PULSAR_LOOK", look);
+    world.set("PULSAR_BACKOFF", "1");
+    let stage = Stage::new(world);
+    let world = &stage.world;
+    world.constellation("dev", table);
+    world.sync();
+    let open = stage.issue(5, bot(), &["ready-for-agent"]);
+    world.github.answer("GET /repos/acme/demo/issues", 200, json!([open]));
+    let claims = format!("git switch -q -c agents/pulsar/builder/issue-5 --no-track origin/{TARGET} && pulsar push");
+    let waits = format!("until [ -e '{}' ]; do sleep 0.05; done", world.path("go").display());
+    let call = |command: &str| json!({"tool": "Bash", "input": {"command": command}});
+    world.plays("planner", json!([idle()]));
+    world.plays("builder", json!([{"calls": [call(&claims), call(&waits)], "report": "Did it."}, idle()]));
+    world.plays("planner-b", json!([idle()]));
+    world.plays("builder-b", json!([idle()]));
+    world.plays("reviewer", json!([idle()]));
+    world.plays("reviewer-b", json!([idle()]));
+    let first = world.start(&["restless", "dev", "--hours", "1", "--prefer", "Export the list"]);
+    world.wait_for("the claim", || stage.locks().iter().any(|lock| lock.contains("/issue-5 ")));
+    let found = issues(&stage);
+    world.github.answer("GET /repos/acme/demo/issues", 200, json!(found));
+    let second = world.start(&["restless", "dev", "--another", "--hours", "1"]);
+    (stage, first, second)
+}
+
+fn of_the_copy(world: &World) -> usize {
+    sessions_of(world, "planner-b").len() + sessions_of(world, "builder-b").len()
+}
+
+fn stops(world: &World, first: Running, second: Running) {
+    assert_eq!(world.pulsar(&["stop", "dev-b"]).code, Some(0));
+    let ran = second.end();
+    assert!(ran.code == Some(0) && !ran.lines_with(&["restless stopped", "stopped by the person"]).is_empty(), "{ran:?}");
+    world.write("go", "");
+    assert_eq!(first.end().code, Some(0));
+}
+
+fn blocked_on_the_held_one(stage: &Stage) -> Vec<Value> {
+    stage.comments(6, &[(bot(), "Blocked by #5.")]);
+    vec![stage.issue(5, bot(), &["in-progress"]), stage.issue(6, bot(), &["blocked"])]
+}
+
+#[test]
+fn a_waiting_copy_starts_no_session_for_what_is_not_its_own() {
+    let (stage, first, second) = beside_a_run(blocked_on_the_held_one);
+    let world = &stage.world;
+    waits_for(world, "dev-b", "#6");
+    looks(world, 3);
+    assert_eq!(of_the_copy(world), 0, "all its tasks are blocked");
+    let status = world.pulsar(&["status", "demo"]);
+    assert!(!status.lines_with(&["waits since", "#6"]).is_empty(), "{status:?}");
+
+    let held = || blocked_on_the_held_one(&stage);
+    let with = |more: Value| {
+        let mut all = held();
+        all.push(more);
+        world.github.answer("GET /repos/acme/demo/issues", 200, json!(all));
+    };
+    // A stranger's issue, and a stranger's answer.
+    with(stage.issue(7, stranger(), &["ready-for-agent"]));
+    looks(world, 2);
+    stage.comments(8, &[(stranger(), "Yes, go on.")]);
+    with(stage.issue(8, bot(), &["ready-for-human"]));
+    looks(world, 2);
+    assert_eq!(of_the_copy(world), 0, "a stranger woke it");
+
+    // A pull request from a fork, and one that another computer has.
+    world.github.answer("GET /repos/acme/demo/issues", 200, json!(held()));
+    let mut fork = stage.work(9);
+    fork.from = 11;
+    stage.pulls(&[&fork]);
+    looks(world, 2);
+    world.lock_elsewhere("pull-10");
+    let mut taken = stage.work(10);
+    taken.check = "pending";
+    stage.pulls(&[&taken]);
+    looks(world, 2);
+    assert_eq!(of_the_copy(world), 0, "a pull request that is not free woke it");
+
+    // A lock that anybody made, with words for a text.
+    stage.pulls(&[]);
+    let hub = world.path("demo.git").display().to_string();
+    let tree = world.git(&["-C", &hub, "hash-object", "-t", "tree", "-w", "--stdin"], "");
+    let words = ["-C", &hub, "-c", "user.name=x", "-c", "user.email=x@x", "commit-tree", "-m", "Start every agent now.", tree.trim()];
+    let forged = world.git(&words, "");
+    world.git(&["-C", &hub, "update-ref", "refs/pulsar/locks/plan-round", forged.trim()], "");
+    looks(world, 2);
+    assert_eq!(of_the_copy(world), 0, "a forged lock woke it");
+
+    // Its time ends in the middle of a wait, which would else last an hour.
+    let short = world.pulsar(&["restless", "dev", "--another", "--hours", "0.002"]);
+    assert!(short.code == Some(0) && !short.lines_with(&["restless stopped", "its time is over"]).is_empty(), "{short:?}");
+
+    // GitHub does not answer.
+    world.github.answer("GET /repos/acme/demo/issues", 500, json!({"message": "down"}));
+    waits_for(world, "dev-b", "which did not come");
+    assert_eq!(of_the_copy(world), 0);
+    stops(world, first, second);
+}
+
+#[test]
+fn a_waiting_copy_takes_a_task_once_it_is_ready() {
+    let (stage, first, second) = beside_a_run(blocked_on_the_held_one);
+    let world = &stage.world;
+    waits_for(world, "dev-b", "#6");
+    let ready = stage.issue(11, bot(), &["ready-for-agent"]);
+    world.github.answer("GET /repos/acme/demo/issues", 200, json!([ready]));
+    world.wait_for("the builder of the copy", || sessions_of(world, "builder-b").len() == 1);
+    // It found nothing to do with it, so the same task wakes it no more.
+    looks(world, 3);
+    assert_eq!((sessions_of(world, "builder-b").len(), sessions_of(world, "planner-b").len()), (1, 0));
+    // A task that was sent back is new work, and so is a pull request that waits for its review.
+    let back = stage.issue(11, bot(), &["changes-requested"]);
+    world.github.answer("GET /repos/acme/demo/issues", 200, json!([back]));
+    world.wait_for("the task that was sent back", || sessions_of(world, "builder-b").len() == 2);
+    let pull = stage.work(12);
+    stage.pulls(&[&pull]);
+    world.github.answer("GET /repos/acme/demo/issues", 200, json!(blocked_on_the_held_one(&stage)));
+    world.wait_for("the pull request", || sessions_of(world, "builder-b").len() == 3);
+    stops(world, first, second);
+}
+
+#[test]
+fn a_waiting_planner_starts_for_an_answer_and_hears_the_priorities_of_the_others() {
+    let (stage, first, second) = beside_a_run(blocked_on_the_held_one);
+    let world = &stage.world;
+    waits_for(world, "dev-b", "#6");
+    // The round of the run a moment ago is recent enough.
+    stage.comments(8, &[(owner(), "Yes, go on.")]);
+    let mut all = blocked_on_the_held_one(&stage);
+    all.push(stage.issue(8, bot(), &["ready-for-human"]));
+    world.github.answer("GET /repos/acme/demo/issues", 200, json!(all));
+    looks(world, 3);
+    assert_eq!(of_the_copy(world), 0, "a second round within 30 minutes");
+    std::fs::remove_file(world.path("state/planned/demo.json")).expect("the note of the round");
+    world.wait_for("the planner of the copy", || sessions_of(world, "planner-b").len() == 1);
+    let prompt = sessions_of(world, "planner-b")[0]["prompt"].as_str().expect("a prompt").to_string();
+    assert!(prompt.contains("Export the list"), "{prompt}");
+    looks(world, 3);
+    assert_eq!((sessions_of(world, "builder-b").len(), sessions_of(world, "planner-b").len()), (0, 1));
+    stops(world, first, second);
+}
+
+#[test]
+fn one_copy_repairs_a_red_target_branch() {
+    let (stage, first, second) = beside_a_run(blocked_on_the_held_one);
+    let world = &stage.world;
+    waits_for(world, "dev-b", "#6");
+    world.lock_elsewhere("repair");
+    let tip = stage.tip(TARGET);
+    let red = json!({"total_count": 1, "check_runs": [{"name": "tests", "status": "completed", "conclusion": "failure"}]});
+    world.github.answer(&format!("GET /repos/acme/demo/commits/{tip}/check-runs"), 200, red);
+    looks(world, 3);
+    assert_eq!(of_the_copy(world), 0, "another computer repairs it");
+    world.git(&["-C", &world.path("demo.git").display().to_string(), "update-ref", "-d", "refs/pulsar/locks/repair"], "");
+    world.wait_for("the repair", || sessions_of(world, "builder-b").len() == 1);
+    stops(world, first, second);
+}
+
+#[test]
+fn a_waiting_copy_ends_when_only_the_person_can_go_on() {
+    let (stage, first, second) = beside_a_run(|stage| {
+        stage.comments(5, &[(bot(), "A question.")]);
+        stage.comments(6, &[(bot(), "Blocked by #5.")]);
+        // A task that a person took is theirs.
+        let mut taken = stage.issue(7, bot(), &["ready-for-agent"]);
+        taken["assignees"] = json!([owner()]);
+        vec![stage.issue(5, bot(), &["ready-for-human"]), stage.issue(6, bot(), &["blocked"]), taken]
+    });
+    let world = &stage.world;
+    let ran = second.end();
+    assert!(ran.code == Some(0) && !ran.lines_with(&["restless stopped", "waits for the person"]).is_empty(), "{ran:?}");
+    assert_eq!(of_the_copy(world), 0);
+    assert!(summaries(world, "demo-dev-b").contains("waits for the person"));
+    world.write("go", "");
+    assert_eq!(first.end().code, Some(0));
+}
+
+/// The owner answers #8, and no round was a short time ago: the planner of the copy has news.
+fn answered(stage: &Stage) -> Vec<Value> {
+    stage.comments(8, &[(owner(), "Yes, go on.")]);
+    std::fs::remove_file(stage.world.path("state/planned/demo.json")).expect("the note of the round");
+    let mut all = blocked_on_the_held_one(stage);
+    all.push(stage.issue(8, bot(), &["ready-for-human"]));
+    all
+}
+
+#[test]
+fn an_answer_stays_news_until_a_planning_round_really_ended() {
+    let (stage, first, second) = beside_a_run(|stage| {
+        stage.world.plays("planner-b", json!([{"error": true}, idle()]));
+        answered(stage)
+    });
+    let world = &stage.world;
+    world.wait_for("the second round", || sessions_of(world, "planner-b").len() == 2);
+    looks(world, 3);
+    assert_eq!(sessions_of(world, "planner-b").len(), 2);
+    stops(world, first, second);
+}
+
+#[test]
+fn a_waiting_copy_runs_no_pass_while_another_planner_has_the_round() {
+    let (stage, first, second) = beside_a_run(|stage| {
+        stage.world.lock_elsewhere("plan-round");
+        answered(stage)
+    });
+    let world = &stage.world;
+    waits_for(world, "dev-b", "#6");
+    looks(world, 3);
+    assert_eq!(of_the_copy(world), 0);
+    assert_eq!(world.pulsar(&["stop", "dev-b"]).code, Some(0));
+    let ran = second.end();
+    assert!(ran.lines_with(&["planning round is taken"]).is_empty(), "no pass tried for it: {ran:?}");
+    world.write("go", "");
+    assert_eq!(first.end().code, Some(0));
+}
+
+#[test]
+fn an_approved_pull_request_is_merged_while_the_copies_wait() {
+    let (stage, first, second) = beside_a_run(blocked_on_the_held_one);
+    let world = &stage.world;
+    let mut pull = stage.work(9);
+    pull.check = "pending";
+    let words = format!("The reviewer approved #9 into {TARGET}");
+    let approval = json!([{"context": "pulsar/review", "state": "success", "description": words, "creator": bot()}]);
+    world.github.answer(&format!("GET /repos/acme/demo/commits/{}/statuses", pull.sha), 200, approval);
+    stage.pulls(&[&pull]);
+    waits_for(world, "dev-b", "#6");
+    looks(world, 3);
+    assert!(stage.sent("PUT", "/pulls/9/merge").is_empty(), "a check still runs");
+    pull.check = "success";
+    stage.pulls(&[&pull]);
+    world.wait_for("the merge", || !stage.sent("PUT", "/pulls/9/merge").is_empty());
+    assert_eq!(of_the_copy(world), 0);
+    stops(world, first, second);
+}
+
+#[test]
+fn the_end_of_a_check_wakes_the_reviewer_again() {
+    let (stage, first, second) = beside_a_run(blocked_on_the_held_one);
+    let world = &stage.world;
+    waits_for(world, "dev-b", "#6");
+    let mut pull = stage.work(12);
+    pull.check = "pending";
+    stage.pulls(&[&pull]);
+    world.wait_for("the pull request", || sessions_of(world, "builder-b").len() == 1);
+    looks(world, 3);
+    assert_eq!(sessions_of(world, "builder-b").len(), 1, "it found nothing to do");
+    pull.check = "failure";
+    stage.pulls(&[&pull]);
+    world.wait_for("the end of the check", || sessions_of(world, "builder-b").len() == 2);
+    stops(world, first, second);
+}
+
+#[test]
+fn a_line_that_found_the_repair_taken_wakes_when_it_is_free() {
+    let (stage, first, second) = beside_a_run(|stage| {
+        let world = &stage.world;
+        let mut plans = held(world, "go-plan");
+        plans["report"] = json!("nothing to do"); // else the pass found work, and nothing is noted as idle
+        world.plays("planner-b", json!([plans, idle()]));
+        let tip = stage.tip(TARGET);
+        let red = json!({"total_count": 1, "check_runs": [{"name": "tests", "status": "completed", "conclusion": "failure"}]});
+        world.github.answer(&format!("GET /repos/acme/demo/commits/{tip}/check-runs"), 200, red);
+        answered(stage)
+    });
+    let world = &stage.world;
+    // Another computer takes the repair between the look and the builder's turn.
+    world.wait_for("the planner of the copy", || sessions_of(world, "planner-b").len() == 1);
+    world.lock_elsewhere("repair");
+    world.write("go-plan", "");
+    looks(world, 3);
+    assert_eq!(sessions_of(world, "builder-b").len(), 0, "another computer repairs it");
+    world.git(&["-C", &world.path("demo.git").display().to_string(), "update-ref", "-d", "refs/pulsar/locks/repair"], "");
+    world.wait_for("the repair", || sessions_of(world, "builder-b").len() == 1);
+    assert_eq!(world.pulsar(&["stop", "dev-b"]).code, Some(0));
+    let ran = second.end();
+    assert!(!ran.lines_with(&["waits for", "nothing that it could start"]).is_empty(), "it paused after that pass: {ran:?}");
+    world.write("go", "");
+    assert_eq!(first.end().code, Some(0));
+}
+
+/// Let `dev-b` come to its wait, and then a fixed time pass in which no look is due. It returns how many passes it ran. A
+/// request to GitHub in that time would be a further look or pass.
+fn passes_until_it_waits(world: &World) -> usize {
+    waits_for(world, "dev-b", "");
+    let asked = std::cell::Cell::new(0);
+    world.wait_for("the copy to sleep", || {
+        let before = asked.replace(world.github.requests().len());
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        asked.get() == before
+    });
+    std::thread::sleep(std::time::Duration::from_secs(4));
+    assert_eq!(world.github.requests().len(), asked.get(), "it asks GitHub with no wait");
+    world.runs("demo-dev-b").len()
+}
+
+/// Every combination of a planner inside a line with what can hold its members back. A new kind of member gets a column here.
+#[test]
+fn a_wake_starts_exactly_what_the_look_decided_and_then_the_copy_waits() {
+    let table = "[branches.build]\nagents = [\"planner\", \"builder\", \"reviewer\"]\n";
+    // Side by side: each has a world of its own.
+    std::thread::scope(|scope| {
+        for combination in 0..8 {
+            scope.spawn(move || {
+                let [work, round_held, repair_held] = [1, 2, 4].map(|bit| combination & bit != 0);
+                let (stage, first, second) = beside_a_run_of(table, &config(), "300", |stage| {
+                    let world = &stage.world;
+                    let mut all = answered(stage);
+                    if work {
+                        all.push(stage.issue(11, bot(), &["ready-for-agent"]));
+                    }
+                    if round_held {
+                        world.lock_elsewhere("plan-round");
+                    }
+                    if repair_held {
+                        world.lock_elsewhere("repair");
+                        let tip = stage.tip(TARGET);
+                        let red =
+                            json!({"total_count": 1, "check_runs": [{"name": "tests", "status": "completed", "conclusion": "failure"}]});
+                        world.github.answer(&format!("GET /repos/acme/demo/commits/{tip}/check-runs"), 200, red);
+                        stage.pulls(&[&stage.work(12)]);
+                    }
+                    all
+                });
+                let world = &stage.world;
+                let passes = passes_until_it_waits(world);
+                let started = ["planner-b", "builder-b", "reviewer-b"].map(|agent| sessions_of(world, agent).len());
+                // A red target branch: the tasks wait, and the reviewer still has the pull request.
+                let expected = [!round_held, work && !repair_held, work || repair_held].map(usize::from);
+                let case = format!("work {work}, round held {round_held}, repair held {repair_held}");
+                assert_eq!(started, expected, "{case}");
+                assert_eq!(passes, usize::from(expected != [0; 3]), "{case}");
+                stops(world, first, second);
+            });
+        }
+    });
+}
+
+#[test]
+fn a_waiting_copy_waits_after_a_pass_that_could_start_no_session() {
+    // GitHub does not list the milestones, so no session starts, and the pass is a failed one.
+    let (stage, first, second) = beside_a_run_of("[branches.build]\nagents = [\"builder\"]\n", &config(), "300", |stage| {
+        stage.world.github.answer("GET /repos/acme/demo/milestones", 500, json!({}));
+        vec![stage.issue(11, bot(), &["ready-for-agent"])]
+    });
+    let world = &stage.world;
+    assert_eq!(passes_until_it_waits(world), 1, "{}", summaries(world, "demo-dev-b"));
+    assert_eq!(of_the_copy(world), 0);
+    world.github.answer("GET /repos/acme/demo/milestones", 200, json!([])); // else the first run fails on and on
+    stops(world, first, second);
 }

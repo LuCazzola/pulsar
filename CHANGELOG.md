@@ -6,6 +6,7 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 
 **New**
 
+- A copy with nothing to do waits without a session, and looks at GitHub every 5 minutes. So does the first run while a copy goes on. It goes on when a task is ready, a pull request waits or the planner has something new. It ends when each open task is done or waits for you. `pulsar status` and the page say since when it waits, and for what. One copy repairs a red target branch.
 - `pulsar restless <constellation> --hours <n> --another` starts one more copy beside a run that goes on, with its own hours, priorities and stop. Its names end in a letter, such as `builder-b`. At most 4 run at once; `copies = <n>` in this computer's file for the repository changes that. A second start without `--another` now ends at once, also while a timer's pass runs: before, it waited.
 - The control page and `pulsar status` show the branch of each goal, how many changes it is ahead, where it goes next and when you are asked. You change the three on the page of the goal, or with `pulsar milestone way`. The interview for a new milestone asks for them in one question.
 - The first screen of the app and `pulsar status` say what holds the first goal back, and since when.
