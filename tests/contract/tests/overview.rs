@@ -1,11 +1,14 @@
 //! `pulsar status --all`: what needs the person now, in all repositories of this computer.
+use std::fs::File;
 use std::time::{Duration, Instant};
 
-use contract::github::{REPOSITORY, bot, owner, stranger};
+use contract::github::{REPOSITORY, Request, bot, owner, stranger};
 use contract::page::{QUESTION, comments, issue};
 use contract::world::{BOB, CONFIG};
 use contract::{World, json_file, program, world};
 use serde_json::{Value, json};
+
+use crate::app_repositories::opened;
 
 fn serve(world: &World, path: &str, body: Value) {
     world.github.answer(&format!("GET /repos/{REPOSITORY}{path}"), 200, body);
@@ -198,16 +201,140 @@ fn fresh_answers_ask_github_nothing() {
     assert!(said.contains("May I add a package?") && !said.contains("can be old"), "{said}");
 }
 
-#[test]
-fn while_the_loop_of_the_page_looks_the_command_does_not_wait_for_it() {
-    let world = linked();
-    std::fs::create_dir_all(world.path("state/locks")).expect("the folder of the locks");
-    let lock = std::fs::File::create(world.path("state/locks/page.lock")).expect("the lock of the page");
+/// A lock of this computer, held by the case as another process holds it, until the file is dropped.
+fn held(world: &World, name: &str) -> File {
+    let path = world.path(name);
+    std::fs::create_dir_all(path.parent().expect("a folder")).expect("the folder of the lock");
+    let lock = File::options().write(true).create(true).truncate(false).open(path).expect("the lock");
     lock.lock().expect("held by this case");
-    let _ = std::fs::remove_dir_all(world.path("state/page/demo"));
+    lock
+}
+
+/// The lock of the page's loop, and the one of the answers of GitHub about `demo`.
+const LOOP: &str = "state/locks/page.lock";
+const ANSWERS: &str = "state/page/demo/github.lock";
+
+/// How often GitHub was asked for what is open: once for each look at a repository.
+fn looks(world: &World) -> usize {
+    let all = world.github.requests();
+    let open = |one: &&Request| one.method == "GET" && one.path.ends_with("/demo/issues") && one.query.contains("state=open");
+    all.iter().filter(open).count()
+}
+
+/// The answer that is kept, "" for none.
+fn kept(world: &World) -> String {
+    std::fs::read_to_string(world.path("state/page/demo/github.json")).unwrap_or_default()
+}
+
+#[test]
+fn while_the_loop_of_the_page_is_at_work_the_app_and_the_command_bring_a_new_answer() {
+    let mut world = linked();
+    let app = opened(&mut world);
+    let _loop = held(&world, LOOP);
+    age(&world);
+    let before = looks(&world);
+    assert_eq!(app.post("/refresh?repo=demo", &[]), json!({}));
+    assert_eq!(looks(&world), before + 1);
+    assert!(kept(&world).contains("May I add a package?"), "{}", kept(&world));
+
+    age(&world);
+    let _ = std::fs::remove_file(world.path("state/page/demo/github.json"));
     let said = overview(&world);
+    assert!(said.contains("May I add a package?") && !said.contains("can be old"), "{said}");
+}
+
+#[test]
+fn while_another_process_asks_about_a_repository_nothing_is_written_beside_it_and_the_command_does_not_wait_for_long() {
+    let world = linked();
+    let _asking = held(&world, ANSWERS);
+    let begin = Instant::now();
+    let said = overview(&world);
+    assert!(begin.elapsed() < Duration::from_secs(40), "{:?}", begin.elapsed());
     assert!(!said.contains("May I add a package?") && said.contains("old or missing"), "{said}");
-    assert!(!world.path("state/page/demo/github.json").exists(), "nothing is written beside the loop");
+    assert!(!world.path("state/page/demo/github.json").exists(), "nothing is written beside the other one");
+}
+
+#[test]
+fn a_refresh_waits_for_the_one_that_asks_and_then_asks_itself() {
+    let mut world = linked();
+    let app = opened(&mut world);
+    let asking = held(&world, ANSWERS);
+    let before = looks(&world);
+    std::thread::scope(|scope| {
+        let refresh = scope.spawn(|| app.post("/refresh?repo=demo", &[]));
+        std::thread::sleep(Duration::from_secs(2));
+        assert!(!refresh.is_finished() && looks(&world) == before, "it did not wait");
+        drop(asking);
+        assert_eq!(refresh.join().expect("it answers"), json!({}));
+    });
+    assert_eq!(looks(&world), before + 1);
+    assert!(kept(&world).contains("May I add a package?"), "{}", kept(&world));
+}
+
+#[test]
+fn a_github_that_never_answers_a_refresh_holds_neither_the_loop_nor_another_repository() {
+    let mut world = linked();
+    second_repository(&world);
+    let app = opened(&mut world);
+    let note = world.path("asking");
+    world.program("gh", &format!("echo $$ > '{}'; exec sleep 600", note.display()));
+    let begin = Instant::now();
+    std::thread::scope(|scope| {
+        let refresh = scope.spawn(|| app.post("/refresh?repo=demo", &[]));
+        assert!(within(10, || note.exists()), "nothing asked GitHub");
+        let locks = [world.path(LOOP), world.path("state/page/other/github.lock")];
+        for path in locks {
+            std::fs::create_dir_all(path.parent().expect("a folder")).expect("the folder of the lock");
+            let lock = File::options().write(true).create(true).truncate(false).open(&path).expect("the lock");
+            assert!(lock.try_lock().is_ok(), "{} is held", path.display());
+        }
+        refresh.join().expect("it answers");
+    });
+    assert!(begin.elapsed() < Duration::from_secs(40), "{:?}", begin.elapsed());
+}
+
+#[test]
+fn many_refreshes_of_one_repository_in_one_second_make_one_look_at_github() {
+    let mut world = linked();
+    let app = opened(&mut world);
+    let before = looks(&world);
+    std::thread::scope(|scope| {
+        for _ in 0..8 {
+            scope.spawn(|| app.post("/refresh?repo=demo", &[]));
+        }
+    });
+    assert_eq!(looks(&world), before + 1);
+}
+
+#[test]
+fn a_refresh_of_a_repository_that_is_not_linked_asks_github_nothing() {
+    let world = linked();
+    let before = world.github.requests().len();
+    let ran = world.pulsar(&["status", "--all", "--refresh", "nothing"]);
+    assert_ne!(ran.code, Some(0), "{ran:?}");
+    assert_eq!(world.github.requests().len(), before);
+}
+
+#[test]
+fn the_loop_of_the_page_does_not_wait_for_a_refresh_and_asks_github_again_when_it_is_over() {
+    let mut world = world!();
+    world.with_work();
+    let page = world.with_page();
+    let published = page.publish();
+    assert_eq!(published.code, Some(0), "{published:?}");
+    let asking = held(page.world, ANSWERS);
+    let before = looks(page.world);
+    let kept_before = kept(page.world);
+
+    let published = page.publish();
+    assert_eq!(published.code, Some(0), "{published:?}");
+    assert_eq!((looks(page.world), kept(page.world)), (before, kept_before), "it asked beside the other one");
+
+    drop(asking);
+    page.look();
+    assert_eq!(looks(page.world), before + 1, "the loop owed a look");
+    page.look();
+    assert_eq!(looks(page.world), before + 1, "and one only");
 }
 
 #[test]

@@ -255,8 +255,8 @@ impl app::Pulsar for Here<'_> {
     }
 
     fn refresh(&self, repo: &str) {
-        // The page's loop writes the same files while it holds this lock. The process ends itself when its input closes.
-        let Ok(Some(_alone)) = page::PageLock::hold(self.computer, false) else { return };
+        // It takes the repository's own lock, so the page's loop holds it up only while it asks about this one. The process
+        // ends itself when its input closes.
         let mut command = Process::new(&self.program);
         command.args(["status", "--all", "--refresh", repo]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
         std::os::unix::process::CommandExt::process_group(&mut command, 0);
