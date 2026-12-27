@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::process::{Command as Process, Stdio};
 use std::sync::{Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use base::computer::variable;
 use base::{Computer, Result, fail, routines};
@@ -19,6 +19,8 @@ use crate::terminal;
 const SERVE: [&str; 2] = ["open", "--serve"];
 /// How long the start screen waits for GitHub when it asks for fresh answers.
 const GITHUB: Duration = Duration::from_secs(20);
+/// How long what a look for repairs found holds. Each look asks GitHub many things.
+const REPAIRS_HOLD: Duration = Duration::from_secs(10 * 60);
 
 pub fn open(computer: &Computer) -> Result<()> {
     let Some(browser) = terminal::browser() else {
@@ -39,7 +41,7 @@ pub fn open(computer: &Computer) -> Result<()> {
 /// The process behind `open`. A test can make its time shorter, never longer.
 pub fn serve(computer: &Computer) -> Result<()> {
     let shorter = variable("PULSAR_APP_IDLE_SECONDS").and_then(|seconds| seconds.parse().ok()).map(Duration::from_secs);
-    let here = Here { computer, program: computer.running()?, repairs: Mutex::default() };
+    let here = Here { computer, program: computer.running()?, repairs: Mutex::default(), looked: Mutex::default() };
     app::serve(computer, &here, env!("CARGO_PKG_VERSION"), shorter.map_or(app::IDLE, |time| time.min(app::IDLE)))
 }
 
@@ -50,6 +52,8 @@ struct Here<'a> {
     computer: &'a Computer,
     program: PathBuf,
     repairs: Mutex<Repairs>,
+    /// When the repairs were looked for last.
+    looked: Mutex<Option<Instant>>,
 }
 
 /// The word of each repair in an address of the app.
@@ -75,6 +79,11 @@ impl Here<'_> {
 
     /// Look at each install for what pulsar can repair alone. It repairs nothing.
     fn look_for_repairs(&self, repos: &[(String, String)]) {
+        // Held during the look, so two tabs look once.
+        let mut looked = self.looked.lock().unwrap_or_else(PoisonError::into_inner);
+        if looked.is_some_and(|then| then.elapsed() < REPAIRS_HOLD) {
+            return;
+        }
         for (_, repo) in repos {
             let mut found = Vec::new();
             let mut hear = |line: doctor::Line| {
@@ -87,6 +96,7 @@ impl Here<'_> {
                 self.found().insert(repo.clone(), found);
             }
         }
+        *looked = Some(Instant::now());
     }
 }
 
@@ -156,7 +166,7 @@ impl app::Pulsar for Here<'_> {
         command.args(["status", "--all", "--refresh", repo]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
         std::os::unix::process::CommandExt::process_group(&mut command, 0);
         if let Ok(mut child) = command.spawn() {
-            let _ = base::programs::ends_by(&mut child, std::time::Instant::now() + GITHUB);
+            let _ = base::programs::ends_by(&mut child, Instant::now() + GITHUB);
             let _ = child.kill(); // one that ended needs none
             let _ = child.wait();
         }
