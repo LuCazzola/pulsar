@@ -79,7 +79,8 @@ fn from_a_link_with_not_now_to_the_drawn_code_takes_no_terminal() {
     assert_eq!(page(&app)["name"], "Vega");
     let off = app.post("/phones/page/off", &[("Repo", "demo")]);
     assert!(off["done"].as_str().is_some_and(|done| done.contains("gets no more state")), "{off}");
-    assert_eq!(page(&app)["repos"][0]["on"], false);
+    let shown = page(&app);
+    assert_eq!((&shown["set_up"], &shown["repos"][0]["on"]), (&json!(true), &json!(false)), "the devices are gone: {shown}");
 
     for answer in [asked, other, done, another, renamed, off, page(&app), json!(drawn)] {
         let answer = answer.to_string();

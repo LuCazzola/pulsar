@@ -149,7 +149,8 @@ fn on_the_page(computer: &Computer) -> Result<Value> {
     let repos: Vec<Value> = linked(computer).iter().map(|repo| json!({"repo": repo, "on": setup.shows(repo)})).collect();
     let mine = Identity::here(computer)?;
     let name = if mine.is_named { mine.name } else { String::new() };
-    Ok(json!({"set_up": !setup.repos().is_empty(), "repos": repos, "name": name}))
+    // A page with no repository on it still has its devices, so it counts as set up.
+    Ok(json!({"set_up": !setup.state_repo().is_empty(), "repos": repos, "name": name}))
 }
 
 /// One try of `pulsar page` for this repository. What it would ask at a terminal comes with the request: without it the
