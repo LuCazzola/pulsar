@@ -13,6 +13,7 @@ mod page;
 mod paint;
 mod phones;
 mod place;
+mod repositories;
 mod setup;
 mod show;
 mod sign_in;

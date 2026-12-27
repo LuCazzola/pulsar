@@ -4,6 +4,7 @@ use std::time::Duration;
 use base::computer::variable;
 use base::{Computer, Result, fail};
 
+use crate::repositories::Repositories;
 use crate::{phones, terminal};
 
 /// The words with which this program serves the app in the background.
@@ -29,5 +30,8 @@ pub fn open(computer: &Computer) -> Result<()> {
 pub fn serve(computer: &Computer) -> Result<()> {
     let shorter = variable("PULSAR_APP_IDLE_SECONDS").and_then(|seconds| seconds.parse().ok()).map(Duration::from_secs);
     let idle = shorter.map_or(app::IDLE, |time| time.min(app::IDLE));
-    app::serve(computer, env!("CARGO_PKG_VERSION"), idle, &|asked| phones::answer(computer, asked))
+    let repositories = Repositories::new();
+    let phones = |asked: app::Phones<'_>| phones::answer(computer, asked);
+    let screens = |asked| repositories.answer(computer, asked);
+    app::serve(computer, env!("CARGO_PKG_VERSION"), idle, &phones, &screens, &|| repositories.busy())
 }

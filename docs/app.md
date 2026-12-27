@@ -1,6 +1,6 @@
 # The local app
 
-`pulsar open` opens the app in the browser of this computer. After `pulsar install`, the app menu has its icon too. The app shows its version, the screen [Phones](#phones), and one place for each later screen.
+`pulsar open` opens the app in the browser of this computer. After `pulsar install`, the app menu has its icon too. The app shows its version, the screens [Repositories](#repositories) and [Phones](#phones), and one place for each later screen.
 
 It runs in the background, and stops after 30 minutes without a request from you. A second `pulsar open` opens one more tab, and the first tab goes on. With no screen, such as in a remote shell, the command says so and ends.
 
@@ -15,6 +15,17 @@ It runs in the background, and stops after 30 minutes without a request from you
 The file is in your home folder itself, because a browser in a snap reads no hidden folder. Not tried for real: no browser has opened the file, in a snap or not. Say in an issue when yours does not.
 
 [What the sign-in does not cover](safety.md#the-local-app).
+
+## Repositories
+
+- **Each linked repository** stands with its state, its squads and its account.
+- **Link one.** Give the whole path of its folder. The link is the one of `pulsar setup`, with the same questions and the same steps. A command that asks for a password or a login is not run: the app shows it, and you run it in a terminal. Then link the folder again, and it goes on there.
+- **The wait for your merge** goes on while the app runs. "Stop waiting" ends it, and a second link goes on from there.
+- **Pause and resume**, as `pulsar pause` and `pulsar resume`. A pause of pulsar itself shows its reason before you end it. The app does not end the wait for a usage limit.
+- **Changed settings**, as `pulsar accept`. Open each change, then say yes. When something was merged since you looked, nothing is accepted and you look again.
+- **Take it off this computer**, as `pulsar setup remove`. You see what goes and what stays before the yes.
+
+Not tried for real: the screen has not been looked at in a browser, and no repository on GitHub was linked from the app.
 
 ## Phones
 
@@ -42,14 +53,14 @@ A command for you is in the app, or stays in the terminal.
 | `pulsar list` | Not yet: the place Needs you (#439). |
 | `pulsar logs` | Not yet: the place Needs you (#439). |
 | `pulsar status` | Not yet: the place Needs you (#439). |
-| `pulsar pause` | Not yet: the place Needs you (#439). |
-| `pulsar resume` | Not yet: the place Needs you (#439). |
+| `pulsar pause` | Repositories. |
+| `pulsar resume` | Repositories. It does not end the wait for a usage limit. |
 | `pulsar stop` | Not yet: the place Needs you (#439). |
 | `pulsar set` | Not yet: the place Needs you (#439). |
-| `pulsar accept` | Not yet: the place Repositories (#440). |
+| `pulsar accept` | Repositories: open each change, then say yes. |
 | `pulsar account` | Not yet: the place Accounts (#444). |
 | `pulsar available` | Terminal only: it answers another program. |
-| `pulsar app` | Not yet: the place Repositories (#440). |
+| `pulsar app` | Repositories: a link makes the app where it is missing. A key from a file stays in the terminal. |
 | `pulsar agent` | Terminal only: it checks a file that you write. |
 | `pulsar team` | Terminal only: it writes and reads a file for a colleague. |
 | `pulsar verify` | Terminal only: it checks a checkout that you work in. |
@@ -58,7 +69,7 @@ A command for you is in the app, or stays in the terminal.
 | `pulsar show` | Terminal only: for an agent session. |
 | `pulsar page` | Phones: add a phone, see the devices, lock one out. The first set-up of the page stays in the terminal. |
 | `pulsar publish` | Terminal only: pulsar runs it by itself. |
-| `pulsar setup` | Not yet: the place Repositories (#440). |
+| `pulsar setup` | Repositories: link one, and take one off. `setup plan` and `setup status` stay in the terminal. |
 | `pulsar constellation` | Not yet: the place Needs you (#439). |
 | `pulsar place` | Not yet: the place Places (#442). |
 | `pulsar take-in` | Terminal only: for an agent session. |

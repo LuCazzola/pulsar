@@ -49,6 +49,66 @@ impl Phones<'_> {
 /// The program's part behind that screen. What it returns goes to the browser, so it holds no token and no secret.
 pub type Answers<'a> = dyn Fn(Phones<'_>) -> Result<Value> + Sync + 'a;
 
+/// What the screens Repositories and Link ask of this computer. Each word in it came from the browser.
+pub enum Repos {
+    /// Each linked repository.
+    List,
+    Pause {
+        repo: String,
+    },
+    /// `reason`: pulsar's own reason that the screen showed, "" for a person's pause.
+    Resume {
+        repo: String,
+        reason: String,
+    },
+    /// Look at the settings that wait for a yes.
+    Look {
+        repo: String,
+    },
+    /// Open one change of the look with this number.
+    Open {
+        look: String,
+        change: usize,
+    },
+    /// Use the settings of the look. `branch`: the new default branch that the person saw, "" without one.
+    Accept {
+        look: String,
+        branch: String,
+    },
+    /// What goes and what stays when the repository is taken off this computer. It changes nothing.
+    WhatGoes {
+        repo: String,
+    },
+    /// Take it off. `seen`: the hash of the text that the person said yes to.
+    Remove {
+        repo: String,
+        seen: String,
+    },
+    /// Start a link of the repository in this folder.
+    Link {
+        folder: String,
+    },
+    /// The steps of the link, and the question that waits.
+    Progress,
+    /// The person's answer to the question with this number.
+    Answer {
+        question: String,
+        yes: bool,
+    },
+    /// End the wait for the merge, or the question.
+    StopLink,
+}
+
+impl Repos {
+    /// Whether the answer needs GitHub or git, which can be slow or silent.
+    fn waits_for_github(&self) -> bool {
+        matches!(self, Repos::Look { .. } | Repos::Accept { .. } | Repos::WhatGoes { .. } | Repos::Remove { .. })
+    }
+}
+
+/// The program's part behind those screens.
+pub type ReposAnswers<'a> = dyn Fn(Repos) -> Result<Value> + Sync + 'a;
+
 /// Without a request for this long, the app stops.
 pub const IDLE: Duration = Duration::from_secs(30 * 60);
 /// How long a code opens a session.

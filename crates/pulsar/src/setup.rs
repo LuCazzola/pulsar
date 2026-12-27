@@ -292,7 +292,7 @@ fn exit(states: &[(&str, State)]) -> ExitCode {
 }
 
 /// The rights that the person's shell gives a new file, taken before the program closes them for its own.
-fn persons_umask() -> Mode {
+pub fn persons_umask() -> Mode {
     let persons = umask(Mode::from_raw_mode(0o077));
     umask(persons);
     persons

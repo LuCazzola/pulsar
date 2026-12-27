@@ -5,6 +5,7 @@
 
 mod account;
 mod alarms;
+mod app_repositories;
 mod commands;
 mod copies;
 mod coverage;

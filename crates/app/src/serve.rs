@@ -13,7 +13,7 @@ use base::text::sha256;
 use base::{Computer, Fault, Result, files};
 use serde_json::{Value, json};
 
-use crate::{Answers, Phones, drop_code, folder, name, notes, redeem, young};
+use crate::{Answers, Phones, Repos, ReposAnswers, drop_code, folder, name, notes, redeem, young};
 
 /// The one page that each may see. It does not name pulsar, and holds no data.
 const START: &str = include_str!("../web/start.html");
@@ -33,7 +33,14 @@ const STYLE: &str = include_str!("../web/app.css");
 const SWEEP: Duration = Duration::from_secs(1);
 
 /// Serve the app until no request of the person came for `idle`. When another one serves already, end at once.
-pub fn serve(computer: &Computer, version: &str, idle: Duration, phones: &Answers<'_>) -> Result<()> {
+pub fn serve(
+    computer: &Computer,
+    version: &str,
+    idle: Duration,
+    phones: &Answers<'_>,
+    repos: &ReposAnswers<'_>,
+    busy: &dyn Fn() -> bool,
+) -> Result<()> {
     let folder = folder(computer);
     let Some(_alone) = alone(&folder.join(name("lock")))? else { return Ok(()) };
     let port = folder.join(name("port"));
@@ -45,7 +52,7 @@ pub fn serve(computer: &Computer, version: &str, idle: Duration, phones: &Answer
     let door = Door::open().map_err(|error| Fault::new(format!("this computer opens no page: {error}")))?;
     files::write_private(&port, &door.port().to_string())?;
     let working = Arc::new(AtomicUsize::new(0));
-    let mut app = App { computer, version, phones, host: door.host(), sessions: HashSet::new(), working: working.clone() };
+    let mut app = App { computer, version, phones, repos, host: door.host(), sessions: HashSet::new(), working: working.clone() };
     let (used, swept) = (std::cell::Cell::new(Instant::now()), std::cell::Cell::new(Instant::now()));
     // What waits for GitHub is answered from a thread of its own, and the app ends only after it.
     thread::scope(|scope| {
@@ -62,7 +69,7 @@ pub fn serve(computer: &Computer, version: &str, idle: Duration, phones: &Answer
                     }
                 }
                 // What waits for GitHub is not cut off by the end of the app.
-                used.get().elapsed() >= idle && working.load(Ordering::SeqCst) == 0
+                used.get().elapsed() >= idle && working.load(Ordering::SeqCst) == 0 && !busy()
             },
             |asked, stream| {
                 if app.answer(scope, asked, stream) {
@@ -89,6 +96,7 @@ struct App<'a> {
     computer: &'a Computer,
     version: &'a str,
     phones: &'a Answers<'a>,
+    repos: &'a ReposAnswers<'a>,
     /// The one name that a request may have in `Host`.
     host: String,
     /// The hashes of the sessions that are open.
@@ -108,6 +116,10 @@ impl<'a> App<'a> {
             && (!asked.has("origin") || asked.header("origin") == Some(&format!("http://{}", self.host)));
         if here && asked.asks().1.starts_with("/phones") && self.has_session(&asked) {
             return self.answer_phones(scope, asked, stream);
+        }
+        let address = asked.asks().1;
+        if here && (address.starts_with("/repositories") || address.starts_with("/link")) && self.has_session(&asked) {
+            return self.answer_repos(scope, &asked, stream);
         }
         match asked.asks() {
             ("GET", "/") if here => {
@@ -153,6 +165,27 @@ impl<'a> App<'a> {
             if let Some(what) = asked_of_phones(method, address, &asked) {
                 tell(stream, phones(what));
             }
+        });
+        true
+    }
+
+    /// The requests of the screens Repositories and Link.
+    fn answer_repos<'s>(&self, scope: &'s Scope<'s, '_>, asked: &Request, stream: TcpStream) -> bool
+    where
+        'a: 's,
+    {
+        let (method, address) = asked.asks();
+        let Some(what) = asked_of_repos(method, address, asked) else { return refuse(stream) };
+        let repos = self.repos;
+        if !what.waits_for_github() {
+            tell(stream, repos(what));
+            return true;
+        }
+        let working = Working::start(&self.working);
+        // Without a thread the connection ends, and the screen says that the app does not answer.
+        let _ = thread::Builder::new().spawn_scoped(scope, move || {
+            let _working = working;
+            tell(stream, repos(what));
         });
         true
     }
@@ -209,6 +242,52 @@ fn asked_of_phones<'a>(method: &str, address: &str, asked: &'a Request) -> Optio
         ("POST", "/phones/form") => Phones::Form { name: name()? },
         ("POST", "/phones/add") => Phones::Add { name: name()?, token: asked.header("x-token")?, letters: asked.header("x-letters")? },
         ("POST", "/phones/lock-out") => Phones::LockOut { name: name()? },
+        _ => return None,
+    })
+}
+
+/// A header that the page sent percent-encoded, because it can hold any text. None without it, or when it is no text.
+fn words(asked: &Request, name: &str) -> Option<String> {
+    let mut left = asked.header(name)?.bytes();
+    let mut bytes = Vec::new();
+    while let Some(byte) = left.next() {
+        if byte != b'%' {
+            bytes.push(byte);
+            continue;
+        }
+        let digit = |one: Option<u8>| char::from(one?).to_digit(16);
+        let (high, low) = (digit(left.next())?, digit(left.next())?);
+        bytes.push(u8::try_from(16 * high + low).ok()?);
+    }
+    String::from_utf8(bytes).ok()
+}
+
+/// What a request of the screens Repositories and Link asks. None for any other method or address, or without one of
+/// its words.
+fn asked_of_repos(method: &str, address: &str, asked: &Request) -> Option<Repos> {
+    let word = |name: &str| words(asked, name);
+    let repo = || word("x-repo");
+    Some(match (method, address) {
+        ("GET", "/repositories") => Repos::List,
+        ("GET", "/link") => Repos::Progress,
+        // What changes something, or asks GitHub for the person, is never a plain look.
+        ("POST", "/repositories/pause") => Repos::Pause { repo: repo()? },
+        ("POST", "/repositories/resume") => Repos::Resume { repo: repo()?, reason: word("x-reason")? },
+        ("POST", "/repositories/look") => Repos::Look { repo: repo()? },
+        ("POST", "/repositories/open") => Repos::Open { look: word("x-look")?, change: word("x-change")?.parse().ok()? },
+        ("POST", "/repositories/accept") => Repos::Accept { look: word("x-look")?, branch: word("x-branch")? },
+        ("POST", "/repositories/what-goes") => Repos::WhatGoes { repo: repo()? },
+        ("POST", "/repositories/remove") => Repos::Remove { repo: repo()?, seen: word("x-seen")? },
+        ("POST", "/link/start") => Repos::Link { folder: word("x-folder")? },
+        ("POST", "/link/answer") => {
+            let yes = match word("x-yes")?.as_str() {
+                "yes" => true,
+                "no" => false,
+                _ => return None,
+            };
+            Repos::Answer { question: word("x-question")?, yes }
+        }
+        ("POST", "/link/stop") => Repos::StopLink,
         _ => return None,
     })
 }

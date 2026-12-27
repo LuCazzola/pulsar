@@ -17,3 +17,13 @@ h2 { margin: 0 0 .5rem; }
 .phones h3, .phones p, .phones a, .phones button { overflow-wrap: anywhere; }
 .phones svg { display: block; width: 100%; max-width: 22rem; }
 .letters { font: 1.4rem monospace; letter-spacing: .05em; }
+.repos article { border: 1px solid var(--line); border-radius: .5rem; padding: 0 1rem 1rem; margin-bottom: 1rem; }
+.repos label { display: block; margin: .5rem 0; }
+.repos input { display: block; box-sizing: border-box; width: 100%; max-width: 30rem; font: inherit; padding: .4rem .5rem; }
+.repos button { font: inherit; padding: .4rem .75rem; margin: .25rem .5rem .25rem 0; cursor: pointer; }
+.repos button:disabled { cursor: default; opacity: .5; }
+.repos .row { display: flex; flex-wrap: wrap; gap: .25rem; }
+.repos pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.repos code { display: block; }
+.repos h3, .repos p, .repos li, .repos code, .repos button { overflow-wrap: anywhere; }
+.repos .warning { border-left: 3px solid #d08700; padding-left: .75rem; }
