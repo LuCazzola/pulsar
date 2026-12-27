@@ -16,7 +16,8 @@ use crate::project::{Now, PREFIX, issue_of, not_pushed, whole_task};
 use crate::request::Request;
 use crate::{Desk, Name};
 
-const WORKFLOWS: &str = ".github/workflows/";
+/// What the CI is made of: a workflow runs both.
+const CI: [&str; 2] = [".github/workflows/", ".github/actions/"];
 
 /// What a session pushed, `{branch: commit}`, in the folder of its run.
 const SENT: &str = "sent.json";
@@ -197,7 +198,8 @@ impl Desk<'_> {
         if changed.is_empty() {
             return fail("this branch changes nothing yet");
         }
-        let of_the_ci: Vec<&str> = changed.iter().map(String::as_str).filter(|name| touches(name, WORKFLOWS)).collect();
+        let of_the_ci: Vec<&str> =
+            changed.iter().map(String::as_str).filter(|name| CI.iter().any(|folder| touches(name, folder))).collect();
         if !of_the_ci.is_empty() && of_the_ci.len() < changed.len() {
             return fail(format!("a change of the CI goes alone in its own pull request. Take {} out of this one", shown(&of_the_ci, 5)));
         }

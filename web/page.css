@@ -267,8 +267,9 @@ body:has(.space){background:#0b0e24 linear-gradient(170deg,#1b2250,#0b0e24) fixe
 .bad{color:#a3231c;font-weight:600}
 .card>.bad{background:#fdeeec;border-radius:14px;padding:12px 16px}
 
-/* While the bar with "Undo" shows, the page keeps room under its end: the bar never covers an action there. */
-#page:has(#toast>div) .foot{padding-bottom:84px}
+/* The page keeps room under its end for the bar with "Undo": the bar never covers an action there. The room stays when
+   the bar goes, or the actions would move under a finger that is on its way to one. */
+.foot{padding-bottom:84px}
 #toast{position:fixed;left:50%;bottom:max(20px,env(safe-area-inset-bottom));transform:translateX(-50%);width:min(92vw,460px);z-index:3}
 #toast div{background:#f4f6ff;color:#11163a;border-radius:14px;padding:8px 8px 8px 16px;min-height:60px;display:flex;align-items:center;gap:10px;box-shadow:0 8px 30px #0006}
 #toast span{flex:1;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}

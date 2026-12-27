@@ -1,11 +1,12 @@
 //! What `pulsar list`, `logs` and `status` show.
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use base::repository::Clone;
 use base::routines::{self, Routine};
 use base::text::{cut, json, plain_line};
-use base::{Computer, Fault, Result, Table, limit, local, pause, runs, set, tables, trouble};
+use base::{Computer, Fault, Result, Table, files, limit, local, pause, runs, set, tables, trouble};
 use github::branches::{self, Look};
 use github::data::Milestone;
 use github::lines::marks;
@@ -85,9 +86,15 @@ pub fn status(computer: &Computer, repo: &str) -> Result<()> {
             constellation(computer, routine, name)?;
         }
     }
-    match agent::named("").and_then(|agent| limit::until(computer, &agent.account(computer, repo)?)) {
-        Ok(Some(until)) => {
-            computer.tell(format!("its account waits until {}: a session reached the usage limit", limit::words(until)));
+    match agent::named("").and_then(|agent| limit::wait(computer, &agent.account(computer, repo)?)) {
+        Ok(Some(wait)) => {
+            // The person reads an end that they did not read before, so the line says why.
+            let back = if wait.jumped {
+                ". The clock of this computer went back since then: if it is wrong now, set it, or `pulsar resume` ends the wait"
+            } else {
+                ""
+            };
+            computer.tell(format!("its account waits until {}: a session reached the usage limit{back}", limit::words(wait.until)));
         }
         Ok(None) => {}
         Err(fault) => computer.warn(fault.to_string()),
@@ -239,15 +246,31 @@ fn ready_tasks(computer: &Computer, repo: &str, url: &str, clone: &Clone) {
 
 fn constellation(computer: &Computer, routine: &Routine, name: &str) -> Result<()> {
     let number = |routine: &Routine, key: &str| tables::get::<Option<i64>>(&routine.0, key).unwrap_or(1);
-    let last = last(computer, routine)?;
+    // A run that left no record is the last one. So nothing may be said of an older run as the last.
+    let unrecorded = no_record(computer, routine)?;
+    let last = match &unrecorded {
+        Some(_) => String::new(),
+        None => match last(computer, routine)? {
+            never if never == "never ran" => format!(", {never}"),
+            ran => format!(", last {ran}"),
+        },
+    };
     computer.tell(format!(
-        "\n{name}: {}, {}, {} run(s), {} round(s), {}",
+        "\n{name}: {}, {}, {} run(s), {} round(s){last}",
         if routine.enabled() { "on" } else { "off" },
         or(routine.text("schedule"), "started by hand"),
         number(routine, "runs"),
-        number(routine, "max_rounds"),
-        if last == "never ran" { last } else { format!("last {last}") }
+        number(routine, "max_rounds")
     ));
+    if let Some(folder) = unrecorded {
+        computer.tell(format!(
+            "  its last run left no record: see that the disk of {} has free space, then `pulsar run {}`",
+            folder.display(),
+            routine.id()
+        ));
+    } else if let Some(why) = why_not_started(computer, routine)? {
+        computer.tell(format!("  its last run did not start: {why}. When that is repaired: `pulsar run {}`", routine.id()));
+    }
     let lines = routine.lines();
     if !lines.is_empty() {
         let mark = |mark: &str| if mark.is_empty() { String::new() } else { format!(", for tasks with the label {mark}") };
@@ -279,6 +302,30 @@ fn constellation(computer: &Computer, routine: &Routine, name: &str) -> Result<(
         });
     }
     Ok(())
+}
+
+/// Why the last run did not start, when nothing runs now. A run that starts takes it away.
+fn why_not_started(computer: &Computer, routine: &Routine) -> Result<Option<String>> {
+    let Some(last) = runs::last(computer, routine.id())? else { return Ok(None) };
+    if last.text("outcome") != "preflight-failed" || runs::active(computer, routine)?.is_some() {
+        return Ok(None);
+    }
+    let why = last.text("summary").lines().next().unwrap_or("");
+    Ok((!why.is_empty()).then(|| plain_line(why).trim_end_matches('.').to_string()))
+}
+
+/// The folder of the last run, when nothing runs and it holds nothing. The record of a run of a constellation is all that its
+/// folder holds, so this one could not be written. A full disk is the usual reason, and then no other note can say it.
+fn no_record(computer: &Computer, routine: &Routine) -> Result<Option<PathBuf>> {
+    let Some(folder) = runs::of(computer, routine.id()).pop() else { return Ok(None) };
+    let empty = |folder: &Path| std::fs::read_dir(folder).is_ok_and(|mut inside| inside.next().is_none());
+    if !empty(&folder) || runs::active(computer, routine)?.is_some() {
+        return Ok(None);
+    }
+    // A run that just began holds this lock before it has its note.
+    let free = files::lock(computer, &format!("{}.lock", routine.id()), false)?.is_some();
+    // It can have ended with its record since the first look.
+    Ok((free && empty(&folder)).then_some(folder))
 }
 
 /// What of a repository binds the agents of everybody.

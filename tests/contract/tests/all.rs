@@ -12,6 +12,7 @@ mod commands;
 mod copies;
 mod coverage;
 mod desk_path;
+mod faults;
 mod github;
 mod goal;
 mod held;
@@ -37,6 +38,7 @@ mod runs;
 mod setup;
 mod state;
 mod stops;
+mod unreadable;
 mod update;
 
 #[path = "../found/app.rs"]
