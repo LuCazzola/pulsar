@@ -191,6 +191,65 @@ fn many_requests_and_open_connections_do_not_keep_the_person_out() {
     });
 }
 
+/// A killed app leaves its port behind, and a double click on the icon starts `open` twice. No tab may get that port: it
+/// can be another user's by now, and the tab brings the code.
+#[test]
+fn several_starts_after_a_killed_app_give_no_port_of_a_dead_one() {
+    let mut world = world!();
+    with_screen(&mut world, "60");
+    open(&world);
+    let folder = world.path("state/local-app");
+    let port_file = folder.join(format!("{}.port", version(&world)));
+    let tabs = || -> Vec<String> {
+        fs::read_to_string(world.path("browsed")).expect("the browser was called").lines().map(str::to_string).collect()
+    };
+    for round in 0..40 {
+        kill_the_app(&world);
+        assert!(port_file.is_file(), "a killed app leaves its port behind");
+        // A port where nothing listens, so that a tab that gets it shows.
+        fs::write(&port_file, "1").expect("the port");
+        let before = tabs().len();
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| assert_eq!(world.pulsar(&["open"]).code, Some(0)));
+            }
+        });
+        let new = tabs().split_off(before);
+        assert_eq!(new.len(), 4, "round {round}");
+        let now = fs::read_to_string(&port_file).expect("the port of the app");
+        assert_ne!(now, "1", "round {round}: no new app came up");
+        for tab in new {
+            // The app that comes up takes each older code away, with its file.
+            let text = fs::read_to_string(&tab).unwrap_or_else(|error| panic!("round {round}: the file of a tab is gone: {error}"));
+            assert!(text.contains(&format!("url=http://127.0.0.1:{now}/#")), "round {round}: a tab not at {now}: {text}");
+        }
+    }
+    kill_the_app(&world);
+}
+
+/// End the app of this case as a crash does, and wait until it is gone. Its environment names the folder of the case.
+fn kill_the_app(world: &World) {
+    let ours = format!("PULSAR_HOME={}", world.path("state").display());
+    let apps = || -> Vec<i32> {
+        let all = fs::read_dir("/proc").expect("the processes").flatten();
+        let ids = all.filter_map(|process| process.file_name().to_str()?.parse::<i32>().ok());
+        ids.filter(|id| {
+            let read = |name: &str| fs::read(format!("/proc/{id}/{name}")).unwrap_or_default();
+            read("cmdline").ends_with(b"\0open\0--serve\0") && read("environ").split(|byte| *byte == 0).any(|one| one == ours.as_bytes())
+        })
+        .collect()
+    };
+    for id in apps() {
+        let id = rustix::process::Pid::from_raw(id).expect("a process");
+        let _ = rustix::process::kill_process(id, rustix::process::Signal::KILL); // it can have ended by itself
+    }
+    let end = Instant::now() + Duration::from_secs(10);
+    while !apps().is_empty() {
+        assert!(Instant::now() < end, "the app goes on");
+        sleep(Duration::from_millis(5));
+    }
+}
+
 /// Covers: open
 #[test]
 fn the_app_stops_by_itself() {

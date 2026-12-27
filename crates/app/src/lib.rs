@@ -41,8 +41,9 @@ fn name(ending: &str) -> String {
     format!("{}.{ending}", env!("CARGO_PKG_VERSION"))
 }
 
-/// The port of the app that runs. None when none does: who serves holds a lock, which ends with its process.
-pub fn running(computer: &Computer) -> Result<Option<u16>> {
+/// The port of the app that runs. None when none does: who serves holds a lock, which ends with its process. This look
+/// takes that lock for a moment, so two looks at once would each take the other for an app: only [`start`] looks.
+fn running(computer: &Computer) -> Result<Option<u16>> {
     if files::lock_at(&folder(computer).join(name("lock")), false)?.is_some() {
         return Ok(None);
     }
@@ -51,6 +52,8 @@ pub fn running(computer: &Computer) -> Result<Option<u16>> {
 
 /// The port of the app. One that does not run is started: `program` with `words`, which calls [`serve`].
 pub fn start(computer: &Computer, program: &Path, words: &[&str]) -> Result<u16> {
+    // One start at a time, so only an app can hold the lock of the app while a start looks at it.
+    let _one = files::lock_at(&folder(computer).join(name("start")), true)?;
     if let Some(port) = running(computer)? {
         return Ok(port);
     }
@@ -76,7 +79,7 @@ pub fn start(computer: &Computer, program: &Path, words: &[&str]) -> Result<u16>
 /// The port of an app that was killed can be somebody else's now, so its file goes. Another app can have come up since
 /// the look, and without its file nobody would find it again. So only who holds the lock of the app removes it.
 fn forget_port(computer: &Computer) -> Result<()> {
-    if let Some(_alone) = serve::alone(&folder(computer).join(name("lock")))? {
+    if let Some(_alone) = files::lock_at(&folder(computer).join(name("lock")), false)? {
         files::remove(&folder(computer).join(name("port")))?;
     }
     Ok(())
