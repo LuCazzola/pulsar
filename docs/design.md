@@ -47,6 +47,8 @@ The last three versions stay. A session keeps the version that it started with. 
 - `base::consent` has the one rule about links at pulsar's own files. After the setup's merge, the gate `settings` compares the merge with what the setup wrote.
 - `base::places` is the one check of what `[sandbox]` may open. Setup, sync, the session's policy and doctor use it.
 
+**Silent is not slow.** A `git` or a `gh` that asks GitHub is ended after 30 seconds in which it and all that it started bring nothing: no word, no byte to or from a file or a pipe, and no work of the processor. One that still brings data goes on to the limits of its total time (`base::programs`). `curl` inside git receives outside what Linux counts, so what git passes on to its own pipes shows the life of an HTTPS transfer. A call that was ended is made again only where a second one does no harm: a fetch, a clone and the forward-only update of a collection branch.
+
 **A cut session** (a spent limit, a timeout) goes on where it stopped, three times at most. It does so only when nothing that decides what runs was changed in that copy (`session::cut`). The protocol does not depend on it: agents push after each green step.
 
 - **A checked-out branch is no change.** The protected files may be those of one commit that the runner fetched: the default branch, or a branch of the agents.

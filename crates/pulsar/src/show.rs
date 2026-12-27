@@ -6,7 +6,7 @@ use std::time::Duration;
 use base::repository::Clone;
 use base::routines::{self, Routine};
 use base::text::{cut, json, plain_line};
-use base::{Computer, Fault, Result, Table, files, limit, local, pause, runs, set, tables, trouble};
+use base::{Computer, Fault, Result, Table, files, limit, local, pause, programs, runs, set, tables, trouble};
 use github::branches::{self, Look};
 use github::data::Milestone;
 use github::lines::marks;
@@ -68,6 +68,18 @@ pub fn logs(computer: &Computer, id: &str, most: usize) -> Result<()> {
 
 /// What the agents run with now. A setting on a branch does nothing until it is merged, and nothing else says so.
 pub fn status(computer: &Computer, repo: &str) -> Result<()> {
+    let done = team(computer, repo);
+    // At the end: what was asked above can have got an answer. A fault above is often this silence, and the line says so.
+    let silent = programs::silent(computer);
+    if let Some(since) = silent.iter().map(|(_, since)| *since).min() {
+        let programs: Vec<String> = silent.iter().map(|(program, _)| format!("`{program}`")).collect();
+        let since = limit::words(since);
+        computer.tell(format!("\nGitHub does not answer: no word to {} since {since}. The next run asks again", programs.join(" and ")));
+    }
+    done
+}
+
+fn team(computer: &Computer, repo: &str) -> Result<()> {
     // A setup that failed after its merge made no routine yet, and its reason is all there is to say.
     let setup = trouble::under(computer, repo, "setup");
     if !setup.is_empty() {
@@ -78,7 +90,13 @@ pub fn status(computer: &Computer, repo: &str) -> Result<()> {
     }
     let here = routines::by_id(computer, repo)?;
     let url = here.values().next().map_or("", |routine| routine.text("url"));
-    let clone = Clone::open(computer, repo, url)?;
+    // After a silence, `status` asks once: each try could take as long again.
+    let mut asking = computer.without_github();
+    asking.as_fetched = false;
+    if !programs::silent(computer).is_empty() {
+        asking.fetch_retries.clear();
+    }
+    let clone = Clone::open(&asking, repo, url)?;
     let paused = if pause::on(computer, repo) { "paused" } else { "not paused" };
     computer.tell(format!("{repo}: {paused}. Your team, with the settings of `{}`:", clone.default));
     for routine in here.values() {
