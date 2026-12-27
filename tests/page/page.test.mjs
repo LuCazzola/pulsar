@@ -747,16 +747,29 @@ function cardCases() {
     }
     assert.deepEqual(page.errors, []);
   };
+  // What is wrong with the actions at the end of the page: one that breaks, is lower than a finger, or leaves the screen.
+  const ends = (page, width) => page.js(`[...document.querySelectorAll('.ways > button, .ways > a, .ways summary')].map(e => [e, e.getBoundingClientRect()])
+    .filter(([e, r]) => r.right > ${width}.5 || r.left < -0.5 || r.height < 44 || r.height > 46 || e.scrollWidth > e.clientWidth + 1)
+    .map(([e, r]) => [e.textContent, Math.round(r.left), Math.round(r.width), Math.round(r.height), e.scrollWidth, e.clientWidth].join(' '))`);
   it('the buttons of each group stand on one line, at 320, 390 and 1200 pixels', async t => {
+    // The demo's end of the page has two actions only, so the one of a signed page, with four, is measured here.
+    const signedIn = await signed(t);
+    for (const width of [320, 390, 1200]) {
+      await signedIn.call('Emulation.setDeviceMetricsOverride', {width, height: 900, deviceScaleFactor: 1, mobile: width < 700});
+      await signedIn.wait(`!!document.querySelector('.ways .more') === ${width < 340}`);
+      assert.deepEqual(await ends(signedIn, width), [], `the end of a signed page at ${width}`);
+    }
+    await signedIn.call('Emulation.setDeviceMetricsOverride', {width: 390, height: 900, deviceScaleFactor: 1, mobile: true});
+    await signedIn.press('Forget this device');
+    await signedIn.says('Tap again to forget');
+    assert.deepEqual(await ends(signedIn, 390), [], 'the end of a signed page at 390, after one tap on forget');
     for (const width of [320, 390, 1200]) await demo(t, width, async (page, where) => {
       const broken = await page.js(`[...document.querySelectorAll('.act, .hd, .count, .ways')].filter(group => {
         const boxes = [...group.children].map(e => e.getBoundingClientRect()).filter(r => r.width);
         return boxes.length && Math.max(...boxes.map(r => r.top)) >= Math.min(...boxes.map(r => r.bottom));
       }).map(e => e.outerHTML.slice(0, 160))`);
       assert.deepEqual(broken, [], `more than one row: ${where}`);
-      // No action of the end of the page breaks, none is lower than a finger, and none leaves the screen.
-      const ends = await page.js(`[...document.querySelectorAll('.ways > button, .ways > a, .ways summary')].filter(e => { const r = e.getBoundingClientRect(); return r.right > ${width}.5 || r.height < 44 || r.height > 46 || e.scrollWidth > e.clientWidth + 1; }).map(e => e.textContent)`);
-      assert.deepEqual(ends, [], `the end of the page: ${where}`);
+      assert.deepEqual(await ends(page, width), [], `the end of the page: ${where}`);
     });
   });
   it('text and buttons have a contrast of 4.5 to 1, by day and by night, and switches and More work with the keyboard', async t => {

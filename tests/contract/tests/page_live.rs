@@ -53,7 +53,7 @@ fn the_suite_of_the_page() {
     // error. A case of a suite is indented, and stands before the suite's own line, which says only a count.
     let lines: Vec<&str> = said.lines().collect();
     let is_failed = |line: &str| line.contains('✖') || line.trim_start().starts_with("not ok");
-    let start = |at: usize| lines[at..lines.len().min(at + 9)].iter().copied();
+    let start = |at: usize| lines[at..lines.len().min(at + 24)].iter().copied();
     let failed: Vec<&str> = (0..lines.len()).filter(|at| is_failed(lines[*at])).flat_map(start).take(90).collect();
     assert!(done.status.success(), "a case of tests/page/ failed:\n{}", failed.join("\n"));
     assert!(count("pass ").is_some_and(|passed| passed >= 37), "too few cases ran: {said}");
