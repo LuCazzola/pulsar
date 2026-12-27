@@ -68,7 +68,7 @@ function repositoriesScreen(screen) {
       linkPart(link, now, act);
       if (!now.running && now.steps.length) await draw();
     }
-    if (now.running && !polling && screen.isConnected !== false) {
+    if (now.running && !polling && whole.isConnected !== false) {
       polling = true;
       setTimeout(() => {
         polling = false;
