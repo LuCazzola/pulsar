@@ -287,7 +287,7 @@ fn silent_fetch(world: &World) {
     world.program("git", &format!("case \" $* \" in *\" fetch \"*) sleep 60 & echo $! > {left}; wait ;; esac; exec /usr/bin/git \"$@\""));
 }
 
-/// Covers: run, status
+/// Covers: status
 #[test]
 fn a_silent_git_fetch_is_ended_leaves_no_child_and_is_told_until_github_answers() {
     let mut world = world!();
