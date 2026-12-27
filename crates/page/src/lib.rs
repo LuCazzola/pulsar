@@ -30,6 +30,7 @@ pub mod keep;
 mod known;
 pub mod medium;
 mod merge_ask;
+pub mod overview;
 mod plain;
 pub mod publish;
 pub mod qr;
@@ -50,7 +51,7 @@ mod words;
 pub use goal::{Cause, Goal};
 pub use jobs_view::facts_of as job_facts;
 pub use jobs_view::without_private as job_text;
-pub use known::{first_goal, note_question, open_questions};
+pub use known::{Age, first_goal, note_question, open_questions};
 pub use publish::{PageLock, PageLoop, Work};
 pub use state::{available, shown_talks};
 

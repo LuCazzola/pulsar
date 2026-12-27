@@ -115,6 +115,31 @@ fn last_said(file: &std::path::Path) -> Known {
     known
 }
 
+/// How old the questions of the last answer are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Age {
+    /// GitHub gave them a few minutes ago.
+    Current,
+    /// GitHub did not answer since, or nobody asked for a while.
+    Old,
+    /// There is no answer that can be read.
+    Never,
+}
+
+/// What GitHub said last, and how old that is. It asks nothing.
+pub(crate) fn last(computer: &Computer, repo: &str) -> (Known, Age) {
+    let folder = computer.state.join("page").join(repo);
+    let (file, note) = (folder.join("github.json"), files::note(&folder.join("github.note")));
+    let number = |key: &str| note.get(key).and_then(Value::as_f64).unwrap_or(0.0);
+    let read = serde_json::from_value::<Known>(Value::Object(files::note(&file)));
+    let age = match read {
+        Err(_) => Age::Never,
+        Ok(_) if seconds_now() - number("at") <= OLD_SECONDS && number("failed") <= number("at") => Age::Current,
+        Ok(_) => Age::Old,
+    };
+    (last_said(&file), age)
+}
+
 /// What GitHub said last, for the page's loop, which looks each minute: it asks again only when something changed or the
 /// answer is old, and `again` says that something did.
 pub(crate) fn kept(computer: &Computer, repo: &str, url: &str, again: bool) -> Result<Known> {
