@@ -1390,6 +1390,9 @@ fn the_person_changes_the_branches_of_a_goal_and_a_session_does_not() {
     let way = |world: &World, branch: &str| world.pulsar(&["milestone", "way", "3", "--branch", branch]).code;
     assert_ne!(way(&world, "main"), Some(0), "the default branch collects no work");
     assert_ne!(way(&world, "agents/pulsar/a..b"), Some(0));
+    let name_of = |signs: usize| format!("agents/pulsar/{}", "a".repeat(signs - "agents/pulsar/".len()));
+    let long = world.pulsar(&["milestone", "way", "3", "--branch", &name_of(121)]);
+    assert!(long.code != Some(0) && long.err.contains("120 signs"), "{long:?}");
     world.set("PULSAR_CAN", "code");
     assert_ne!(way(&world, "agents/pulsar/rust"), Some(0), "a session writes no milestone");
     assert!(written(&world).is_empty(), "{:#?}", written(&world));
