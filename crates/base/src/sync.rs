@@ -83,8 +83,9 @@ pub fn is_verified(config: &Table) -> bool {
 }
 
 pub fn repository(computer: &Computer, repo: &str, url: &str) -> Result<()> {
-    let clone = Clone::open(computer, repo, url)?;
-    if let Some(now) = clone.moved_default() {
+    // Without GitHub this works from the last fetch. The next sync that may ask looks for what is new.
+    let clone = if computer.as_fetched { Clone::as_fetched(computer, repo)? } else { Clone::open(computer, repo, url)? };
+    if let Some(now) = (!computer.as_fetched).then(|| clone.moved_default()).flatten() {
         return fail(format!(
             "GitHub's default branch is `{now}` now, and this computer works with `{}`: the settings and the protection of the two differ. \
              Look at who changed it, then run `pulsar accept` in a terminal",

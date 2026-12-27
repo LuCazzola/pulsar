@@ -494,6 +494,10 @@ pub fn check(computer: &Computer, clone: &Clone) -> Result<()> {
         return trouble::note(computer, repo, KEY, "", None);
     }
     let changed = in_short(&before.settings, &now, 300);
+    if computer.as_fetched {
+        // Only GitHub's record can say who changed them. So nothing is taken and nothing is noted here.
+        return fail(format!("settings of the repository changed, and the next look at GitHub says by whom: {changed}"));
+    }
     let why = match not_mine(clone, &before.commit, &head) {
         Ok(None) => {
             keep(computer, repo, &head, &now)?;

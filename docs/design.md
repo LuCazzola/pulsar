@@ -377,6 +377,8 @@ A move from an older layout is still a text in `/pulsar:init`, with `pulsar comp
 - An answer is posted as the person's own comment, never as the app's.
 - A look each minute, and each 5 seconds during an interview. An unchanged branch costs nothing of GitHub's limit.
 
+**A request of the person at this computer** (`requests::local_request`) has the same body, is read by the same `shape` and does the same act as one of the page. It is for a program that the person started, and there is no command for it. It differs in four ways. Who asks is the program that calls, not a seal and GitHub's record of a push. It takes no `page.lock`: each write of the notes, from both ways, takes a short lock of its own. It waits for GitHub only where the act needs it: the rest works from the last fetch. Such an act asks GitHub for the login first, for 10 seconds, so a silent GitHub changes nothing. Then it waits 60 seconds at most, and says that the act goes on. And it starts a `page-look` when a talk or a planner waits, because a repository with no phone page has no timer that would.
+
 **A question** (`pulsar ask`) needs a context of 40 to 120 words, and the effect of each choice. The person must be able to answer from the page alone.
 
 **A milestone talk** is one session of the planner's coding agent, resumed for each answer. It has a copy of the default branch, no git data, no login, and tools that only read. The runner creates the milestone, after the person's yes. Limits: 3 open talks, 40 questions, 7 minutes for an answer, 24 hours of silence.

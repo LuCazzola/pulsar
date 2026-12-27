@@ -27,6 +27,8 @@ pub struct Computer {
     hushed: AtomicBool,
     /// How a line looks at a terminal. Without it, and everywhere else, a line goes out as it is.
     look: OnceLock<fn(&str) -> String>,
+    /// Nothing may wait for GitHub: what reads the default branch takes it as the last fetch left it.
+    pub as_fetched: bool,
 }
 
 /// A variable of the environment that is set and not empty.
@@ -57,7 +59,15 @@ impl Computer {
 
     pub fn at(home: &Path, state: PathBuf, config: PathBuf, timer: Systemd, fetch_retries: Vec<u64>) -> Computer {
         let (aside, hushed) = (AtomicBool::new(false), AtomicBool::new(false));
-        Computer { home: home.into(), state, config, timer, fetch_retries, aside, hushed, look: OnceLock::new() }
+        Computer { home: home.into(), state, config, timer, fetch_retries, aside, hushed, look: OnceLock::new(), as_fetched: false }
+    }
+
+    /// The same computer for one act that must not wait for GitHub, with words of its own that another thread does not hush.
+    pub fn without_github(&self) -> Computer {
+        let timer = Systemd { units: self.timer.units.clone(), live: self.timer.live };
+        let mut copy = Computer::at(&self.home, self.state.clone(), self.config.clone(), timer, self.fetch_retries.clone());
+        copy.as_fetched = true;
+        copy
     }
 
     /// The state and the keys are this person's alone, whatever umask the shell or the timer has.
