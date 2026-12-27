@@ -28,8 +28,10 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use base::constellations::{self, Action};
+use base::programs::{end_of, find};
 use base::runs::After;
 use base::set::{self, Change};
+use base::text::quoted;
 use base::{Computer, Result, fail, install, pause, release, routines, sync};
 use clap::{Parser, Subcommand};
 use github::download;
@@ -406,7 +408,11 @@ fn run(computer: &Arc<Computer>, command: Command) -> Result<ExitCode> {
         Command::Install | Command::Update { .. } if base::computer::in_session_of_an_agent() => {
             return fail("`pulsar install` and `pulsar update` are the owner's; an agent session does not run them");
         }
-        Command::Install => install::install(computer)?.ends(),
+        Command::Install => {
+            let icon = install::install(computer)?;
+            next_step(computer, icon);
+            ExitCode::SUCCESS
+        }
         Command::Update { back: true, .. } => install::back(computer)?.ends(),
         Command::Update { after: true, .. } => update::after(computer)?.ends(),
         Command::Update { .. } => install::update(computer, &download::file, release::KEYS)?.ends(),
@@ -522,6 +528,25 @@ fn run(computer: &Arc<Computer>, command: Command) -> Result<ExitCode> {
             unreachable!("main answers for a guard and a hook")
         }
     })
+}
+
+/// The last line of `pulsar install`: what the person does next. Inside a checkout there is none, because the installer
+/// goes on with the setup there.
+fn next_step(computer: &Computer, icon: bool) {
+    let mut checkout = std::process::Command::new("git");
+    checkout.args(["rev-parse", "--show-toplevel"]);
+    if end_of(checkout, None).ok {
+        return;
+    }
+    if icon && terminal::browser().is_some() {
+        computer.tell("Open Pulsar from your app menu, and link your repository there.");
+        return;
+    }
+    let installed = computer.installed();
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let named = find("pulsar", &path).is_some_and(|found| base::claude_code::same(&found, &installed));
+    let program = if named { "pulsar".into() } else { quoted(&installed.to_string_lossy()) };
+    computer.tell(format!("Go to the folder of your repository and run: {program} setup"));
 }
 
 /// How a command that met no fault ends: `false` is a command that already said why it did not do its work.

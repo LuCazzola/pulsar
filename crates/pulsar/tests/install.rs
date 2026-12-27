@@ -47,6 +47,8 @@ impl Here {
 
     fn command(&self, program: &Path) -> Command {
         let mut command = Command::new(program);
+        // A test starts inside the checkout of pulsar, and an install inside a checkout says no next step.
+        command.current_dir(self.path(""));
         command.env_clear().env("HOME", self.path("home")).env("PATH", format!("{}:/usr/bin:/bin", self.path("bin").display()));
         command.env("PULSAR_HOME", self.path("state")).env("PULSAR_CONFIG", self.path("config")).stdin(Stdio::null());
         command
@@ -64,6 +66,78 @@ impl Here {
     /// Which program of the plugin was told to install itself.
     fn told(&self) -> Option<String> {
         fs::read_to_string(self.path("home/installs")).ok().map(|text| text.trim().to_string())
+    }
+}
+
+const APP: &str = "Open Pulsar from your app menu, and link your repository there.";
+const TERMINAL: &str = "Go to the folder of your repository and run: ";
+
+/// The last line of a `pulsar install` with these variables, which met no fault.
+fn last_line(here: &Here, program: &Path, variables: &[(&str, &str)]) -> String {
+    fs::create_dir_all(here.path("home")).expect("a home");
+    let done = here.command(program).arg("install").envs(variables.iter().copied()).output().expect("it starts");
+    assert!(done.status.success(), "{}", text(&done));
+    String::from_utf8_lossy(&done.stdout).lines().last().unwrap_or_default().to_string()
+}
+
+#[test]
+fn an_install_on_a_desktop_ends_with_the_app_menu_also_the_second_time() {
+    let here = Here::new();
+    here.program("bin/xdg-open", "exit 0");
+    for screen in ["DISPLAY", "WAYLAND_DISPLAY"] {
+        assert_eq!(last_line(&here, Path::new(MINE), &[(screen, ":0")]), APP, "{screen}");
+    }
+    assert_eq!(last_line(&here, &here.path("state/bin/pulsar"), &[("DISPLAY", ":0")]), APP, "the installed program");
+}
+
+/// The command works as it stands: by its name where a terminal finds it, else by its file.
+#[test]
+fn an_install_with_no_desktop_ends_with_the_command_of_the_setup() {
+    let here = Here::new();
+    here.program("bin/xdg-open", "exit 0");
+    let installed = here.path("state/bin/pulsar");
+    let by_file = format!("{TERMINAL}{} setup", installed.display());
+    assert_eq!(last_line(&here, Path::new(MINE), &[]), by_file, "no screen");
+    assert_eq!(last_line(&here, Path::new(MINE), &[("DISPLAY", ":0"), ("SSH_CONNECTION", "far")]), by_file, "a remote shell");
+
+    let path = format!("{}:/usr/bin:/bin:{}", here.path("bin").display(), here.path("home/.local/bin").display());
+    assert_eq!(last_line(&here, Path::new(MINE), &[("PATH", &path)]), format!("{TERMINAL}pulsar setup"));
+
+    // A path that the shell would split or read is one word there.
+    let odd = here.path("a state's folder");
+    let line = last_line(&here, Path::new(MINE), &[("PULSAR_HOME", odd.to_str().expect("a text"))]);
+    let command = line.strip_prefix(TERMINAL).and_then(|words| words.strip_suffix(" setup")).expect("the command");
+    let done = here.command(Path::new("/bin/sh")).args(["-c", &format!("printf %s {command}")]).output().expect("sh starts");
+    assert_eq!(String::from_utf8_lossy(&done.stdout), odd.join("bin/pulsar").to_str().expect("a text"), "{line}");
+}
+
+#[test]
+fn an_install_with_no_icon_of_its_own_names_no_app_menu() {
+    let here = Here::new();
+    here.program("bin/xdg-open", "exit 0");
+    let entry = here.path("home/.local/share/applications/pulsar.desktop");
+    fs::create_dir_all(entry.parent().expect("its folder")).expect("a folder");
+    fs::write(&entry, "[Desktop Entry]\nName=Another\n").expect("a file of another program");
+    let another = last_line(&here, Path::new(MINE), &[("DISPLAY", ":0")]);
+    assert!(another.starts_with(TERMINAL), "another program's file: {another}");
+
+    // A folder in its place: the icon cannot be made.
+    fs::remove_file(&entry).expect("that file");
+    fs::create_dir(&entry).expect("a folder");
+    let none = last_line(&here, Path::new(MINE), &[("DISPLAY", ":0")]);
+    assert!(none.starts_with(TERMINAL), "no icon: {none}");
+}
+
+/// There the installer goes on with the setup, so a line about the app menu would contradict it.
+#[test]
+fn an_install_inside_a_checkout_says_no_next_step() {
+    let here = Here::new();
+    here.program("bin/xdg-open", "exit 0");
+    let made = here.command(Path::new("git")).args(["init", "-q"]).status().expect("git starts");
+    assert!(made.success());
+    for screen in [&[][..], &[("DISPLAY", ":0")][..]] {
+        let line = last_line(&here, Path::new(MINE), screen);
+        assert!(line != APP && !line.starts_with(TERMINAL), "{line}");
     }
 }
 
