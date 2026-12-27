@@ -49,8 +49,12 @@ fn the_suite_of_the_page() {
         show(&done.stdout);
         show(&done.stderr);
     }
-    // The CI shows a session only the end of its log, so the failed case goes into the message.
-    let failed: Vec<&str> = said.lines().skip_while(|line| !line.contains('✖') && !line.starts_with("not ok")).take(60).collect();
+    // The CI shows a session only the end of its log, so the failed cases go into the message: the start of each, with its
+    // error. A case of a suite is indented, and stands before the suite's own line, which says only a count.
+    let lines: Vec<&str> = said.lines().collect();
+    let is_failed = |line: &str| line.contains('✖') || line.trim_start().starts_with("not ok");
+    let start = |at: usize| lines[at..lines.len().min(at + 24)].iter().copied();
+    let failed: Vec<&str> = (0..lines.len()).filter(|at| is_failed(lines[*at])).flat_map(start).take(90).collect();
     assert!(done.status.success(), "a case of tests/page/ failed:\n{}", failed.join("\n"));
     assert!(count("pass ").is_some_and(|passed| passed >= 37), "too few cases ran: {said}");
     assert_eq!([count("fail "), count("skipped "), count("todo ")], [Some(0); 3], "a case was skipped: {said}");
