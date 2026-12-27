@@ -5,7 +5,7 @@ const NICKNAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 // The characters that open the code are made here, so no answer of the program holds them. 256 is 8 times 32.
 const newLetters = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), (byte) => LETTERS[byte % 32]).join("");
 
-const phoneTell = (place, text) => place.replaceChildren(element("p", text));
+const phoneTell = (place, text) => place.replaceChildren(prose("p", text));
 const phoneButton = (text, click, type = "button") => {
   const made = element("button", text);
   made.type = type;
@@ -22,16 +22,6 @@ const phoneField = (label, type) => {
   whole.append(input);
   return [whole, input];
 };
-// A link goes to GitHub or nowhere.
-const toGitHub = (text, address) => {
-  if (!String(address).startsWith("https://github.com/")) return element("p", text);
-  const made = element("a", text);
-  made.href = address;
-  made.target = "_blank";
-  made.rel = "noopener noreferrer";
-  return made;
-};
-
 async function phones(method, address, headers) {
   const answer = JSON.parse(await (method === "GET" ? window.get(address, headers) : window.post(address, headers)));
   if (answer.fault) throw new Error(answer.fault);
@@ -65,11 +55,14 @@ function deviceList(found, lock) {
   const list = element("ul");
   for (const one of found.devices) {
     const item = element("li");
+    const out = phoneButton("Lock out", () => lock(one.name));
+    out.className = "halt single";
+    out.setAttribute("aria-label", "Lock out " + one.name);
     item.append(
       element("strong", one.name),
       element("span", "token ends " + one.ends + " · " + (STANDING[one.standing] || "not known")),
       element("span", "last sign of life: " + one.last),
-      phoneButton("Lock out " + one.name, () => lock(one.name)),
+      out,
     );
     list.append(item);
   }
@@ -82,7 +75,7 @@ function deviceList(found, lock) {
     );
     list.append(item);
   }
-  if (!list.children.length) return element("p", "No phone or browser has signed in from this computer.");
+  if (!list.children.length) return element("p", "No phone or browser has signed in from this computer. Add one with the form.");
   return list;
 }
 
@@ -97,9 +90,8 @@ function computerList(found) {
 }
 
 async function showPhones(place) {
-  const box = element("div");
-  box.className = "phones";
-  place.append(box);
+  const whole = classed(element("div"), "phones");
+  place.append(whole);
   const adding = element("div"), asked = element("div"), devices = element("div"), computers = element("div");
   devices.setAttribute("aria-live", "polite");
   asked.setAttribute("aria-live", "polite");
@@ -125,18 +117,19 @@ async function showPhones(place) {
       element("li", "The page gets a new secret. No old device and no old request does anything here any more."),
       element("li", follows.others.length ? "These devices must scan a new code: " + follows.others.join(", ") + "." : "No other device in this list has to scan a new code."),
       element("li", "A device that signed in from another computer must scan a new code too."),
-      element("li", "Each other computer of yours needs the new code: run `pulsar page --code` here."),
+      prose("li", "Each other computer of yours needs the new code: run `pulsar page --code` here."),
       element("li", "You delete the token " + follows.token + " on GitHub. Pulsar cannot delete it."),
     );
-    const keep = phoneButton("No, keep " + name, () => asked.replaceChildren());
-    const yes = phoneButton("Yes, lock out " + name, async () => {
+    const keep = phoneButton("No, keep it", () => asked.replaceChildren());
+    keep.setAttribute("aria-label", "No, keep " + name);
+    const yes = phoneButton("Yes, lock out", async () => {
       yes.disabled = keep.disabled = true;
       asked.append(element("p", "Locking out " + name + ". This waits for GitHub."));
       try {
         const done = await phones("POST", "/phones/lock-out", {"X-Name": name});
         asked.replaceChildren(
           element("p", name + " is locked out. Now delete the token " + done.token + " on GitHub."),
-          toGitHub("Open the tokens on GitHub", done.tokens),
+          githubLink("Open the tokens on GitHub", done.tokens),
           ...done.notes.map((note) => element("p", note)),
         );
         // The button that had the focus is gone, so the keyboard goes on from the next step.
@@ -146,7 +139,9 @@ async function showPhones(place) {
       }
       await reload();
     });
-    asked.replaceChildren(element("h3", "Lock out " + name + "?"), steps, yes, keep);
+    yes.className = "halt";
+    yes.setAttribute("aria-label", "Yes, lock out " + name);
+    asked.replaceChildren(element("h3", "Lock out " + name + "?"), steps, box("div", "act", yes, keep));
     keep.focus();
   };
 
@@ -167,7 +162,7 @@ async function showPhones(place) {
     try {
       const made = await phones("POST", "/phones/form", {"X-Name": name.value});
       link.replaceChildren(
-        toGitHub("Open GitHub’s form", made.form),
+        githubLink("Open GitHub’s form", made.form),
         element("span", " At “Repository access” choose “Only select repositories”, then " + made.repository + ". Then make the token and paste it below."),
       );
     } catch (fault) {
@@ -203,7 +198,9 @@ async function showPhones(place) {
   });
   adding.append(element("h3", "Add a phone"), form);
 
-  box.append(adding, element("h3", "Phones and browsers"), devices, asked, element("h3", "Computers on the page"), computers);
+  whole.append(box("div", "cards", classed(adding, "box"),
+    box("div", "box", element("h3", "Phones and browsers"), devices, asked), box("div", "box", element("h3", "Computers on the page"), computers)));
+  phoneTell(devices, "Reading the phones. This takes a moment.");
   phoneTell(computers, "Asking GitHub…");
   await reload();
   try {

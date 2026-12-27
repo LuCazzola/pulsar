@@ -18,7 +18,7 @@ class Element {
 const words = node => [node.textContent, ...node.children.map(words)].join(' ').replace(/\s+/g, ' ').trim();
 const settle = () => new Promise(done => setTimeout(done, 20));
 const HOSTILE = '<img src=x onerror=alert(1)>';
-const REPO = {repo: 'demo', paused: true, reason: HOSTILE, squads: ['dream-team'], account: {word: 'Claude account', folder: '/a', logged_in: true}};
+const REPO = {repo: 'demo', paused: true, reason: HOSTILE, squads: ['dream-team'], waits: true, account: {word: 'Claude account', folder: '/a', logged_in: true}};
 
 async function screen(answers) {
   const asked = [], made = new Element('section');
@@ -47,7 +47,7 @@ test('each repository shows its state, its squads and its account, and each butt
   const page = await screen(answers());
   for (const part of ['demo', `Stopped by pulsar: ${HOSTILE}`, 'Squads: dream-team', 'Claude account: /a']) assert.ok(page.shown().includes(part), part);
   assert.ok(page.buttons().every(one => one.attributes['aria-label'] || one.textContent));
-  const resumed = await page.press('Resume of demo');
+  const resumed = await page.press('Active: demo');
   assert.deepEqual(resumed.headers, {'X-repo': 'demo', 'X-reason': encodeURIComponent(HOSTILE)});
 });
 
@@ -59,13 +59,19 @@ test('the yes to changed settings waits until each change was opened', async () 
   await page.press('Changed settings of demo');
   const yes = () => page.buttons().find(one => one.textContent === 'Use these settings');
   assert.equal(yes().disabled, true);
+  assert.ok(page.shown().includes('Open 2 more first.'), page.shown());
   await page.press('Open one of demo');
   assert.equal(yes().disabled, true);
-  assert.ok(page.shown().includes(`Before: not set After: ${HOSTILE}`), page.shown());
+  assert.ok(page.shown().includes(`Before not set After ${HOSTILE}`), page.shown());
   await page.press('Open two of demo');
   assert.equal(yes().disabled, false);
   const sent = await page.press('Use these settings of demo');
   assert.deepEqual(sent.headers, {'X-look': 'n', 'X-branch': ''});
+});
+
+test('changed settings has a button only when a setting waits', async () => {
+  const page = await screen(answers({'/repositories/list': {repos: [{...REPO, waits: false}]}}));
+  assert.ok(!page.buttons().some(one => one.textContent === 'Changed settings'));
 });
 
 test('a removal shows what goes before its yes, and sends what was shown', async () => {
@@ -80,7 +86,7 @@ test('a link shows its steps and its question, and the answer names the question
   const link = {running: true, folder: '/p', fault: null, question: {kind: 'plan', number: '0123456789', text: HOSTILE},
     steps: [{kind: 'gate', name: 'merge', state: 'you', words: 'merge it', command: ''}, {kind: 'command', words: 'it is missing', command: 'sudo apt install x'}]};
   const page = await screen(answers({'/link': link}));
-  for (const part of ['Your turn: merge', 'sudo apt install x', 'Start with this plan?', HOSTILE]) assert.ok(page.shown().includes(part), part);
-  const sent = await page.press('Yes of the link');
+  for (const part of ['→ Your turn: merge', 'sudo apt install x', 'Start with this plan?', HOSTILE]) assert.ok(page.shown().includes(part), part);
+  const sent = await page.press('Start the link of the link');
   assert.deepEqual(sent.headers, {'X-question': '0123456789', 'X-yes': 'yes'});
 });

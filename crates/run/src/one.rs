@@ -1,5 +1,6 @@
 //! One session of an agent, from the fresh copy of the repository to its record.
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -18,6 +19,7 @@ use github::milestones::Preference;
 use github::reviews::MergeRules;
 use github::{Asks, Gh, Policy};
 use guard::role::PROTECTED;
+use jiff::civil::DateTime;
 use jiff::{SignedDuration, Zoned};
 use page::store::Store;
 use serde_json::Value;
@@ -52,6 +54,10 @@ const KEPT: usize = 3;
 /// The most of a report that its record has, in signs, and the most bytes that are read of it.
 const SUMMARY: usize = 500;
 const LONGEST: u64 = 5_000_000;
+/// In the folder of a run whose session goes on in the copy of an older run: the name of that folder.
+const GOES_ON: &str = "goes-on";
+/// The names of the folders of runs: when each started.
+const STARTED: &str = "%Y%m%d-%H%M%S";
 
 /// A start of one agent.
 pub struct Start<'a> {
@@ -97,6 +103,7 @@ pub(crate) fn session(computer: &Computer, start: &Start) -> Result<(Alone, Opti
         return Ok((held(How::Paused), None));
     }
     let Some(_alone) = files::lock(computer, &format!("{id}.lock"), false)? else { return Ok((held(How::Busy), None)) };
+    record_the_stopped(computer, id);
     let folder = runs::new_folder(computer, id, &started)?;
     let folder = folder.canonicalize().map_err(|error| Fault::at(&folder, error))?;
     // A run that was killed left its login, and no other session of this agent runs now.
@@ -163,6 +170,61 @@ fn sweep_scratch(computer: &Computer, repo: &str, url: &str) {
 fn tasks_of(around: &Path) -> Vec<u64> {
     let noted: Vec<String> = tables::get(&files::note(&around.join("guard.json")), "tasks");
     noted.iter().filter_map(|number| number.parse().ok()).collect()
+}
+
+/// A run folder without a record is that of a session that was stopped from outside: the caller holds the lock of the agent,
+/// so no session of it runs now. Its record has no end and no cost, since nobody knows them. A link is not followed.
+fn record_the_stopped(computer: &Computer, id: &str) {
+    for folder in runs::of(computer, id) {
+        if !is_folder(&folder) {
+            continue;
+        }
+        let Some((name, started)) = folder.file_name().and_then(|name| name.to_str()).and_then(|name| Some((name, start_of(name)?))) else {
+            continue;
+        };
+        let written = match fs::symlink_metadata(folder.join("meta.json")) {
+            Ok(_) => continue,
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                let record = Alone {
+                    id: id.into(),
+                    started,
+                    ended: String::new(),
+                    how: How::Cut,
+                    tag: String::new(),
+                    by: None,
+                    summary: "the session was stopped from outside, or its record could not be written: its end, its report and \
+                              its cost are not known"
+                        .into(),
+                    told: None,
+                    around: Around { tasks: tasks_of(&worked_in(computer, id, &folder)), ..Around::default() },
+                    limit: false,
+                };
+                runs::write_alone(&folder, &record)
+            }
+            Err(error) => Err(Fault::at(&folder, error)),
+        };
+        if let Err(fault) = written {
+            computer.warn(format!("{id}: the run {name} stays without a record: {}", fault.first_line()));
+        }
+    }
+}
+
+/// When the run of the folder `name` started, in the form of the records. None for a name that no run has.
+fn start_of(name: &str) -> Option<String> {
+    let moment = DateTime::strptime(STARTED, name.trim_end_matches('x')).ok()?;
+    Some(moment.to_string())
+}
+
+/// The folder with the notes of the session of `folder`: its own, or that of the copy that it went on in.
+fn worked_in(computer: &Computer, id: &str, folder: &Path) -> PathBuf {
+    let older = files::text(&folder.join(GOES_ON)).ok().flatten().filter(|name| start_of(name).is_some());
+    let older = older.map(|name| runs::folder(computer, id).join(name)).filter(|older| is_folder(older));
+    older.unwrap_or_else(|| folder.into())
+}
+
+/// A folder itself, and no link to one.
+fn is_folder(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|about| about.is_dir())
 }
 
 /// The working copy of an older run goes, and its record stays. So does the copy in which a cut session goes on.
@@ -281,6 +343,12 @@ impl Attempt<'_> {
             }
         };
         let (work, around) = (place.copy(), place.around()?);
+        if place.goes_on()
+            && let Some(older) = around.file_name().and_then(|name| name.to_str())
+            && let Err(fault) = files::write_whole(&self.folder.join(GOES_ON), older)
+        {
+            computer.warn(format!("if this session is stopped from outside, its record has no tasks: {}", fault.first_line()));
+        }
         let briefing = Briefing::write(computer, &clone, routine, &commit, around)?;
         let mut env = Environment::here().for_session(routine);
         let role = Role::named(env.role())?;

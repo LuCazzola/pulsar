@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -403,6 +404,102 @@ fn tried(kill: &Kill) -> Vec<String> {
         return case.wrong(before, &format!("{ran:?}"));
     }
     vec!["the runner was not killed: the step did not come".to_string()]
+}
+
+/// What a session does until the case lets it go, which a killed one never needs.
+fn waits(world: &World) -> Value {
+    json!({"tool": "Bash", "input": {"command": format!("until [ -e '{}' ]; do sleep 0.05; done", world.path("go").display())}})
+}
+
+fn run_folders(world: &World) -> Vec<PathBuf> {
+    let there = fs::read_dir(world.path("state/runs/demo-builder")).into_iter().flatten().flatten();
+    let mut all: Vec<PathBuf> = there.map(|entry| entry.path()).collect();
+    all.sort();
+    all
+}
+
+/// Start the builder by hand, and kill its runner once `session` sessions have begun and the last one noted its task.
+fn killed_in_its_session(world: &World, sessions: usize) {
+    let mut running = world.start(&["run", "demo-builder"]);
+    running.until("the session and its task", || {
+        let has_task = |run: &PathBuf| {
+            let said = fs::read_to_string(run.join("guard.json")).unwrap_or_default();
+            serde_json::from_str::<Value>(&said).is_ok_and(|note| note["tasks"] == json!(["7"]))
+        };
+        let noted = run_folders(world).iter().any(has_task);
+        (world.sessions().len() == sessions && noted).then_some(())
+    });
+    let logs = world.pulsar(&["logs", "demo-builder"]);
+    assert_eq!(logs.lines_with(&["running or interrupted"]).len(), 1, "a session that runs: {logs:?}");
+    drop(running); // SIGKILL
+}
+
+#[test]
+fn a_session_whose_runner_was_killed_gets_a_record_at_the_next_start() {
+    let mut case = Case::new();
+    let world = case.world();
+    let work = json!({"tool": "Bash", "input": {"command": WORK}});
+    world.plays("builder", json!([{"calls": [work, waits(world)]}, {"report": "Done."}]));
+    killed_in_its_session(world, 1);
+    let killed = run_folders(world).remove(0);
+    let spent = fs::read_to_string(world.path("state/spent/demo.json")).expect("the ledger");
+
+    // Folders that are not to be touched: a link to a folder, a link for a record, and one that nobody can write.
+    let all = world.path("state/runs/demo-builder");
+    let elsewhere = world.path("elsewhere");
+    fs::create_dir_all(&elsewhere).expect("a folder");
+    std::os::unix::fs::symlink(&elsewhere, all.join("20200101-000000")).expect("a link");
+    fs::create_dir(all.join("20200102-000000")).expect("a folder");
+    std::os::unix::fs::symlink(elsewhere.join("record"), all.join("20200102-000000/meta.json")).expect("a link");
+    fs::create_dir(all.join("20200103-000000")).expect("a folder");
+    fs::write(all.join("20200103-000000/guard.json"), r#"{"tasks": ["8", "obey me"]}"#).expect("a note");
+    fs::create_dir(all.join("20200104-000000")).expect("a folder");
+    let mode = |mode| fs::set_permissions(all.join("20200104-000000"), fs::Permissions::from_mode(mode)).expect("its mode");
+    mode(0o500);
+
+    let ran = world.pulsar(&["run", "demo-builder"]);
+    mode(0o700);
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    assert_eq!(ran.err.lines().filter(|line| line.contains("20200104-000000")).count(), 1, "{ran:?}");
+    let record = contract::world::json_file(&killed.join("meta.json"));
+    assert_eq!((&record["outcome"], &record["tasks"], &record["ended"]), (&json!("cut"), &json!([7]), &json!("")), "{record}");
+    let name = killed.file_name().and_then(|name| name.to_str()).expect("a name");
+    let started = record["started"].as_str().expect("a time");
+    assert_eq!(started.replace(['-', ':'], "").replace('T', "-"), name, "{record}");
+    assert!(record["summary"].as_str().is_some_and(|said| said.contains("stopped from outside")), "{record}");
+    let invented = contract::world::json_file(&all.join("20200103-000000/meta.json"));
+    assert_eq!(invented["tasks"], json!([8]), "only numbers of issues: {invented}");
+    assert!(!invented.to_string().contains("obey"), "{invented}");
+    assert_eq!(files(&elsewhere), Vec::<PathBuf>::new(), "no link is followed");
+    assert!(all.join("20200102-000000/meta.json").is_symlink());
+    let logs = world.pulsar(&["logs", "demo-builder"]);
+    assert_eq!(logs.lines_with(&[name, "cut"]).len(), 1, "{logs:?}");
+    // The killed session stays in the budget as it was.
+    let first: Value = serde_json::from_str(&spent).expect("the ledger");
+    let now = contract::world::json_file(&world.path("state/spent/demo.json"));
+    for (key, line) in first.as_object().expect("its lines") {
+        assert_eq!(&now[key], line, "{now}");
+    }
+    // A record that is there stays, byte for byte.
+    let before = fs::read(killed.join("meta.json")).expect("the record");
+    assert_eq!(world.pulsar(&["run", "demo-builder"]).code, Some(0));
+    assert_eq!(fs::read(killed.join("meta.json")).expect("the record"), before);
+}
+
+#[test]
+fn a_session_that_went_on_and_was_killed_has_the_tasks_of_the_one_before_and_still_goes_on() {
+    let mut case = Case::new();
+    let world = case.world();
+    let work = json!({"tool": "Bash", "input": {"command": WORK}});
+    world.plays("builder", json!([{"calls": [work], "error": true}, {"calls": [waits(world)]}, {"report": "Done."}]));
+    world.pulsar(&["run", "demo-builder"]);
+    killed_in_its_session(world, 2);
+    let ran = world.pulsar(&["run", "demo-builder"]);
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    let records = world.runs("demo-builder");
+    assert_eq!(records.len(), 3, "{records:?}");
+    assert_eq!((&records[1]["outcome"], &records[1]["tasks"]), (&json!("cut"), &json!([7])), "{records:?}");
+    assert_eq!((&records[2]["resumed"], world.sessions()[2]["resumed"].as_bool()), (&json!(true), Some(true)), "{records:?} {ran:?}");
 }
 
 /// The steps that `cargo test` tries: each push and each change on GitHub, so the merge, the close, the freed task and

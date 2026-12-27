@@ -30,7 +30,10 @@ const SCRIPT: &str = concat!(
     include_str!("../web/screens/pulsar.js"),
     "start();\n",
 );
-const STYLE: &str = include_str!("../web/app.css");
+/// The look of the phone page: the colours, letters, cards and buttons of the app come from the same file.
+const PAGE_STYLE: &str = include_str!("../../../web/page.css");
+/// The layout of the app, after the look of the page.
+const LAYOUT: &str = include_str!("../web/app.css");
 /// How often codes that nobody used are taken away.
 const SWEEP: Duration = Duration::from_secs(1);
 
@@ -67,6 +70,13 @@ pub trait Pulsar: Sync {
 
 /// The longest body of a request: that of the longest request of the page.
 const BODY_MOST: usize = 20_000;
+
+/// The style of the app. Its lines with a font of the page go: a file comes only with the session, so the script of the
+/// app loads the letters itself.
+fn style() -> String {
+    let page = PAGE_STYLE.lines().filter(|line| !line.starts_with("@font-face"));
+    page.chain(LAYOUT.lines()).collect::<Vec<_>>().join("\n")
+}
 
 /// Serve the app until no request of the person came for `idle`. When another one serves already, end at once.
 pub fn serve(computer: &Computer, pulsar: &dyn Pulsar, version: &str, idle: Duration) -> Result<()> {
@@ -193,7 +203,7 @@ impl<'a> App<'a> {
             ("GET", address @ ("/app.js" | "/app.css" | "/places" | "/accounts")) if here && self.has_session(&asked) => {
                 match address {
                     "/app.js" => send(stream, "text/javascript", SCRIPT),
-                    "/app.css" => send(stream, "text/css", STYLE),
+                    "/app.css" => send(stream, "text/css", &style()),
                     "/accounts" => send(stream, "application/json", &accounts::view(self.computer).to_string()),
                     _ => send(stream, "application/json", &self.places().to_string()),
                 }

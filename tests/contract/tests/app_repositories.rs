@@ -234,6 +234,30 @@ fn a_yes_to_settings_counts_only_for_what_was_opened_and_shown() {
     assert!(yes(&number)["fault"].is_string(), "one yes for one look");
 }
 
+/// A moved default branch ends a sync before the settings are compared. The screen must still offer its yes.
+#[test]
+fn a_moved_default_branch_gets_its_button_and_its_row() {
+    let (world, app) = linked();
+    let waits = || app.ask("GET", "/repositories/list", &[])["repos"][0]["waits"] == true;
+    assert!(!waits());
+    let hub = world.path("demo.git").display().to_string();
+    world.git(&["-C", &hub, "branch", "trunk", "main"], "");
+    world.git(&["-C", &hub, "symbolic-ref", "HEAD", "refs/heads/trunk"], "");
+    assert_ne!(world.pulsar(&["sync"]).code, Some(0));
+    assert!(waits(), "no button for a branch that only a yes of the person takes");
+    let start = app.ask("GET", "/start", &[]);
+    let need = start["needs"].as_array().expect("needs").iter().find(|need| need["next"] == "pulsar accept demo");
+    assert!(need.is_some_and(|need| need["text"].as_str().is_some_and(|text| text.contains("trunk"))), "{start}");
+
+    let look = app.post("/repositories/look", &[("repo", "demo")]);
+    let number = look["look"].as_str().unwrap_or_else(|| panic!("no look: {look}")).to_string();
+    for change in 0..look["changes"].as_array().expect("changes").len() {
+        app.post("/repositories/open", &[("look", &number), ("change", &change.to_string())]);
+    }
+    assert_eq!(app.post("/repositories/accept", &[("look", &number), ("branch", "trunk")]).get("fault"), None);
+    assert!(!waits(), "the note stays after the yes");
+}
+
 #[test]
 fn pause_resume_and_taking_off_do_what_the_screen_showed() {
     let (world, app) = linked();
