@@ -11,6 +11,8 @@
 //! Then [`acts`] calls the function of the command that a person would type. What a person wrote goes out in [`person`], which
 //! also starts the planner for it. [`handle`] is one look at all that waits in one repository, and [`page_look`] is the loop
 //! that the timer starts.
+//!
+//! [`local_request`] is the other way in, for the person at this computer: the same list, read by the same code, done at once.
 use std::fmt;
 
 mod acts;
@@ -18,12 +20,14 @@ mod book;
 mod handle;
 mod in_state;
 pub mod inbox;
+mod local;
 mod page_loop;
 mod person;
 pub mod shape;
 
 pub use acts::Offer;
 pub use handle::{Desk, Handled};
+pub use local::local_request;
 pub use page::PageLock;
 pub use page_loop::page_look;
 pub use person::planner_soon;

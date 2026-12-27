@@ -214,6 +214,11 @@ requests! {
     "news-close" => NewsClose { news: Name = name, since: String = matching(&SINCE) };
 }
 
+/// The word of each request that there is.
+pub fn kinds() -> impl Iterator<Item = &'static str> {
+    KINDS.iter().map(|(kind, _)| *kind)
+}
+
 impl Request {
     /// The request in these bytes, or what is wrong with it. `pushed` is GitHub's time of the push. Both times count, that and the
     /// page's own, so an old request that somebody sends again stays old.
