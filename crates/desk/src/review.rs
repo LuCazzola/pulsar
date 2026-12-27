@@ -6,7 +6,7 @@ use base::{Fault, Result, fail};
 use github::data::{Comment, Issue, Pull, Run, Status};
 use github::labels::Labels;
 use github::records::signed;
-use github::reviews::{Checks, REVIEW, approval, checks_of, is_approved};
+use github::reviews::{Checks, REVIEW, approval, checks_for, is_approved};
 use github::trust::Whose;
 use github::way;
 use github::writing::calls_nobody;
@@ -151,7 +151,7 @@ impl Desk<'_> {
         let Some(number) = issue_of(&pull.head.branch)? else { return Ok(false) };
         let issue: Issue = now.hands.github().get(&format!("/issues/{number}"))?;
         let body = issue.body.as_deref().unwrap_or("").replace("\r\n", "\n");
-        if !strict::has_attacks(&body) || matches!(checks_of(now.hands.github(), &pull.head.sha)?, Checks::Failure) {
+        if !strict::has_attacks(&body) || matches!(checks_for(now.hands.github(), &now.policy, &pull.head.sha)?, Checks::Failure) {
             return Ok(false);
         }
         let of_milestone = issue.milestone.as_ref().map(|one| {
@@ -298,7 +298,7 @@ fn take_in(target: &str) -> String {
 fn is_behind_its_approval(now: &Now, number: u64, pull: &Pull) -> Result<bool> {
     let sha = &pull.head.sha;
     let needed = base::tables::says(base::tables::table(now.project.settings, "ci").get("runs_checks"));
-    let unchecked = needed && matches!(checks_of(now.hands.github(), sha)?, Checks::None);
+    let unchecked = needed && matches!(checks_for(now.hands.github(), &now.policy, sha)?, Checks::None);
     Ok(unchecked || is_approved(now.hands.github(), &now.policy, sha, number, &pull.base.branch)?)
 }
 
@@ -330,7 +330,7 @@ fn names_a_rule(body: &str) -> bool {
 fn why_unchecked(now: &Now, sha: &str) -> Result<Option<&'static str>> {
     // Any word there counts as yes, as the page and Python read it: `"true"` in quotes may not end the wait for a check.
     let needed = base::tables::says(base::tables::table(now.project.settings, "ci").get("runs_checks"));
-    Ok(match checks_of(now.hands.github(), sha)? {
+    Ok(match checks_for(now.hands.github(), &now.policy, sha)? {
         Checks::Failure => Some("a check failed"),
         Checks::Pending => Some("a check still runs"),
         Checks::None if needed => Some("no check ran, and `[ci] runs_checks` is true, for the last commit"),
