@@ -131,6 +131,7 @@ In a terminal, in the repo's folder. `pulsar --help` lists the rest.
 | `pulsar set <name>.<key> <value>` | Changes a setting on this computer only, such as `builder.model opus` or `dev-squad.enabled off` |
 | `pulsar constellation add <name> <agent>…` | Makes a constellation on this computer only. `agents`, `remove` and `back` too. The page does the same |
 | `pulsar team save <file>`, `take <file>` | Puts your own agents, teams and methods in one file for a colleague; takes theirs, after you read it |
+| `pulsar account` | The account of the sessions; what they cost today and in 7 days, and until when a usage limit holds |
 | `pulsar run <id>`, `pulsar logs <id>` | Starts a constellation now; shows its last sessions |
 | `pulsar pause`, `pulsar resume` | Stops and restarts every agent of the repo |
 | `pulsar review <pr>` | Reviews one pull request now, also in your own pause. It then merges nothing |
@@ -140,7 +141,7 @@ In a terminal, in the repo's folder. `pulsar --help` lists the rest.
 | `pulsar place add <nickname>` | Lets agents run [long jobs](docs/jobs.md) here, on another computer or on a Slurm cluster |
 | `pulsar job list`, `pulsar job stop <id>` | The jobs of this computer; ends one |
 | `pulsar doctor` | Checks the install, and says how to repair it |
-| `pulsar update` | Brings this computer to the newest pulsar |
+| `pulsar update` | Brings this computer to the newest pulsar, and says what is new in it |
 
 ## The files you own
 
@@ -213,6 +214,9 @@ before the first night, or a smaller model.
 
 Run `pulsar update` in a terminal on each computer. That is all: your squads go on, and no repository needs a change for a new version. It takes the newest
 plugin, then the program of its release, which must have the owner's seal. A run that works meanwhile is not stopped. The page names the computers that are behind.
+
+After an install it says what is new since the version that was there: the first sentence of each entry of the
+changelog, newest first. After 20 lines it says how many more there are, and names the file with the whole text.
 
 - Where the workflow `pulsar-owner.yml` of a linked repository is an older one that nobody changed, it opens one pull request there. A changed one stays, and
   is named.

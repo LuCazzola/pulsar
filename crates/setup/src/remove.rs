@@ -111,12 +111,28 @@ fn shown(computer: &Computer, target: &Target) -> String {
         "Take `{repo}` ({url}) off this computer.\n\nGoes:\n  its timers and routines: {timers}\n  its place on the control page\n  \
          the settings that you accepted, and the notes of its setup\n\nStays:\n  on GitHub: each branch, issue and file, and the \
          agents' app\n  the history of its runs: {runs}\n  your own files for it: {config}/{repo}.toml and {config}/{repo}/\n  the \
-         agents' key: {key}",
+         agents' key: {key}{kept}",
         url = plain_line(url),
         runs = computer.state.join("runs").display(),
         config = computer.config.display(),
         key = app::files_of(computer, repo)[1].display(),
+        kept = kept(computer, repo),
     )
+}
+
+/// The lines for what pulsar noted about the repository and leaves where it is: one for each that is there.
+fn kept(computer: &Computer, repo: &str) -> String {
+    let notes = [
+        ("the Claude account that you chose for it", format!("accounts/{repo}")),
+        ("pulsar's own clone of it, with its code", format!("repos/{repo}")),
+        ("what its sessions cost", format!("spent/{repo}.json")),
+        ("its talks and pictures on the control page", format!("page/{repo}")),
+        ("the work folders of its sessions", format!("scratch/{repo}")),
+        ("the caches of its builds", format!("caches/{repo}")),
+        ("your pause of it", format!("paused/{repo}")),
+    ];
+    let there = notes.into_iter().map(|(what, path)| (what, computer.state.join(path))).filter(|(_, path)| path.exists());
+    there.map(|(what, path)| format!("\n  {what}: {}", path.display())).collect()
 }
 
 /// Returns why the state repository of the control page still has this computer, when it does.

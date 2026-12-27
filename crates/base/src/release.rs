@@ -37,7 +37,7 @@ const SIGNER: &str = "pulsar-release";
 /// Bring the whole file at an address. The caller has the network: this crate has none.
 pub type Fetch<'a> = &'a dyn Fn(&str) -> Result<Vec<u8>>;
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct Release {
     pub version: Version,
     /// The name of a file of the release, and its digest in small hex digits.

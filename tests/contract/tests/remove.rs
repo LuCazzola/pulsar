@@ -66,8 +66,13 @@ fn says_yes(world: &World, args: &[&str]) -> Ran {
 fn a_repository_is_linked_removed_and_linked_again_with_a_new_yes() {
     let world = finished();
     assert!(!named(&world, "units", "pulsar-demo-").is_empty());
+    world.write("state/accounts/demo", "default\n");
     let ran = says_yes(&world, &["setup", "remove"]);
     assert_eq!(ran.code, Some(0), "{}", ran.out);
+    for kept in ["state/accounts/demo", "state/repos/demo"] {
+        assert!(world.path(kept).exists(), "{kept} stays");
+        assert!(ran.out.contains(&world.path(kept).display().to_string()), "no {kept}: {}", ran.out);
+    }
     for words in ["Goes:", "Stays:", "demo.app.pem", "https://github.com/settings/apps/", "in a checkout links it again"] {
         assert!(ran.out.contains(words), "no {words}: {}", ran.out);
     }
@@ -245,6 +250,7 @@ fn a_removal_that_stops_in_the_middle_accepts_no_settings_of_somebody_else() {
         world.program("systemctl", script);
         let stopped = world.at_terminal(&["setup", "remove", "demo"], "y\n");
         assert_ne!(stopped.code, Some(0), "{script}: {}", stopped.out);
+        assert!(!world.path("state/setup/demo.json").exists(), "{script}: the removal had begun");
         assert!(!named(&world, "units", "pulsar-demo-morning").is_empty(), "{script}: the timer stays");
         fs::remove_file(&systemctl).expect("the script");
         std::os::unix::fs::symlink(&stand_in, &systemctl).expect("the stand-in again");

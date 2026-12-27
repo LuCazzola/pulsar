@@ -2,45 +2,75 @@
 use std::path::Path;
 
 use base::set::CodingAgents;
-use base::{Computer, Result, claude_code, fail, routines};
+use base::text::plain_line;
+use base::{Computer, Result, fail, limit, routines};
 use serde_json::Value;
 use session::agent::{self, Fit};
 use session::{Environment, offers};
+use setup::account::{self, Cost, Spending};
 
 /// Show the account that a repository's sessions use, or let them use the one in `folder`. Whether it has a login.
 pub fn account(computer: &Computer, folder: Option<&Path>, repo: &str, harness: &str) -> Result<bool> {
-    let (repo, agent) = (routines::named_or_here(computer, repo)?, agent::named(harness)?);
-    let usual = agent.default_account(computer);
     if let Some(folder) = folder {
-        if base::computer::in_session_of_an_agent() {
-            return fail("the account is the owner's choice; an agent session changes none");
-        }
-        let given = computer.full(&folder.to_string_lossy());
-        let Some(folder) = given.canonicalize().ok().filter(|folder| folder.is_dir()) else {
-            return fail(format!(
-                "{} is not a folder: give the {} configuration folder of the account ({} by default)",
-                given.display(),
-                agent.name(),
-                usual.display()
-            ));
-        };
-        agent.set_account(computer, &repo, &folder)?;
-        // The timers name the account too.
-        routines::of(computer, &repo).iter().try_for_each(|routine| routines::save(computer, routine))?;
+        account::change(computer, folder, repo, harness)?;
     }
-    let now = agent.account(computer, &repo)?;
-    let same = |folder: &Path| claude_code::same(folder, &now);
-    let default = if same(&usual) { format!(" ({}'s default)", agent.name()) } else { String::new() };
-    computer.tell(format!("{repo}: pulsar's sessions use the {} in {}{default}", agent.account_word(), now.display()));
-    let logged_in = agent.logged_in(&now);
-    computer.tell(if logged_in { "pass  logged in".into() } else { format!("FAIL  not logged in. {}", agent.login_step(computer, &now)) });
-    let others: Vec<String> =
-        agent.accounts(computer).iter().filter(|folder| !same(folder)).map(|folder| folder.display().to_string()).collect();
-    if !others.is_empty() {
+    let now = account::read(computer, repo, harness)?;
+    let repo = &now.repo;
+    let default = if now.is_usual { format!(" ({}'s default)", now.agent) } else { String::new() };
+    computer.tell(format!("{repo}: pulsar's sessions use the {} in {}{default}", now.word, now.folder.display()));
+    computer.tell(if now.logged_in { "pass  logged in".into() } else { format!("FAIL  not logged in. {}", now.login_step) });
+    if !now.others.is_empty() {
+        let others: Vec<String> = now.others.iter().map(|folder| folder.display().to_string()).collect();
         computer
             .tell(format!("other accounts on this machine: {}. `pulsar account <folder>` moves the sessions to one", others.join(", ")));
     }
-    Ok(logged_in)
+    match &now.spending {
+        Ok(spending) => costs(computer, repo, now.agent, spending),
+        Err(fault) => computer.warn(fault.to_string()),
+    }
+    match &now.wait {
+        Ok(Some(wait)) => computer.tell(format!(
+            "the account waits until {}: a session reached the usage limit. Waiting for it here: {}",
+            limit::words(wait.until),
+            wait.repos.join(", ")
+        )),
+        Ok(None) => {}
+        Err(fault) => computer.warn(fault.to_string()),
+    }
+    Ok(now.logged_in)
+}
+
+fn costs(computer: &Computer, repo: &str, agent: &str, spending: &Spending) {
+    let budget = match &spending.daily_budget {
+        Ok(budget) => *budget,
+        Err(fault) => {
+            computer.warn(format!("the budget of a day cannot be read: {fault}"));
+            None
+        }
+    };
+    let Some(all) = &spending.all else {
+        let budget = budget.map_or_else(String::new, |usd| format!(" The budget of a day is ${usd:.2}"));
+        computer.tell(format!("spent on {repo}: no session has run here yet.{budget}"));
+        return;
+    };
+    let words = |cost: &Cost| match cost {
+        Cost::Usd(usd) | Cost::Estimate { usd, .. } => format!("${usd:.2}"),
+        Cost::Unknown => "not known".into(),
+    };
+    let budget = budget.map_or_else(String::new, |usd| format!(" of the budget of ${usd:.2} a day"));
+    computer.tell(format!("spent on {repo}: {} today{budget}, {} in the last 7 days", words(&all.today), words(&all.week)));
+    let alone = spending.alone.iter().map(|sums| ("with no constellation (an agent alone, or an interview)".to_string(), sums));
+    for (name, sums) in spending.constellations.iter().map(|(name, sums)| (plain_line(name), sums)).chain(alone) {
+        computer.tell(format!("  {name}: {} today, {} in the last 7 days", words(&sums.today), words(&sums.week)));
+    }
+    // The repository's 7 days hold each session of every line above.
+    if let Cost::Estimate { sessions, .. } = all.week {
+        let (noun, each) = if sessions == 1 { ("session", "It") } else { ("sessions", "Each") };
+        computer.tell(format!("{sessions} {noun} of the last 7 days told no cost. {each} counts at the highest cost of an earlier one."));
+    }
+    computer.tell(format!(
+        "The amounts are what {agent} reports. On a subscription, an amount is the price of the same use by the token, and no bill."
+    ));
 }
 
 /// The coding agents of this computer, as `pulsar set` asks about them.
