@@ -171,6 +171,7 @@ checksum = "8f7f11958434c85b6efac08f8299dc08bd263184ce080232e2168940cda4368e"
 name = "contract"
 version = "0.0.0"
 dependencies = [
+ "generate",
  "regex",
  "ring",
  "rustix",
@@ -232,6 +233,15 @@ name = "find-msvc-tools"
 version = "0.1.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1"
+
+[[package]]
+name = "generate"
+version = "0.4.0"
+dependencies = [
+ "guard",
+ "serde_json",
+ "tempfile",
+]
 
 [[package]]
 name = "getrandom"
