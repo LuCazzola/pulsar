@@ -131,48 +131,49 @@ fn request_of_the_page() {
 
 // --- sealed files ---------------------------------------------------------------
 
-fn sealed_files() {
+/// No changed byte opens, and no other bytes do.
+fn sealed(what: &'static str) {
     let keys = page::secret::Secret::new().expect("a secret").keys();
-    let state = keys.seal_state("here", b"{\"state\": 1}").expect("sealed");
-    let request = keys.seal_request("here", ID, b"{\"do\": \"pause\"}").expect("sealed");
-    let picture = keys.seal_picture("here", "a.png", b"picture").expect("sealed");
-    let open = [
-        ("state", &state, keys.open_state("here", &state)),
-        ("request", &request, keys.open_request("here", ID, &request)),
-        ("picture", &picture, keys.open_picture("here", "a.png", &picture)),
-    ];
-    let open_as = |keys: &page::secret::Keys, what: &str, file: &[u8]| match what {
+    let other = page::secret::Secret::new().expect("a secret").keys();
+    let seal = |keys: &page::secret::Keys| match what {
+        "state" => keys.seal_state("here", b"{\"state\": 1}"),
+        "request" => keys.seal_request("here", ID, b"{\"do\": \"pause\"}"),
+        _ => keys.seal_picture("here", "a.png", b"picture"),
+    };
+    let open = move |keys: &page::secret::Keys, file: &[u8]| match what {
         "state" => keys.open_state("here", file),
         "request" => keys.open_request("here", ID, file),
         _ => keys.open_picture("here", "a.png", file),
     };
-    for (what, file, opened) in open {
-        assert!(opened.is_some(), "{what} does not open");
-        for at in 0..file.len() {
-            for bit in [1, 0x80] {
-                let mut changed = file.clone();
-                changed[at] ^= bit;
-                assert_eq!(open_as(&keys, what, &changed), None, "{what} opens with byte {at} changed");
-            }
+    let file = seal(&keys).expect("sealed");
+    assert!(open(&keys, &file).is_some(), "{what} does not open");
+    assert_eq!(open(&other, &file), None, "{what} opens with another secret");
+    for at in 0..file.len() {
+        for bit in [1, 0x80] {
+            let mut changed = file.clone();
+            changed[at] ^= bit;
+            assert_eq!(open(&keys, &changed), None, "{what} opens with byte {at} changed");
         }
     }
-    // Any other bytes: none opens. The sealed file itself is not among the goods, so that it can be refused as one.
-    for (what, file) in [("state", state), ("request", request), ("picture", picture)] {
-        let keys = page::secret::Secret::new().expect("a secret").keys();
-        let sealed = keys.seal_state("here", b"{}").expect("sealed");
-        let goods = vec![sealed.clone()];
-        let (tried, last) = (here("tests/hostile.txt"), Path::new(env!("CARGO_TARGET_TMPDIR")));
-        let name = format!("sealed-{what}");
-        let own = sealed.clone();
-        Case { name: &name, goods, tried: &tried, last, inputs: MEMORY_INPUTS }.run(move |input| {
-            let opened = keys.open_state("here", input);
-            assert!(input == own || opened.is_none(), "another file than the sealed one opens");
-            assert_eq!(keys.open_request("here", ID, input), None, "a file of the state is no request");
-            assert_eq!(keys.open_picture("here", "a.png", input), None, "a file of the state is no picture");
-            assert_eq!(keys.open_state("here", &file), None, "a file of another secret opens");
-            opened.map(|bytes| format!("{bytes:?}"))
-        });
-    }
+    let goods = vec![file.clone()];
+    let (tried, last) = (here("tests/hostile.txt"), Path::new(env!("CARGO_TARGET_TMPDIR")));
+    Case { name: &format!("sealed-{what}"), goods, tried: &tried, last, inputs: MEMORY_INPUTS }.run(move |input| {
+        let opened = open(&keys, input);
+        assert!(input == file || opened.is_none(), "another file than the sealed one opens");
+        opened.map(|bytes| format!("{bytes:?}"))
+    });
+}
+
+fn sealed_state() {
+    sealed("state");
+}
+
+fn sealed_request() {
+    sealed("request");
+}
+
+fn sealed_picture() {
+    sealed("picture");
 }
 
 fn typed_code() {
@@ -202,7 +203,7 @@ fn local_file() {
     );
 }
 
-fn notes_of_a_run() {
+fn run_record() {
     let good = r#"{"outcome": "success", "started": "2026-03-01T10:00:00+01:00", "ended": "2026-03-01T11:00:00+01:00", "cost_usd": 1.5}"#;
     let run = |computer: &Computer| base::runs::folder(computer, "demo-builder").join("20260301-100000");
     of_file(
@@ -211,12 +212,18 @@ fn notes_of_a_run() {
         move |computer| run(computer).join("meta.json"),
         move |computer| base::runs::record(&run(computer)).ok().flatten().map(|record| format!("{:?}", record.table())),
     );
+}
+
+fn run_wish() {
     of_file(
         "run-wish",
         &[r#"{"after": "round"}"#],
         |computer| base::runs::wish_path(computer, "demo-builder"),
         |computer| base::runs::wish(computer, "demo-builder").ok().flatten().map(|after| format!("{after:?}")),
     );
+}
+
+fn trouble_note() {
     let note = r#"{"build": {"text": "no state", "since": "2026-03-01T10:00:00Z", "until": "2999-01-01T00:00:00Z"}}"#;
     of_file(
         "trouble-note",
@@ -241,11 +248,14 @@ fn job_record() {
     );
 }
 
-fn job_requests() {
+fn job_wanted() {
     let wanted = r#"{"name": "train", "run": ["python", "train.py"], "hours": 2, "results": "out/", "progress": "step {n}/{of}", "issue": 5, "sha": "0123456789abcdef0123456789abcdef01234567"}"#;
     case("job-wanted", &[wanted], MEMORY_INPUTS, |input| {
         jobs::asked::Wanted::read(&json_in(input)?).ok().map(|wanted| format!("{wanted:?}"))
     });
+}
+
+fn job_act() {
     case("job-act", &[r#"{"act": "log", "id": "j0123abcd"}"#, r#"{"act": "places"}"#], MEMORY_INPUTS, |input| {
         jobs::asked::Act::read(&json_in(input)?).ok().map(|act| format!("{act:?}"))
     });
@@ -258,7 +268,7 @@ fn settings() {
     case("settings", &[config], MEMORY_INPUTS, |input| base::tables::parse(words(input)?).ok().map(|table| format!("{table:?}")));
 }
 
-fn team_files() {
+fn constellation_file() {
     let squad = "description = \"Build.\"\nfirst = [\"planner\"]\nmax_rounds = 3\nschedule = \"*-*-* 01:00:00\"\n[branches.build]\nagents = [\"builder\", \"reviewer\"]\n";
     let known: Vec<String> = ["planner", "builder", "reviewer"].map(String::from).into();
     case("constellation", &[squad], MEMORY_INPUTS, move |input| {
@@ -267,9 +277,12 @@ fn team_files() {
     });
 }
 
-fn agent_and_team_files() {
+fn agent_file() {
     let agent = "---\nname: builder\ncan: code\nmax_tasks: 3 # a wish\n---\nBuild one task.\n";
     case("agent", &[agent], MEMORY_INPUTS, |input| Some(format!("{:?}", base::team::parse_agent(words(input)?))));
+}
+
+fn team_file() {
     let team = r#"{"pulsar_team": 1, "agents": {"mine": {"can": "code", "model": "opus", "effort": "high", "max_minutes": "60", "max_tasks": "1", "text": "Build."}}, "constellations": {"own": {"agents": ["mine"]}}, "methods": {"short": "Do it."}}"#;
     let file = |computer: &Computer| computer.home.join("team.json");
     of_file("team", &[team], file, move |computer| {
@@ -291,11 +304,14 @@ fn place_file() {
 
 // --- answers of GitHub -----------------------------------------------------------
 
-fn answers_of_github() {
+fn github_issue() {
     let issue = r#"{"number": 7, "node_id": "I_1", "title": "A task", "body": "Do it.", "user": {"login": "o", "id": 1, "type": "User"}, "state": "open", "labels": [{"name": "idea"}], "milestone": {"number": 1, "title": "Goal"}, "comments": 2}"#;
     case("github-issue", &[issue], MEMORY_INPUTS, |input| {
         github::data::read::<github::data::Issue>(json_in(input)?, "issues/7").ok().map(|issue| format!("{issue:?}"))
     });
+}
+
+fn milestone_text() {
     let goal = "# It starts in two minutes\nDue: 2026-04-01\n\n## Outcome\nA person starts it in two minutes.\n\n## Scope\n- the start\n\n## Not in scope\n- the rest\n\n## Done when\n- [ ] a case shows it\n";
     case("milestone-text", &[goal, "# Goal\nDue: none\nBranch: agents/pulsar/x\nRank: 1\n"], MEMORY_INPUTS, |input| {
         let text = words(input)?;
@@ -350,7 +366,8 @@ fn shown_items() {
     });
 }
 
-/// Each reader, with the file that reads and the case that tries it. A new reader of outside data gets its line here. The
+/// Each reader, with the file that reads and the case that tries it. One test has one case, so that a long run of all takes
+/// its minutes once. A new reader of outside data gets its line here. The
 /// list below finds it: a source file that reads JSON or TOML for the first time fails until it is named.
 macro_rules! readers {
     ($($case:ident: $($file:literal),+;)+) => {
@@ -366,18 +383,25 @@ macro_rules! readers {
 
 readers! {
     request_of_the_page: "requests/src/shape.rs";
-    sealed_files: "page/src/secret.rs";
+    sealed_state: "page/src/secret.rs";
+    sealed_request: "page/src/secret.rs";
+    sealed_picture: "page/src/secret.rs";
     typed_code: "page/src/secret.rs";
     routine_file: "base/src/routines.rs", "base/src/files.rs";
     local_file: "base/src/local.rs";
-    notes_of_a_run: "base/src/files.rs";
+    run_record: "base/src/files.rs";
+    run_wish: "base/src/files.rs";
+    trouble_note: "base/src/files.rs";
     job_record: "jobs/src/store.rs";
-    job_requests: "jobs/src/asked.rs";
+    job_wanted: "jobs/src/asked.rs";
+    job_act: "jobs/src/asked.rs";
     settings: "base/src/tables.rs";
-    team_files: "base/src/team.rs";
-    agent_and_team_files: "base/src/teamfile.rs";
+    constellation_file: "base/src/team.rs";
+    agent_file: "base/src/team.rs";
+    team_file: "base/src/teamfile.rs";
     place_file: "jobs/src/place.rs";
-    answers_of_github: "github/src/data.rs", "github/src/milestones.rs", "github/src/way.rs";
+    github_issue: "github/src/data.rs";
+    milestone_text: "github/src/milestones.rs", "github/src/way.rs";
     blocks_of_comments: "github/src/blocks.rs";
     requests_of_a_session: "desk/src/request.rs";
     chart_of_an_agent: "page/src/chart.rs";

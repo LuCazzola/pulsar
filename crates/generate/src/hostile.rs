@@ -17,7 +17,7 @@ pub type Read = Option<String>;
 /// The longest that one read may take. It is far above what each needs, so that a busy computer fails no case.
 const TIME: Duration = Duration::from_secs(10);
 /// The most memory that the process of the cases may ever hold, in KiB.
-const MEMORY: u64 = 1_500_000;
+const MEMORY: u64 = 1_000_000;
 /// How long the longest input is, about.
 const LONG: usize = 100_000;
 /// How deep the deepest input is nested.
