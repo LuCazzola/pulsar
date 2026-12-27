@@ -107,7 +107,7 @@ Anyone can open an issue, comment, or send a pull request from a fork on a publi
 - A person who can push but is not in `[trust]` is a stranger too. The agents do not read, review or merge a pull request of theirs.
 - Only you open the pull request that brings the agents' work into your branch, or the runner under your login. A `pulsar/review` status counts only from the agents' app or from you.
 - The runs of the CI are shown without their titles, because a fork chooses those.
-- A blocked issue goes back into the queue on a comment of the agents or of a trusted person only (`pulsar unblock`).
+- A blocked issue goes back into the queue on a comment of the agents or of a trusted person only (`pulsar unblock`). The runner does the same after a pass, and asks GitHub who changed a comment that was changed. When a stranger did, or GitHub does not say who, the runner frees nothing there.
 - `gh api` shows a session only the parts of its own repo that no stranger writes. Another repo, and a page of github.com, are refused.
 
 ## Other people who can push

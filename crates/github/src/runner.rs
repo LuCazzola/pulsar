@@ -6,6 +6,7 @@ use ureq::http::Method;
 
 use crate::api::{Api, Missed};
 use crate::app::{App, RunnerToken};
+use crate::writers::{editors, may_be_changed};
 use crate::{Asks, Policy, data};
 
 /// Each path is one below the repository, such as `/issues/5`.
@@ -37,12 +38,12 @@ impl Runner {
     }
 
     /// The comments of an issue, oldest first, for what blocks it. GitHub goes on to name the author of a comment after
-    /// somebody else changed it, and the runner does not ask who did. So when one that would count was changed, there are
-    /// none: nothing is released then, and `pulsar unblock` looks at who changed it.
-    pub fn unchanged_comments(&self, policy: &Policy, number: u64) -> Result<Vec<data::Comment>> {
+    /// somebody else changed it, so it is asked who did. When one that would count was changed by somebody who is not
+    /// trusted, or GitHub does not say who, there are none: the task stays blocked, and an older comment does not free it.
+    pub fn believed_comments(&self, policy: &Policy, number: u64) -> Result<Vec<data::Comment>> {
         let mut comments: Vec<data::Comment> = self.all(&format!("/issues/{number}/comments"))?;
-        let changed = |one: &data::Comment| one.updated_at.is_some() && one.updated_at != one.created_at;
-        if comments.iter().any(|one| policy.trusts(one.user.as_ref()) && changed(one)) {
+        let asked: Vec<&data::Comment> = comments.iter().filter(|one| may_be_changed(one) && policy.trusts(one.user.as_ref())).collect();
+        if editors(self, &asked)?.values().any(|editor| !policy.trusts(Some(editor))) {
             return Ok(Vec::new());
         }
         comments.sort_by(|one, other| one.when().cmp(other.when()));

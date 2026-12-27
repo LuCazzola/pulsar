@@ -2331,16 +2331,34 @@ fn a_strangers_task_stays_open_and_a_strangers_line_frees_nothing() {
     assert_eq!(tasks.pass(), ["#12 is ready: #9 closed"]);
 }
 
-/// GitHub names the author of a comment after somebody else changed it.
+/// GitHub names the author of a comment after somebody else changed it, so the runner asks who did.
 #[test]
-fn a_changed_comment_frees_nothing_by_itself() {
+fn a_changed_comment_frees_a_task_only_when_a_trusted_person_or_the_agents_changed_it() {
     let tasks = Tasks::new();
     tasks.ended(true);
     tasks.open(&[blocked(12)]);
-    let one = json!({"node_id": "C", "user": bot(), "body": "Blocked by #9.", "created_at": "2026-01-02T00:00:00Z",
-                     "updated_at": "2026-01-02T01:00:00Z"});
-    tasks.stage.answers("/issues/12/comments", json!([one]));
-    assert!(tasks.pass().is_empty() && tasks.untouched());
+    let one = |node: &str, text: &str, changed: &str| json!({"node_id": node, "user": bot(), "body": text, "created_at": "2026-01-02T00:00:00Z", "updated_at": changed});
+    let comments = [
+        one("C0", "Blocked by #9. Was: ready-for-agent.", "2026-01-02T00:00:00Z"),
+        one("C", "Blocked by #9. Was: ready-for-agent.", "2026-01-02T01:00:00Z"),
+    ];
+    tasks.stage.answers("/issues/12/comments", json!(comments));
+    let changed_by = |editor: Value| {
+        let node = json!({"id": "C", "lastEditedAt": "2026-01-02T01:00:00Z", "editor": editor});
+        let none = json!({"totalCount": 0, "filteredCount": 0, "nodes": []});
+        let issue = json!({"id": "I_12", "lastEditedAt": null, "editor": null, "userContentEdits": none, "timelineItems": none});
+        tasks.stage.github.answer("POST /graphql", 200, json!({"data": {"nodes": [node, issue]}}));
+        tasks.pass()
+    };
+    // A stranger, and nobody whom GitHub names. The older comment of the agents frees nothing either.
+    let stranger_in_graphql = json!({"login": "mallory", "__typename": "User", "databaseId": 66});
+    for editor in [stranger_in_graphql, Value::Null] {
+        assert!(changed_by(editor).is_empty() && tasks.untouched());
+    }
+    let owner_in_graphql = json!({"login": "acme", "__typename": "User", "databaseId": 1});
+    assert_eq!(changed_by(owner_in_graphql), ["#12 is ready: #9 closed"]);
+    let agents_in_graphql = json!({"login": bot()["login"].as_str().expect("a login").trim_end_matches("[bot]"), "__typename": "Bot"});
+    assert_eq!(changed_by(agents_in_graphql), ["#12 is ready: #9 closed"]);
 }
 
 #[test]
