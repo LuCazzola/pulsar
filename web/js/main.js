@@ -136,7 +136,8 @@ function check() {
 // The sealed file of a request, made once, and its hash, for the comparison with its result.
 function sealed(p) {
   const {client} = app;
-  return p.file ? Promise.resolve(p.file) : p.filing ??= client.seal(p.at, p.body).then(async file => {
+  // A computer from before the marks refuses a request with that key, so only one that says it takes it gets it.
+  return p.file ? Promise.resolve(p.file) : p.filing ??= client.seal(p.at, p.body, app.parts.some(x => x.at === p.at && x.state.marks)).then(async file => {
     p.sum = await sum(file); p.file = file;
     const sent = app.sent.find(x => x.id === p.body.id);
     if (sent) sent.sum = p.sum;

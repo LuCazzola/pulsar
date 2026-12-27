@@ -6,7 +6,7 @@ use github::gh::quoted;
 use jiff::Zoned;
 use page::devices::{Devices, NAME_MOST};
 use page::qr;
-use page::seal::Link;
+use page::seal::{Link, Mark};
 use page::secret::Secret;
 use page::token::{DAYS, GitHub, TOKENS, Token, Unfit};
 
@@ -33,6 +33,7 @@ pub struct SignIn<'a> {
 pub struct SignedIn {
     pub device: String,
     pub ends: String,
+    pub mark: Mark,
 }
 
 impl SignIn<'_> {
@@ -79,7 +80,7 @@ impl SignIn<'_> {
             computer.tell(format!(
                 "This computer did not keep the token. To end this sign-in, delete pulsar-page-{device} on GitHub:\n{TOKENS}"
             ));
-            return Ok(Some(SignedIn { device, ends }));
+            return Ok(Some(SignedIn { device, ends, mark: Mark::of(&phone) }));
         }
         computer.tell("No phone is signed in. Go on at any time with: pulsar page");
         Ok(None)

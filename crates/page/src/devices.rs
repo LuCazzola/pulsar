@@ -1,6 +1,8 @@
 //! The phones and browsers that signed in to the page from this computer, and the computers that write it. `page.json` keeps
-//! for each device its nickname, the day of its sign-in and the last day of its token. It never holds a token or a secret.
+//! for each device its nickname, the day of its sign-in, the last day of its token, its mark and the time of its last request.
+//! It never holds a token or a secret.
 use base::text::{pattern, plain_line, slug};
+use base::trouble::time;
 use base::{Computer, Fault, Result, fail, tables};
 use jiff::{Timestamp, Zoned};
 use regex::Regex;
@@ -10,6 +12,7 @@ use std::sync::LazyLock;
 
 use crate::connect::{self, Person};
 use crate::publish;
+use crate::seal::Mark;
 use crate::secret::Secret;
 use crate::setup::Setup;
 use crate::statebox::StateBox;
@@ -30,12 +33,23 @@ pub enum Standing {
     SignInAgain,
 }
 
+/// The last sign of life that a request of a device left. One that only reads leaves none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LastRequest {
+    /// It signed in before a request named its device.
+    NotKnown,
+    NoneYet,
+    /// GitHub's time of the push.
+    At(Timestamp),
+}
+
 #[derive(Debug, Clone)]
 pub struct Device {
     pub name: String,
     pub signed_in: String,
     pub ends: String,
     pub standing: Standing,
+    pub last_request: LastRequest,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -58,7 +72,12 @@ impl Devices {
             let name = one["name"].as_str().filter(|name| is_name(name))?.to_string();
             let (signed_in, ends) = (text("signed_in")?, text("ends")?);
             let standing = standing(&ends, tables::says(one.get("again")));
-            Some(Device { name, signed_in, ends, standing })
+            let last_request = match (one["mark"].as_str().and_then(Mark::read), one["seen"].as_str().and_then(moment)) {
+                (None, _) => LastRequest::NotKnown,
+                (Some(_), None) => LastRequest::NoneYet,
+                (Some(_), Some(seen)) => LastRequest::At(seen),
+            };
+            Some(Device { name, signed_in, ends, standing, last_request })
         };
         let named = entries(setup).iter().filter_map(device).collect();
         let before = setup.0.get(UNNAMED).and_then(|one| Some((one["ends"].as_str()?, tables::says(one.get("again")))));
@@ -131,17 +150,37 @@ fn keep_unnamed(setup: &mut Setup) {
     setup.0.insert(DEVICES.into(), json!([]));
 }
 
-/// Note that a device signed in, with a token whose last day is `ends`.
-pub fn note_sign_in(computer: &Computer, name: &str, ends: &str) -> Result<()> {
-    Setup::update(computer, |setup| noted(setup, name, ends, &today()))?;
+/// Note that a device signed in, with a token whose last day is `ends`, and the mark that its requests name.
+pub fn note_sign_in(computer: &Computer, name: &str, ends: &str, mark: &Mark) -> Result<()> {
+    Setup::update(computer, |setup| noted(setup, name, ends, mark, &today()))?;
     Ok(())
 }
 
-fn noted(setup: &mut Setup, name: &str, ends: &str, today: &str) {
+/// Note that a request which passed named the device of `mark`, pushed at `at`. A mark that no device here has changes
+/// nothing, so no device joins the list by a request.
+pub fn note_request(computer: &Computer, mark: &Mark, at: Timestamp) -> Result<()> {
+    let ours = |one: &Value| one["mark"] == mark.as_str();
+    if !Setup::read(computer)?.is_some_and(|setup| entries(&setup).iter().any(ours)) {
+        return Ok(());
+    }
+    Setup::update(computer, |setup| seen(setup, mark, at))?;
+    Ok(())
+}
+
+fn seen(setup: &mut Setup, mark: &Mark, at: Timestamp) {
+    let mut all = entries(setup);
+    for one in all.iter_mut().filter(|one| one["mark"] == mark.as_str()) {
+        let newest = one["seen"].as_str().and_then(moment).map_or(at, |before| before.max(at));
+        one["seen"] = time(newest).into();
+    }
+    setup.0.insert(DEVICES.into(), all.into());
+}
+
+fn noted(setup: &mut Setup, name: &str, ends: &str, mark: &Mark, today: &str) {
     keep_unnamed(setup);
     let mut all = entries(setup);
     all.retain(|one| one["name"] != name);
-    all.push(json!({"name": name, "signed_in": today, "ends": ends}));
+    all.push(json!({"name": name, "signed_in": today, "ends": ends, "mark": mark.as_str()}));
     setup.0.insert(DEVICES.into(), all.into());
     setup.0.remove("sign_in_needed");
     setup.0.insert("sign_in_ends".into(), ends.into());
@@ -213,18 +252,61 @@ fn each_once(named: &[Value]) -> Vec<Seen> {
 
 #[cfg(test)]
 mod tests {
+    use base::systemd::Systemd;
+
     use super::*;
 
     fn setup(table: Value) -> Setup {
         Setup(table.as_object().cloned().unwrap_or_default())
     }
 
+    fn mark(sign: &str) -> Mark {
+        Mark::read(&sign.repeat(16)).expect("a mark")
+    }
+
+    #[test]
+    fn a_request_gives_its_known_device_a_time_that_never_goes_back() {
+        let mut one = setup(json!({"devices": [{"name": "old", "signed_in": "2026-11-01", "ends": "2027-01-01"}]}));
+        noted(&mut one, "laptop", "2027-03-01", &mark("a"), "2026-12-01");
+        let last = |one: &Setup| Devices::of(one, true, "2026-12-01").named.iter().map(|one| one.last_request).collect::<Vec<_>>();
+        assert_eq!(last(&one), [LastRequest::NotKnown, LastRequest::NoneYet]);
+        let (early, late) = (moment("2026-12-01T10:00:00Z").expect("a time"), moment("2026-12-02T10:00:00Z").expect("a time"));
+        seen(&mut one, &mark("a"), late);
+        seen(&mut one, &mark("a"), early);
+        assert_eq!(last(&one), [LastRequest::NotKnown, LastRequest::At(late)]);
+        let before = one.0.clone();
+        seen(&mut one, &mark("b"), late);
+        assert_eq!(one.0, before, "an unknown device changes nothing");
+    }
+
+    #[test]
+    fn a_request_and_a_sign_in_at_one_moment_lose_neither() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let timer = Systemd { units: folder.path().join("units"), live: false };
+        let at = |name: &str| folder.path().join(name);
+        let computer = Computer::at(folder.path(), at("state"), at("config"), timer, vec![]);
+        std::fs::create_dir_all(&computer.config).expect("the folder");
+        setup(json!({"state_repo": "a/b"})).write(&computer).expect("page.json");
+        note_sign_in(&computer, "first", "2099-01-01", &mark("a")).expect("noted");
+        let at = moment("2026-12-02T10:00:00Z").expect("a time");
+        std::thread::scope(|all| {
+            all.spawn(|| (0..50).for_each(|_| note_request(&computer, &mark("a"), at).expect("noted")));
+            all.spawn(|| (0..50).for_each(|n| note_sign_in(&computer, &format!("d{n}"), "2099-01-01", &mark("b")).expect("noted")));
+        });
+        let devices = Devices::of(&shown(&computer).expect("page.json"), true, "2026-12-01");
+        assert_eq!(devices.named.len(), 51);
+        assert_eq!(devices.named[0].last_request, LastRequest::At(at));
+    }
+
     #[test]
     fn a_sign_in_notes_the_name_and_the_two_days_alone() {
         let mut one = setup(json!({"state_repo": "a/b", "sign_in_needed": true}));
-        noted(&mut one, "laptop", "2027-03-01", "2026-12-01");
-        noted(&mut one, "laptop", "2027-03-02", "2026-12-02");
-        assert_eq!(one.0[DEVICES], json!([{"name": "laptop", "signed_in": "2026-12-02", "ends": "2027-03-02"}]));
+        noted(&mut one, "laptop", "2027-03-01", &mark("a"), "2026-12-01");
+        noted(&mut one, "laptop", "2027-03-02", &mark("a"), "2026-12-02");
+        assert_eq!(
+            one.0[DEVICES],
+            json!([{"name": "laptop", "signed_in": "2026-12-02", "ends": "2027-03-02", "mark": "aaaaaaaaaaaaaaaa"}])
+        );
         assert!(!one.0.contains_key("sign_in_needed") && one.0["sign_in_ends"] == "2027-03-02" && !one.0.contains_key(UNNAMED));
     }
 
@@ -233,7 +315,7 @@ mod tests {
         let mut one = setup(json!({"sign_in_ends": "2027-02-01"}));
         let devices = Devices::of(&one, true, "2026-12-01");
         assert_eq!(devices.unnamed, Some(("2027-02-01".into(), Standing::SignedIn)));
-        noted(&mut one, "laptop", "2027-03-01", "2026-12-01");
+        noted(&mut one, "laptop", "2027-03-01", &mark("a"), "2026-12-01");
         let devices = Devices::of(&one, true, "2026-12-01");
         assert_eq!(devices.unnamed, Some(("2027-02-01".into(), Standing::SignedIn)));
         all_again(&mut one);
@@ -245,7 +327,7 @@ mod tests {
     #[test]
     fn a_token_past_its_last_day_has_ended_and_its_name_is_free() {
         let mut one = setup(json!({}));
-        noted(&mut one, "laptop", "2026-12-01", "2026-09-01");
+        noted(&mut one, "laptop", "2026-12-01", &mark("a"), "2026-09-01");
         assert_eq!(Devices::of(&one, true, "2026-12-01").named[0].standing, Standing::SignedIn);
         assert_eq!(Devices::of(&one, true, "2026-12-02").named[0].standing, Standing::Ended);
         assert!(!Devices::of(&one, true, "2026-12-02").is_taken("laptop"));
@@ -257,7 +339,7 @@ mod tests {
         let mut one = setup(json!({}));
         let long = "x".repeat(NAME_MOST);
         for name in ["laptop", "laptop-2", &long] {
-            noted(&mut one, name, "2027-03-01", "2026-12-01");
+            noted(&mut one, name, "2027-03-01", &mark("a"), "2026-12-01");
         }
         let devices = Devices::of(&one, true, "2026-12-01");
         assert_eq!(devices.free_name("laptop"), "laptop-3");
