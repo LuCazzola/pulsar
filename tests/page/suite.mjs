@@ -4,7 +4,9 @@
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 
-const done = spawnSync('cargo', ['test', '--locked', '--workspace', '--', 'page_live::'], {
+// By its whole name: the file of this case has others, which `cargo test` runs.
+const CASE = 'page_live::the_page_in_chrome_and_the_rust_program_do_an_answer_and_a_setting';
+const done = spawnSync('cargo', ['test', '--locked', '--workspace', '--', '--exact', CASE], {
   cwd: fileURLToPath(new URL('../..', import.meta.url)), env: {...process.env, PULSAR_PAGE: '1'}, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], maxBuffer: 64 << 20,
 });
 process.stdout.write(done.stdout ?? '');
