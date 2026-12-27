@@ -67,7 +67,7 @@ The program reads and writes the files of 0.3, so an update keeps everything. It
 
 | Crate | For | May import |
 |---|---|---|
-| `crates/app` | the local app: the server on this computer, its codes and sessions, and its page. What a screen asks goes to the program through a type of this crate | `crates/base` |
+| `crates/app` | the local app: the server on this computer, its codes and sessions, its page, and what each screen shows and does. What the screen Phones asks goes to the program through a type of this crate | `crates/base`, `crates/jobs` and `crates/setup` |
 | `crates/base` | the files of this computer, settings, team, routines, timers, the cache clone, what this computer accepted, the small server on this computer | no other crate of ours |
 | `crates/desk` | what the runner does on GitHub with its own token: what a session asks for, the locks of several computers, and the watch over the default branch | `crates/base`, `crates/github`, `crates/guard` and `crates/jobs` |
 | `crates/github` | issues, pull requests, runs, records, notebooks and milestones, whose word counts, the pull request of the collected work, the loop on one number, and the app: how it is made, its checks and its tokens | `crates/base` and `crates/guard` |
@@ -201,7 +201,7 @@ Some work has no acceptance check: nobody can say beforehand what a good result 
 
 ## From a milestone to a merge
 
-Milestones go by the owner's ranking: a line `Rank: 2` at the end of the milestone's text, set on the page. `pulsar issues` lists the tasks in that order, and the prompt names it. Without a rank, they go by due date. A task is an issue that moves through azimuth's work states: `ready-for-agent`, `in-progress`, `in-review`, then merged. The side states are `changes-requested`, `blocked` and `ready-for-human`. A builder moves a task to `in-review` only when no open pull request of its issue has a head that was sent back: the reviewer takes only a commit without a decision. A builder who changes no code, and answers in words, brings an empty commit. A block begins with the label and a line `Blocked by #<n>.`, and the runner or `pulsar unblock` ends it with a comment `Unblocked:` when each blocker is closed. A block that a person sets again by hand, with no new line, is theirs to end. `pulsar unblock` names each blocked issue whose blocker it cannot read, with the reason, and leaves it blocked.
+Milestones go by the owner's ranking: a line `Rank: 2` at the end of the milestone's text, set on the page. `pulsar issues` lists the tasks in that order, and the prompt names it. Without a rank, they go by due date. A task is an issue that moves through azimuth's work states: `ready-for-agent`, `in-progress`, `in-review`, then merged. The side states are `changes-requested`, `blocked` and `ready-for-human`. A builder moves a task to `in-review` only when no open pull request of its issue has a head that was sent back: the reviewer takes only a commit without a decision. A builder who changes no code, and answers in words, brings an empty commit. A block begins with the label and a line `Blocked by #<n>.`, and the runner or `pulsar unblock` ends it with a comment `Unblocked:` when each blocker is closed. A stranger's issue ends no block when only a stranger closed it. A block that a person sets again by hand, with no new line, is theirs to end. `pulsar unblock` names each blocked issue whose blocker it cannot read, or that such a stranger's issue blocks, with the reason, and leaves it blocked.
 
 | Role (`can`) | May | Agents |
 |---|---|---|

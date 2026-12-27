@@ -108,6 +108,13 @@ Anyone can open an issue, comment, or send a pull request from a fork on a publi
 - Only you open the pull request that brings the agents' work into your branch, or the runner under your login. A `pulsar/review` status counts only from the agents' app or from you.
 - The runs of the CI are shown without their titles, because a fork chooses those.
 - A blocked issue goes back into the queue on a comment of the agents or of a trusted person only (`pulsar unblock`). The runner does the same after a pass, and asks GitHub who changed a comment that was changed. When a stranger did, or GitHub does not say who, the runner frees nothing there.
+- A task that waits for a stranger's issue stays blocked when only a stranger closed it.
+- The page shows no title of a stranger's merged pull request, and `pulsar issue <n>` names no file of one.
+- A check run counts for nothing when its workflow run is of a pull request from a fork. In a review, the same holds for a run that a stranger caused with a pull request between two branches that are there, such as when they open it.
+  - **A later push gets past this.** A run names who caused it, not who opened its pull request. So when the agents push to the branch of a stranger's pull request, its checks count for that commit. A failure there holds the commit back. A success there can stand in for a check that did not run for your own base branch. `pulsar waiting` names each pull request of a stranger: close one that you did not expect.
+  - GitHub's [check runs](https://docs.github.com/en/rest/checks/runs) page says that the Checks API looks for pushes in the repository of the check alone, so a fork's run has no branch there. This note is from memory of that page, and no fork was tried for real.
+  - A check of another program than GitHub Actions belongs to no workflow run, and counts as before.
+  - Where the runner carries one collection branch into the next, only a fork's runs are left out.
 - `gh api` shows a session only the parts of its own repo that no stranger writes. Another repo, and a page of github.com, are refused.
 
 ## Other people who can push
@@ -184,11 +191,13 @@ What is not covered:
 | Limits | Many requests or open connections. The oldest request that is not whole goes first, so your own gets in. |
 | The owner's command | An agent session that types `pulsar open`. |
 | No secret in an answer | A tab that is looked at later. The screen Phones gets no token, no secret of the page and no 12 characters. It gets the drawing of the code, which the browser's own 12 characters open. |
+| One strict list of acts | A request with another act, or with one key more. An account is one that the screen offered, so the app takes no path. An agent's session changes no account and ends no wait. No answer holds a part of a login file. |
+| One strict list of acts | A request with another act, or with one key more. Each act is the function of the terminal's command, with its refusals: a place with the network takes a job only after you typed its nickname. |
 | The guards and the sandbox of a session | A session that reads the file with the code or the app's folder, or that connects to the port. Its commands reach the hosts of `allowed_domains` only. |
 
 What it does not cover:
 
-- **A program that runs as you**, outside every box, can read the file with the code.
+- **A program that runs as you**, outside every box, can read the file with the code. Through the app it can move a repository to another account and end a wait, as at your terminal. It can also do what `pulsar place` does.
 - **The browser of this computer** holds the token that you paste, and makes the 12 characters. An extension that reads your pages reads both.
 - **A box that shares the network**, such as the setup of a repository or a job at a place with `network = true`, can connect. It gets what each stranger gets.
 - **A box that sends requests without end** can slow your tab. It cannot get a session.

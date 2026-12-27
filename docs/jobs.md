@@ -6,7 +6,7 @@ Each job runs in a closed box. No agent gets a key, an address or a user name.
 
 ## Connect a place
 
-Do this in a terminal. An agent session cannot. The first word is a nickname, and agents read only that. Take one that does not name the computer.
+Do this in a terminal, or on the screen [Places of the local app](app.md#places). An agent session cannot. The first word is a nickname, and agents read only that. Take one that does not name the computer.
 
 **This computer**
 
