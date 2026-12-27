@@ -196,7 +196,7 @@ fn why_silent(command: &Command, silence: Duration) -> String {
     let mut args = command.get_args();
     // `gh api` writes with every method but GET.
     let writes = match program.as_str() {
-        "gh" => args.any(|arg| arg == "-X") && args.next().is_some_and(|method| method != "GET"),
+        "gh" => args.any(|arg| arg == "-X" || arg == "--method") && args.next().is_some_and(|method| method != "GET"),
         _ => args.any(|arg| arg == "push"),
     };
     let look = if writes { ". What it was to write may have arrived: look before you send it again" } else { "" };
@@ -213,7 +213,7 @@ fn ends_or_silent(
 ) -> std::io::Result<std::result::Result<ExitStatus, Stopped>> {
     let look = (silence / 8).clamp(Duration::from_millis(50), Duration::from_secs(2));
     let mut quiet_since = Instant::now();
-    let mut last = Signs::of(child.id(), heard);
+    let mut last: Option<Signs> = None; // the first is taken after a look, so a call that is soon over costs nothing
     loop {
         if let Some(status) = ends_by(child, end.min(Instant::now() + look))? {
             return Ok(Ok(status));
@@ -222,8 +222,11 @@ fn ends_or_silent(
             return Ok(Err(Stopped::Late));
         }
         let now = Signs::of(child.id(), heard);
-        if now.moved_since(&last) {
-            (quiet_since, last) = (Instant::now(), now);
+        if last.as_ref().is_none_or(|last| now.moved_since(last)) {
+            if last.is_some() {
+                quiet_since = Instant::now();
+            }
+            last = Some(now);
         } else if quiet_since.elapsed() >= silence {
             return Ok(Err(Stopped::Silent));
         }
@@ -477,7 +480,9 @@ mod tests {
     #[test]
     fn a_call_that_was_to_write_says_to_look_first() {
         let why = |program, args: &[&str]| why_silent(&command(program, args, None), Duration::from_secs(30));
-        for (program, args) in [("gh", &["api", "-X", "POST", "x"][..]), ("git", &["push", "origin"])] {
+        for (program, args) in
+            [("gh", &["api", "-X", "POST", "x"][..]), ("gh", &["api", "--method", "POST", "x"]), ("git", &["push", "origin"])]
+        {
             assert!(why(program, args).contains("look before you send it again"), "{args:?}");
         }
         for (program, args) in [("gh", &["api", "-X", "GET", "x"][..]), ("git", &["fetch", "origin"])] {
