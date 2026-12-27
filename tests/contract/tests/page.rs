@@ -4,9 +4,10 @@ use std::path::{Path, PathBuf};
 
 use contract::github::{bot, owner};
 use contract::page::{
-    Page, Phone, STATE_REPOSITORY, at_terminal, comments, files_with, hours, is_owners, issue, misfits, noted, pull, written,
+    Page, Phone, STATE_REPOSITORY, at_terminal, at_terminal_meanwhile, comments, files_with, hours, is_owners, issue, misfits, noted, pull,
+    written,
 };
-use contract::{Ran, World, json_file, world};
+use contract::{Ran, World, json_file, program, world};
 use serde_json::{Value, json};
 
 // --- the contract of state.json -----------------------------------------------
@@ -1639,4 +1640,121 @@ fn a_fault_about_a_question_goes_away_when_it_is_over_and_only_then() {
     world.github.answer("GET /repos/acme/demo/pulls/21", 500, json!({}));
     assert!(merge_question(&page).is_some());
     assert!(said().join(" ").contains("#21"), "{:?}", said());
+}
+
+/// A token of the state repository that passes the check of a sign-in.
+fn good_phone(world: &World, sign: &str) -> String {
+    let token = format!("github_pat_{}", sign.repeat(40));
+    let phone = Phone { token: token.clone(), also: vec![], more: vec![] };
+    world.github.hosted(|page| page.phones.push(phone));
+    token
+}
+
+/// Sign one device in at a terminal, under the nickname that the person types at each question for it.
+fn signs_in(world: &World, nicknames: &[(&str, &str)], token: &str) -> String {
+    let mut steps = vec![("Is your phone", "n")];
+    let known = std::fs::read_to_string(world.path("config/page.json")).is_ok_and(|text| text.contains("sign_in_ends"));
+    if known && !std::fs::read_to_string(world.path("config/page.json")).is_ok_and(|text| text.contains("sign_in_needed")) {
+        steps = vec![("Make one more", "y")];
+    }
+    steps.extend_from_slice(nicknames);
+    steps.extend([("Paste the token", token), ("No phone?", "link"), ("Enter: done", "")]);
+    let ran = at_terminal(world, &["page", "--repo", "demo", "--name", "Vega"], &steps);
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    ran.out
+}
+
+#[test]
+fn the_devices_are_listed_and_a_lost_one_is_locked_out() {
+    let mut world = world!();
+    world.with_work();
+    let page = world.with_page();
+    page.look();
+    let world = page.world;
+    let file = || std::fs::read_to_string(world.path("config/page.json")).expect("page.json");
+
+    // A sign-in from before the list: one line, without a name.
+    let mut setup: Value = serde_json::from_str(&file()).expect("JSON");
+    setup["sign_in_ends"] = json!("2099-01-01");
+    world.write("config/page.json", &setup.to_string());
+    let listed = page.pulsar(&["page", "--devices"]);
+    assert_eq!(listed.code, Some(0), "{listed:?}");
+    assert!(listed.out.contains("its name is not known: good until 2099-01-01"), "{}", listed.out);
+    assert!(listed.out.contains("another computer is not in this list"), "{}", listed.out);
+
+    // Two devices sign in. A nickname that is taken is refused, with a free one. The page's loop writes meanwhile.
+    let (first, second) = (good_phone(world, "d"), good_phone(world, "e"));
+    let out = signs_in(world, &[("nickname", "laptop")], &first);
+    let steps = [
+        ("Make one more", "y"),
+        ("nickname", "Laptop"),
+        ("is a device that is signed in already", "phone"),
+        ("Paste the token", &second),
+        ("No phone?", "link"),
+        ("Enter: done", ""),
+    ];
+    let mut looks = 0;
+    let ran = at_terminal_meanwhile(world, &["page", "--repo", "demo", "--name", "Vega"], &steps, || {
+        looks += 1;
+        let mut setup: Value = serde_json::from_str(&file()).expect("JSON");
+        setup["site_looked"] = json!(looks);
+        world.write("config/page.json", &setup.to_string());
+    });
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    assert!(ran.out.contains("[laptop-2]"), "no free nickname was offered: {}", ran.out);
+    let kept: Value = serde_json::from_str(&file()).expect("JSON");
+    assert_eq!(kept["site_looked"], json!(looks), "the loop's change is lost");
+    let names: Vec<&Value> = kept["devices"].as_array().expect("the devices").iter().map(|one| &one["name"]).collect();
+    assert_eq!(names, [&json!("laptop"), &json!("phone")]);
+
+    let listed = page.pulsar(&["page", "--devices"]);
+    assert!(listed.out.contains("laptop") && listed.out.contains("phone"), "{}", listed.out);
+    assert!(listed.out.contains("Vega") && listed.out.contains("last sign of life: 20"), "{}", listed.out);
+    let code = std::fs::read_to_string(world.path("config/page.key")).expect("the secret").trim().to_string();
+    for text in [&listed.out, &file(), &out, &ran.out] {
+        assert!(!text.contains(&first) && !text.contains(&second), "a token is shown or kept");
+    }
+    assert!(!listed.out.contains(&code) && !file().contains(&code), "the secret is shown");
+
+    // An agent's session asks for neither. Without a terminal and without a yes nothing changes.
+    for args in [&["page", "--devices"][..], &["page", "--lock-out", "laptop"]] {
+        let mut in_session = world.command(&program::under_test());
+        let refused = in_session.args(args).env("PULSAR_CAN", "code").output().expect("it starts");
+        assert!(!refused.status.success() && String::from_utf8_lossy(&refused.stderr).contains("agent session"), "{refused:?}");
+    }
+    let before = file();
+    let refused = page.pulsar(&["page", "--lock-out", "laptop"]);
+    assert!(refused.code != Some(0) && format!("{refused:?}").contains("at a terminal only"), "{refused:?}");
+    let refused = at_terminal(world, &["page", "--lock-out", "laptop"], &[("Lock out", "n")]);
+    assert!(refused.code != Some(0) && refused.out.contains("phone") && refused.out.contains("pulsar-page-laptop"), "{refused:?}");
+    let unknown = page.pulsar(&["page", "--lock-out", "tablet"]);
+    assert_ne!(unknown.code, Some(0));
+    assert_eq!(file(), before);
+    assert_eq!(std::fs::read_to_string(world.path("config/page.key")).expect("the secret").trim(), code);
+
+    // After the yes: a new secret, the device is gone, and each other one must sign in again.
+    let done = at_terminal(world, &["page", "--lock-out", "laptop"], &[("Lock out", "y")]);
+    assert_eq!(done.code, Some(0), "{done:?}");
+    assert!(done.out.contains("delete its token pulsar-page-laptop") && done.out.contains("cannot delete"), "{}", done.out);
+    assert_ne!(std::fs::read_to_string(world.path("config/page.key")).expect("the secret").trim(), code);
+    let listed = page.pulsar(&["page", "--devices"]);
+    assert!(!listed.out.contains("laptop"), "{}", listed.out);
+    assert!(listed.out.lines().any(|line| line.contains("phone") && line.contains("must sign in again")), "{}", listed.out);
+    assert!(listed.out.contains("not known: must sign in again"), "{}", listed.out);
+
+    // The old device orders nothing, and reads no new state: the secret that it has opens neither.
+    let before = std::fs::read_to_string(world.path("config/demo.toml")).unwrap_or_default();
+    let request = page.request("set", json!({"constellation": "nightly", "agent": null, "key": "on", "value": false}));
+    let id = page.send(&owner(), &request);
+    page.look();
+    assert!(!page.files().iter().any(|file| file.contains(&id)), "the request of the old device stays");
+    assert_eq!(std::fs::read_to_string(world.path("config/demo.toml")).unwrap_or_default(), before);
+    let opened = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| page.state()));
+    assert!(opened.is_err(), "the old secret opens the new state");
+
+    // With no answer from GitHub the devices still come, and one line says that the computers are not known.
+    std::fs::rename(world.path("state.git"), world.path("state.gone")).expect("GitHub is silent");
+    let listed = page.pulsar(&["page", "--devices"]);
+    assert_eq!(listed.code, Some(0), "{listed:?}");
+    assert!(listed.out.contains("phone") && listed.out.contains("computers on the page are not known"), "{}", listed.out);
 }
