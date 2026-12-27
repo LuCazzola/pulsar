@@ -356,3 +356,17 @@ fn what_only_the_app_does_is_no_request() {
         assert_eq!(read.expect_err("no request").to_string(), "Pulsar does not know this request.", "{kind}");
     }
 }
+
+/// A project of this computer is for the person at it: the phone page has no request that searches, lists or clones.
+#[test]
+fn no_request_of_the_page_searches_lists_or_clones() {
+    let kinds = ["search", "found", "from-github", "link", "where", "clone"];
+    let texts: Vec<String> = kinds
+        .iter()
+        .map(|kind| json!({"v": 1, "id": ID, "made": MADE, "do": kind, "repo": "acme/demo"}).to_string())
+        .chain([json!({"v": 1, "id": ID, "made": MADE, "do": "pause"}).to_string()])
+        .collect();
+    let said = rust(&texts);
+    let (pause, refused) = said.split_last().expect("some answers");
+    assert!(pause.is_empty() && refused.iter().all(|why| !why.is_empty()), "{said:?}");
+}
