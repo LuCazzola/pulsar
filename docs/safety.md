@@ -184,11 +184,12 @@ What is not covered:
 | Limits | Many requests or open connections. The oldest request that is not whole goes first, so your own gets in. |
 | The owner's command | An agent session that types `pulsar open`. |
 | No secret in an answer | A tab that is looked at later. The screen Phones gets no token, no secret of the page and no 12 characters. It gets the drawing of the code, which the browser's own 12 characters open. |
+| One strict list of acts | A request with another act, or with one key more. An account is one that the screen offered, so the app takes no path. An agent's session changes no account and ends no wait. No answer holds a part of a login file. |
 | The guards and the sandbox of a session | A session that reads the file with the code or the app's folder, or that connects to the port. Its commands reach the hosts of `allowed_domains` only. |
 
 What it does not cover:
 
-- **A program that runs as you**, outside every box, can read the file with the code.
+- **A program that runs as you**, outside every box, can read the file with the code. Through the app it can move a repository to another account and end a wait, as at your terminal.
 - **The browser of this computer** holds the token that you paste, and makes the 12 characters. An extension that reads your pages reads both.
 - **A box that shares the network**, such as the setup of a repository or a job at a place with `network = true`, can connect. It gets what each stranger gets.
 - **A box that sends requests without end** can slow your tab. It cannot get a session.

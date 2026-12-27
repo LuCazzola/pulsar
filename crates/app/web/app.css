@@ -17,3 +17,13 @@ h2 { margin: 0 0 .5rem; }
 .phones h3, .phones p, .phones a, .phones button { overflow-wrap: anywhere; }
 .phones svg { display: block; width: 100%; max-width: 22rem; }
 .letters { font: 1.4rem monospace; letter-spacing: .05em; }
+h3, h4 { margin: 1rem 0 .25rem; }
+article { border: 1px solid var(--line); border-radius: .5rem; padding: 0 1rem 1rem; margin-bottom: 1rem; }
+p, li, code, h3 { overflow-wrap: anywhere; }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+ul { padding-left: 1.2rem; }
+label { display: block; flex: 1 1 14rem; margin: .5rem 0; }
+select { display: block; box-sizing: border-box; width: 100%; font: inherit; padding: .35rem .5rem; }
+.row { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem; }
+.row button { font: inherit; padding: .35rem .75rem; margin: .5rem 0; }
+.warning { border-left: 3px solid #d08700; padding-left: .75rem; }
