@@ -8,8 +8,6 @@ const element = (tag, text) => {
   if (text !== undefined) made.textContent = text;
   return made;
 };
-const later = (command) => (place) =>
-  place.append(element("p", "This screen comes later. Until then, use `" + command + "` in a terminal."));
 
 const json = async (address, how) => (await window.call(address, how)).json();
 const about = (address, values) => address + "?" + Object.entries(values).map(([k, v]) => k + "=" + encodeURIComponent(v)).join("&");

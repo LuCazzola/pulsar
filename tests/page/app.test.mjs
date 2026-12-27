@@ -80,14 +80,15 @@ async function tab(hash, stored = {}, net = {hang: [], down: false}) {
 }
 
 test('a code opens the app, with its version and a place for each screen', async () => {
-  const page = await tab('#code');
+  // The screen that the menu opens below gets no answer: only that it shows is checked here.
+  const page = await tab('#code', {}, {hang: ['/repositories/list', '/link'], down: false});
   assert.deepEqual(page.left, ['/'], 'the code stays in the address bar');
   const [top, menu, place] = page.app.children;
   assert.equal(page.title(), 'Pulsar');
   assert.equal(words(top), 'Pulsar version <b>9.9.9</b>', 'what the computer says is text');
   assert.deepEqual(menu.children.map(one => one.textContent), ['Needs you', 'Squads', 'Repositories', 'Phones', 'Places', 'Accounts', 'Pulsar']);
   menu.children[2].click();
-  assert.match(words(place), /^Repositories This screen comes later\. .*`pulsar /);
+  assert.match(words(place), /^Repositories Link a repository /);
 });
 
 test('a tab that is loaded again keeps its session, and one with none asks nothing', async () => {
