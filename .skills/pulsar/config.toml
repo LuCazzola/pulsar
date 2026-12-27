@@ -62,7 +62,7 @@ verified = "2026-12-24"
 # Here: what holds an agent back, and what proves it. A change of these is the owner's, in a session of their own.
 # A milestone that must change some of them gets one list of them, opened at its start and closed at its end (#259).
 # Open now, for the local app: the 17 files of the list in #438, and crates/app/. They close with that milestone.
-# Open too, for the attacks that pulsar tries on itself: the 17 files of the list in #489. They close with that milestone.
+# Open too, for the attacks that pulsar tries on itself: the 17 files of the list in #489, and crates/base/src/programs.rs (#513). They close with that milestone.
 paths = [
   "AGENTS.md", "install.sh", ".claude-plugin/", ".github/", "hooks/hooks.json", "templates/github/",
   # the guards of a session, its sandbox and its account
@@ -111,7 +111,7 @@ paths = [
   "crates/page/src/remote.rs", "web/js/vault.js", "web/js/sealed.js",
   "crates/pulsar/src/terminal.rs",
   # what asks GitHub and starts other programs, and what of a run and a setup holds a guard
-  "crates/base/src/github.rs", "crates/base/src/programs.rs", "crates/github/src/gh.rs", "crates/setup/src/protection.rs",
+  "crates/base/src/github.rs", "crates/github/src/gh.rs", "crates/setup/src/protection.rs",
   "crates/page/src/github_api.rs",
   "web/js/dom.js",
   # the owner's keys and the command that makes a release
