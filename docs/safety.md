@@ -364,7 +364,7 @@ What the page says under your name on GitHub calls nobody. Each `@name` and each
 
 1. Delete the device's token on [GitHub](https://github.com/settings/personal-access-tokens). Now it reaches the state repository no more. `pulsar page --devices` shows its nickname: the token is `pulsar-page-<nickname>`.
 2. On one computer, run `pulsar page --new-secret` in a terminal, and scan the new code on each device that you still have. From now on, no old device and no old request does anything there. `pulsar page --lock-out <nickname>` does the same for one device of the list, after your yes, and takes it off the list. It signs no other device in.
-3. On each other computer, once it says in `pulsar status` that the secret changed, run `pulsar page`, and type the code that `pulsar page --code` shows on the first one. Until a computer has read the note of the change, it still takes the old secret, so look there too.
+3. On each other computer, once it says in `pulsar status` that the secret changed, run `pulsar page`, or press "Type the code" on the screen Phones of the local app. Give it the code that `pulsar page --code` shows on the first one. Until a computer has read the note of the change, it still takes the old secret, so look there too.
 4. Look through "Last requests" under "Work", and undo each one that is not yours.
 
 ## If somebody steals the app's key

@@ -61,15 +61,15 @@ The screen does what `pulsar page`, `--off`, `--devices` and `--lock-out` do ([t
 
 - **Set the page up.** With no page on this computer, the screen offers it. Put a linked repository on the page. Before pulsar makes the private repository `pulsar-state`, the screen names it and waits for your yes. Then add your first phone below.
 - **Put a repository on the page, or take it off.** The screen shows which linked repositories are on the page. Taking one off needs your yes.
-- **Name this computer** in the field above the list. Leave it empty, and pulsar keeps the name that it has, or takes a free one.
-- **A second computer** asks for the code of the first one. The screen says where to find it: `pulsar page --code` there. A wrong code changes nothing, and you type it again.
+- **Name this computer** in the field above the list. "Put on the page" takes the name along. With a repository on the page already, press "Save the name". Leave the field empty, and pulsar keeps the name that it has, or takes a free one.
+- **A second computer** asks for the code of the first one. The screen says where to find it: `pulsar page --code` there. A wrong code changes nothing, and you type it again. After a lock-out on another computer, this one gives its old secret up. The screen then says so, and "Type the code" takes the new one.
 - **When a condition fails**, such as the login of `gh`, the screen names it and what to do. Click again, and it goes on from there.
 
 - **Add a phone.** Give a nickname: 28 signs at most, small letters, digits and `-`. Make the token on GitHub's form, paste it, and scan the code. Then type the 12 characters on the phone. Your browser makes them, so no answer of the app holds them. The token is checked as `pulsar page` checks it. With many public repositories this takes minutes. The rest of the app answers meanwhile, also while GitHub is asked for the computers or for a lock-out.
 - **See each device.** The list has the nickname, the last day of the token and the last request of each phone or browser that signed in from this computer. A device from before the list shows "not known". The screen also lists the computers on the page, with their last sign of life.
-- **Lock a lost one out.** The app first says what follows. After your yes it makes a new secret and opens GitHub's tokens, where you delete `pulsar-page-<nickname>`.
+- **Lock a lost one out.** The app first says what follows. After your yes it makes a new secret and opens GitHub's tokens, where you delete `pulsar-page-<nickname>`. This works also with no repository on the page.
 
-Not tried for real: no person has looked at the screen, no page on GitHub was set up from the app, and no phone has scanned a code of the app.
+The CI shows the screen in a Chrome, with a stand-in for the program. It checks the widths of 320 and 1440 pixels, by day and by night, and the keyboard. Not tried for real: no person has looked at the screen, no page on GitHub was set up from the app, and no phone has scanned a code of the app.
 
 ## Each command
 

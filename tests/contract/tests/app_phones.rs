@@ -82,6 +82,14 @@ fn from_a_link_with_not_now_to_the_drawn_code_takes_no_terminal() {
     assert!(off["done"].as_str().is_some_and(|done| done.contains("gets no more state")), "{off}");
     let shown = page(&app);
     assert_eq!((&shown["set_up"], &shown["repos"][0]["on"]), (&json!(true), &json!(false)), "the devices are gone: {shown}");
+    // A lost phone is still shut out, with no repository on the page.
+    let headers = format!("X-Session: {}\r\nX-Name: my-phone\r\n", app.session);
+    let locked = request(app.port, "POST", "/phones/lock-out", &headers);
+    assert!(locked.contains("\"token\":\"pulsar-page-my-phone\""), "{locked}");
+    let new_secret = fs::read_to_string(world.path("config/page.key")).expect("the secret").trim().to_string();
+    assert_ne!(new_secret, secret);
+    assert_eq!(app.ask("GET", "/phones", &[])["devices"], json!([]));
+    assert!(!locked.contains(&new_secret), "{locked}");
 
     for answer in [asked, other, done, another, renamed, off, page(&app), json!(drawn)] {
         let answer = answer.to_string();
@@ -114,6 +122,20 @@ fn the_code_of_another_computer_is_asked_for_and_a_wrong_one_changes_nothing() {
     let done = put(&app, "demo", "", "", SECRET);
     assert_eq!(done["done"], "demo is on the page.", "{done}");
     assert!(!done.to_string().contains(SECRET), "{done}");
+
+    // The repository stays on the page when the secret goes, so the screen has to say it and ask again.
+    assert_eq!(page(&app)["secret"], true);
+    fs::remove_file(world.path("config/page.key")).expect("the secret");
+    let shown = page(&app);
+    assert_eq!((&shown["secret"], &shown["repos"][0]["on"]), (&json!(false), &json!(true)), "{shown}");
+    let asked = put(&app, "demo", "", "", "");
+    assert_eq!(asked["needs"], "code", "{asked}");
+    for answer in [
+        app.post("/phones/form", &[("Name", "my-phone")]),
+        app.post("/phones/add", &[("Name", "my-phone"), ("Token", "x"), ("Letters", "23456789ABCD")]),
+    ] {
+        assert!(!answer.to_string().contains("terminal"), "{answer}");
+    }
 }
 
 #[test]

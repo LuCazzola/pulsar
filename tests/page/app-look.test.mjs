@@ -27,7 +27,7 @@ const ANSWERS = {
       {kind: 'gate', name: 'checks', state: 'FAIL', words: LONG}, {kind: 'command', words: LONG, command: `sudo apt install ${LONG}`}]},
   '/phones': {devices: [{name: LONG, ends: '2027-01-01', standing: 'signed-in', last: 'today'}], unnamed: null},
   '/phones/computers': {computers: [{name: LONG, seen: null}]},
-  '/phones/page': {set_up: true, repos: [{repo: LONG, on: true}, {repo: 'demo', on: false}], name: LONG},
+  '/phones/page': {set_up: true, secret: false, repos: [{repo: LONG, on: true}, {repo: 'demo', on: false}], name: LONG},
   '/places': {faults: [], damaged: [], work: null, list: [{name: LONG, kind: 'ssh', engine: 'podman', network: true, about: LONG,
     state: 'ready', why: null, login: null, used: 12, active: 1, tested: 'passed', verdict: [],
     limits: [{name: 'jobs', meaning: 'jobs at the same time', value: 1, missing: false},

@@ -119,14 +119,15 @@ function onThePage(found, draw) {
     asked.replaceChildren(element("h3", title), element("p", text), box("div", "act", yes, no));
     no.focus();
   };
-  const put = async (repo, create, code) => {
+  // `said`: what to tell when it is done, where "is on the page" is no news.
+  const put = async (repo, create, code, said) => {
     const answer = await send("/phones/page/on", {"X-Repo": repo, "X-Name": name.value, "X-Create": create, "X-Page-Code": code},
       "Putting " + repo + " on the page. This waits for GitHub and can take some minutes.");
     if (!answer) return;
     if (answer.needs === "repository") {
       confirm("Make a private repository?",
         "Pulsar makes the private repository " + answer.repository + " on your GitHub account. It holds what the page shows.",
-        "Yes, make it", "No, make nothing", () => put(repo, answer.repository, code));
+        "Yes, make it", "No, make nothing", () => put(repo, answer.repository, code, said));
     } else if (answer.needs === "code") {
       const form = element("form");
       const [label, typed] = phoneField("The code of your other computer", "password");
@@ -140,12 +141,12 @@ function onThePage(found, draw) {
         event.preventDefault();
         const given = typed.value.trim();
         typed.value = "";
-        return put(repo, create, given);
+        return put(repo, create, given, said);
       });
       asked.replaceChildren(form);
       typed.focus();
     } else {
-      await draw([answer.done, answer.note]);
+      await draw([said || answer.done, answer.note]);
     }
   };
   const takeOff = async (repo) => {
@@ -171,7 +172,25 @@ function onThePage(found, draw) {
       "The phone page shows your squads on your phone. What it shows goes to one private repository of yours on GitHub, sealed so that GitHub cannot read it. Put a repository on the page, then add your phone."));
   }
   if (found.repos.length) {
-    whole.append(nameLabel, element("p", "Leave it empty, and pulsar takes a free name. People who can read the project see it."), list, asked);
+    whole.append(nameLabel, element("p", "Leave it empty, and pulsar takes a free name. People who can read the project see it."));
+    // A repository on the page has no "Put on the page" that would take the name or the code along, so these try it again.
+    const shown = found.repos.find((one) => one.on);
+    const again = (text, said) => {
+      const made = phoneButton(text, () => put(shown.repo, "", "", said));
+      made.className = "single";
+      buttons.push(made);
+      return made;
+    };
+    if (shown) {
+      whole.append(again("Save the name", "The name is saved."));
+      if (!found.secret) {
+        whole.append(
+          element("p", "This computer does not have the secret of the page, so it does no request and writes no state. Take the code of your other computer."),
+          again("Type the code", "This computer has the secret of the page now."),
+        );
+      }
+    }
+    whole.append(list, asked);
   } else {
     whole.append(element("p", "No repository is linked on this computer. Link one on the screen Repositories first."));
   }
@@ -232,7 +251,7 @@ async function showDevices(whole, page) {
       element("li", "The page gets a new secret. No old device and no old request does anything here any more."),
       element("li", follows.others.length ? "These devices must scan a new code: " + follows.others.join(", ") + "." : "No other device in this list has to scan a new code."),
       element("li", "A device that signed in from another computer must scan a new code too."),
-      prose("li", "Each other computer of yours needs the new code: run `pulsar page --code` here."),
+      prose("li", "Each other computer of yours needs the new code: run `pulsar page --code` here, and type it on this screen there."),
       element("li", "You delete the token " + follows.token + " on GitHub. Pulsar cannot delete it."),
     );
     const keep = phoneButton("No, keep it", () => asked.replaceChildren());

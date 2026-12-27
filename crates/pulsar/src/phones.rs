@@ -98,8 +98,15 @@ fn setup(computer: &Computer) -> Result<Setup> {
 fn the_form(computer: &Computer, name: &str) -> Result<Value> {
     let name = nickname(computer, name)?;
     let setup = setup(computer)?;
+    need_secret(computer)?;
     let (login, repo) = setup.state_repo().split_once('/').unwrap_or(("", setup.state_repo()));
     Ok(json!({"form": form(login, repo, name), "repository": repo}))
+}
+
+/// [`Secret::need`] names a terminal, and this screen takes the code itself.
+fn need_secret(computer: &Computer) -> Result<Secret> {
+    Secret::read(computer)?
+        .ok_or_else(|| Fault::new("this computer does not have the secret of the page: get it first, under Repositories on the page"))
 }
 
 /// Check the token as `pulsar page` does, and draw the code that the phone scans.
@@ -107,6 +114,7 @@ fn add(computer: &Computer, name: &str, pasted: &str, letters: &str) -> Result<V
     let name = nickname(computer, name)?;
     let letters = Code::read(letters).ok_or_else(|| Fault::new("the browser sent no 12 characters: load the app again"))?;
     let setup = setup(computer)?;
+    need_secret(computer)?;
     let tell = |_: &str| {};
     let github = GitHub::at(&github::api::address(), &tell);
     let phone = Token::read(pasted).and_then(|token| github.check(token, setup.state_repo())).map_err(|unfit| match unfit {
@@ -114,7 +122,7 @@ fn add(computer: &Computer, name: &str, pasted: &str, letters: &str) -> Result<V
         Unfit::Unchecked(fault) => fault,
     })?;
     // Read after GitHub's answer: a lock-out that ran meanwhile made a new one.
-    let secret = Secret::need(computer)?;
+    let secret = need_secret(computer)?;
     let link = Link::with_code(connect::address(&setup), &phone, &secret, &letters)?;
     let drawn = qr::encode(link.address.as_bytes())?;
     let rows: Vec<String> = drawn.iter().map(|row| row.iter().map(|dark| if *dark { '1' } else { '0' }).collect()).collect();
@@ -149,8 +157,10 @@ fn on_the_page(computer: &Computer) -> Result<Value> {
     let repos: Vec<Value> = linked(computer).iter().map(|repo| json!({"repo": repo, "on": setup.shows(repo)})).collect();
     let mine = Identity::here(computer)?;
     let name = if mine.is_named { mine.name } else { String::new() };
+    // Only whether it is here. A damaged one counts as none, and the next try names it.
+    let secret = matches!(Secret::read(computer), Ok(Some(_)));
     // A page with no repository on it still has its devices, so it counts as set up.
-    Ok(json!({"set_up": !setup.state_repo().is_empty(), "repos": repos, "name": name}))
+    Ok(json!({"set_up": !setup.state_repo().is_empty(), "secret": secret, "repos": repos, "name": name}))
 }
 
 /// One try of `pulsar page` for this repository. What it would ask at a terminal comes with the request: without it the
@@ -205,6 +215,7 @@ fn take_off(repo: &str) -> Result<Value> {
 fn lock_out(computer: &Computer, name: &str) -> Result<Value> {
     let _one = one_at_a_time();
     others_than(&devices::list(computer)?, name)?;
+    need_secret(computer)?;
     let heard = std::cell::RefCell::new(Vec::new());
     let person = Person {
         hears: &|line| heard.borrow_mut().push(line.trim().to_string()),

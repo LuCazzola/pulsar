@@ -187,3 +187,34 @@ test('a fault is named, the next try goes on, and a repository leaves the page o
   assert.deepEqual([sent(page)[1].address, sent(page)[1].headers['X-Repo']], ['/phones/page/off', 'demo']);
   assert.match(words(page.made), /demo: the control page gets no more state/);
 });
+
+const ON = {set_up: true, secret: true, repos: [{repo: 'demo', on: true}], name: 'Vega'};
+const NOBODY = {'/phones': {devices: [], unnamed: null}, '/phones/computers': {computers: []}};
+
+test('a computer with its repository on the page gets another name on the screen', async () => {
+  const answers = {...NOBODY, '/phones/page': ON, '/phones/page/on': {done: 'demo is on the page.', note: null}};
+  const page = await screen(answers);
+  assert.equal(button(page, 'Type the code'), undefined, 'a code is asked for, and the secret is here');
+  [...page.made.all()].find(one => one.tag === 'input' && one.value === 'Vega').value = 'Rigel';
+  button(page, 'Save the name').heard.click();
+  await settle();
+  const [one] = sent(page);
+  assert.deepEqual([one.address, one.headers['X-Repo'], one.headers['X-Name']], ['/phones/page/on', 'demo', 'Rigel']);
+  assert.match(words(page.made), /The name is saved\./);
+});
+
+test('a computer with no secret of the page takes the code, with its repository on the page', async () => {
+  const answers = {...NOBODY, '/phones/page': {...ON, secret: false}, '/phones/page/on': {needs: 'code', why: ''}};
+  const page = await screen(answers);
+  assert.match(words(page.made), /does not have the secret of the page/);
+  button(page, 'Type the code').heard.click();
+  await settle();
+  const form = [...page.made.all()].find(one => one.tag === 'form' && words(one).includes('Use this code'));
+  [...form.all()].find(one => one.tag === 'input').value = 'CCCCC-DDDDD';
+  answers['/phones/page'] = ON;
+  answers['/phones/page/on'] = {done: 'demo is on the page.', note: null};
+  await form.heard.submit({preventDefault() {}});
+  await settle();
+  assert.deepEqual([sent(page).at(-1).headers['X-Repo'], sent(page).at(-1).headers['X-Page-Code']], ['demo', 'CCCCC-DDDDD']);
+  assert.doesNotMatch(words(page.made), /does not have the secret/);
+});
