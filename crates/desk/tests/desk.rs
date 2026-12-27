@@ -3058,7 +3058,31 @@ fn what_a_person_takes_back_gets_a_pull_request_that_undoes_that_change_alone() 
         assert_eq!(taken.pass(), ["#7 is ready: the pull request that undoes #9 ended"]);
         assert_eq!(taken.moved(), Some(json!(["ready-for-agent"])));
     }
-    assert!(taken.said().pop().expect("a comment").contains("by hand"));
+    let end = taken.said().pop().expect("a comment");
+    assert!(end.contains("by hand"), "{end}");
+
+    // Somebody blocks the task again, for another reason: the old request lifts nothing.
+    let before = taken.stage.sent("PATCH", "/issues/7").len();
+    taken.stage.answers("/issues/7/comments", json!([comment_of(owner(), &ask_block()), comment_of(bot(), &end)]));
+    assert!(taken.pass().is_empty());
+    assert_eq!(taken.stage.sent("PATCH", "/issues/7").len(), before);
+}
+
+/// Nobody reworks a change that is taken back: a send-back closes it, and the task stays with the runner.
+#[test]
+fn a_take_back_that_the_reviewer_sends_back_is_closed() {
+    let stage = Stage::new();
+    let sha = stage.on_github(UNDOES, "src/base.py");
+    let undo =
+        Work { number: 9, branch: UNDOES.into(), sha, base: TARGET.into(), user: bot(), from: 10, mergeable: true, check: "success" };
+    stage.issue(7, owner(), &["blocked"]);
+    stage.pulls(&[&undo]);
+    stage.github.answer("PATCH /repos/acme/demo/pulls/9", 200, json!({}));
+    let reviewer = stage.session("reviewer", "review");
+    reviewer.types("verdict", 9, false, &[&undo.sha]);
+    assert_eq!(reviewer.does(&verdict(&undo, false)), "#9 is closed. A builder undoes the change by hand");
+    assert_eq!(stage.sent("PATCH", "/pulls/9"), [json!({"state": "closed"})]);
+    assert!(stage.sent("PATCH", "/issues/7").is_empty());
 }
 
 fn ask_block() -> String {

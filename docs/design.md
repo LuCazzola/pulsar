@@ -406,6 +406,8 @@ A move from an older layout is still a text in `/pulsar:init`, with `pulsar comp
 
 **A picture** (`pulsar show`) is checked in the session, and again by the runner after it. A session can write anything into that folder. The runner follows no link, walks the file's structure to the last byte, and names it by its hash. Limits: 8 MB each, 20 for a session, 7 days, 300 MB for a repository.
 
+**A change is taken back** by a pull request that reverts its one commit, so it goes through the usual review and nothing is force-pushed. The request (`take-back`) only opens the task again, as `blocked`, with the person's comment. The runner makes the commit with `git merge-tree`, with no working tree, on the branch `agents/pulsar/takeback/issue-<n>-pull-<m>`: it names the task, so the pull request goes where the task went. It writes no code, so a revert with a conflict goes to a builder. Each step is looked up before it is done, so a run that is cut goes on.
+
 ## The sibling plugins
 
 No plugin depends on another. They meet through marker files. The table of who owns what is in `../azimuth/docs/design.md`.

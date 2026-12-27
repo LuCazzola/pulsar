@@ -55,7 +55,7 @@ pub fn of(pull: &Pull, policy: &Policy, clone: &Clone, protected: &[String]) -> 
     if !files.ok {
         return Err(format!("This computer does not have the commit of #{number} yet. Send it again later."));
     }
-    if pull.base.branch == clone.default || is_in(&git, &sha, &format!("origin/{}", clone.default)) {
+    if is_shipped(pull, clone) {
         return Err(format!("#{number} is in {} already, which pulsar never changes. Open it on GitHub.", clone.default));
     }
     let names = String::from_utf8_lossy(&files.out);
@@ -63,6 +63,12 @@ pub fn of(pull: &Pull, policy: &Policy, clone: &Clone, protected: &[String]) -> 
         return Err(format!("#{number} changed protected files, which only you change. Undo it yourself."));
     }
     Ok((sha, issue))
+}
+
+/// Whether the change of a merged pull request is in the default branch.
+pub fn is_shipped(pull: &Pull, clone: &Clone) -> bool {
+    let into = format!("origin/{}", clone.default);
+    pull.base.branch == clone.default || pull.merge_commit_sha.as_ref().is_some_and(|sha| is_in(&|args| clone.git(args), sha, &into))
 }
 
 /// Whether `branch` has the change, as the commit itself or as its text, such as after a squash.

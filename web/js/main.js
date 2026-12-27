@@ -16,7 +16,7 @@ const params = new URLSearchParams(location.search), root = document.getElementB
 const nobody = () => ({client: null, sealed: '', fresh: null, key: null, ends: '', state: null, parts: [], answered: [], mine: {}, refused: [], newcomers: [], repo: '', wanted: '', places: {}, repos: [], waiting: [], merging: [], sent: [],
   looked: 0, unread: [], release: '', trouble: '', busy: false, sure: false, copied: false, lost: 0});
 // What is open on the screen of one project.
-const closed = () => ({cur: 0, write: null, pick: null, agent: null, rest: null, closing: null, date: null, order: null, sure: false, made: null, draft: [], until: '', prefer: '', about: null, job: null});
+const closed = () => ({cur: 0, write: null, pick: null, agent: null, rest: null, closing: null, date: null, order: null, sure: false, made: null, draft: [], until: '', prefer: '', about: null, undoing: null, job: null});
 const app = {
   ...nobody(), phase: 'load', said: '', demo: params.has('demo'), width: 320, route: {tab: 'now', rest: []}, ui: {...closed(), text: {}},
   // Pages of one origin share the browser's storage. These addresses often hold other pages too, so nothing is kept there.
@@ -430,11 +430,17 @@ const act = app.act = {
   wonder(item, from) {
     const video = from.closest('article').querySelector('video'), at = video && video.currentTime > .05 ? Math.round(video.currentTime * 10) / 10 : null;
     video?.pause();
-    app.ui.about = {id: item.id, at}; draw('#answer');
+    app.ui.undoing = null; app.ui.about = {id: item.id, at}; draw('#answer');
   },
   about(item, text, id) {
     const about = app.ui.about; app.ui.about = null; delete app.ui.text[id];
     ask('ask-about', {item: item.id, text, at: about.at}, `Your question: ${cut(text, 60)}`, {at: item.at, back: () => { app.ui.about = about; app.ui.text[id] = text; }});
+  },
+  undoing(item) { app.ui.about = null; app.ui.undoing = item.id; draw('#answer'); },
+  undoChange(item, reason, id) {
+    app.ui.undoing = null; delete app.ui.text[id];
+    ask('take-back', {number: item.number, reason}, `Take back #${item.number}`, {at: item.at, back: () => { app.ui.undoing = item.id; app.ui.text[id] = reason; }});
+    draw('h2');
   },
   stopJob(j) { app.ui.job = null; ask('job-stop', {job: j.id}, `Stop ${cut(j.name, 60)}`, {at: j.at, now: true}); draw('h2'); },
   askJob(j, text, id) { app.ui.job = null; delete app.ui.text[id]; ask('job-ask', {job: j.id, text}, `Your question: ${cut(text, 60)}`, {at: j.at, quiet: true}); draw('h2'); },

@@ -212,12 +212,17 @@ fn take_back(now: &Now, lines: &mut Vec<String>) -> Result<()> {
 
 fn take_one(now: &Now, issue: &Issue, asked: &Asked, comments: &[Comment], labels: &Labels, lines: &mut Vec<String>) -> Result<()> {
     let (github, task, number) = (now.hands.github(), issue.number, asked.pull);
-    let heard = blocks::write(takeback::HEARD, &json!({"pull": number}));
-    let was_heard =
-        comments.iter().any(|one| now.policy.standing(one.user.as_ref()) == Some(Standing::Agents) && one.text().ends_with(&heard));
+    // One mark while the task waits, and one for the end: a task that is blocked again later has nothing to do with this.
+    let [waits, over] = [false, true].map(|over| blocks::write(takeback::HEARD, &json!({"pull": number, "over": over})));
+    let ours = |mark: &str| {
+        comments.iter().any(|one| now.policy.standing(one.user.as_ref()) == Some(Standing::Agents) && one.text().ends_with(mark))
+    };
+    if ours(&over) {
+        return Ok(());
+    }
     // Once for each step: a second try after a cut line finds the comment.
-    let say = |text: &str| -> Result<()> {
-        let body = format!("{text}\n\n{heard}");
+    let say = |text: &str, mark: &str| -> Result<()> {
+        let body = format!("{text}\n\n{mark}");
         if !comments.iter().any(|one| one.text() == body) {
             github.post(&format!("/issues/{task}/comments"), &json!({"body": body}))?;
         }
@@ -231,23 +236,24 @@ fn take_one(now: &Now, issue: &Issue, asked: &Asked, comments: &[Comment], label
     let made = made.iter().find(|pull| pull.head.branch == branch && now.policy.whose(pull) == Whose::Agent);
     if let Some(made) = made {
         if made.state != "closed" {
-            return if was_heard { Ok(()) } else { say(&format!("Blocked by #{}.", made.number)) };
+            return if ours(&waits) { Ok(()) } else { say(&format!("Blocked by #{}.", made.number), &waits) };
         }
-        if made.merged_at.is_some() {
-            say(&format!("#{} is undone: #{} merged. This task is free again, with the reason above.", number, made.number))?;
-        } else {
-            say(&format!("#{} was closed with no merge. A builder undoes #{number} by hand, with the reason above.", made.number))?;
-        }
+        // The task first: a run that is cut after it loses a comment, and not the task.
+        free("ready-for-agent")?;
         lines.push(format!("#{task} is ready: the pull request that undoes #{number} ended"));
-        return free("ready-for-agent");
+        return if made.merged_at.is_some() {
+            say(&format!("#{number} is undone: #{} merged. This task is free again, with the reason above.", made.number), &over)
+        } else {
+            say(&format!("#{} was closed with no merge. A builder undoes #{number} by hand, with the reason above.", made.number), &over)
+        };
     }
     let pull: Pull = github.get(&format!("/pulls/{number}"))?;
     let (sha, of) = match takeback::of(&pull, &now.policy, &now.clone, now.project.protected) {
         Ok(found) => found,
         Err(why) => {
-            say(&format!("Pulsar does not take this back. {why}"))?;
+            free("needs-triage")?;
             lines.push(format!("#{number} is not taken back: {why}"));
-            return free("needs-triage");
+            return say(&format!("Pulsar does not take this back. {why}"), &over);
         }
     };
     if of != task {
@@ -257,18 +263,22 @@ fn take_one(now: &Now, issue: &Issue, asked: &Asked, comments: &[Comment], label
     let commits = Commits::with(now.hands.tray()?, &now.clone)?;
     let tip = commits.tip(base);
     if tip.is_empty() {
-        say(&format!("The branch `{base}` of #{number} is gone. A builder undoes the change by hand, with the reason above."))?;
-        return free("ready-for-agent");
+        free("ready-for-agent")?;
+        return say(
+            &format!("The branch `{base}` of #{number} is gone. A builder undoes the change by hand, with the reason above."),
+            &over,
+        );
     }
     // A run that was cut after its push left the branch: it gets its pull request now.
     if commits.tip(&branch).is_empty() {
         let Some(tree) = takeback::undone(|args| commits.tray.said(args), &sha, &tip) else {
-            say(&format!(
+            free("ready-for-agent")?;
+            lines.push(format!("#{task} is ready: #{number} cannot be undone without a conflict"));
+            let text = format!(
                 "#{number} cannot be undone without a conflict, so no pull request opens. A builder undoes it by hand, with the \
                  reason above."
-            ))?;
-            lines.push(format!("#{task} is ready: #{number} cannot be undone without a conflict"));
-            return free("ready-for-agent");
+            );
+            return say(&text, &over);
         };
         let bot = &now.project.bot;
         let (name, email) = (format!("user.name={}", bot.login), format!("user.email={}", bot.email));
@@ -285,7 +295,7 @@ fn take_one(now: &Now, issue: &Issue, asked: &Asked, comments: &[Comment], label
     let title = format!("Take back #{number}: {}", cut(&pull.title, 80));
     let new = github.post("/pulls", &json!({"title": title, "body": body, "head": branch, "base": base}))?;
     let new = new["number"].as_u64().ok_or_else(|| Fault::new("GitHub did not say the number of the pull request"))?;
-    say(&format!("Blocked by #{new}."))?;
+    say(&format!("Blocked by #{new}."), &waits)?;
     lines.push(format!("#{new} undoes #{number}, and #{task} waits for it"));
     Ok(())
 }

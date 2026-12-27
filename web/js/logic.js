@@ -88,7 +88,8 @@ export function read(raw, repo) {
     milestones: rows(raw.milestones, m => ({number: num(m.number), short: str(m.short) || str(m.title), title: str(m.title), plain: str(m.plain),
       done_when: strs(m.done_when), done: num(m.done), total: num(m.total), due: str(m.due, 10), rank: num(m.rank), url: at(m.url), way: wayOf(m.way, at)})),
     tasks: rows(raw.tasks, t => ({number: num(t.number), title: str(t.title), state: str(t.state), url: at(t.url), by: str(t.by, 90), mark: str(t.mark, 40), branch: str(t.branch, LONGEST_BRANCH)})),
-    merged: rows(raw.merged, t => ({number: num(t.number), title: str(t.title), when: str(t.when), url: at(t.url)})),
+    merged: rows(raw.merged, t => ({number: num(t.number), title: str(t.title), when: str(t.when), url: at(t.url),
+      back: t.back && {shipped: t.back.shipped === true, conflict: t.back.conflict === true, later: rows(t.back.later, l => ({number: num(l.number), title: str(l.title)}))}})),
     runs: rows(raw.runs, r => ({constellation: str(r.constellation), started: str(r.started), ended: str(r.ended), outcome: str(r.outcome), line: str(r.line),
       cost: num(r.cost_usd), sessions: rows(r.sessions, s => ({agent: str(s.agent), line: str(s.line), cost: num(s.cost_usd)}))})),
     talks: rows(raw.talks, t => {
