@@ -1,5 +1,6 @@
 //! The screen Phones of the local app, from outside: the set-up of the phone page with no terminal, and what it refuses.
 use std::fs;
+use std::time::{Duration, Instant};
 
 use contract::page::{Phone, SECRET, STATE_REPOSITORY};
 use contract::{World, world};
@@ -171,4 +172,25 @@ fn the_screen_says_which_linked_repositories_are_on_the_page() {
     let shown = page(&app);
     assert_eq!(shown["set_up"], true, "{shown}");
     assert!(shown["repos"].as_array().is_some_and(|all| all.contains(&json!({"repo": "demo", "on": true}))), "{shown}");
+}
+
+#[test]
+fn the_app_answers_its_other_screens_while_the_set_up_waits_for_github() {
+    let mut world = world!();
+    world.with_page();
+    let app = opened(&mut world);
+    world.github.hosted(|page| page.silent = vec![STATE_REPOSITORY]);
+    let headers = format!("X-Session: {}\r\nX-Repo: demo\r\n", app.session);
+    let (port, asked_before) = (app.port, world.github.requests().len());
+    std::thread::spawn(move || request(port, "POST", "/phones/page/on", &headers));
+    let waits = |world: &World| world.github.requests().iter().skip(asked_before).any(|call| call.path.contains("pulsar-state"));
+    let end = Instant::now() + Duration::from_secs(20);
+    while !waits(&world) {
+        assert!(Instant::now() < end, "the set-up never asked GitHub");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let began = Instant::now();
+    assert_eq!(page(&app)["set_up"], true);
+    assert!(app.ask("GET", "/repositories/list", &[])["repos"].is_array());
+    assert!(began.elapsed() < Duration::from_secs(10), "the app waited with the set-up");
 }
