@@ -1300,6 +1300,43 @@ fn a_setting_is_refused_while_the_fetched_settings_of_the_repository_wait_for_gi
     assert!(millis <= 1000, "{millis} ms");
 }
 
+/// The default branch moved and was fetched, so a sync has a push to make. No act here makes it, or waits for it.
+#[test]
+fn a_collection_branch_that_is_behind_is_left_for_the_next_look_at_github() {
+    let place = Place::new();
+    place.write("work/README.md", "more\n");
+    for args in [&["add", "README.md"][..], &["commit", "-qm", "more"], &["push", "-q", "origin", "main"]] {
+        said(place.command("git").args(args).current_dir(place.at("work")).output().expect("git starts"));
+    }
+    let cache = place.at("state/repos/demo/base");
+    said(place.command("git").args(["fetch", "-q", "origin"]).current_dir(cache).output().expect("git starts"));
+    let _silent = place.silent_github(false);
+    let requests = [
+        request("set", json!({"constellation": "nightly", "agent": null, "key": "on", "value": false})),
+        request("constellation-add", json!({"constellation": "weekly", "does": "Works.", "schedule": "", "agents": ["planner"]})),
+    ];
+    for (one, (ok, said, millis)) in requests.iter().zip(place.local(&requests)) {
+        assert!(ok, "{one}: {said}");
+        assert!(millis <= 1000, "{one}: {millis} ms: {said}");
+    }
+}
+
+/// A `set` of the phone or of a terminal holds this lock while it waits for GitHub.
+#[test]
+fn another_change_of_the_settings_holds_up_no_request_at_this_computer() {
+    let place = Place::new();
+    let computer = computer(&place.at("home"), place.0.path());
+    let _other = files::lock(&computer, "demo.settings.lock", true).expect("the lock");
+    let requests = [
+        request("set", json!({"constellation": "nightly", "agent": null, "key": "on", "value": false})),
+        request("constellation-add", json!({"constellation": "weekly", "does": "Works.", "schedule": "", "agents": ["planner"]})),
+    ];
+    for (one, (ok, said, millis)) in requests.iter().zip(place.local(&requests)) {
+        assert!(!ok && said.contains("Another change of the settings is under way"), "{one}: {said}");
+        assert!(millis <= 1000, "{one}: {millis} ms: {said}");
+    }
+}
+
 #[test]
 fn an_act_that_needs_github_says_that_it_does_not_answer_and_changes_nothing() {
     let place = Place::new();
@@ -1417,4 +1454,20 @@ fn without_a_phone_page_a_talk_gets_its_turn_and_an_answer_starts_the_planner() 
     place.child(&json!({"page_look": true, "env": {"PULSAR_PLANNER_QUIET": "1", "PULSAR_TALK_LOOK": "0.2"}}));
     assert_eq!(place.started(), "run|demo-planner|");
     assert!(!place.at("state/page/demo/planner.json").exists());
+}
+
+/// A pause can last a night. The answer from before it still gets its planner.
+#[test]
+fn an_answer_from_before_a_long_pause_starts_the_planner_at_the_resume() {
+    let place = Place::new();
+    assert!(place.local(&[request("pause", json!({}))])[0].0);
+    let since = Timestamp::now().as_second() - 7200;
+    place.write("state/page/demo/planner.json", &json!({"since": since}).to_string());
+    place.write("started", "");
+    assert!(place.local(&[request("resume", json!({}))])[0].0);
+    assert_eq!(place.started(), "page-look|");
+    place.write("started", "");
+    place.waits(vec![]);
+    place.child(&json!({"page_look": true, "env": {"PULSAR_PLANNER_QUIET": "1", "PULSAR_TALK_LOOK": "0.2"}}));
+    assert_eq!(place.started(), "run|demo-planner|");
 }

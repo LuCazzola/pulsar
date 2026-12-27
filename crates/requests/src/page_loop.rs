@@ -3,7 +3,7 @@
 //! in it.
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use base::repository::Clone as Cached;
 use base::text::json;
@@ -22,8 +22,9 @@ use crate::{Desk, Offer, planner_soon};
 /// Between two looks while somebody waits, in seconds.
 const TALK_SECONDS: f64 = 5.0;
 
-/// For how long a look stays for a planner that does not start, in seconds.
-const PLANNER_SECONDS: f64 = 3600.0;
+/// For how long a look stays for a planner that does not start: a pause or a budget can hold it for longer than a process
+/// should wait. The answer keeps waiting, and a later look starts its planner.
+const PLANNER_STAYS: Duration = Duration::from_secs(3600);
 
 /// One look, or many while a talk is open. Nothing to do when the page is not set up here and nothing was asked for at this
 /// computer, or when another look runs.
@@ -38,11 +39,13 @@ pub fn page_look(computer: &Arc<Computer>) -> Result<()> {
     let seconds = computer::variable("PULSAR_TALK_LOOK").and_then(|seconds| seconds.parse().ok()).unwrap_or(TALK_SECONDS);
     let mut tended = Tended { computer: Arc::clone(computer), alone: &alone, turns: Turns::default() };
     let mut page = None;
+    let stays = Instant::now();
     loop {
         // First the repositories with no phone page: GitHub holds none of this up.
         let mut here = false;
         for repo in apart_from(computer, &shown(&setup)) {
-            here |= page::Work::tend(&mut tended, &repo) | planner_waits(computer, &repo);
+            let planner = planner_waits(computer, &repo) && stays.elapsed() < PLANNER_STAYS;
+            here |= page::Work::tend(&mut tended, &repo) | planner;
         }
         let mut look = |tended: &mut Tended| -> Result<bool> {
             let Some(setup) = setup.as_ref().filter(|setup| !setup.repos().is_empty()) else { return Ok(false) };
@@ -97,11 +100,10 @@ pub(crate) fn waits(computer: &Computer, repo: &str) -> bool {
     !files::with_ending(&talks, "json").is_empty() || planner_waits(computer, repo)
 }
 
-/// An answer that no planner took yet, for a while: a pause or a budget can hold it for longer than a process should wait.
+/// An answer that no planner took yet, however old it is. A pause holds it.
 fn planner_waits(computer: &Computer, repo: &str) -> bool {
     let note = files::note(&computer.state.join("page").join(repo).join("planner.json"));
-    let since = note.get("since").and_then(serde_json::Value::as_f64);
-    since.is_some_and(|since| computer::seconds_now() - since < PLANNER_SECONDS) && !pause::on(computer, repo)
+    note.get("since").is_some_and(serde_json::Value::is_number) && !pause::on(computer, repo)
 }
 
 fn read_setup(computer: &Computer) -> Result<Option<Setup>> {

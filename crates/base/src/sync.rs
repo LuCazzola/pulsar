@@ -196,6 +196,12 @@ impl Sync<'_> {
         Ok(wanted)
     }
 
+    /// Bring a branch of pulsar's own in step with the default branch. That is a push, so without GitHub it is left for the
+    /// next sync that may ask.
+    fn keep_in_step(&self, target: &str) -> Result<()> {
+        if self.computer.as_fetched { Ok(()) } else { self.clone.follow_default(self.computer, target) }
+    }
+
     /// Agents that run one after another, in order, on one schedule.
     fn constellations(&self, wanted: &mut Wanted) -> Result<()> {
         let (computer, clone) = (self.computer, self.clone);
@@ -214,9 +220,11 @@ impl Sync<'_> {
             if !seen.contains(target) {
                 if collection(target) {
                     // Pulsar's own: made when it is not there, and kept in step with the default branch.
-                    clone.follow_default(computer, target).map_err(|fault| wrong(fault.to_string()))?;
+                    self.keep_in_step(target).map_err(|fault| wrong(fault.to_string()))?;
                 }
-                if !clone.has(&format!("refs/remotes/origin/{target}")) {
+                // Without GitHub, a branch of pulsar's own that is not made yet waits for the next sync.
+                let later = computer.as_fetched && collection(target);
+                if !later && !clone.has(&format!("refs/remotes/origin/{target}")) {
                     return Err(wrong(format!("target branch '{target}' does not exist on the remote")));
                 }
                 seen.insert(target.to_string());
@@ -263,7 +271,7 @@ impl Sync<'_> {
             } else if let Some(unknown) = order.iter().find(|name| agent(name).is_none()) {
                 Some(format!("there is no agent '{unknown}'"))
             } else if there.is_none() {
-                self.clone.follow_default(self.computer, COLLECT).err().map(|fault| fault.to_string())
+                self.keep_in_step(COLLECT).err().map(|fault| fault.to_string())
             } else {
                 None
             };

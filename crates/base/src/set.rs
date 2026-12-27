@@ -1,4 +1,7 @@
 //! `pulsar set`: a setting changed for this computer alone.
+use std::fs::File;
+use std::time::{Duration, Instant};
+
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -144,7 +147,7 @@ pub fn set(computer: &Computer, change: &Change, agents: &dyn CodingAgents) -> R
     {
         return fail(problem);
     }
-    let _alone = files::lock(computer, &format!("{repo}.settings.lock"), true)?; // one change at a time
+    let _alone = one_change(computer, repo)?;
     let also = if keys == AGENT_KEYS {
         ask(agents, repo, key, value.as_ref())?;
         fitting(computer, &here[&format!("{repo}-{}", middle.as_ref().unwrap_or(&name))], &name, middle.as_deref(), key)?
@@ -188,6 +191,25 @@ pub fn set(computer: &Computer, change: &Change, agents: &dyn CodingAgents) -> R
         answer["also"] = also.into_iter().map(|(key, value)| (key.to_string(), value.unwrap_or_default())).collect::<Table>().into();
     }
     Ok(answer)
+}
+
+/// One change of the settings at a time. A change that asks GitHub holds the lock while it waits, so whoever must not wait for
+/// GitHub gives up after half a second.
+pub(crate) fn one_change(computer: &Computer, repo: &str) -> Result<Option<File>> {
+    let name = format!("{repo}.settings.lock");
+    if !computer.as_fetched {
+        return files::lock(computer, &name, true);
+    }
+    let began = Instant::now();
+    loop {
+        if let Some(lock) = files::lock(computer, &name, false)? {
+            return Ok(Some(lock));
+        }
+        if began.elapsed() > Duration::from_millis(500) {
+            return fail("Another change of the settings is under way, and it can wait for GitHub. Nothing changed. Send it again.");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 /// A value as a person types it.
