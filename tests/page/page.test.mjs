@@ -532,6 +532,9 @@ function moreLocks() {
     await page.says('Done in 1 to 3 days. 1 task waits for you');
     await page.says('Too little to say when it is done');
     assert.equal((await page.text()).match(/Done in|Too little/g).length, 2, 'a finished goal has a span');
+    // Each computer knows its own costs: those of two are added up, and one that knows none takes nothing away.
+    const two = [12.5, 2, null].map((cost, n) => ({at: `c${n}`, state: state({milestones, week: {partial: false, goals: [of(7, {cost_usd: cost})]}})}));
+    assert.equal(await inPage(page, 'logic', `return m.join(${JSON.stringify(two)}.map(p => ({at: p.at, state: m.read(p.state, 'me/app')}))).week.goals[0].cost;`), 14.5);
     // A state of an older pulsar has neither, and the page shows no fault.
     github.change({week: undefined, milestones: [goal()]});
     await later(page, 1);

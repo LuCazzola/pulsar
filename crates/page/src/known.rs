@@ -290,10 +290,10 @@ fn read(computer: &Computer, repo: &str, url: &str) -> Result<Known> {
         asks: &open.asks,
         milestones: &mut milestones,
     };
-    // A week that cannot be counted holds back only itself.
+    // A week that cannot be counted holds back only itself, and what was counted before stays.
     let (week, why) = match week::read(&gh, seen, before.week.as_ref()) {
         Ok(week) => (Some(week), String::new()),
-        Err(fault) => (None, format!("Pulsar cannot count the last week. {}", fault.first_line())),
+        Err(fault) => (before.week.clone(), format!("Pulsar cannot count the last week. {}", fault.first_line())),
     };
     trouble::note(computer, repo, "week", &why, Some(1))?;
     let claims = claims(&clone);
