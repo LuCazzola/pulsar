@@ -54,8 +54,7 @@ pub fn start(computer: &Computer, program: &Path, words: &[&str]) -> Result<u16>
     if let Some(port) = running(computer)? {
         return Ok(port);
     }
-    // The port of an app that was killed can be somebody else's now.
-    files::remove(&folder(computer).join(name("port")))?;
+    forget_port(computer)?;
     let mut command = Command::new(program);
     // In a group of its own, so it goes on when this program or its terminal ends.
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
@@ -72,6 +71,15 @@ pub fn start(computer: &Computer, program: &Path, words: &[&str]) -> Result<u16>
         thread::sleep(Duration::from_millis(10));
     }
     fail("the app did not start: run `pulsar open` again")
+}
+
+/// The port of an app that was killed can be somebody else's now, so its file goes. Another app can have come up since
+/// the look, and without its file nobody would find it again. So only who holds the lock of the app removes it.
+fn forget_port(computer: &Computer) -> Result<()> {
+    if let Some(_alone) = serve::alone(&folder(computer).join(name("lock")))? {
+        files::remove(&folder(computer).join(name("port")))?;
+    }
+    Ok(())
 }
 
 /// A new code: the file that leads a browser to the app with it. The file is for this person alone.
@@ -139,4 +147,29 @@ fn redeem(computer: &Computer, code: &str) -> bool {
     // Only who takes the note away has used the code.
     let taken = note.is_file() && drop_code(&note).is_ok();
     good && taken
+}
+
+#[cfg(test)]
+mod tests {
+    use base::systemd::Systemd;
+
+    use super::*;
+
+    /// The order that locks the person out: a start sees no app, one comes up, and then the start cleans up.
+    #[test]
+    fn a_start_keeps_the_port_of_an_app_that_came_up_after_its_look() {
+        let made = tempfile::tempdir().expect("a folder");
+        let at = |name: &str| made.path().join(name);
+        let computer = Computer::at(&at("home"), at("state"), at("config"), Systemd { units: at("units"), live: false }, Vec::new());
+        let port = folder(&computer).join(name("port"));
+        assert_eq!(running(&computer).expect("a look"), None);
+        let app = files::lock_at(&folder(&computer).join(name("lock")), false).expect("the lock").expect("it is free");
+        files::write_private(&port, "4711").expect("its port");
+        forget_port(&computer).expect("the clean-up");
+        assert_eq!(running(&computer).expect("a look"), Some(4711));
+        // Once that app is gone, its port is nobody's.
+        drop(app);
+        forget_port(&computer).expect("the clean-up");
+        assert!(!port.exists());
+    }
 }

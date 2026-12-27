@@ -67,8 +67,9 @@ pub fn serve(computer: &Computer, version: &str, idle: Duration) -> Result<()> {
     files::remove(&port)
 }
 
-/// The lock of the one app. A look of `pulsar open` holds it for a moment, so it is asked for a few times.
-fn alone(lock: &Path) -> Result<Option<File>> {
+/// The lock of the one app. A look of `pulsar open` holds it for a moment, so it is asked for a few times. None when
+/// another one holds it.
+pub(crate) fn alone(lock: &Path) -> Result<Option<File>> {
     for _ in 0..10 {
         if let Some(held) = files::lock_at(lock, false)? {
             return Ok(Some(held));

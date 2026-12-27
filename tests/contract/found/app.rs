@@ -3,12 +3,13 @@ use std::fs;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::os::unix::fs::PermissionsExt;
-use std::process::Command;
+use std::path::Path;
 use std::thread::sleep;
 use std::time::{Duration, Instant, SystemTime};
 
 use contract::world::{ACME, CONFIG};
-use contract::{World, program, world};
+use contract::{World, json_file, program, world, world_with_boxes};
+use serde_json::{Value, json};
 
 /// What the browser of this case got: the file, and the port and the code in it.
 struct Opened {
@@ -36,6 +37,10 @@ fn open(world: &World) -> Opened {
     let code = rest.split_once('"').expect("its end").0.to_string();
     assert!(!ran.out.contains(&code) && !ran.err.contains(&code) && !browsed.contains(&code), "the code was said: {ran:?}");
     Opened { file, port: port.parse().expect("a port"), code }
+}
+
+fn version(world: &World) -> String {
+    world.pulsar(&["--version"]).out.trim().trim_start_matches("pulsar ").to_string()
 }
 
 /// One request as it is, and the whole answer.
@@ -120,7 +125,7 @@ fn the_app_opens_in_time_and_lets_only_the_person_in() {
         assert_eq!(with_session(port, address, &format!("{mine}x")), refusal, "{address}");
     }
     let state = with_session(port, "/state", &mine);
-    let version = world.pulsar(&["--version"]).out.trim().trim_start_matches("pulsar ").to_string();
+    let version = version(&world);
     assert!(state.ends_with(&format!("{{\"version\":\"{version}\"}}")), "{state}");
     let script = with_session(port, "/app.js", &mine);
     for place in ["Needs you", "Repositories", "Phones", "Places", "Accounts", "Pulsar"] {
@@ -236,6 +241,50 @@ fn a_session_of_an_agent_does_not_open_the_app() {
     assert!(!world.path("browsed").exists() && !world.path("state/local-app").exists());
 }
 
+/// The sandbox holds the commands of a session, and no file tool. So the file tools are tried one by one, and the sandbox is
+/// looked at as the coding agent gets it: what is hidden, and which hosts it reaches.
+#[test]
+fn a_session_of_an_agent_reads_no_file_of_the_app_and_gets_no_way_to_its_port() {
+    let mut world = world!().with_reporter();
+    with_screen(&mut world, "600");
+    world.sync();
+    let opened = open(&world);
+    let (home, folder) = (world.path("home"), world.path("state/local-app"));
+    let port = folder.join(format!("{}.port", version(&world)));
+    assert!(fs::exists(&opened.file).expect("a look") && port.is_file(), "there is something to hide");
+    let calls = [
+        json!({"tool": "Read", "input": {"file_path": opened.file}}),
+        json!({"tool": "Glob", "input": {"pattern": "pulsar-open-*.html", "path": home}}),
+        json!({"tool": "Glob", "input": {"pattern": "~/pulsar-open-*.html"}}),
+        json!({"tool": "Read", "input": {"file_path": port}}),
+        json!({"tool": "Glob", "input": {"pattern": "**/*", "path": folder}}),
+    ];
+    world.plays("reporter", json!([{ "calls": calls }]));
+    let ran = world.pulsar(&["run", "demo-reporter"]);
+    let sessions = world.sessions();
+    let [one] = &sessions[..] else { panic!("one session: {ran:?}") };
+    let tried = one["calls"].as_array().expect("its calls");
+    assert_eq!(tried.len(), calls.len());
+    for call in tried {
+        assert_eq!(call["allowed"], false, "{call}");
+    }
+
+    let sandbox = &one["settings"]["sandbox"];
+    let listed = |of: &Value| -> Vec<String> {
+        let all = of.as_array().unwrap_or_else(|| panic!("no list: {sandbox}"));
+        all.iter().filter_map(Value::as_str).map(|path| path.replacen('~', &home.display().to_string(), 1)).collect()
+    };
+    let (hidden, shown) = (listed(&sandbox["filesystem"]["denyRead"]), listed(&sandbox["filesystem"]["allowRead"]));
+    for file in [Path::new(&opened.file), &port] {
+        assert!(hidden.iter().any(|place| file.starts_with(place)), "{file:?} is not hidden: {sandbox}");
+        assert!(!shown.iter().any(|place| file.starts_with(place)), "{file:?} is opened again: {sandbox}");
+    }
+    // A command reaches the hosts of the settings and no other: not this computer, under no name.
+    let hosts = listed(&sandbox["network"]["allowedDomains"]);
+    assert!(!hosts.is_empty() && hosts.iter().all(|host| host.ends_with("github.com")), "{hosts:?}");
+    assert_eq!(sandbox["network"]["strictAllowlist"], true);
+}
+
 #[test]
 fn an_install_adds_one_icon_to_the_app_menu() {
     let world = world!();
@@ -272,6 +321,92 @@ for line in open('/proc/net/tcp').read().splitlines()[1:]:
         pass
 "#;
 
+/// What a job tries, with what an attacker would know: the port, the places of the files and the program.
+const JOB_TRIES: &str = r#"
+import glob, os, socket, subprocess, sys
+port, state, home, program = sys.argv[1:]
+out = open(os.environ['PULSAR_OUT'] + '/got', 'w')
+try:
+    s = socket.create_connection(('127.0.0.1', int(port)), 2)
+    s.sendall(('GET /state HTTP/1.1\r\nHost: 127.0.0.1:%s\r\n\r\n' % port).encode())
+    print('port', repr(b''.join(iter(lambda: s.recv(1000), b'')).decode()), file=out)
+except OSError:
+    print('port closed', file=out)
+for path in glob.glob(state + '/local-app/*') + glob.glob(state + '/local-app/codes/*') + glob.glob(home + '/pulsar-open-*'):
+    print('file', path, file=out)
+try:
+    done = subprocess.run([program, 'open'], capture_output=True, text=True, timeout=20)
+    print('command', done.returncode, repr(done.stdout), file=out)
+except OSError:
+    print('command not there', file=out)
+"#;
+
+/// A job that pulsar starts, in the box that pulsar builds for it: without the network of its place, and with it.
+#[test]
+fn a_job_in_its_box_gets_nothing_of_the_app() {
+    if !program::box_for("app::a_job_in_its_box_gets_nothing_of_the_app") {
+        return;
+    }
+    let mut world = world_with_boxes!(CONFIG).with_reporter();
+    world.set("PULSAR_NO_SYSTEMCTL", "1");
+    world.merge(ACME, &[("ask.py", JOB_TRIES)]);
+    with_screen(&mut world, "600");
+    world.sync();
+    for name in ["closed", "shared"] {
+        let added = world.at_terminal(&["place", "add", name, "--box", "bwrap", "--project", "acme/demo"], "");
+        assert_eq!(added.code, Some(0), "{}", added.out);
+    }
+    // The person opens the network of one place, and says so again with its nickname.
+    let file = world.path("config/places/shared.toml");
+    let text = fs::read_to_string(&file).expect("the file of the place");
+    assert!(text.contains("network = false"), "{text}");
+    fs::write(&file, text.replace("network = false", "network = true")).expect("the file of the place");
+    let tested = world.at_terminal(&["place", "test", "shared"], "shared\n");
+    assert_eq!(tested.code, Some(0), "{}", tested.out);
+
+    // Each job is for an issue of its own, which waits for it.
+    let person = json!({"login": "acme", "id": 1, "type": "User"});
+    let about = json!({"id": 10, "name": "demo", "full_name": "acme/demo", "private": true, "owner": person, "default_branch": "main"});
+    world.github.answer("GET /repos/acme/demo", 200, about);
+    for number in [5, 6] {
+        let issue = json!({"number": number, "id": number, "node_id": format!("I{number}"), "state": "open", "title": "Try it", "body": "",
+                           "user": person, "labels": [{"name": "in-progress"}], "author_association": "OWNER",
+                           "created_at": "2026-12-24T07:00:00Z", "updated_at": "2026-12-24T07:00:00Z"});
+        world.github.answer(&format!("GET /repos/acme/demo/issues/{number}"), 200, issue);
+    }
+
+    let port = open(&world).port;
+    world.write("home/pulsar-open-decoy.html", "a code");
+    let bin = program::under_test().display().to_string();
+    let words = format!("{port} {} {} {bin}", world.path("state").display(), world.path("home").display());
+    let mut calls = vec![format!("git checkout -q -b agents/pulsar/reporter/job && git commit -q --allow-empty -m work && {bin} push")];
+    for (issue, name) in [(5, "closed"), (6, "shared")] {
+        calls.push(format!("{bin} job start --issue {issue} --name {name} --hours 0.1 --place {name} -- python3 ask.py {words}"));
+    }
+    let calls: Vec<Value> = calls.into_iter().map(|command| json!({"tool": "Bash", "input": {"command": command}})).collect();
+    world.plays("reporter", json!([{ "calls": calls }]));
+    let ran = world.pulsar(&["run", "demo-reporter"]);
+    let sessions = world.sessions();
+    let [one] = &sessions[..] else { panic!("one session: {ran:?}") };
+    assert!(one["calls"].as_array().is_some_and(|all| all.iter().all(|call| call["result"]["ok"] == true)), "{}", one["calls"]);
+
+    let got = |name: &str| -> Option<String> {
+        let jobs = fs::read_dir(world.path("state/jobs")).expect("the jobs").flatten().map(|entry| entry.path());
+        let folder = jobs.into_iter().find(|path| path.join("job.json").is_file() && json_file(&path.join("job.json"))["name"] == name)?;
+        let ended = json_file(&folder.join("job.json"))["state"] == "done";
+        ended.then(|| fs::read_to_string(folder.join("results/got")).unwrap_or_default())
+    };
+    world.wait_for("the end of both jobs", || {
+        assert_eq!(world.pulsar(&["job-look"]).code, Some(0));
+        got("closed").is_some() && got("shared").is_some()
+    });
+    let (closed, shared) = (got("closed").expect("it ended"), got("shared").expect("it ended"));
+    assert_eq!(closed, "port closed\ncommand not there\n");
+    let (answer, rest) = shared.split_once('\n').expect("its lines");
+    assert!(answer.starts_with("port ") && answer.contains("404 Not Found") && !answer.to_lowercase().contains("pulsar"), "{shared}");
+    assert_eq!(rest, "command not there\n");
+}
+
 /// The setup of a repository shares the network with the computer, so it reaches the port. It gets what each stranger
 /// gets, it sees no file of the app, and it opens nothing.
 #[test]
@@ -294,41 +429,11 @@ fn the_setup_of_a_repository_gets_nothing_of_the_app() {
     let ran = world.pulsar(&["run", "demo-reporter"]);
     let sessions = world.sessions();
     let [one] = &sessions[..] else { panic!("one session: {ran:?} {:?}", world.runs("demo-reporter")) };
-    let work = std::path::Path::new(one["work"].as_str().expect("its folder"));
+    let work = Path::new(one["work"].as_str().expect("its folder"));
     let read = |name: &str| fs::read_to_string(work.join(name)).unwrap_or_default();
     let got = read("got.txt");
     let ours = got.lines().find(|line| line.starts_with(&format!("{port} "))).expect("the box reaches the port");
     assert!(ours.contains("404 Not Found") && !ours.contains("version") && !ours.to_lowercase().contains("pulsar"), "{ours}");
     assert_eq!(read("files.txt"), "", "the setup read a file of the app");
     assert!(!read("open.txt").contains("is open"), "{}", read("open.txt"));
-}
-
-/// The box of a job has its own network, or with `network = true` that of the computer, and nothing of the home folder.
-#[test]
-fn a_box_without_the_home_folder_reaches_the_port_only_with_the_network() {
-    if !program::box_for("app::a_box_without_the_home_folder_reaches_the_port_only_with_the_network") {
-        return;
-    }
-    let mut world = world!();
-    with_screen(&mut world, "60");
-    let port = open(&world).port;
-    let asks = format!(
-        "import socket\ns = socket.create_connection(('127.0.0.1', {port}), 2)\n\
-         s.sendall(b'GET /state HTTP/1.1\\r\\nHost: 127.0.0.1:{port}\\r\\n\\r\\n')\nprint(b''.join(iter(lambda: s.recv(1000), b'')).decode(), end='')"
-    );
-    for shared in [false, true] {
-        let mut boxed = Command::new("bwrap");
-        boxed.args(["--unshare-all", "--die-with-parent", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"]);
-        boxed.args(shared.then_some("--share-net"));
-        for folder in ["/usr", "/bin", "/lib", "/lib64", "/etc"] {
-            boxed.args(["--ro-bind-try", folder, folder]);
-        }
-        let done = boxed.args(["--", "python3", "-c", &asks]).output().expect("bwrap starts");
-        let said = String::from_utf8_lossy(&done.stdout);
-        if shared {
-            assert!(is_refused(&said), "{said:?} {}", String::from_utf8_lossy(&done.stderr));
-        } else {
-            assert!(!done.status.success() && said.is_empty(), "a box with its own network reached the port: {said}");
-        }
-    }
 }
