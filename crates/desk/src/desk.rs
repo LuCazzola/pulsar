@@ -26,9 +26,10 @@ use crate::{Locks, Name, NotTaken};
 
 /// From one look for requests to the next.
 const PAUSE: Duration = Duration::from_millis(100);
-/// What all git calls of one new sign of a lock may take together. A request can arrive while it runs, and waits for it first:
-/// with the 187 seconds of its own fetch, that stays below the 240 seconds that its session waits. The login before those
-/// calls asks GitHub's API twice, each for 30 seconds at most, which this does not count.
+/// What one new sign of a lock may take, with its login. No git call to GitHub starts after it. A request can arrive
+/// while it runs, and waits for it first: with the 187 seconds of its own fetch, that stays below the 240 seconds that its
+/// session waits. The login is not cut: it asks GitHub's API twice, each for 30 seconds at most. So where GitHub's API is that
+/// slow, a sign takes 60 seconds at most, and a request behind it can wait 247 seconds in all.
 const RENEW: Duration = Duration::from_secs(40);
 /// The most characters of one entry in the runner's log. It can quote a request, which may be long.
 const LOGGED: usize = 4000;
