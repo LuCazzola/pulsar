@@ -1,5 +1,6 @@
 //! Copies of a constellation side by side: `restless --another`.
 use contract::github::{bot, owner, stranger};
+use contract::page::Page;
 use contract::stage::{Act, TARGET, config, does};
 use contract::world::Running;
 use contract::{Stage, World, json_file, world};
@@ -295,6 +296,89 @@ fn a_killed_copy_leaves_a_record_and_the_next_with_its_letter_goes_on() {
     assert_eq!(sessions.last().expect("a session")["resumed"], true, "the cut session did not go on");
     ends_well(&world, third, "zoe-b");
     ends_well(&world, first, "zoe");
+}
+
+/// Put a program in the place of the installed one that starts a restless run only once the file `up` is there. Until then the
+/// run that took it up is a process without its lock.
+fn replace_installed_with_a_slow_one(world: &World) {
+    let (part, up) = (world.path("state/bin/.new"), world.path("up"));
+    let script = format!(
+        "#!/bin/sh\nif [ \"$1\" = restless ]; then echo $$ > '{}'; while [ ! -e '{}' ]; do sleep 0.05; done; fi\nexec '{}' \"$@\"\n",
+        world.path("between").display(),
+        up.display(),
+        contract::program::under_test().display()
+    );
+    contract::world::write_program(&part, script);
+    std::fs::set_permissions(&part, std::os::unix::fs::PermissionsExt::from_mode(0o755)).expect("a program can start");
+    std::fs::rename(&part, world.path("state/bin/pulsar")).expect("an installed program");
+}
+
+/// A team with a page, whose restless run takes up a new program after its first pass and is now between the two.
+fn between_two_programs(world: &mut World) -> (Page<'_>, Running) {
+    let page = world.with_page();
+    let world = page.world;
+    world.agent("zoe", "code");
+    world.constellation("squad", "agents = [\"zoe\"]\n");
+    world.sync();
+    world.plays("zoe", json!([held(world, "go-zoe"), idle()]));
+    let installed = world.pulsar(&["install"]);
+    assert_eq!(installed.code, Some(0), "{installed:?}");
+    let mut run = world.start_installed(&["restless", "squad", "--hours", "1"]);
+    run.until("the session of zoe", || (!sessions_of(world, "zoe").is_empty()).then_some(()));
+    (page, run)
+}
+
+/// Each look at a run that is between two programs: of the person, of the page and of a sibling.
+#[test]
+fn a_restless_run_between_two_programs_is_not_taken_for_a_dead_one() {
+    let mut world = world!();
+    let (page, first) = between_two_programs(&mut world);
+    let world = page.world;
+    world.plays("zoe-b", json!([held(world, "go-zoe-b"), held(world, "go-zoe-c"), idle()]));
+    let second = started(world, &["--another"], "zoe-b");
+    replace_installed_with_a_slow_one(world);
+    world.write("go-zoe", "");
+    world.wait_for("the new program", || world.path("between").is_file());
+
+    let note = world.path("state/active/demo-squad.json");
+    let alive = |look: &str| {
+        assert!(note.is_file(), "{look} took the note away");
+        let told = summaries(world, "demo-squad");
+        assert!(!told.contains("ended"), "{look} recorded an end: {told}");
+    };
+    let status = world.pulsar(&["status"]);
+    assert!(status.code == Some(0) && status.out.contains("at work"), "{status:?}");
+    alive("pulsar status");
+    let published = page.publish();
+    assert_eq!(published.code, Some(0), "{published:?}");
+    let state = page.state();
+    let squad = state["constellations"].as_array().and_then(|all| all.iter().find(|one| one["id"] == "squad"));
+    assert!(squad.is_some_and(|squad| !squad["running"].is_null()), "the page says it does not run: {state:#}");
+    alive("the page");
+    world.write("go-zoe-b", "");
+    world.wait_for("the next session of the copy", || sessions_of(world, "zoe-b").len() == 2);
+    alive("its sibling");
+
+    world.write("up", "");
+    let ran = first.end();
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    ends_well(world, second, "zoe-c");
+}
+
+#[test]
+fn a_run_that_died_between_two_programs_gets_its_end() {
+    let mut world = world!();
+    let (page, first) = between_two_programs(&mut world);
+    let world = page.world;
+    replace_installed_with_a_slow_one(world);
+    world.write("go-zoe", "");
+    world.wait_for("the new program", || world.path("between").is_file());
+    drop(first); // it is killed
+    world.write("up", "");
+    let status = world.pulsar(&["status"]);
+    assert!(status.code == Some(0) && !status.out.contains("at work"), "{status:?}");
+    let told = summaries(world, "demo-squad");
+    assert!(told.contains("the run ended in the middle"), "{told}");
 }
 
 #[test]
