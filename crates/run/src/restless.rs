@@ -166,6 +166,7 @@ impl Run<'_> {
                 return end(&why);
             }
             passes = passes.saturating_add(1);
+            let began = Zoned::now();
             let passed = match fresh(self.computer, &routine) {
                 Ok(None) => return end("the constellation is gone from the default branch"),
                 Ok(Some(now)) => {
@@ -195,6 +196,10 @@ impl Run<'_> {
                     return end("its last pass failed, and its time is over before the next try");
                 }
                 self.computer.tell(format!("pass {passes} had only failures: waiting {} min before the next", wait.as_secs() / 60));
+                let next = limit::words(Timestamp::now() + wait);
+                let why = format!("its last pass had only failures, and the next starts at {next}");
+                // The note keeps the start of that pass, so `[budget] run_usd` still counts what it spent.
+                self.say_it_waits(&routine, passes, why, &began)?;
                 if self.stopped_during(wait, &routine)? {
                     return end("stopped by the person");
                 }
@@ -256,11 +261,7 @@ impl Run<'_> {
             if told != Some(until) {
                 told = Some(until);
                 self.computer.tell(format!("{}: waiting until then", Over::Limited(until)));
-                let way = self.way(passes);
-                let held = Some(Over::Limited(until).to_string());
-                let note = Note { way, started: runs::time(&Zoned::now()), held, at_work: None };
-                runs::write_note(self.computer, routine.id(), &note)?;
-                preflight::show_on_the_page(self.computer, routine.repo());
+                self.say_it_waits(routine, passes, Over::Limited(until).to_string(), &Zoned::now())?;
             }
             if stop::ends(self.computer, routine.id(), After::Round)? {
                 return Ok(Some("stopped by the person".into()));
@@ -269,6 +270,14 @@ impl Run<'_> {
             std::thread::sleep(left.min(LOOK));
         }
         Ok(None)
+    }
+
+    /// The note and the page say why no agent starts now, and until when.
+    fn say_it_waits(&self, routine: &Routine, passes: u32, why: String, started: &Zoned) -> Result<()> {
+        let note = Note { way: self.way(passes), started: runs::time(started), held: Some(why), at_work: None };
+        runs::write_note(self.computer, routine.id(), &note)?;
+        preflight::show_on_the_page(self.computer, routine.repo());
+        Ok(())
     }
 
     /// Wait. A stop or a pause ends the wait. A stop returns true.

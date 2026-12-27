@@ -641,6 +641,31 @@ fn a_timers_run_has_one_start_over_all_its_rounds() {
 }
 
 #[test]
+fn a_copy_that_waits_after_a_failed_pass_says_so() {
+    let mut world = team();
+    world.set("PULSAR_BACKOFF", "600");
+    let page = world.with_page();
+    let world = page.world;
+    plays(world, &["zoe"]);
+    world.plays("zoe-b", json!([{"error": true}]));
+    let first = started(world, &[], "zoe");
+    let second = started(world, &["--another"], "zoe-b");
+    let running = || squad_of(&page.state())["copies"][0]["running"].clone();
+    world.wait_for("the wait on the page", || {
+        page.publish();
+        running()["does"].as_str().is_some_and(|does| does.starts_with("Waits"))
+    });
+    let running = running();
+    let does = running["does"].as_str().expect("what it does");
+    assert!(does.starts_with("Waits: its last pass had only failures, and the next starts at "), "{running:#}");
+    assert_eq!((&running["agent"], &running["url"]), (&json!(""), &json!("")));
+    // Its stop ends the wait, not 10 minutes later. The original goes on meanwhile.
+    assert_eq!(world.pulsar(&["stop", "squad-b"]).code, Some(0));
+    assert_eq!(second.end().code, Some(0));
+    ends_well(world, first, "zoe");
+}
+
+#[test]
 fn a_copy_that_waits_for_a_usage_limit_says_so() {
     let mut world = team();
     let page = world.with_page();
