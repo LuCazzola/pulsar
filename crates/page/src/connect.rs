@@ -242,15 +242,9 @@ pub fn new_secret(computer: &Computer, person: &Person) -> Result<Setup> {
 
 /// No page for this repository from this computer any more. Another computer can take it at once. Returns what the person hears.
 pub fn take_off(computer: &Computer, repo: &str) -> Result<String> {
-    let Some(setup) = Setup::read(computer)? else { return Ok(format!("{repo}: the control page was not set up here")) };
-    let was_shown = setup.shows(repo);
-    let setup = Setup::update(computer, |setup| {
-        let left: Vec<String> = setup.repos().into_iter().filter(|one| one != repo).collect();
-        setup.0.insert("repos".into(), left.into());
-    })?;
-    if setup.repos().is_empty() {
-        computer.timer.remove(TIMER)?;
-    }
+    let Some((setup, was_shown)) = drop_repo(computer, repo)? else {
+        return Ok(format!("{repo}: the control page was not set up here"));
+    };
     if was_shown && let Err(fault) = routines::address_of(computer, repo).and_then(|url| publish::release(computer, &setup, &url)) {
         let why = fault.first_line();
         computer.tell(format!("note  this computer is still in the state on GitHub: {why}. The page leaves it out after 30 days"));
@@ -259,6 +253,27 @@ pub fn take_off(computer: &Computer, repo: &str) -> Result<String> {
         "{repo}: the control page gets no more state and sends no more requests. {} stays on GitHub: delete it there if you want",
         setup.state_repo()
     ))
+}
+
+/// The half of [`take_off`] on this computer: the page's settings name the repository no more, and with the last one
+/// the timer of the page goes. Says what the settings are now and whether they named it, or None with no page here.
+pub fn drop_repo(computer: &Computer, repo: &str) -> Result<Option<(Setup, bool)>> {
+    let Some(setup) = Setup::read(computer)? else { return Ok(None) };
+    let was_shown = setup.shows(repo);
+    let setup = Setup::update(computer, |setup| {
+        let left: Vec<String> = setup.repos().into_iter().filter(|one| one != repo).collect();
+        setup.0.insert("repos".into(), left.into());
+    })?;
+    if setup.repos().is_empty() {
+        computer.timer.remove(TIMER)?;
+    }
+    Ok(Some((setup, was_shown)))
+}
+
+/// The half on GitHub: this computer's folder for the project at `url` leaves the state repository. It waits `wait` at
+/// most for the page's loop, which can stay for hours while a talk goes on.
+pub fn release_state(computer: &Computer, setup: &Setup, url: &str, wait: std::time::Duration) -> Result<()> {
+    publish::release_within(computer, setup, url, wait)
 }
 
 /// The page's own report needs no model, and the session of a reporter does. It is told once, and never switched off.

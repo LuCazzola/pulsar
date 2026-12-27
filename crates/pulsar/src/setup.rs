@@ -344,6 +344,23 @@ pub fn apply(computer: &Computer, folder: &Path, asked: Option<&Apply>) -> Resul
     Ok(finish(computer, &states))
 }
 
+/// `pulsar setup remove`. The yes is the person's alone, at a terminal.
+pub fn remove(computer: &Computer, name: Option<&str>, folder: &Path) -> Result<ExitCode> {
+    computer.keep_private();
+    let hears = |words: &str| computer.tell(words);
+    let yes = || {
+        if !crate::at_terminal() {
+            return fail("a person must say yes to this: run the command in a terminal. Nothing changed");
+        }
+        Ok(terminal::ask("\nRemove it? [y/N] ").is_some_and(|said| ["y", "yes"].contains(&said.to_lowercase().as_str())))
+    };
+    if ::setup::remove::remove(computer, name.unwrap_or_default(), folder, &hears, &yes)? {
+        return Ok(ExitCode::SUCCESS);
+    }
+    computer.tell("nothing changed");
+    Ok(ExitCode::FAILURE)
+}
+
 /// The person's yes to a plan. In a coding agent's session it is the answer to the question that the plugin's hook shows; in
 /// a terminal the program asks. A caller with neither is refused.
 fn says_the_person(computer: &Computer, project: &Project, number: &Number, plan: &Asked, word: &str) -> Result<()> {

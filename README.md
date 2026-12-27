@@ -234,7 +234,17 @@ From a version before 0.3.19, update to 0.3.22 first. Only that version moves yo
 
 ## How to uninstall
 
-Do this on each computer. Nothing goes by itself: the timers and the app's key stay until you remove them.
+**One repository**, on each computer where it is linked:
+
+```sh
+pulsar setup remove          # in its checkout, or with its name: pulsar setup remove demo
+```
+
+It shows what goes and what stays, and asks for your yes. Its timers, its place on the control page and the settings that
+you accepted go. The project keeps each branch, file and app on GitHub. Only this computer's entry in the control page's own
+repository goes. `pulsar setup` links it again. A run, a talk or a job that goes on stops the command, which says how to end it.
+
+**All of pulsar.** Do this on each computer. Nothing goes by itself: the timers and the app's key stay until you remove them.
 
 1. `pulsar page --off`, then delete the page's token on [GitHub](https://github.com/settings/personal-access-tokens).
 2. The timers: `cd ~/.config/systemd/user && systemctl --user disable --now pulsar-*.timer`, then delete the files `pulsar-*` there.
@@ -244,8 +254,6 @@ Do this on each computer. Nothing goes by itself: the timers and the app's key s
 5. The plugin: `claude plugin uninstall pulsar@lucazzola`.
 6. In the repository: `.skills/pulsar/`, `.github/workflows/pulsar-owner.yml`, and pulsar's lines in `CLAUDE.md`, also in
    `.claude/settings.json` when an older version wrote them. Take the status `pulsar/review` out of the branch protection, else no pull request merges.
-
-For one repository of several, delete only the files and timers with its name, and take it out of the app.
 
 ## Status
 
