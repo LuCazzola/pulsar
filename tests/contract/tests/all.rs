@@ -10,6 +10,7 @@ mod commands;
 mod copies;
 mod coverage;
 mod desk_path;
+mod faults;
 mod github;
 mod goal;
 mod held;
