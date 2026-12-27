@@ -544,4 +544,17 @@ mod tests {
             assert_eq!(refused.as_deref(), Some("Pulsar does not know this request."), "{kind}");
         }
     }
+
+    /// A place is the person's to change at this computer alone: the page of a phone has no request for it. It can stop a job.
+    #[test]
+    fn the_page_has_no_request_that_changes_a_place() {
+        let of_places: Vec<&str> = KINDS.iter().map(|(kind, _)| *kind).filter(|kind| kind.contains("place")).collect();
+        assert_eq!(of_places, Vec::<&str>::new());
+        let id = Id::of("01234567-89ab-cdef-0123-456789abcdef").expect("an id");
+        let now = Timestamp::now();
+        for kind in ["add", "test", "limit", "share", "remove"] {
+            let asked = serde_json::json!({"v": 1, "id": "01234567-89ab-cdef-0123-456789abcdef", "made": now.to_string(), "do": kind, "name": "far"});
+            assert!(Request::read(asked.to_string().as_bytes(), &id, now, now).is_err(), "{kind}");
+        }
+    }
 }

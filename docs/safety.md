@@ -185,11 +185,12 @@ What is not covered:
 | The owner's command | An agent session that types `pulsar open`. |
 | No secret in an answer | A tab that is looked at later. The screen Phones gets no token, no secret of the page and no 12 characters. It gets the drawing of the code, which the browser's own 12 characters open. |
 | A yes for what was shown | A yes to a plan with another number, to settings that the app did not show or that you did not open, and to settings that were merged since. A folder that is no repository or is one of pulsar's own. |
+| One strict list of acts | A request with another act, or with one key more. Each act is the function of the terminal's command, with its refusals: a place with the network takes a job only after you typed its nickname. |
 | The guards and the sandbox of a session | A session that reads the file with the code or the app's folder, or that connects to the port. Its commands reach the hosts of `allowed_domains` only. |
 
 What it does not cover:
 
-- **A program that runs as you**, outside every box, can read the file with the code. Through the app it can link a repository, accept its settings and take one off, as at your terminal.
+- **A program that runs as you**, outside every box, can read the file with the code. Through the app it can do what `pulsar place` does at your terminal. It can also link a repository, accept its settings and take one off.
 - **The browser of this computer** holds the token that you paste, and makes the 12 characters. An extension that reads your pages reads both.
 - **A box that shares the network**, such as the setup of a repository or a job at a place with `network = true`, can connect. It gets what each stranger gets.
 - **A box that sends requests without end** can slow your tab. It cannot get a session.
