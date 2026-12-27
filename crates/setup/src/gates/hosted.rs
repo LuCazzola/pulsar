@@ -30,25 +30,24 @@ fn all(setup: &Setup, path: &str) -> base::Result<Vec<Value>> {
     github::all(project.root(), &format!("repos/{}/{}/{path}", project.owner, project.name))
 }
 
-/// The labels of the work states that are not there, and `ci`, with how many it needs.
-fn missing_labels(setup: &Setup) -> Result<(Vec<&'static str>, usize), Stop> {
-    let wanted = wanted_labels(setup.project.has_azimuth());
-    let there = all(setup, "labels?per_page=100")?;
-    let count = wanted.len();
-    Ok((wanted.into_iter().filter(|name| !there.iter().any(|label| label["name"] == *name)).collect(), count))
+/// The labels of the work states, and `ci`, that are not among those of the repository.
+pub(crate) fn missing_labels(there: &[Value], azimuth: bool) -> Vec<&'static str> {
+    wanted_labels(azimuth).into_iter().filter(|name| !there.iter().any(|label| label["name"] == *name)).collect()
 }
 
-fn bucket(setup: &Setup) -> Result<Option<Value>, Stop> {
-    let all = all(setup, "milestones?state=all&per_page=100")?;
-    Ok(all.into_iter().find(|one| one["title"].as_str().is_some_and(is_bucket)))
+/// The milestone for what no other one holds, among those of the repository.
+pub(crate) fn bucket(milestones: Vec<Value>) -> Option<Value> {
+    milestones.into_iter().find(|one| one["title"].as_str().is_some_and(is_bucket))
 }
 
 pub fn labels(setup: &mut Setup) -> Gate {
-    let (missing, count) = missing_labels(setup)?;
+    let azimuth = setup.project.has_azimuth();
+    let missing = missing_labels(&all(setup, "labels?per_page=100")?, azimuth);
+    let count = wanted_labels(azimuth).len();
     if !missing.is_empty() {
         return Err(Stop::missing(format!("labels are missing: {}", missing.join(", "))));
     }
-    match bucket(setup)? {
+    match bucket(all(setup, "milestones?state=all&per_page=100")?) {
         Some(bucket) if bucket["state"] != "closed" => Ok(format!("{count} labels, and the milestone {BUCKET}")),
         found => Err(Stop::missing(format!("the milestone {BUCKET} is {}", if found.is_some() { "closed" } else { "missing" }))),
     }
@@ -63,7 +62,7 @@ pub fn make_labels(setup: &mut Setup, _: &dyn Person) -> Result<(), Stop> {
 /// Make each label that is not there. The setup and `pulsar doctor --repair` both do.
 pub(crate) fn create_labels(gh: &Gh, azimuth: bool) -> base::Result<()> {
     let there: Vec<Value> = gh.all("/labels?per_page=100")?;
-    for name in wanted_labels(azimuth).into_iter().filter(|name| !there.iter().any(|label| label["name"] == *name)) {
+    for name in missing_labels(&there, azimuth) {
         let color = if name == "ci" { "0e8a16" } else { "5319e7" };
         gh.post("/labels", &json!({"name": name, "color": color, "description": "pulsar"}))?;
     }
@@ -73,7 +72,7 @@ pub(crate) fn create_labels(gh: &Gh, azimuth: bool) -> base::Result<()> {
 /// Make the milestone for what no other one holds, or open it again.
 pub(crate) fn create_bucket(gh: &Gh) -> base::Result<()> {
     let all: Vec<Value> = gh.all("/milestones?state=all&per_page=100")?;
-    match all.into_iter().find(|one| one["title"].as_str().is_some_and(is_bucket)) {
+    match bucket(all) {
         None => gh.post("/milestones", &json!({"title": BUCKET, "description": ISSUELESS}))?,
         Some(closed) if closed["state"] == "closed" => gh.patch(&format!("/milestones/{}", closed["number"]), &json!({"state": "open"}))?,
         Some(_) => Value::Null,

@@ -1130,11 +1130,18 @@ fn doctor_repairs_the_labels_and_the_milestone_and_nothing_else() {
 
     // One repair that fails stops no other one.
     lose("ci");
-    world.github.answer("POST /repos/acme/demo/labels", 500, json!({"message": "Server Error"}));
+    world.github.answer("POST /repos/acme/demo/labels", 500, json!({"message": "bad\u{1b}[2J\u{202e}"}));
     let part = doctor(&["--repair"]);
+    assert!(!part.out.contains('\u{1b}') && !part.out.contains('\u{202e}'), "{}", part.out);
     assert!(part.code == Some(1) && part.out.contains("repaired  the milestone Issueless"), "{}", part.out);
     let line = part.out.lines().find(|line| line.starts_with("FAIL  labels")).unwrap_or_else(|| panic!("{}", part.out));
     assert!(line.contains("The repair failed"), "{line}");
+    // A repair that did not help says so, with what the second look finds.
+    world.github.answer("POST /repos/acme/demo/labels", 201, json!({}));
+    let empty = doctor(&["--repair"]);
+    assert!(empty.code == Some(1) && !empty.out.contains("repaired  labels"), "{}", empty.out);
+    let line = empty.out.lines().find(|line| line.starts_with("FAIL  labels")).unwrap_or_else(|| panic!("{}", empty.out));
+    assert!(line.contains("missing: ci") && line.contains("The repair ran, and the item is still wrong"), "{line}");
     world.github.answer_as_before("POST /repos/acme/demo/labels");
 
     // With no answer from GitHub nothing is made.

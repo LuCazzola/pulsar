@@ -8,14 +8,14 @@ use base::{Fault, Result, Table, consent, github as asked, routines, tables};
 use desk::{Hands, locks};
 use github::api::Api;
 use github::app::{About, App};
-use github::milestones::{BUCKET, is_bucket};
+use github::milestones::BUCKET;
 use github::reviews::REVIEW;
 use regex::Regex;
 use serde_json::{Value, json};
 
 use super::project::AZIMUTH;
 use super::{Act, Found, Install, Repair, Report, not_known};
-use crate::project::wanted_labels;
+use crate::gates::hosted::{bucket, missing_labels};
 use crate::protection::{EVENT, OWNERS};
 
 const WORKFLOWS: &str = ".github/workflows/";
@@ -306,8 +306,7 @@ impl Hub<'_> {
         report.mended("labels", || match asked::all(&self.clone.folder, "repos/{owner}/{repo}/labels") {
             Err(fault) => Found::Wrong(Repair::Person(not_known(&fault))),
             Ok(there) => {
-                let mut missing = wanted_labels(azimuth);
-                missing.retain(|name| !there.iter().any(|label| label["name"] == *name));
+                let mut missing = missing_labels(&there, azimuth);
                 missing.sort_unstable();
                 if missing.is_empty() {
                     Found::Good(String::new())
@@ -320,8 +319,10 @@ impl Hub<'_> {
         report.mended(format!("the milestone {BUCKET}"), || {
             match asked::all(&self.clone.folder, "repos/{owner}/{repo}/milestones?state=open") {
                 Err(fault) => Found::Wrong(Repair::Person(not_known(&fault))),
-                Ok(all) if all.iter().any(|one| one["title"].as_str().is_some_and(is_bucket)) => Found::Good(String::new()),
-                Ok(_) => Found::Wrong(Repair::Pulsar(Act::Milestone, "missing: `pulsar setup` makes it".into())),
+                Ok(all) => match bucket(all) {
+                    Some(_) => Found::Good(String::new()),
+                    None => Found::Wrong(Repair::Pulsar(Act::Milestone, "missing: `pulsar setup` makes it".into())),
+                },
             }
         });
     }

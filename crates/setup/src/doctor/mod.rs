@@ -21,7 +21,7 @@ pub(crate) use project::proof_of;
 pub use repair::{Act, repair};
 
 use base::repository::Clone;
-use base::text::cut;
+use base::text::as_written;
 use base::{Computer, Fault, Result, fail, programs, routines, tables};
 use github::api::Api;
 use github::app_checks::{self, End};
@@ -85,9 +85,10 @@ impl Report<'_> {
             (Found::Wrong(Repair::Pulsar(act, words)), Some(mend)) => match mend(act) {
                 Ok(()) => match look() {
                     Found::Good(_) => Found::Repaired,
+                    Found::Wrong(still) => Found::person(format!("{}. The repair ran, and the item is still wrong", still.words())),
                     still => still,
                 },
-                Err(fault) => Found::Wrong(Repair::Person(format!("{words}. The repair failed: {}", cut(fault.first_line(), 200)))),
+                Err(fault) => Found::person(format!("{words}. The repair failed: {}", as_written(fault.first_line(), 200))),
             },
             (found, _) => found,
         };
@@ -122,7 +123,7 @@ impl Report<'_> {
 
 /// The words for a question that got no answer.
 fn not_known(fault: &Fault) -> String {
-    format!("not known: {}. When GitHub answers again, run `pulsar doctor` once more", cut(fault.first_line(), 200))
+    format!("not known: {}. When GitHub answers again, run `pulsar doctor` once more", as_written(fault.first_line(), 200))
 }
 
 /// What all items are about.
