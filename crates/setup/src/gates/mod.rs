@@ -224,6 +224,11 @@ pub fn prepare(person: &dyn Person) {
     }
 }
 
+/// The command that logs this computer in to GitHub, None when its `gh` is logged in.
+pub fn login_command() -> Option<Vec<String>> {
+    computer::lacks_login().map(|stop| stop.command)
+}
+
 /// How a gate ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {

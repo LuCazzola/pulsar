@@ -47,13 +47,22 @@ The file is in your home folder itself, because a browser in a snap reads no hid
 ## Repositories
 
 - **Each linked repository** stands with its state, its squads and its account.
-- **Link one.** Give the whole path of its folder. The link is the one of `pulsar setup`, with the same questions and the same steps. A command that asks for a password or a login is not run: the app shows it, and you run it in a terminal. Then link the folder again, and it goes on there. When the merge holds other settings than the plan, the link shows them and takes your yes.
+- **Link one.** Press "Link a repository" and pick a project: [which ones it offers](#which-projects-a-link-offers). The link is the one of `pulsar setup`, with the same questions and the same steps. A command that asks for a password or a login is not run: the app shows it, and you run it in a terminal. Then link the folder again, and it goes on there. When the merge holds other settings than the plan, the link shows them and takes your yes.
 - **The wait for your merge** goes on while the app runs. "Stop waiting" ends it, and a second link goes on from there.
 - **Pause and resume**, as `pulsar pause` and `pulsar resume`. A pause of pulsar itself shows its reason before you end it. This screen does not end the wait for a usage limit: [Accounts](#accounts) does.
 - **Changed settings**, as `pulsar accept`. The button shows when a sync found settings or a new default branch that wait for your yes. So it can show some time after the merge. Open each change, then say yes. When something was merged since you looked, nothing is accepted and you look again.
 - **Take it off this computer**, under "More", as `pulsar setup remove`. You see what goes and what stays before the yes.
 
-The CI shows the screen in a Chrome, with a stand-in for the program. It checks the widths of 320 and 1440 pixels, by day and by night, and the keyboard. Not tried for real: no person has looked at the screen, and no repository on GitHub was linked from the app.
+### Which projects a link offers
+
+- **On this computer.** The git projects in your home folder that have a GitHub remote and are not linked, each with its folder. Two folders of one repository both show. The search looks 6 folders deep, for 5 seconds at most, and says when it stopped at a limit. It follows no link, and leaves out hidden folders, pulsar's own, and what lies inside a project that it found. It starts no program that the settings of a project name. On 11,010 folders it took 0.2 seconds, on a computer with 20 processors and the folders in memory.
+- **From GitHub.** The repositories that your `gh` may administer, without those that are linked or listed above, with a field to filter them. With no login, the screen shows the command for it.
+- **After a pick**, the screen names the new folder in your home folder. After your yes, pulsar clones there with `gh repo clone`, and the link goes on. The files get the rights that your shell gives.
+- **A folder that is there already** is never written to. When it is a copy of the same repository, the screen offers to link it.
+- **A clone that fails or is cut** leaves no folder with your project's name. It is made in `~/.pulsar-clone`, which the next clone removes.
+- **A project at another place**, such as on another disk: type the whole path of its folder.
+
+The CI shows the screen in a Chrome, with a stand-in for the program. It checks the widths of 320 and 1440 pixels, by day and by night, and the keyboard. Not tried for real: no person has looked at the screen, no repository on GitHub was linked from the app, and the real `gh` listed and cloned none.
 
 ## Phones
 

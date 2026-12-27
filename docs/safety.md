@@ -192,6 +192,8 @@ What is not covered:
 | The owner's command | An agent session that types `pulsar open`. |
 | No secret in an answer | A tab that is looked at later. The screen Phones gets no token, no secret of the page and no 12 characters. It gets the drawing of the code, which the browser's own 12 characters open. |
 | A yes for what was shown | A yes to a plan with another number, to settings that the app did not show or that you did not open, and to settings that were merged since. A folder that is no repository or is one of pulsar's own. |
+| A clone from the list | A clone of a repository that the last list from GitHub did not offer, and a name with a path, an option or an address in it. A folder that is there already, also a link, and one that leads into pulsar's own files. |
+| A search that only reads | A program that the git settings of a found project name. The search asks git for the address of `origin` alone, and follows no link. |
 | The accounts | A request with another act, or with one key more. An account is one that the screen offered, so the app takes no path. An agent's session changes no account and ends no wait. No answer holds a part of a login file. |
 | One strict list of acts | A request with another act, or with one key more. Each act is the function of the terminal's command, with its refusals: a place with the network takes a job only after you typed its nickname. |
 | The list of requests | A request that the phone page could not send. The app's requests are read by the same code. |

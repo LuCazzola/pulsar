@@ -82,6 +82,71 @@ test('a removal shows what goes before its yes, and sends what was shown', async
   assert.deepEqual(sent.headers, {'X-repo': 'demo', 'X-seen': 'hash'});
 });
 
+const found = {projects: [{repo: 'ada/tool', folder: '/h/one/tool', shown: '/h/one/tool'}, {repo: 'ada/tool', folder: `/h/${HOSTILE}`, shown: `/h/${HOSTILE}`}], stopped: false};
+
+test('Link a repository shows each project of this computer, and one press starts its link', async () => {
+  const page = await screen(answers({'/link/found': found}));
+  await page.press('Link a repository');
+  for (const part of ['ada/tool', '/h/one/tool', `/h/${HOSTILE}`, 'From GitHub', 'Folder of your project']) assert.ok(page.shown().includes(part), part);
+  assert.ok(!page.shown().includes('stopped at its limit'));
+  assert.ok(page.buttons().every(one => one.attributes['aria-label'] || one.textContent));
+  assert.ok([...page.made.all()].every(one => one.tag !== 'img'));
+  const sent = await page.press(`Link it of ada/tool in /h/${HOSTILE}`);
+  assert.equal(sent.address, '/link/start');
+  assert.deepEqual(sent.headers, {'X-folder': encodeURIComponent(`/h/${HOSTILE}`)});
+});
+
+test('a search that stopped at a limit says so', async () => {
+  const page = await screen(answers({'/link/found': {projects: [], stopped: true}}));
+  await page.press('Link a repository');
+  assert.ok(page.shown().includes('No project that can be linked was found'));
+  assert.ok(page.shown().includes('The search stopped at its limit'));
+});
+
+test('a pick from GitHub names the new folder, and clones only after the yes', async () => {
+  const page = await screen(answers({
+    '/link/found': found,
+    '/link/from-github': {repos: ['ada/site', `ada/${HOSTILE}`]},
+    '/link/where': {folder: '/h/site', shown: '/h/site', there: false, same: false},
+  }));
+  await page.press('Link a repository');
+  await page.press('From GitHub');
+  assert.ok(page.shown().includes(`ada/${HOSTILE}`));
+  const filter = [...page.made.all()].find(one => one.type === 'search');
+  filter.value = ' SIT';
+  filter.heard.input();
+  const items = [...page.made.all()].filter(one => one.tag === 'li' && one.children.some(child => child.textContent === 'ada/site' || child.textContent === `ada/${HOSTILE}`));
+  assert.deepEqual(items.map(one => !!one.hidden), [false, true]);
+  assert.equal((await page.press('Pick of ada/site')).address, '/link/where');
+  assert.ok(page.shown().includes('into the new folder /h/site'));
+  const sent = await page.press('Clone and link of ada/site');
+  assert.equal(sent.address, '/link/clone');
+  assert.deepEqual(sent.headers, {'X-repo': encodeURIComponent('ada/site')});
+});
+
+test('a folder that is there is offered as a link only when it is the same repository', async () => {
+  for (const same of [true, false]) {
+    const page = await screen(answers({
+      '/link/found': {projects: [], stopped: false},
+      '/link/from-github': {repos: ['ada/site']},
+      '/link/where': {folder: '/h/site', shown: '/h/site', there: true, same},
+    }));
+    await page.press('Link a repository');
+    await page.press('From GitHub');
+    await page.press('Pick of ada/site');
+    assert.ok(page.shown().includes(same ? 'a copy of this repository already' : 'it is something else'));
+    assert.ok(!page.buttons().some(one => one.textContent === 'Clone and link'));
+    assert.equal(page.buttons().some(one => one.attributes['aria-label'] === 'Link it of ada/site in /h/site'), same);
+  }
+});
+
+test('with no login the screen shows the command for it, and the projects of this computer still show', async () => {
+  const page = await screen(answers({'/link/found': found, '/link/from-github': {login: 'the-login-command'}}));
+  await page.press('Link a repository');
+  await page.press('From GitHub');
+  for (const part of ['Log in to GitHub first', 'the-login-command', '/h/one/tool']) assert.ok(page.shown().includes(part), part);
+});
+
 test('a link shows its steps and its question, and the answer names the question', async () => {
   const link = {running: true, folder: '/p', fault: null, question: {kind: 'plan', number: '0123456789', text: HOSTILE},
     steps: [{kind: 'gate', name: 'merge', state: 'you', words: 'merge it', command: ''}, {kind: 'command', words: 'it is missing', command: 'sudo apt install x'}]};
