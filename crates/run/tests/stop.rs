@@ -18,8 +18,8 @@ fn running(place: &Place) -> File {
 
 fn note(waits: bool) -> Note {
     let started = "2026-12-24T23:00:00".to_string();
-    let way = Way::Restless { run: 1, until: "2026-12-25T07:30:00".into(), goal: String::new() };
-    Note { way, started: started.clone(), at_work: Some(AtWork { agent: "zoe".into(), since: started, waits }), waiting: None }
+    let way = Way::Restless { run: 1, until: "2026-12-25T07:30:00".into(), goal: String::new(), since: String::new(), prefer: vec![] };
+    Note { way, started: started.clone(), held: None, at_work: Some(AtWork { agent: "zoe".into(), since: started, waits }), waiting: None }
 }
 
 fn fault<T>(result: Result<T>) -> String {

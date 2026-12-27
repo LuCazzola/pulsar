@@ -59,7 +59,7 @@ export function trace(list, W, go) {
   return h('div', {id: 'trace'}, h('svg', {role: 'group', 'aria-label': 'Constellations', viewBox: `0 0 ${wide} ${H}`, height: H, width: wide},
     Array.from({length: Math.round(H * wide / W / 6.6)}, (_, i) => h('circle', {cx: (i * 73.7 + 19) % wide, cy: (i * 47.3 + 11) % (H - 4), r: i % 4 ? .8 : 1.4, fill: WHITE, opacity: .35})),
     list.map((c, i) => {
-      const [col, cy, k] = spot(i), cx = left + step * col, live = !!c.running, lit = live || (c.on && !c.by_hand), hue = live ? AMBER : lit ? BLUE : GREY;
+      const [col, cy, k] = spot(i), cx = left + step * col, live = !!c.running || c.copies?.length > 0, lit = live || (c.on && !c.by_hand), hue = live ? AMBER : lit ? BLUE : GREY;
       const at = shape(c.agents.length, i, c).map(([x, y]) => [cx + x * k, cy + y * k]), when = schedule(c.schedule);
       const word = live ? 'at work' : c.by_hand ? 'by hand' : !c.on ? 'off' : when ? when.time + place(c.timezone) : 'on';
       return h('g', {key: c.key, tabindex: 0, role: 'link', 'aria-label': `${proper(c.id)}, ${word}`, onclick: () => go(c.key), onkeydown: key(() => go(c.key))},
@@ -77,7 +77,7 @@ export const dust = (W, H) => Array.from({length: Math.ceil(H / 118)}, (_, r) =>
 const GLINT = 'M0-17Q2.6-2.6 17 0 2.6 2.6 0 17-2.6 2.6-17 0-2.6-2.6 0-17z';
 export function agent(c, a, [x, y], {lit, label, chosen, pick, side = 'below', room = 13, fork}) {
   const live = c.running?.agent === a.id, on = chosen === a.id, what = label(a), go = () => pick(a.id), fill = live ? AMBER : lit ? WHITE : GREY, r = (live ? 17 : 13) + (fork ? 7 : 0);
-  const pale = c.running || c.on || c.by_hand ? PALE : '#eef0fb', [tx, ty, anchor] = {below: [x, y + 31, 'middle'], above: [x, y - r - 21, 'middle'], right: [x + 26, y - 2, 'start']}[side];
+  const pale = c.running || c.copies?.length || c.on || c.by_hand ? PALE : '#eef0fb', [tx, ty, anchor] = {below: [x, y + 31, 'middle'], above: [x, y - r - 21, 'middle'], right: [x + 26, y - 2, 'start']}[side];
   return h('g', {key: a.id, tabindex: 0, role: 'button', 'aria-expanded': String(on), 'aria-label': `${cap(a.id)}: ${what}${live ? ', at work' : ''}`, onclick: go, onkeydown: key(go)},
     live && h('circle', {class: 'pulse', cx: x, cy: y, r: 13, fill: AMBER}),
     h('circle', {class: 'halo', cx: x, cy: y, r, fill: live ? AMBER : BLUE, 'fill-opacity': live ? .35 : lit ? .22 : .08, stroke: on ? WHITE : null, 'stroke-width': on ? 1.5 : null}),
@@ -91,7 +91,7 @@ export function map(c, ci, width, label, chosen, pick) {
     const row = Math.floor(i / 3), inRow = Math.min(3, n - row * 3), k = i % 3;
     return [inRow < 2 ? mid : 46 + (W - 92) * k / (inRow - 1), YS[(k + ci + row) % 4] + row * 118];
   });
-  const lit = !!c.running || (c.on && !c.by_hand), ends = c.loop.map(id => c.agents.findIndex(a => a.id === id)).filter(i => i >= 0);
+  const lit = !!c.running || c.copies?.length > 0 || (c.on && !c.by_hand), ends = c.loop.map(id => c.agents.findIndex(a => a.id === id)).filter(i => i >= 0);
   const [p, q] = [at[Math.min(...ends)], at[Math.max(...ends)]];
   return h('svg', {viewBox: `-12 -4 ${W + 24} ${18 + 118 * rows}`, role: 'group', 'aria-label': `Agents of ${proper(c.id)}`},
     dust(W, 118 * rows),

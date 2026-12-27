@@ -8,7 +8,7 @@ use base::repository::COLLECT;
 use base::routines::{agent_in, in_constellation, members};
 use base::text::{cut, json, line_of, pattern, plain_text, slug};
 use base::version::Version;
-use base::{Computer, Result, Routine, Table, claude_code, files, limit, local, pause, routines, runs, tables, trouble};
+use base::{Computer, Result, Routine, Table, claude_code, copies, files, limit, local, pause, routines, runs, tables, trouble};
 use desk::identity::Identity;
 use jiff::Timestamp;
 use regex::Regex;
@@ -61,10 +61,26 @@ pub fn build(computer: &Computer, repo: &str, full: &str, known: &Known, depth: 
         ask.insert("media".into(), json!(shown));
         ask
     };
+    // A copy stands in the card of its original, and the runs of one that is gone stay in the lists under its letter.
+    let wholes = || routines.iter().filter(|routine| routine.constellation().is_some() && routine.copy().is_none());
     let mut constellations = Vec::new();
-    for routine in routines.iter().filter(|routine| routine.constellation().is_some()) {
-        constellations.push(constellation(computer, routine, known, &here.name)?);
+    for routine in wholes() {
+        let mut one = constellation(computer, routine, known, &here.name)?;
+        let mut copies = Vec::new();
+        for id in copies::running(computer, routine).into_iter().skip(1) {
+            let Some(copy) = routines.iter().find(|one| one.id() == id) else { continue };
+            let steps: Vec<Routine> = members(computer, copy)?;
+            if let Some(running) = running(computer, copy, &steps, &known.tasks, &here.name)? {
+                let name = slug(copy.constellation().unwrap_or_default());
+                copies.push(json!({"id": name, "letter": copy.copy(), "running": running}));
+            }
+        }
+        one["copies"] = copies.into();
+        one["most"] = copies::most(computer, repo)?.into();
+        constellations.push(one);
     }
+    let mut history = routines.clone();
+    history.extend(wholes().flat_map(|routine| copies::ended(computer, routine)));
     let removed: Vec<String> = match depth {
         Depth::Whole => {
             local::read(computer, repo)?.constellations.into_iter().filter(|(_, one)| one.removed()).map(|(name, _)| name).collect()
@@ -91,11 +107,11 @@ pub fn build(computer: &Computer, repo: &str, full: &str, known: &Known, depth: 
         "available": available(computer, repo)?,
         "asks": known.asks.iter().map(ask).collect::<Vec<_>>(),
         "constellations": constellations,
-        "crew": routines.iter().filter_map(crew).collect::<Vec<_>>(),
+        "crew": routines.iter().filter(|routine| routine.copy().is_none()).filter_map(crew).collect::<Vec<_>>(),
         "removed": removed,
         "milestones": known.milestones, "tasks": known.tasks, "merged": known.merged,
-        "runs": fit(json!(runs_of(computer, &routines)?)),
-        "report": fit(json!(report::build(computer, &routines, &known.work, &media)?)),
+        "runs": fit(json!(runs_of(computer, &history)?)),
+        "report": fit(json!(report::build(computer, &history, &known.work, &media)?)),
         "talks": fit(json!(talks)),
         "results": fit(json!(results.unwrap_or_default())),
         "jobs": jobs, "places": jobs_view::places(computer, full)?,
@@ -294,16 +310,19 @@ fn running(computer: &Computer, routine: &Routine, steps: &[Routine], tasks: &[T
     let step = steps.iter().find(|step| step.agent() == Some(agent)).or(steps.first());
     let lines = routine.lines();
     let mark = lines.iter().find(|line| line.agents.iter().any(|one| agent_in(one) == agent)).map_or("", |line| &line.mark);
+    let held = tables::text(&active, "held");
     let waits = tables::text(&active, "waiting_for");
     let (does, url) = match tables::says(active.get("waits")) {
+        _ if !held.is_empty() => (format!("Waits: {held}."), String::new()),
         _ if !waits.is_empty() => {
             (format!("Waits since {} for {}.", tables::text(&active, "waiting_since"), cut(waits, 90)), String::new())
         }
         true => ("Waits for its turn: another constellation runs it now.".into(), String::new()),
-        false => doing(step.map_or("", |step| step.text("can")), tasks, mark, here),
+        false => doing(step.map_or("", |step| step.text("can")), agent, tasks, mark, here),
     };
     let since = Some(tables::text(&active, "agent_since")).filter(|since| !since.is_empty()).unwrap_or(tables::text(&active, "started"));
     let until = (tables::text(&active, "mode") == "restless").then(|| iso(tables::text(&active, "until"))).flatten();
+    let prefer = tables::get::<Vec<String>>(&active, "prefer").join(", ");
     // The branch of the task that it works on, else the one of its constellation.
     let branch = tasks.iter().find(|task| !url.is_empty() && task.url == url).map(|task| task.branch.as_str());
     let target = routine.text("target");
@@ -311,11 +330,12 @@ fn running(computer: &Computer, routine: &Routine, steps: &[Routine], tasks: &[T
     Ok(Some(json!({
         "agent": agent, "since": iso_or_empty(since), "does": does, "url": url, "restless_until": until, "branch": branch,
         "stopping": stops.is_some(), "stops": stops.unwrap_or(""), // a page from before 0.3.18 reads the first one
+        "run": runs::began(&active), "prefer": prefer,
     })))
 }
 
 /// What an agent does now, in one sentence, with its link: the task on GitHub says it.
-fn doing(can: &str, tasks: &[Task], mark: &str, here: &str) -> (String, String) {
+fn doing(can: &str, agent: &str, tasks: &[Task], mark: &str, here: &str) -> (String, String) {
     let (state, does, idle) = match can {
         "code" => ("in-progress", "Works on", "Looks for its next task."),
         "review" => ("in-review", "Reviews", "Looks for work to review."),
@@ -324,8 +344,11 @@ fn doing(can: &str, tasks: &[Task], mark: &str, here: &str) -> (String, String) 
         "plan" => ("", "", "Reads the project and plans."),
         _ => ("", "", "Works."),
     };
-    // Another computer's task is not this agent's.
-    let is_its = |task: &&Task| task.state == state && task.mark.as_deref().unwrap_or("") == mark && ["", here].contains(&task.by.as_str());
+    // Another computer's task is not this agent's. Nor is one that another agent took, such as the same agent of a copy.
+    let took = |task: &Task| !["code", "research"].contains(&can) || task.agents.is_empty() || task.agents.iter().any(|one| one == agent);
+    let is_its = |task: &&Task| {
+        task.state == state && task.mark.as_deref().unwrap_or("") == mark && ["", here].contains(&task.by.as_str()) && took(task)
+    };
     match tasks.iter().rev().find(is_its) {
         Some(task) => (format!("{does} #{}: {}", task.number, cut(&task.title, 90)), task.url.clone()),
         None => (idle.into(), String::new()),
@@ -488,6 +511,7 @@ mod tests {
         assert_eq!(split_zone("Mon 22:00"), ("Mon 22:00", ""));
         let task = |number: u64, by: &str| Task {
             branch: String::new(),
+            agents: Vec::new(),
             number,
             title: "The list".into(),
             state: "in-progress".into(),
@@ -496,9 +520,9 @@ mod tests {
             mark: None,
         };
         let tasks = [task(4, ""), task(5, "Vega"), task(6, "Mira")];
-        assert_eq!(doing("code", &tasks, "", "Vega"), ("Works on #5: The list".into(), "u5".into()));
-        assert_eq!(doing("review", &tasks, "", "Vega"), ("Looks for work to review.".into(), String::new()));
-        assert_eq!(doing("code", &tasks, "x", "Vega").0, "Looks for its next task.");
+        assert_eq!(doing("code", "builder", &tasks, "", "Vega"), ("Works on #5: The list".into(), "u5".into()));
+        assert_eq!(doing("review", "builder", &tasks, "", "Vega"), ("Looks for work to review.".into(), String::new()));
+        assert_eq!(doing("code", "builder", &tasks, "x", "Vega").0, "Looks for its next task.");
     }
 
     #[test]
@@ -509,8 +533,9 @@ mod tests {
             Routine(json!({"id": "demo-squad-b", "repo": "demo", "constellation": "squad-b"}).as_object().cloned().expect("a table"));
         let _runs = base::files::lock(&computer, "demo-squad-b.lock", false).expect("a lock").expect("free");
         let waiting = runs::Waiting { since: "2026-12-26T10:00:00".into(), what: "#5 not free now".into() };
-        let way = runs::Way::Restless { run: 1, until: "2026-12-26T18:00:00".into(), goal: String::new() };
-        let note = runs::Note { way, started: "2026-12-26T09:00:00".into(), at_work: None, waiting: Some(waiting) };
+        let way =
+            runs::Way::Restless { run: 1, until: "2026-12-26T18:00:00".into(), goal: String::new(), since: String::new(), prefer: vec![] };
+        let note = runs::Note { way, started: "2026-12-26T09:00:00".into(), held: None, at_work: None, waiting: Some(waiting) };
         runs::write_note(&computer, squad.id(), &note).expect("a note");
         let shown = running(&computer, &squad, &[], &[], "").expect("an answer").expect("at work");
         assert_eq!(shown["does"], "Waits since 2026-12-26T10:00:00 for #5 not free now.");
@@ -618,5 +643,30 @@ mod tests {
             (does("You keep the docs."), does("You are the one."), does("")),
             (json!("Keep the docs."), json!("You are the one."), json!(""))
         );
+    }
+}
+
+#[cfg(test)]
+mod copy_tests {
+    use super::*;
+
+    #[test]
+    fn a_copy_and_its_original_each_show_the_task_that_their_own_agent_took() {
+        let task = |number: u64, agents: &[&str]| Task {
+            number,
+            title: format!("Task {number}"),
+            state: "in-progress".into(),
+            url: format!("https://github.com/me/app/issues/{number}"),
+            by: String::new(),
+            mark: None,
+            branch: String::new(),
+            agents: agents.iter().map(ToString::to_string).collect(),
+        };
+        let tasks = [task(5, &["builder"]), task(6, &["builder-b"])];
+        let shown = |agent: &str| doing("code", agent, &tasks, "", "pc").0;
+        assert_eq!((shown("builder"), shown("builder-b")), ("Works on #5: Task 5".into(), "Works on #6: Task 6".into()));
+        assert_eq!(shown("builder-c"), "Looks for its next task.");
+        // Where no branch says whose it is, the guess stays.
+        assert_eq!(doing("code", "builder-c", &[task(7, &[])], "", "pc").0, "Works on #7: Task 7");
     }
 }

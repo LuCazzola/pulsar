@@ -74,6 +74,9 @@ pub struct Task {
     /// The branch that its work goes to, "" where an older pulsar wrote.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub branch: String,
+    /// The agents that have a branch for it: who took it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub agents: Vec<String>,
 }
 
 /// What GitHub says now. When it does not answer, what it said last, and the page tells the person.
@@ -206,9 +209,11 @@ fn read(computer: &Computer, repo: &str, url: &str) -> Result<Known> {
             one["way"] = json!(way);
         }
     }
+    let claims = claims(&clone);
     for task in &mut open.tasks {
         let goal = open.issues.iter().find(|issue| issue.number == task.number).and_then(|issue| issue.milestone.as_ref());
         task.branch = look.of_task(task.number, goal.map(|goal| goal.number), &ways);
+        task.agents = claims.get(&task.number).cloned().unwrap_or_default();
     }
     let mut blocks = last_said(&computer.state.join("page").join(repo).join("github.json")).blocks;
     let seen = Seen {
@@ -239,6 +244,21 @@ fn read(computer: &Computer, repo: &str, url: &str) -> Result<Known> {
         work,
         timezone: tables::text(tables::table(&config, "schedule"), "timezone").into(),
     })
+}
+
+/// Who has a work branch for which issue, as the last fetch saw it.
+fn claims(clone: &Clone) -> BTreeMap<u64, Vec<String>> {
+    let mut claims = BTreeMap::<u64, Vec<String>>::new();
+    let listed = clone.git(&["for-each-ref", "--format=%(refname)", "refs/remotes/origin/agents/pulsar"]);
+    for name in String::from_utf8_lossy(&listed.out).lines() {
+        let found = name.strip_prefix("refs/remotes/origin/agents/pulsar/").and_then(|rest| rest.split_once("/issue-"));
+        if let Some((agent, number)) = found
+            && let Ok(number) = number.parse()
+        {
+            claims.entry(number).or_default().push(agent.into());
+        }
+    }
+    claims
 }
 
 /// The open issues that are in a state of the work.
@@ -289,6 +309,7 @@ impl Open {
                 by: workers.get(&Name::Issue(issue.number)).cloned().unwrap_or_default(),
                 mark: (!marks.is_empty()).then_some(mark),
                 branch: String::new(),
+                agents: Vec::new(),
             });
             let (mut now, mut by) = (state, String::new());
             if state == "ready-for-human" {
@@ -440,5 +461,29 @@ impl Asked {
     fn write(&self) -> Result<()> {
         let notes: Table = self.notes.iter().map(|(number, note)| (number.to_string(), note.clone())).collect();
         if notes == files::note(&self.file) { Ok(()) } else { files::write_whole(&self.file, &json(&notes)) }
+    }
+}
+
+#[cfg(test)]
+mod claim_tests {
+    use std::process::Command;
+
+    use super::*;
+
+    #[test]
+    fn the_work_branches_of_the_clone_say_who_took_each_issue() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let git = |args: &[&str]| {
+            let mut git = Command::new("git");
+            git.arg("-C").arg(folder.path()).args(["-c", "user.name=t", "-c", "user.email=t@t"]).args(args);
+            assert!(git.output().expect("git starts").status.success(), "{args:?}");
+        };
+        git(&["init", "-q"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "x"]);
+        for name in ["builder/issue-5", "builder-b/issue-6", "builder-b/chores", "builder/issue-six"] {
+            git(&["update-ref", &format!("refs/remotes/origin/agents/pulsar/{name}"), "HEAD"]);
+        }
+        let clone = Clone { repo: "demo".into(), folder: folder.path().into(), default: "main".into() };
+        assert_eq!(claims(&clone), BTreeMap::from([(5, vec!["builder".to_string()]), (6, vec!["builder-b".to_string()])]));
     }
 }

@@ -177,6 +177,10 @@ requests! {
     "stop" => Stop { constellation: Name = name };
     "stop-round" => StopRound { constellation: Name = name };
     "stop-undo" => StopUndo { constellation: Name = name };
+    /// One more copy beside the runs that go on. `after` is the start of the newest of them that the person saw.
+    "another" => Another { constellation: Name = name, until: Timestamp = moment, prefer: Prefer = prefer, after: String = matching(&SINCE) };
+    /// A stop of the one run that began at `started`, or its undo: a letter is used again.
+    "copy-stop" => CopyStop { constellation: Name = name, started: String = matching(&SINCE), undo: bool = Value::as_bool };
     "constellation-add" => ConstellationAdd {
         constellation: Name = short_name,
         does: Words = words(0, 200),
