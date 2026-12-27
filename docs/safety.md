@@ -194,7 +194,7 @@ What is not covered:
 | A yes for what was shown | A yes to a plan with another number, to settings that the app did not show or that you did not open, and to settings that were merged since. A folder that is no repository or is one of pulsar's own. |
 | A clone from the list | A clone of a repository that the last list from GitHub did not offer, and a name with a path, an option or an address in it. A folder that is there already, also a link, and one that leads into pulsar's own files. |
 | A search that only reads | A program that the git settings of a found project name. The search asks git for the address of `origin` alone, and follows no link. |
-| The accounts | A request with another act, or with one key more. An account is one that the screen offered, so the app takes no path. An agent's session changes no account and ends no wait. No answer holds a part of a login file. |
+| The accounts and the version | A request with another act, or with one key more. An account is one that the screen offered, so the app takes no path. An agent's session changes no account, ends no wait and changes no version. An update installs only a release with the owner's seal, and no older one. No answer holds a part of a login file. |
 | One strict list of acts | A request with another act, or with one key more. Each act is the function of the terminal's command, with its refusals: a place with the network takes a job only after you typed its nickname. |
 | The list of requests | A request that the phone page could not send. The app's requests are read by the same code. |
 | Names from a list | A repository that is not linked, and a picture whose name is not the hash of one. |
@@ -202,7 +202,7 @@ What is not covered:
 
 What it does not cover:
 
-- **A program that runs as you**, outside every box, can read the file with the code. Through the app it can link a repository, accept its settings and take one off. It can move one to another account and end a wait, and do what `pulsar place` does.
+- **A program that runs as you**, outside every box, can read the file with the code. Through the app it can link a repository, accept its settings and take one off. It can move one to another account, end a wait, update pulsar and go back a version, and do what `pulsar place` does.
 - **The browser of this computer** holds the token that you paste, and makes the 12 characters. An extension that reads your pages reads both.
 - **A box that shares the network**, such as the setup of a repository or a job at a place with `network = true`, can connect. It gets what each stranger gets.
 - **A box that sends requests without end** can slow your tab. It cannot get a session.

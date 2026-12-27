@@ -185,13 +185,17 @@ fn a_yes_to_another_plan_and_a_folder_that_is_no_project_are_refused() {
 
 /// A linked repository, with the app.
 fn linked() -> (World, App) {
+    linked_with_umask(None)
+}
+
+fn linked_with_umask(umask: Option<u32>) -> (World, App) {
     let mut world = world!().before_setup();
     let ran = world.at_terminal(&["setup"], "y\nn\n");
     assert_eq!(ran.code, Some(3), "{}", ran.out);
     world.merge_setup();
     let ran = world.pulsar(&["setup", "apply"]);
     assert_eq!(ran.code, Some(0), "{ran:?}");
-    let app = opened(&mut world);
+    let app = opened_with_umask(&mut world, umask);
     (world, app)
 }
 
@@ -544,4 +548,35 @@ fn a_clone_gets_the_rights_that_the_persons_shell_gives() {
         }
         app.post("/link/stop", &[]);
     }
+}
+
+/// A clone can take hours, and the other screens answer meanwhile. What they write stays closed to others.
+#[test]
+fn what_another_screen_writes_during_a_clone_stays_closed_to_others() {
+    let (world, app) = linked_with_umask(Some(0o000));
+    github_lists(&world, &["acme/site"]);
+    app.post("/link/from-github", &[]);
+    world.write("hold", "");
+    assert_eq!(app.post("/link/clone", &[("repo", "acme/site")]).get("fault"), None);
+    app.link_until(|now| steps(now, "said").any(|step| step["words"].as_str().is_some_and(|words| words.starts_with("Cloning"))));
+    // The sync after the yes writes each unit again.
+    let units = || fs::read_dir(world.path("units")).expect("the units").map(|unit| unit.expect("a unit").path());
+    units().filter(|unit| unit.is_file()).for_each(|unit| fs::remove_file(unit).expect("it goes"));
+    merge_setup_command(&world, "echo ONE");
+    let look = app.post("/repositories/look", &[("repo", "demo")]);
+    let number = look["look"].as_str().unwrap_or_else(|| panic!("no look: {look}")).to_string();
+    for change in 0..look["changes"].as_array().expect("changes").len() {
+        app.post("/repositories/open", &[("look", &number), ("change", &change.to_string())]);
+    }
+    assert_eq!(app.post("/repositories/accept", &[("look", &number), ("branch", "")]).get("fault"), None);
+    assert_eq!(app.link_until(|_| true)["running"], true, "the clone ended before the units were written");
+    let written: Vec<_> = units().filter(|unit| unit.is_file()).collect();
+    assert!(!written.is_empty(), "no unit was written again");
+    for unit in written {
+        let mode = fs::metadata(&unit).expect("a unit").permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "{}", unit.display());
+    }
+    fs::remove_file(world.path("hold")).expect("it goes on");
+    app.link_until(|now| !now["question"].is_null() || now["running"] == false);
+    app.post("/link/stop", &[]);
 }

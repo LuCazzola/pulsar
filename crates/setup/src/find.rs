@@ -11,7 +11,7 @@ use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 use base::computer::{PersonsUmask, in_session_of_an_agent};
-use base::programs::{ASK, CLONE, command, end_of};
+use base::programs::{ASK, CLONE, command, command_with_umask, end_of};
 use base::{Computer, Fault, Result, fail, files, github, routines};
 use regex::Regex;
 
@@ -152,6 +152,18 @@ fn taken(folder: &Path) -> Fault {
     Fault::new(format!("{} is there already, so nothing was cloned. Nothing in it was changed", folder.display()))
 }
 
+/// Make the clone in `parts`, then give it the name `folder`. Only `gh` gets the person's umask: the app answers its
+/// other screens meanwhile, so its own stays closed.
+fn bring(repo: &str, parts: &Path, part: &Path, folder: &Path, umask: PersonsUmask) -> Result<()> {
+    fs::create_dir(parts).map_err(|error| Fault::at(parts, error))?;
+    let into = part.to_str().ok_or_else(|| Fault::at(part, "is no text"))?;
+    let gh = command_with_umask(umask, "gh", &["repo", "clone", repo, into], Some(parts));
+    github::answered(end_of(gh, Some(CLONE)))?;
+    // The name is taken first, which fails for anything that is there. Only an empty folder can be replaced.
+    fs::create_dir(folder).map_err(|_| taken(folder))?;
+    fs::rename(part, folder).map_err(|error| Fault::at(folder, error))
+}
+
 /// Clone `repo` into its folder in the home folder, with the rights of the person's own programs. The folder appears
 /// only whole.
 pub fn clone(computer: &Computer, repo: &str, umask: PersonsUmask) -> Result<PathBuf> {
@@ -170,14 +182,7 @@ pub fn clone(computer: &Computer, repo: &str, umask: PersonsUmask) -> Result<Pat
     };
     clear()?;
     let part = parts.join(folder_name(repo)?);
-    let made = umask.lend(|| {
-        fs::create_dir(&parts).map_err(|error| Fault::at(&parts, error))?;
-        let into = part.to_str().ok_or_else(|| Fault::at(&part, "is no text"))?;
-        github::answered(end_of(command("gh", &["repo", "clone", repo, into], Some(&parts)), Some(CLONE)))?;
-        // The name is taken first, which fails for anything that is there. Only an empty folder can be replaced.
-        fs::create_dir(&folder).map_err(|_| taken(&folder))?;
-        fs::rename(&part, &folder).map_err(|error| Fault::at(&folder, error))
-    });
+    let made = bring(repo, &parts, &part, &folder, umask);
     let cleared = clear();
     made.map_err(|fault| Fault::new(format!("the clone of {repo} failed: {fault}")))?;
     cleared?;

@@ -16,7 +16,7 @@ use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::io::Errno;
 use rustix::process::{Pid, PidfdFlags, Signal, kill_process, pidfd_open};
 
-use crate::computer::{in_session_of_an_agent, variable};
+use crate::computer::{PersonsUmask, in_session_of_an_agent, variable};
 use crate::{Computer, Result, fail, files, text, trouble};
 
 /// The longest that a question to GitHub, a fetch and a clone may take, in seconds. A call that hangs would hold up all that waits.
@@ -55,6 +55,29 @@ pub fn command(program: &str, args: &[&str], folder: Option<&Path>) -> Command {
         command.current_dir(folder);
     }
     command
+}
+
+/// What a shell runs to set its own umask and then become the program.
+const UNDER_UMASK: &str = r#"umask "$1" && shift && exec "$0" "$@""#;
+
+/// The same as [`command`] for a program that writes the person's files and may run long. It gets their umask, and this
+/// process keeps its own, so what another thread writes meanwhile stays closed.
+pub fn command_with_umask(umask: PersonsUmask, program: &str, args: &[&str], folder: Option<&Path>) -> Command {
+    let mask = format!("{:03o}", umask.bits());
+    let mut words = vec!["-c", UNDER_UMASK, program, &mask];
+    words.extend(args);
+    command("sh", &words, folder)
+}
+
+/// The program that a command is for, and its arguments, also behind [`command_with_umask`].
+fn asked(command: &Command) -> (&OsStr, Vec<&OsStr>) {
+    let args: Vec<&OsStr> = command.get_args().collect();
+    match args[..] {
+        [c, script, program, _mask, ref rest @ ..] if command.get_program() == "sh" && c == "-c" && script == UNDER_UMASK => {
+            (program, rest.to_vec())
+        }
+        _ => (command.get_program(), args),
+    }
 }
 
 /// Where a program is on this PATH.
@@ -173,9 +196,10 @@ struct Asks {
 
 impl Asks {
     fn of(command: &Command) -> Option<Asks> {
-        let has = |words: &[&str]| command.get_args().any(|arg| words.iter().any(|word| arg == *word));
-        match Path::new(command.get_program()).file_name()?.to_str()? {
-            "gh" => Some(Asks { program: "gh", answer_counts: command.get_args().next().is_some_and(|arg| arg == "api") }),
+        let (program, args) = asked(command);
+        let has = |words: &[&str]| args.iter().any(|arg| words.iter().any(|word| *arg == *word));
+        match Path::new(program).file_name()?.to_str()? {
+            "gh" => Some(Asks { program: "gh", answer_counts: args.first().is_some_and(|arg| *arg == "api") }),
             "git" => {
                 let answer_counts = has(&["fetch", "push", "ls-remote"]);
                 (answer_counts || has(&["clone", "set-head"])).then_some(Asks { program: "git", answer_counts })
@@ -192,8 +216,9 @@ fn silence(value: Option<&str>, of_an_agent: bool) -> Duration {
 }
 
 fn why_silent(command: &Command, silence: Duration) -> String {
-    let program = Path::new(command.get_program()).file_name().unwrap_or_default().to_string_lossy().into_owned();
-    let mut args = command.get_args();
+    let (program, args) = asked(command);
+    let program = Path::new(program).file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let mut args = args.into_iter();
     // `gh api` writes with every method but GET.
     let writes = match program.as_str() {
         "gh" => args.any(|arg| arg == "-X" || arg == "--method") && args.next().is_some_and(|method| method != "GET"),
@@ -489,6 +514,11 @@ mod tests {
             assert!(!why(program, args).contains("look before"), "{args:?}");
         }
         assert!(Asks::of(&command("git", &["merge-tree", "a", "b"], None)).is_none(), "a git that asks nobody is not watched");
+        // A program behind the shell that sets its umask is watched as itself.
+        let umask = PersonsUmask::of_this_start();
+        let behind = command_with_umask(umask, "gh", &["repo", "clone", "ada/x", "into"], None);
+        assert!(Asks::of(&behind).is_some_and(|asks| asks.program == "gh" && !asks.answer_counts));
+        assert!(why_silent(&behind, Duration::from_secs(30)).contains("`gh` brought nothing"));
     }
 
     #[test]
