@@ -21,6 +21,7 @@ use rustix::process::{Pid, Signal, kill_process_group};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::asking::No;
 use crate::loop_form::{Form, Outcome, Row, Table, number};
 use crate::loop_tree::Tree;
 use crate::records::signed;
@@ -62,8 +63,9 @@ pub trait Book {
     fn goes(&self) -> Result<Goes>;
     /// Put the branch that is checked out on GitHub. `force` drops the commit of a try that was not kept.
     fn push(&self, force: bool) -> Result<()>;
-    /// Start a job for the pushed commit `sha`. The issue of the question then waits for it. `tag` goes into its name.
-    fn start_job(&self, form: &Form, sha: &str, tag: &str) -> Result<Started>;
+    /// Start a job for the pushed commit `sha`. The issue of the question then waits for it. `tag` goes into its name. Only
+    /// `No::NotAsked` says for sure that there is no job.
+    fn start_job(&self, form: &Form, sha: &str, tag: &str) -> std::result::Result<Started, No>;
     /// The jobs of this repository that were started with `tag`: the runner says which.
     fn named(&self, tag: &str) -> Result<Vec<String>>;
     /// What the runner knows of a job of this repository.
@@ -159,7 +161,7 @@ impl Book for Hosted<'_> {
         pushing::push(self.session, &work, &branch, force, false).map(drop)
     }
 
-    fn start_job(&self, form: &Form, sha: &str, tag: &str) -> Result<Started> {
+    fn start_job(&self, form: &Form, sha: &str, tag: &str) -> std::result::Result<Started, No> {
         let needs = form.job.clone().unwrap_or_default();
         let hours = (form.longest.as_secs_f64() / 3600.0).max(0.01);
         let request = json!({
@@ -167,8 +169,8 @@ impl Book for Hosted<'_> {
             "gpus": needs.gpus, "gpu_gb": needs.gpu_gb, "cpus": needs.cpus, "memory_gb": needs.memory_gb, "image": needs.image,
             "data": needs.data, "results": "out", "progress": "", "wanted": needs.place, "short": false,
         });
-        let unsaid = || Fault::new("the runner did not say which job it started");
-        let said: Value = serde_json::from_str(&self.session.ask("job", request)?).map_err(|_| unsaid())?;
+        let unsaid = || No::Unknown(Fault::new("the runner did not say which job it started"));
+        let said: Value = serde_json::from_str(&self.session.request("job", request)?).map_err(|_| unsaid())?;
         let id = said["id"].as_str().filter(|id| !id.is_empty()).ok_or_else(unsaid)?.to_string();
         Ok(Started { id, waits: said["waits"].as_str().map(str::to_string) })
     }
@@ -309,12 +311,34 @@ impl State {
     /// Start the job of a running row, and put its name into the row. Until then the row has `~` and a tag that the job's
     /// name carries too, so a later session finds the job, also when this one could not name it.
     ///
-    /// `Err` says that no job started, so the caller takes back what it did. `Ok(Err)` says that a job runs.
+    /// `Err` says that no job started, so the caller takes back what it did. `Ok(Err)` says that a job runs or may run, so the
+    /// row stays.
     fn job_of(&mut self, book: &dyn Book, form: &Form, row: Row) -> Result<Result<String>> {
         let count = row.count;
         let tag = random::<4>()?;
         self.put(book, Row { job: format!("~{tag}"), ..row.clone() })?;
-        let started = book.start_job(form, &row.commit, &tag)?;
+        // A runner that answers nothing may have queued the job, and so may one that says it failed. A question about the name is
+        // still not too early. The runner does one request at a time, and `ask` takes away a request that was not read before
+        // it returns. So a question asked after the start returned is answered after that start is done, or the start never runs.
+        // The requests have no order of their own: their names are random.
+        let (started, unsure) = match book.start_job(form, &row.commit, &tag) {
+            Ok(started) => (Some(started), None),
+            Err(No::NotAsked(fault)) => return Err(fault),
+            Err(No::Unknown(fault)) => (None, Some(fault)),
+            Err(No::Refused(why)) => match book.named(&tag) {
+                Ok(ids) => match ids.into_iter().next() {
+                    Some(id) => (Some(Started { id, waits: None }), None),
+                    None => return Err(Fault::new(why)),
+                },
+                Err(_) => (None, Some(Fault::new(why))),
+            },
+        };
+        let Some(started) = started else {
+            let why = unsure.map_or_else(String::new, |fault| format!(" ({})", fault.first_line()));
+            return Ok(Err(Fault::new(format!(
+                "a job may run{why}, so the row stays: `--judge` looks for it. Your work on this issue ends here: record it"
+            ))));
+        };
         let job = started.id.clone();
         if let Some((_, table)) = self.tables.iter_mut().find(|(_, table)| table.rows.iter().any(|one| one.count == count)) {
             table.waits.clone_from(&started.waits);

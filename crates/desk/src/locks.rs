@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::str::FromStr;
 use std::sync::LazyLock;
+use std::time::Duration;
 
 use base::text::{pattern, plain_line, random, slug};
 use base::trouble::time;
@@ -140,6 +141,8 @@ pub struct Locks<'a> {
     unsure: BTreeSet<Name>,
     /// When the last signs were given, in the time since the start of the computer.
     signed: f64,
+    /// Those that still wait for their sign of this time.
+    due: BTreeSet<Name>,
     clock: Box<dyn Fn() -> Result<Moment> + Send + 'a>,
 }
 
@@ -166,6 +169,7 @@ impl<'a> Locks<'a> {
             lost: BTreeSet::new(),
             unsure: BTreeSet::new(),
             signed: clock()?.running,
+            due: BTreeSet::new(),
             clock: Box::new(clock),
         })
     }
@@ -243,14 +247,12 @@ impl<'a> Locks<'a> {
     /// New signs, when it is time. `hands` is called only then. A holder that lost a lock hears it here, and stops. After any
     /// other fault the lock is ours until another one takes it, and a later call tries again.
     pub fn renew(&mut self, hands: impl FnOnce() -> Result<Hands>) -> Result<(), NotTaken> {
-        let now = (self.clock)()?.running;
-        if self.mine.is_empty() || now - self.signed < SIGN {
+        if !self.is_time()? {
             return Ok(());
         }
-        self.signed = now;
         let hands = hands()?;
         let mut worst = Ok(());
-        for name in self.mine.keys().copied().collect::<Vec<_>>() {
+        for name in std::mem::take(&mut self.due) {
             let done = self.take(name, &hands);
             // A lost lock counts more than a cut line.
             if matches!(done, Err(NotTaken::Taken(_))) || worst.is_ok() {
@@ -258,6 +260,27 @@ impl<'a> Locks<'a> {
             }
         }
         worst
+    }
+
+    /// The same for one lock, the next that is due, with `within` for all its calls: who waits meanwhile waits that long at
+    /// most. One that got no sign is due again with the others.
+    pub fn renew_one(&mut self, hands: impl FnOnce() -> Result<Hands>, within: Duration) -> Result<(), NotTaken> {
+        if self.due.is_empty() && !self.is_time()? {
+            return Ok(());
+        }
+        let Some(name) = self.due.pop_first().filter(|name| self.mine.contains_key(name)) else { return Ok(()) };
+        self.take(name, &hands()?.within(within))
+    }
+
+    /// Whether new signs are due. Then each lock of ours waits for one.
+    fn is_time(&mut self) -> Result<bool> {
+        let now = (self.clock)()?.running;
+        if self.mine.is_empty() || now - self.signed < SIGN {
+            return Ok(false);
+        }
+        self.signed = now;
+        self.due = self.mine.keys().copied().collect();
+        Ok(true)
     }
 
     /// Whether a cut session may go on with the locks that it had: nobody took over what it worked on. Else the others are freed.

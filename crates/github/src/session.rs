@@ -114,7 +114,12 @@ impl Session {
 
     /// Leave a request for the runner and wait for its answer: its sentence, or its refusal as a fault.
     pub fn ask(&self, what: &str, given: Value) -> Result<String> {
-        Ok(asking::ask(&self.folder, what, given, None, WAIT)?)
+        Ok(self.request(what, given)?)
+    }
+
+    /// The same, for a caller that acts on whether the runner heard of the request.
+    pub(crate) fn request(&self, what: &str, given: Value) -> std::result::Result<String, asking::No> {
+        asking::ask(&self.folder, what, given, None, WAIT)
     }
 
     /// The same for a request that brings commits.

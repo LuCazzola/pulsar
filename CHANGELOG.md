@@ -17,6 +17,7 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 
 **Changed**
 
+- The protocol copies the "before" commit with a shared clone. `git worktree add` fails in a session's sandbox. The clean-up of a full disk judges such a clone by what the working copy has on GitHub.
 - The texts that each session reads are 30% shorter: the protocol and the files of the planner, the reviewer and the builder. An agent that you changed yourself stays as it is. The agents now name Claude Opus 5.6.
 - A session's first `git checkout -b` or `git switch -c` makes its branch in one step, also inside the sandbox. The branch gets no upstream.
 - The guard reads a file before the command runs, so it refuses a text from a file that the same command can change: write the file first, then send it in a command of its own. This holds for a task that is queued or joins a milestone, and for a comment.

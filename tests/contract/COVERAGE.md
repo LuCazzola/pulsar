@@ -1,6 +1,6 @@
 # What the outside suite covers
 
-One line for each command of `pulsar --help`, the hidden ones too, and for each lock of `docs/safety.md`. It names the cases as `file::case`, the open task that brings them, or why there are none. `tests/coverage.rs` fails when a line is missing, or names a case that is not there.
+One line for each command of `pulsar --help`, the hidden ones too, and for each lock of `docs/safety.md`. It names the cases as `file::case`, the open task that brings them, or why there are none. `tests/coverage.rs` fails when a line is missing, or names a case that is not there. A new case gets no row here: write `/// Covers: <command or lock>` above it, and `tests/coverage.rs` takes it with these rows.
 
 ## Commands
 
@@ -39,7 +39,7 @@ One line for each command of `pulsar --help`, the hidden ones too, and for each 
 | `verdict` | `desk_path::an_issue_goes_from_its_claim_to_its_merge`, `desk::an_approval_is_for_an_agents_work_that_passed_and_was_read`, `desk::a_decision_is_typed_by_the_reviewer`, `desk::nothing_goes_to_github_in_a_pause` |
 | `notebook` | `desk::a_question_is_answered_after_its_plan_and_one_challenge` |
 | `challenge` | `desk::a_question_is_answered_after_its_plan_and_one_challenge` |
-| `loop` | `loops::a_loop_keeps_a_better_try_on_the_branch_and_ends_by_a_stop_and_a_pause`, `loops::a_loop_whose_runs_are_jobs_goes_on_over_sessions`. The tries themselves, with a cut session and a refused write at each start of a job, have their cases in `crates/github/src/loops/tests.rs`, and the runner's answer in `crates/jobs/tests/asked.rs` |
+| `loop` | `loops::a_loop_keeps_a_better_try_on_the_branch_and_ends_by_a_stop_and_a_pause`, `loops::a_loop_whose_runs_are_jobs_goes_on_over_sessions`. The tries themselves, with a cut session, a refused write and a lost answer at each start of a job, have their cases in `crates/github/src/loops/tests.rs`, and the runner's answer in `crates/jobs/tests/asked.rs` |
 | `runs` | `desk::runs_show_no_title_and_nothing_of_a_fork` |
 | `merge` | `desk::a_merge_is_typed_by_the_reviewer`, `desk::an_approval_holds_for_one_commit_and_one_target`, `desk::an_approval_by_somebody_else_merges_nothing`, `desk::nothing_goes_to_github_in_a_pause` |
 | `drop` | `desk::a_branch_with_unmerged_work_is_not_dropped`, `desk::nothing_goes_to_github_in_a_pause` |
@@ -175,7 +175,7 @@ The Rust program has the role guard in itself, as the command `role-guard`. `src
 
 `push`, `pull`, `verdict`, `merge` and `drop` of the Rust program are the session's side: they leave a request, and the runner that started the session answers it. `pull` with no branch checked out says so itself, where Python asks the runner.
 
-`crates/desk` has the runner's side of them, and the Rust `run` serves its sessions with it. `crates/desk/tests/desk.rs` tries each refusal of `attacks/desk.rs` there. What it does in another way than Python, on purpose:
+`crates/desk` has the runner's side of them, and the Rust `run` serves its sessions with it. `crates/desk/tests/desk.rs` tries each refusal of `attacks/desk.rs` there. It also holds that a refusal names no folder, user or computer (`a_fault_reaches_the_session_without_the_words_of_this_computer`), and that a stalled remote keeps no request waiting for the signs of the locks (`a_stalled_remote_keeps_no_request_waiting_and_each_lock_still_gets_its_sign`). What it does in another way than Python, on purpose:
 
 - It refuses a request with a word that it does not know, or with one word twice. Python takes no notice of the first, and takes the last of the second.
 - It refuses everything while GitHub's default branch is another one than here. Python does so for a verdict and a merge only.
