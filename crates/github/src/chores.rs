@@ -14,7 +14,7 @@ use crate::unblock::Frees;
 
 /// The label of a task that the planner marks as a chore, and that of the task that holds them.
 pub const CHORE: &str = "chore";
-pub const CHORES: &str = "chores";
+pub const CHORES: &str = guard::session::CHORES;
 /// These are never put away into another task.
 const ALONE: [&str; 2] = ["Prio:CRITICAL", "Prio:HIGH"];
 /// GitHub takes 65536 signs. What does not fit waits for the next chores task.
