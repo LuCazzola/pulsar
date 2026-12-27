@@ -16,7 +16,7 @@ use serde_json::json;
 const WAITS: [&str; 3] = ["ready-for-agent", "changes-requested", "in-progress"];
 /// The same for a line with a mark, whose results are reviewed on the issue. Those of the other line are pull requests.
 const REVIEWED: &str = "in-review";
-const AZIMUTH: &str = ".skills/azimuth/azimuth.toml";
+pub(crate) const AZIMUTH: &str = ".skills/azimuth/azimuth.toml";
 
 /// Whether a line starts. Without an answer of GitHub it does, as a constellation without lines would: its agents then look for
 /// themselves. In a pause it does too, and its first session says so.
@@ -50,25 +50,30 @@ impl Tasks<'_> {
     /// open issue of a trusted person or of the agents, and no person, no other computer and no other copy of a constellation
     /// works on it. `copy` is the letter of the one that asks, and `wanted` picks the marks.
     pub fn waiting(&self, copy: Option<&str>, wanted: impl Fn(&str) -> bool) -> Result<BTreeMap<String, usize>> {
+        Ok(self.takeable(copy, wanted)?.into_iter().map(|(mark, numbers)| (mark, numbers.len())).collect())
+    }
+
+    /// The same tasks by their numbers.
+    pub(crate) fn takeable(&self, copy: Option<&str>, wanted: impl Fn(&str) -> bool) -> Result<BTreeMap<String, Vec<u64>>> {
         let labels = lines::labels(self.clone.text(AZIMUTH)?.as_deref());
         let known = marks(&routines::of(self.computer, self.repo));
         let issues: Vec<Issue> = self.gh.all("/issues?state=open")?;
         let free = |issue: &&Issue| issue.pull_request.is_none() && !issue.is_assigned() && self.policy.trusts(issue.user.as_ref());
         let waits = |issue: &Issue| Some((issue.number, waits_with(issue, &known, &labels)?));
         let found: Vec<(u64, &str)> = issues.iter().filter(free).filter_map(waits).filter(|(_, mark)| wanted(mark)).collect();
-        let mut count = BTreeMap::new();
+        let mut takeable: BTreeMap<String, Vec<u64>> = BTreeMap::new();
         if found.is_empty() {
-            return Ok(count);
+            return Ok(takeable);
         }
         let hands = Hands::open(self.computer, self.repo, self.url)?;
         let held = Locks::of(self.computer, self.repo, "")?.held(&hands)?;
         let of_another = |agent: &str| routines::load(self.computer, agent).is_ok_and(|agent| agent.copy() != copy);
         let elsewhere =
             |number: u64| held.iter().any(|lock| lock.name == Some(Name::Issue(number)) && (!lock.here || of_another(&lock.agent)));
-        for (_, mark) in found.into_iter().filter(|(number, _)| !elsewhere(*number)) {
-            *count.entry(mark.to_string()).or_default() += 1;
+        for (number, mark) in found.into_iter().filter(|(number, _)| !elsewhere(*number)) {
+            takeable.entry(mark.to_string()).or_default().push(number);
         }
-        Ok(count)
+        Ok(takeable)
     }
 }
 

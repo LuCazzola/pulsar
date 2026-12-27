@@ -1,4 +1,5 @@
 //! `pulsar run`: the agents of a constellation in their order, one after the other, or one agent alone.
+use std::collections::BTreeSet;
 use std::fmt;
 use std::fs::File;
 use std::time::Duration;
@@ -13,9 +14,10 @@ use github::milestones::Preference;
 use jiff::{SignedDuration, Timestamp, Zoned};
 use session::agent;
 
+use crate::look::Wake;
 use crate::one::{self, Start};
 use crate::spend::{Budget, Ledger};
-use crate::{after, preflight, stop, waiting};
+use crate::{after, look, preflight, stop, waiting};
 
 /// Between two looks whether an agent is free.
 const TURN: Duration = Duration::from_secs(5);
@@ -185,6 +187,7 @@ fn budget(computer: &Computer, clone: &Clone) -> Result<Budget> {
 fn in_a_row(computer: &Computer, mut routine: Routine) -> Result<bool> {
     let count = |key: &str| routine.0.get(key).and_then(serde_json::Value::as_u64).and_then(|count| u32::try_from(count).ok());
     let of = count("runs").unwrap_or(1).max(1);
+    let since = runs::time(&Zoned::now());
     for run in 1..=of {
         if run > 1 {
             match fresh(computer, &routine)? {
@@ -194,8 +197,9 @@ fn in_a_row(computer: &Computer, mut routine: Routine) -> Result<bool> {
         }
         let label = if of > 1 { format!("run {run} of {of} ") } else { String::new() };
         let preference = Preference::of(&routine.names("prefer"));
-        let way = Way::Start { run, of };
-        let passed = Pass { computer, routine: &routine, started: Zoned::now(), way, label, preference, deadline: None }.run()?;
+        let way = Way::Start { run, of, since: since.clone() };
+        let started = Zoned::now();
+        let passed = Pass { computer, routine: &routine, started, way, label, preference, deadline: None, only: None }.run()?;
         if passed.failed {
             return Ok(false);
         }
@@ -247,6 +251,12 @@ pub(crate) struct Passed {
     pub failed: bool,
     /// The agents that could not work, each with its reason. Another try would not help them.
     pub blocked: Vec<String>,
+    /// The lines of which a coder or reviewer found its work taken. Nobody looked at that work.
+    pub unlooked: BTreeSet<String>,
+    /// A session of a coding agent started.
+    pub started: bool,
+    /// An agent, also a planner, found its work taken.
+    pub taken: bool,
     /// Set when the run ends with this pass. The record of the pass has it.
     pub over: Option<Over>,
 }
@@ -260,11 +270,50 @@ struct Log {
 }
 
 /// Agents that run after one another, and again in further rounds.
-struct Part {
+#[derive(Debug, Clone)]
+pub(crate) struct Part {
     /// None for those before the lines, and for all agents of a constellation without lines.
-    line: Option<Line>,
-    steps: Vec<Routine>,
+    pub line: Option<Line>,
+    pub steps: Vec<Routine>,
     again: Vec<Routine>,
+}
+
+/// The parts of a constellation, with all their agents.
+pub(crate) fn parts(computer: &Computer, routine: &Routine) -> Result<Vec<Part>> {
+    let steps = routines::members(computer, routine)?;
+    let lines = routine.lines();
+    if lines.is_empty() {
+        let again = routine.names("loop");
+        let again = steps.iter().filter(|step| again.iter().any(|name| Some(name.as_str()) == step.agent())).cloned().collect();
+        return Ok(vec![Part { line: None, steps, again }]);
+    }
+    let members = routine.names("agents");
+    let named = |names: &[String]| -> Result<Vec<Routine>> {
+        let step = |name: &String| members.iter().position(|member| member == name).and_then(|at| steps.get(at)).cloned();
+        let missing = |name: &String| Fault::new(format!("{name} is in a line, and not among the agents: `pulsar sync` writes them again"));
+        names.iter().map(|name| step(name).ok_or_else(|| missing(name))).collect()
+    };
+    let mut parts = vec![Part { line: None, steps: named(&routine.names("first"))?, again: Vec::new() }];
+    for line in lines {
+        let mut steps = named(&line.agents)?;
+        for step in &mut steps {
+            step.0.insert("mark".into(), line.mark.clone().into());
+        }
+        let again = if steps.len() > 1 { steps.clone() } else { Vec::new() };
+        parts.push(Part { line: Some(line), steps, again });
+    }
+    parts.retain(|part| !part.steps.is_empty());
+    Ok(parts)
+}
+
+/// The parts with only the agents that `starts`, which also hears the line. A line without one stays, so that the record says so.
+pub(crate) fn only(mut parts: Vec<Part>, starts: impl Fn(&Routine, Option<&Line>) -> bool) -> Vec<Part> {
+    for part in &mut parts {
+        let line = part.line.as_ref();
+        part.steps.retain(|step| starts(step, line));
+        part.again.retain(|step| starts(step, line));
+    }
+    parts
 }
 
 /// One pass through a constellation: each agent once, in order. Then those that go round again, while one of them finds work, up
@@ -278,6 +327,8 @@ pub(crate) struct Pass<'a> {
     pub label: String,
     pub preference: Preference,
     pub deadline: Option<&'a Zoned>,
+    /// For a waiting copy: the pass starts what its look found, and nothing else.
+    pub only: Option<&'a Wake>,
 }
 
 impl Pass<'_> {
@@ -288,11 +339,12 @@ impl Pass<'_> {
         let budget = budget(computer, &clone)?;
         let (mut log, mut after_the_first) = (Log::default(), false);
         for part in self.parts()? {
-            if let Some(line) = &part.line
-                && !waiting::has_work(computer, &clone, routine, line)
-            {
-                log.lines.push(format!("{}: nothing waits", line.name));
-                self.tell(&line.name, "nothing waits, so none of its agents starts", "");
+            let waits = |line: &Line| self.only.is_none() && !waiting::has_work(computer, &clone, routine, line);
+            if part.steps.is_empty() || part.line.as_ref().is_some_and(waits) {
+                if let Some(line) = &part.line {
+                    log.lines.push(format!("{}: nothing waits", line.name));
+                    self.tell(&line.name, "nothing waits, so none of its agents starts", "");
+                }
                 continue;
             }
             // A round is all agents once: a stop after the round lets the line run that follows the `first` agents.
@@ -333,32 +385,14 @@ impl Pass<'_> {
         no_alarm
     }
 
+    /// What a waiting copy starts is what its look decided. Else it is all agents, but that a copy skips its planner when this
+    /// computer planned a short time ago.
     fn parts(&self) -> Result<Vec<Part>> {
-        let steps = routines::members(self.computer, self.routine)?;
-        let lines = self.routine.lines();
-        if lines.is_empty() {
-            let again = self.routine.names("loop");
-            let again = steps.iter().filter(|step| again.iter().any(|name| Some(name.as_str()) == step.agent())).cloned().collect();
-            return Ok(vec![Part { line: None, steps, again }]);
+        if let Some(wake) = self.only {
+            return Ok(wake.parts.clone());
         }
-        let members = self.routine.names("agents");
-        let named = |names: &[String]| -> Result<Vec<Routine>> {
-            let step = |name: &String| members.iter().position(|member| member == name).and_then(|at| steps.get(at)).cloned();
-            let missing =
-                |name: &String| Fault::new(format!("{name} is in a line, and not among the agents: `pulsar sync` writes them again"));
-            names.iter().map(|name| step(name).ok_or_else(|| missing(name))).collect()
-        };
-        let mut parts = vec![Part { line: None, steps: named(&self.routine.names("first"))?, again: Vec::new() }];
-        for line in lines {
-            let mut steps = named(&line.agents)?;
-            for step in &mut steps {
-                step.0.insert("mark".into(), line.mark.clone().into());
-            }
-            let again = if steps.len() > 1 { steps.clone() } else { Vec::new() };
-            parts.push(Part { line: Some(line), steps, again });
-        }
-        parts.retain(|part| !part.steps.is_empty());
-        Ok(parts)
+        let lately = self.routine.copy().is_some() && look::planned_lately(self.computer, self.routine.repo());
+        Ok(only(parts(self.computer, self.routine)?, |step, _| !(lately && step.text("can") == "plan")))
     }
 
     /// The rounds of one part. `border` is what ends before its first agent. Returns whether the pass goes on after it.
@@ -392,6 +426,10 @@ impl Pass<'_> {
                     self.end(over, log);
                     return Ok(false);
                 }
+                // Only a round that really ended has seen its news. After a failed one they wake a waiting copy again.
+                if step.text("can") == "plan" && matches!(session.how, How::Success | How::Blocked) {
+                    look::planned(computer, routine.repo(), self.only.map(|only| &only.news))?;
+                }
                 let line = first_line(&session.summary);
                 self.tell(agent, session.how, &line);
                 if session.how != How::Paused {
@@ -406,12 +444,20 @@ impl Pass<'_> {
                         self.end(Over::Paused, log);
                         return Ok(false);
                     }
-                    How::Busy => continue, // another start was faster, which is no fault
+                    // Another start was faster, which is no fault.
+                    How::Busy => {
+                        log.passed.taken = true;
+                        if step.text("can") != "plan" {
+                            log.passed.unlooked.insert(part.line.as_ref().map_or_else(String::new, |line| line.name.clone()));
+                        }
+                        continue;
+                    }
                     How::Success if line.to_lowercase().starts_with("nothing to do") => {}
                     How::Success => found = true,
                     How::Blocked => log.passed.blocked.push(format!("{agent}: {line}")),
                     How::Error | How::Cut | How::Timeout | How::SetupFailed | How::PreflightFailed | How::Budget => bad = true,
                 }
+                log.passed.started |= !matches!(session.how, How::SetupFailed | How::PreflightFailed | How::Budget);
                 log.sessions.push(in_the_run(&step, session, line));
             }
             log.passed.worked |= found;
@@ -496,7 +542,7 @@ impl Pass<'_> {
     fn note(&self, at_work: Option<(&Routine, bool)>) -> Result<()> {
         let at_work =
             at_work.map(|(step, waits)| AtWork { agent: step.agent().unwrap_or_default().into(), since: runs::time(&Zoned::now()), waits });
-        let note = Note { way: self.way.clone(), started: runs::time(&self.started), at_work };
+        let note = Note { way: self.way.clone(), started: runs::time(&self.started), held: None, at_work, waiting: None };
         runs::write_note(self.computer, self.routine.id(), &note)
     }
 
@@ -525,7 +571,7 @@ impl Pass<'_> {
     /// Which session this is, in words. It leads from a change on GitHub back to the run that made it.
     fn tag(&self, round: u64) -> String {
         let run = match &self.way {
-            Way::Start { run, of } => format!("run {run} of {of}"),
+            Way::Start { run, of, .. } => format!("run {run} of {of}"),
             Way::Restless { run, .. } => format!("restless run {run}"),
         };
         format!("{} {}, {run}, round {round}", self.routine.constellation().unwrap_or_default(), self.started.strftime("%Y-%m-%d %H:%M"))
@@ -587,13 +633,21 @@ mod tests {
     }
 
     fn pass(computer: &Computer, routine: &Routine, way: Way, deadline: Option<&Zoned>) -> Passed {
-        let pass =
-            Pass { computer, routine, started: Zoned::now(), way, label: String::new(), preference: Preference::default(), deadline };
+        let pass = Pass {
+            computer,
+            routine,
+            started: Zoned::now(),
+            way,
+            label: String::new(),
+            preference: Preference::default(),
+            deadline,
+            only: None,
+        };
         pass.run().expect("a pass")
     }
 
     fn restless() -> Way {
-        Way::Restless { run: 2, until: "2026-12-25T07:30:00".into(), goal: String::new() }
+        Way::Restless { run: 2, until: "2026-12-25T07:30:00".into(), goal: String::new(), since: String::new(), prefer: vec![] }
     }
 
     #[test]
@@ -625,7 +679,7 @@ mod tests {
 
         pause::put(&computer, "demo").expect("a pause");
         let runs = runs::of(&computer, ID).len();
-        assert_eq!(pass(&computer, &routine, Way::Start { run: 1, of: 2 }, None).over, Some(Over::Paused));
+        assert_eq!(pass(&computer, &routine, Way::Start { run: 1, of: 2, since: String::new() }, None).over, Some(Over::Paused));
         assert_eq!(runs::of(&computer, ID).len(), runs, "a timer that comes in a pause stops nothing");
         assert_eq!(pass(&computer, &routine, restless(), None).over, Some(Over::Paused));
         assert_eq!(last(), of("success", "the repository is paused"));
@@ -660,11 +714,7 @@ mod tests {
             json!([{"name": "build", "mark": "", "agents": ["max:lion", "zoe"]}, {"name": "ask", "mark": "explore", "agents": ["zoe"]}]);
         let squad = json!({"constellation": "squad", "agents": ["zoe", "max:lion"], "first": ["zoe"], "lines": lines});
         let (_folder, computer, routine) = place(squad);
-        let parts = |routine: &Routine| {
-            let started = Zoned::now();
-            let preference = Preference::default();
-            Pass { computer: &computer, routine, started, way: restless(), label: String::new(), preference, deadline: None }.parts()
-        };
+        let parts = |routine: &Routine| super::parts(&computer, routine);
         let named = |steps: &[Routine]| -> Vec<String> {
             steps.iter().map(|step| format!("{}:{}:{}", step.agent().unwrap_or(""), step.text("method"), step.text("mark"))).collect()
         };

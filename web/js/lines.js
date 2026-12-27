@@ -53,7 +53,7 @@ function layout(c, W) {
 }
 
 function fork(c, width, label, chosen, pick, say) {
-  const W = Math.min(900, Math.max(320, width - 24)), {H, first, lines, side, room} = layout(c, W), now = running(c), on = c.running || c.on && !c.by_hand;
+  const W = Math.min(900, Math.max(320, width - 24)), {H, first, lines, side, room} = layout(c, W), now = running(c), on = c.running || c.copies?.length || c.on && !c.by_hand;
   const star = (id, at, more) => { const a = c.agents.find(x => x.id === id); return a && agent(c, a, at, {label, chosen, pick, ...more}); };
   return h('svg', {viewBox: `-12 -4 ${W + 24} ${H + 4}`, role: 'group', 'aria-label': `Agents of ${proper(c.id)}`}, dust(W, H),
     first.length > 1 && h('path', {d: path(first), fill: 'none', stroke: on ? BLUE : GREY, 'stroke-width': 1.5}),

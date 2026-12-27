@@ -6,6 +6,8 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 
 **New**
 
+- In the app, "Start another" starts one more copy of a constellation. Its card then shows each copy with its letter, its end, what goes first, its task and its own stop, and "Stop all".
+- A copy with nothing to do waits without a session, and looks at GitHub every 5 minutes. So does the first run while a copy goes on. It goes on when a task is ready, a pull request waits or the planner has something new. It ends when each open task is done or waits for you. `pulsar status` and the page say since when it waits, and for what. One copy repairs a red target branch.
 - `pulsar restless <constellation> --hours <n> --another` starts one more copy beside a run that goes on, with its own hours, priorities and stop. Its names end in a letter, such as `builder-b`. At most 4 run at once; `copies = <n>` in this computer's file for the repository changes that. A second start without `--another` now ends at once, also while a timer's pass runs: before, it waited.
 - The control page and `pulsar status` show the branch of each goal, how many changes it is ahead, where it goes next and when you are asked. You change the three on the page of the goal, or with `pulsar milestone way`. The interview for a new milestone asks for them in one question.
 - The first screen of the app and `pulsar status` say what holds the first goal back, and since when.
@@ -17,6 +19,7 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 
 **Changed**
 
+- The protocol copies the "before" commit with a shared clone. `git worktree add` fails in a session's sandbox. The clean-up of a full disk judges such a clone by what the working copy has on GitHub.
 - The texts that each session reads are 30% shorter: the protocol and the files of the planner, the reviewer and the builder. An agent that you changed yourself stays as it is. The agents now name Claude Opus 5.6.
 - A session's first `git checkout -b` or `git switch -c` makes its branch in one step, also inside the sandbox. The branch gets no upstream.
 - The guard reads a file before the command runs, so it refuses a text from a file that the same command can change: write the file first, then send it in a command of its own. This holds for a task that is queued or joins a milestone, and for a comment.

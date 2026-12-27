@@ -253,3 +253,29 @@ fn unblock_names_each_blocked_issue_whose_blocker_it_cannot_read() {
     }
     assert!((5..=9).all(|number| stage.sent("PATCH", &format!("/issues/{number}")).is_empty()), "{ran:?}");
 }
+
+/// The reviewer takes only a commit without a decision. So work that was sent back does not go to review as it is, and an
+/// answer in words brings an empty commit, which the reviewer then takes.
+#[test]
+fn work_that_was_sent_back_goes_to_review_again_with_a_new_commit_only() {
+    let stage = Stage::new(world!(&config()));
+    let pull = stage.work(5);
+    stage.pulls(&[&pull]);
+    let sends_back = "pulsar verdict 5 --send-back --text .pulsar-run/say.md";
+    stage.session("reviewer", vec![stage.reads(&pull.sha), stage.file(".pulsar-run/say.md", "The list is empty."), does(sends_back)]);
+
+    let open = stage.issue(5, bot(), &["changes-requested"]);
+    stage.world.github.answer("GET /repos/acme/demo/issues", 200, json!([open]));
+    let moves = ["gh api repos/acme/demo/issues/5/labels -f 'labels[]=in-review'", "gh issue edit 5 --add-label in-review"];
+    let branch = &pull.branch;
+    let answers = format!("git switch -q -c {branch} origin/{branch} && git commit -q --allow-empty -m 'The list is right' && pulsar push");
+    stage.session("builder", vec![refused(moves[0]), refused(moves[1]), does(answers)]);
+    let next = stage.tip(branch);
+    assert_ne!(next, pull.sha, "the empty commit is not on GitHub");
+
+    // GitHub shows the new commit as the head.
+    stage.pulls(&[&Pull { sha: next.clone(), ..pull }]);
+    let said = stage.session("builder", vec![does(moves[0]), does("pulsar pulls")]);
+    let line = format!("#5     an agent's, review: none, checks: success, head {next}");
+    assert!(said[1].contains(&line), "nobody would review it: {}", said[1]);
+}

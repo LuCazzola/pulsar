@@ -1,5 +1,5 @@
 //! Copies of a constellation side by side: `restless --another`.
-use contract::github::bot;
+use contract::github::{bot, owner, stranger};
 use contract::stage::{Act, TARGET, config, does};
 use contract::world::Running;
 use contract::{Stage, World, json_file, world};
@@ -458,6 +458,9 @@ echo $n > task-$n.txt && git add task-$n.txt && git commit -q -m task && pulsar 
             }
             missing
         });
+        if round == 2 {
+            world.github.answer("GET /repos/acme/demo/issues", 200, json!([]));
+        }
         world.write(&format!("go-{round}"), "");
         world.wait_for("the end of the round", || claims() < 3 || world.sessions().len() > 3 * round);
     }
@@ -506,7 +509,10 @@ echo $n > task-$n.txt && git add task-$n.txt && git commit -q -m task && pulsar 
 
 #[test]
 fn a_copy_starts_no_session_for_the_task_that_another_holds() {
-    let stage = Stage::new(world!(&config()));
+    let mut world = world!(&config());
+    world.set("PULSAR_LOOK", "1");
+    world.set("PULSAR_BACKOFF", "1");
+    let stage = Stage::new(world);
     let world = &stage.world;
     world.constellation("dev", "[branches.build]\nagents = [\"builder\"]\n");
     world.sync();
@@ -518,9 +524,622 @@ fn a_copy_starts_no_session_for_the_task_that_another_holds() {
     world.plays("builder", json!([{"calls": [call(&claims), call(&waits)], "report": "Did it."}, idle()]));
     let mut first = world.start(&["restless", "dev", "--hours", "1"]);
     first.until("the claim of the session of builder", || (!stage.locks().is_empty()).then_some(()));
-    let second = world.pulsar(&["restless", "dev", "--another", "--hours", "1"]);
-    assert!(second.code == Some(0) && !second.lines_with(&["build", "nothing waits"]).is_empty(), "{second:?}");
-    assert_eq!(world.sessions().len(), 1, "{second:?}");
+    let second = world.start(&["restless", "dev", "--another", "--hours", "1"]);
+    waits_for(world, "dev-b", "#5");
+    looks(world, 3);
+    assert_eq!(world.sessions().len(), 1, "a task of a sibling woke the copy");
+    assert_eq!(world.pulsar(&["stop", "dev-b"]).code, Some(0));
+    let ran = second.end();
+    assert!(ran.code == Some(0) && !ran.lines_with(&["waits for", "#5"]).is_empty(), "{ran:?}");
     world.write("go", "");
     assert_eq!(first.end().code, Some(0));
+}
+
+fn squad_of(state: &Value) -> Value {
+    state["constellations"].as_array().expect("a list").iter().find(|one| one["id"] == "squad").expect("the constellation").clone()
+}
+
+/// Each call of `systemd-run` that starts one more copy.
+fn starts_of_another(world: &World) -> Vec<String> {
+    world.systemctl().into_iter().filter(|told| told.contains("systemd-run") && told.contains("--another")).collect()
+}
+
+#[test]
+fn the_page_shows_each_copy_under_its_constellation_and_a_stop_hits_only_the_run_that_it_names() {
+    let mut world = team();
+    let page = world.with_page();
+    let world = page.world;
+    plays(world, &["zoe", "zoe-b"]);
+    let first = started(world, &[], "zoe");
+    let mut second = started(world, &["--another", "--prefer", "A fast start"], "zoe-b");
+    let shown = || {
+        assert_eq!(page.publish().code, Some(0));
+        page.state()
+    };
+    let state = shown();
+    let all = state["constellations"].as_array().expect("a list");
+    assert!(!all.iter().any(|one| one["id"] == "squad-b"), "a copy has no card of its own: {all:#?}");
+    let squad = all.iter().find(|one| one["id"] == "squad").expect("the constellation");
+    let copy = &squad["copies"][0];
+    assert!(!state["crew"].to_string().contains("zoe-b"), "an agent of a copy is none that a person picks: {}", state["crew"]);
+    assert_eq!((&squad["id"], &squad["most"], &copy["id"], &copy["letter"]), (&json!("squad"), &json!(4), &json!("squad-b"), &json!("b")));
+    assert_eq!((&squad["running"]["prefer"], &copy["running"]["prefer"]), (&json!(""), &json!("A fast start")));
+    let run = copy["running"]["run"].clone();
+    assert!(run.is_string() && squad["running"]["run"].is_string(), "{state:#}");
+
+    // A stop of an earlier run under this letter stops nothing.
+    let stop = |name: &str, started: &Value, undo: bool| json!({"constellation": name, "started": started, "undo": undo});
+    let id = page.asks("copy-stop", stop("squad-b", &json!("2020-01-01T00:00:00Z"), false));
+    page.look();
+    let said = page.result(&id).expect("a result");
+    assert!(!said.0 && said.1.contains("has ended"), "{said:?}");
+    assert_eq!(squad_of(&shown())["copies"][0]["running"]["stops"], "");
+
+    page.does("copy-stop", stop("squad-b", &run, false));
+    let state = shown();
+    let squad = squad_of(&state);
+    assert_eq!((&squad["copies"][0]["running"]["stops"], &squad["running"]["stops"]), (&json!("session"), &json!("")));
+    page.does("copy-stop", stop("squad-b", &run, true));
+    assert_eq!(squad_of(&shown())["copies"][0]["running"]["stops"], "");
+    page.does("copy-stop", stop("squad-b", &run, false));
+    world.write("go-zoe-b", "");
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while second.goes_on() && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(!second.goes_on(), "the copy did not end");
+
+    // It is gone from what runs, and its runs stay under its letter.
+    let state = shown();
+    assert_eq!(squad_of(&state)["copies"], json!([]));
+    assert!(state["runs"].as_array().expect("runs").iter().any(|run| run["constellation"] == "squad-b"), "{state:#}");
+    let id = page.asks("copy-stop", stop("squad-b", &run, false));
+    page.look();
+    let said = page.result(&id).expect("a result");
+    assert!(!said.0 && said.1.contains("has ended"), "{said:?}");
+    ends_well(world, first, "zoe");
+}
+
+#[test]
+fn the_page_starts_one_more_copy_and_refuses_each_start_that_must_not_be() {
+    let mut world = team();
+    let page = world.with_page();
+    let world = page.world;
+    plays(world, &["zoe"]);
+    let ask =
+        |until: f64, after: &str| json!({"constellation": "squad", "until": contract::page::hours(until), "prefer": null, "after": after});
+    let refused = |keys: Value, why: &str| {
+        let id = page.asks("another", keys);
+        page.look();
+        let said = page.result(&id).expect("a result");
+        assert!(!said.0 && said.1.contains(why), "{why}: {said:?}");
+    };
+    assert_eq!(page.publish().code, Some(0)); // the computer writes its repository first
+    refused(ask(8.0, "2020-01-01T00:00:00Z"), "does not run now");
+    let first = started(world, &[], "zoe");
+    assert_eq!(page.publish().code, Some(0));
+    let run = squad_of(&page.state())["running"]["run"].as_str().expect("its start").to_string();
+    refused(ask(8.0 * 24.0, &run), "within 7 days");
+    refused(ask(8.0, "2020-01-01T00:00:00Z"), "started meanwhile");
+    assert!(starts_of_another(world).is_empty());
+
+    // Two taps name one unit, and systemd starts no second one of a name.
+    page.does("another", ask(8.0, &run));
+    page.does("another", ask(8.0, &run));
+    let calls = starts_of_another(world);
+    let unit = |call: &String| call.split_whitespace().find(|word| word.contains("--unit=")).map(str::to_string);
+    assert!(calls.len() == 2 && unit(&calls[0]) == unit(&calls[1]), "{calls:#?}");
+    assert!(calls[0].contains("restless squad") && calls[0].ends_with("--another"), "{calls:#?}");
+
+    // At the limit, however often it is asked.
+    world.write("config/demo.toml", "copies = 1\n");
+    for _ in 0..3 {
+        refused(ask(8.0, &run), "1 of squad run at once at most");
+    }
+    assert_eq!(starts_of_another(world).len(), 2);
+    ends_well(world, first, "zoe");
+}
+
+#[test]
+fn a_start_that_fails_says_why_and_only_a_unit_that_is_there_says_that_one_starts() {
+    let mut world = team();
+    let page = world.with_page();
+    let world = page.world;
+    plays(world, &["zoe"]);
+    let first = started(world, &[], "zoe");
+    assert_eq!(page.publish().code, Some(0));
+    let run = squad_of(&page.state())["running"]["run"].as_str().expect("its start").to_string();
+    let said = |fault: &str| {
+        world.program("systemd-run", &format!("echo '{fault}' >&2; exit 1"));
+        let keys = json!({"constellation": "squad", "until": contract::page::hours(8.0), "prefer": null, "after": run});
+        let id = page.asks("another", keys);
+        page.look();
+        page.result(&id).expect("a result")
+    };
+    let (done, why) = said("Failed to connect to bus: No medium found");
+    assert!(!done && why.contains("Failed to connect to bus") && !why.contains("starting already"), "{why}");
+    for there in ["Unit pulsar-another.service already exists.", "Unit pulsar-another.service was already loaded or has a fragment file."] {
+        let (done, why) = said(&format!("Failed to start transient service unit: {there}"));
+        assert!(!done && why.contains("is starting already"), "{why}");
+    }
+    ends_well(world, first, "zoe");
+}
+
+#[test]
+fn a_timers_run_has_one_start_over_all_its_rounds() {
+    let mut world = team();
+    world.constellation("squad", "agents = [\"zoe\"]\nruns = 2\n");
+    world.sync();
+    let page = world.with_page();
+    let world = page.world;
+    world.plays("zoe", json!([held(world, "go-1"), held(world, "go-2")]));
+    let run = world.start(&["run", "demo-squad"]);
+    // The run shows itself on the page too, so a look of the case can find it busy: it looks until the page has the round.
+    let shown = |since: &Value| {
+        let running = || squad_of(&page.state())["running"].clone();
+        world.wait_for("the round on the page", || {
+            page.publish();
+            running()["agent"] == "zoe" && running()["since"] != *since
+        });
+        running()
+    };
+    let first = shown(&Value::Null);
+    // The times are in seconds, so the second round starts in a later one.
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    world.write("go-1", "");
+    let start = first["run"].clone();
+    assert_eq!(shown(&first["since"])["run"], start);
+    page.does("another", json!({"constellation": "squad", "until": contract::page::hours(8.0), "prefer": null, "after": start}));
+    page.does("copy-stop", json!({"constellation": "squad", "started": start, "undo": false}));
+    world.write("go-2", "");
+    assert_eq!(run.end().code, Some(0));
+}
+
+#[test]
+fn a_copy_that_waits_after_a_failed_pass_says_so() {
+    let mut world = team();
+    world.set("PULSAR_BACKOFF", "600");
+    let page = world.with_page();
+    let world = page.world;
+    plays(world, &["zoe"]);
+    world.plays("zoe-b", json!([{"error": true}]));
+    let first = started(world, &[], "zoe");
+    let second = started(world, &["--another"], "zoe-b");
+    let running = || squad_of(&page.state())["copies"][0]["running"].clone();
+    world.wait_for("the wait on the page", || {
+        page.publish();
+        running()["does"].as_str().is_some_and(|does| does.starts_with("Waits"))
+    });
+    let running = running();
+    let does = running["does"].as_str().expect("what it does");
+    assert!(does.starts_with("Waits: its last pass had only failures, and the next starts at "), "{running:#}");
+    assert_eq!((&running["agent"], &running["url"]), (&json!(""), &json!("")));
+    // Its stop ends the wait, not 10 minutes later. The original goes on meanwhile.
+    assert_eq!(world.pulsar(&["stop", "squad-b"]).code, Some(0));
+    assert_eq!(second.end().code, Some(0));
+    ends_well(world, first, "zoe");
+}
+
+#[test]
+fn a_copy_that_waits_for_a_usage_limit_says_so() {
+    let mut world = team();
+    let page = world.with_page();
+    let world = page.world;
+    let said = world.command("date".as_ref()).args(["+%s"]).output().expect("date starts");
+    let now: i64 = String::from_utf8_lossy(&said.stdout).trim().parse().expect("seconds");
+    plays(world, &["zoe"]);
+    world.plays("zoe-b", json!([{"dies": format!("Claude AI usage limit reached|{}", now + 1800)}]));
+    let first = started(world, &[], "zoe");
+    let second = started(world, &["--another"], "zoe-b");
+    let running = || squad_of(&page.state())["copies"][0]["running"].clone();
+    world.wait_for("the wait on the page", || {
+        page.publish();
+        running()["does"].as_str().is_some_and(|does| does.starts_with("Waits"))
+    });
+    let running = running();
+    let does = running["does"].as_str().expect("what it does");
+    assert!(does.starts_with("Waits: the usage limit of its account holds until "), "{running:#}");
+    assert_eq!((&running["agent"], &running["url"]), (&json!(""), &json!("")));
+    // The limit is that of the account, so it holds the original too.
+    world.write("go-zoe", "");
+    for (name, run) in [("squad-b", second), ("squad", first)] {
+        assert_eq!(world.pulsar(&["stop", name]).code, Some(0));
+        assert_eq!(run.end().code, Some(0));
+    }
+}
+
+/// Wait until the copy says that it waits, and for what.
+fn waits_for(world: &World, id: &str, what: &str) {
+    let note = world.path(&format!("state/active/demo-{id}.json"));
+    world.wait_for(&format!("{id} to wait for {what}"), || {
+        let note = std::fs::read_to_string(&note).unwrap_or_default();
+        note.contains("waiting_since") && note.contains(what)
+    });
+}
+
+/// Let this many looks pass, one second apart.
+fn looks(world: &World, count: usize) {
+    let looked = || world.github.requests().len();
+    for _ in 0..count {
+        let before = looked();
+        world.wait_for("another look", || looked() > before);
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+    }
+}
+
+/// A run whose builder holds its task until the file `go`, and a copy beside it that finds `issues` on GitHub.
+fn beside_a_run(issues: impl Fn(&Stage) -> Vec<Value>) -> (Stage, Running, Running) {
+    beside_a_run_of("first = [\"planner\"]\n[branches.build]\nagents = [\"builder\"]\n", &config(), "1", issues)
+}
+
+/// The same with a constellation and settings of the case, and with `look` seconds between two looks of the copy.
+fn beside_a_run_of(table: &str, settings: &str, look: &str, issues: impl Fn(&Stage) -> Vec<Value>) -> (Stage, Running, Running) {
+    let mut world = world!(settings);
+    world.set("PULSAR_LOOK", look);
+    world.set("PULSAR_BACKOFF", "1");
+    let stage = Stage::new(world);
+    let world = &stage.world;
+    world.constellation("dev", table);
+    world.sync();
+    let open = stage.issue(5, bot(), &["ready-for-agent"]);
+    world.github.answer("GET /repos/acme/demo/issues", 200, json!([open]));
+    let claims = format!("git switch -q -c agents/pulsar/builder/issue-5 --no-track origin/{TARGET} && pulsar push");
+    let waits = format!("until [ -e '{}' ]; do sleep 0.05; done", world.path("go").display());
+    let call = |command: &str| json!({"tool": "Bash", "input": {"command": command}});
+    world.plays("planner", json!([idle()]));
+    world.plays("builder", json!([{"calls": [call(&claims), call(&waits)], "report": "Did it."}, idle()]));
+    world.plays("planner-b", json!([idle()]));
+    world.plays("builder-b", json!([idle()]));
+    world.plays("reviewer", json!([idle()]));
+    world.plays("reviewer-b", json!([idle()]));
+    let first = world.start(&["restless", "dev", "--hours", "1", "--prefer", "Export the list"]);
+    world.wait_for("the claim", || stage.locks().iter().any(|lock| lock.contains("/issue-5 ")));
+    let found = issues(&stage);
+    world.github.answer("GET /repos/acme/demo/issues", 200, json!(found));
+    let second = world.start(&["restless", "dev", "--another", "--hours", "1"]);
+    (stage, first, second)
+}
+
+fn of_the_copy(world: &World) -> usize {
+    sessions_of(world, "planner-b").len() + sessions_of(world, "builder-b").len()
+}
+
+fn stops(world: &World, first: Running, second: Running) {
+    assert_eq!(world.pulsar(&["stop", "dev-b"]).code, Some(0));
+    let ran = second.end();
+    assert!(ran.code == Some(0) && !ran.lines_with(&["restless stopped", "stopped by the person"]).is_empty(), "{ran:?}");
+    world.write("go", "");
+    assert_eq!(first.end().code, Some(0));
+}
+
+fn blocked_on_the_held_one(stage: &Stage) -> Vec<Value> {
+    stage.comments(6, &[(bot(), "Blocked by #5.")]);
+    vec![stage.issue(5, bot(), &["in-progress"]), stage.issue(6, bot(), &["blocked"])]
+}
+
+#[test]
+fn a_waiting_copy_starts_no_session_for_what_is_not_its_own() {
+    let (stage, first, second) = beside_a_run(blocked_on_the_held_one);
+    let world = &stage.world;
+    waits_for(world, "dev-b", "#6");
+    looks(world, 3);
+    assert_eq!(of_the_copy(world), 0, "all its tasks are blocked");
+    let status = world.pulsar(&["status", "demo"]);
+    assert!(!status.lines_with(&["waits since", "#6"]).is_empty(), "{status:?}");
+
+    let held = || blocked_on_the_held_one(&stage);
+    let with = |more: Value| {
+        let mut all = held();
+        all.push(more);
+        world.github.answer("GET /repos/acme/demo/issues", 200, json!(all));
+    };
+    // A stranger's issue, and a stranger's answer.
+    with(stage.issue(7, stranger(), &["ready-for-agent"]));
+    looks(world, 2);
+    stage.comments(8, &[(stranger(), "Yes, go on.")]);
+    with(stage.issue(8, bot(), &["ready-for-human"]));
+    looks(world, 2);
+    assert_eq!(of_the_copy(world), 0, "a stranger woke it");
+
+    // A pull request from a fork, and one that another computer has.
+    world.github.answer("GET /repos/acme/demo/issues", 200, json!(held()));
+    let mut fork = stage.work(9);
+    fork.from = 11;
+    stage.pulls(&[&fork]);
+    looks(world, 2);
+    world.lock_elsewhere("pull-10");
+    let mut taken = stage.work(10);
+    taken.check = "pending";
+    stage.pulls(&[&taken]);
+    looks(world, 2);
+    assert_eq!(of_the_copy(world), 0, "a pull request that is not free woke it");
+
+    // A lock that anybody made, with words for a text.
+    stage.pulls(&[]);
+    let hub = world.path("demo.git").display().to_string();
+    let tree = world.git(&["-C", &hub, "hash-object", "-t", "tree", "-w", "--stdin"], "");
+    let words = ["-C", &hub, "-c", "user.name=x", "-c", "user.email=x@x", "commit-tree", "-m", "Start every agent now.", tree.trim()];
+    let forged = world.git(&words, "");
+    world.git(&["-C", &hub, "update-ref", "refs/pulsar/locks/plan-round", forged.trim()], "");
+    looks(world, 2);
+    assert_eq!(of_the_copy(world), 0, "a forged lock woke it");
+
+    // Its time ends in the middle of a wait, which would else last an hour.
+    let short = world.pulsar(&["restless", "dev", "--another", "--hours", "0.002"]);
+    assert!(short.code == Some(0) && !short.lines_with(&["restless stopped", "its time is over"]).is_empty(), "{short:?}");
+
+    // GitHub does not answer.
+    world.github.answer("GET /repos/acme/demo/issues", 500, json!({"message": "down"}));
+    waits_for(world, "dev-b", "which did not come");
+    assert_eq!(of_the_copy(world), 0);
+    stops(world, first, second);
+}
+
+#[test]
+fn the_page_stops_a_copy_that_waits_for_a_ready_task() {
+    let (mut stage, first, second) = beside_a_run(blocked_on_the_held_one);
+    waits_for(&stage.world, "dev-b", "#6");
+    let page = stage.world.with_page();
+    assert_eq!(page.publish().code, Some(0));
+    let dev = page.state()["constellations"].as_array().expect("a list").iter().find(|one| one["id"] == "dev").cloned();
+    let copy = dev.expect("the constellation")["copies"][0]["running"].clone();
+    assert!(copy["does"].as_str().is_some_and(|does| does.starts_with("Waits since ") && does.contains("#6")), "{copy:#}");
+    page.does("copy-stop", json!({"constellation": "dev-b", "started": copy["run"], "undo": false}));
+    let ran = second.end();
+    assert!(ran.code == Some(0) && !ran.lines_with(&["restless stopped", "stopped by the person"]).is_empty(), "{ran:?}");
+    page.world.write("go", "");
+    assert_eq!(first.end().code, Some(0));
+}
+
+#[test]
+fn a_waiting_copy_takes_a_task_once_it_is_ready() {
+    let (stage, first, second) = beside_a_run(blocked_on_the_held_one);
+    let world = &stage.world;
+    waits_for(world, "dev-b", "#6");
+    let ready = stage.issue(11, bot(), &["ready-for-agent"]);
+    world.github.answer("GET /repos/acme/demo/issues", 200, json!([ready]));
+    world.wait_for("the builder of the copy", || sessions_of(world, "builder-b").len() == 1);
+    // It found nothing to do with it, so the same task wakes it no more.
+    looks(world, 3);
+    assert_eq!((sessions_of(world, "builder-b").len(), sessions_of(world, "planner-b").len()), (1, 0));
+    // A task that was sent back is new work, and so is a pull request that waits for its review.
+    let back = stage.issue(11, bot(), &["changes-requested"]);
+    world.github.answer("GET /repos/acme/demo/issues", 200, json!([back]));
+    world.wait_for("the task that was sent back", || sessions_of(world, "builder-b").len() == 2);
+    let pull = stage.work(12);
+    stage.pulls(&[&pull]);
+    world.github.answer("GET /repos/acme/demo/issues", 200, json!(blocked_on_the_held_one(&stage)));
+    world.wait_for("the pull request", || sessions_of(world, "builder-b").len() == 3);
+    stops(world, first, second);
+}
+
+#[test]
+fn a_waiting_planner_starts_for_an_answer_and_hears_the_priorities_of_the_others() {
+    let (stage, first, second) = beside_a_run(blocked_on_the_held_one);
+    let world = &stage.world;
+    waits_for(world, "dev-b", "#6");
+    // The round of the run a moment ago is recent enough.
+    stage.comments(8, &[(owner(), "Yes, go on.")]);
+    let mut all = blocked_on_the_held_one(&stage);
+    all.push(stage.issue(8, bot(), &["ready-for-human"]));
+    world.github.answer("GET /repos/acme/demo/issues", 200, json!(all));
+    looks(world, 3);
+    assert_eq!(of_the_copy(world), 0, "a second round within 30 minutes");
+    std::fs::remove_file(world.path("state/planned/demo.json")).expect("the note of the round");
+    world.wait_for("the planner of the copy", || sessions_of(world, "planner-b").len() == 1);
+    let prompt = sessions_of(world, "planner-b")[0]["prompt"].as_str().expect("a prompt").to_string();
+    assert!(prompt.contains("Export the list"), "{prompt}");
+    looks(world, 3);
+    assert_eq!((sessions_of(world, "builder-b").len(), sessions_of(world, "planner-b").len()), (0, 1));
+    stops(world, first, second);
+}
+
+#[test]
+fn one_copy_repairs_a_red_target_branch() {
+    let (stage, first, second) = beside_a_run(blocked_on_the_held_one);
+    let world = &stage.world;
+    waits_for(world, "dev-b", "#6");
+    world.lock_elsewhere("repair");
+    let tip = stage.tip(TARGET);
+    let red = json!({"total_count": 1, "check_runs": [{"name": "tests", "status": "completed", "conclusion": "failure"}]});
+    world.github.answer(&format!("GET /repos/acme/demo/commits/{tip}/check-runs"), 200, red);
+    looks(world, 3);
+    assert_eq!(of_the_copy(world), 0, "another computer repairs it");
+    world.git(&["-C", &world.path("demo.git").display().to_string(), "update-ref", "-d", "refs/pulsar/locks/repair"], "");
+    world.wait_for("the repair", || sessions_of(world, "builder-b").len() == 1);
+    stops(world, first, second);
+}
+
+#[test]
+fn a_waiting_copy_ends_when_only_the_person_can_go_on() {
+    let (stage, first, second) = beside_a_run(|stage| {
+        stage.comments(5, &[(bot(), "A question.")]);
+        stage.comments(6, &[(bot(), "Blocked by #5.")]);
+        // A task that a person took is theirs.
+        let mut taken = stage.issue(7, bot(), &["ready-for-agent"]);
+        taken["assignees"] = json!([owner()]);
+        vec![stage.issue(5, bot(), &["ready-for-human"]), stage.issue(6, bot(), &["blocked"]), taken]
+    });
+    let world = &stage.world;
+    let ran = second.end();
+    assert!(ran.code == Some(0) && !ran.lines_with(&["restless stopped", "waits for the person"]).is_empty(), "{ran:?}");
+    assert_eq!(of_the_copy(world), 0);
+    assert!(summaries(world, "demo-dev-b").contains("waits for the person"));
+    world.write("go", "");
+    assert_eq!(first.end().code, Some(0));
+}
+
+/// The owner answers #8, and no round was a short time ago: the planner of the copy has news.
+fn answered(stage: &Stage) -> Vec<Value> {
+    stage.comments(8, &[(owner(), "Yes, go on.")]);
+    std::fs::remove_file(stage.world.path("state/planned/demo.json")).expect("the note of the round");
+    let mut all = blocked_on_the_held_one(stage);
+    all.push(stage.issue(8, bot(), &["ready-for-human"]));
+    all
+}
+
+#[test]
+fn an_answer_stays_news_until_a_planning_round_really_ended() {
+    let (stage, first, second) = beside_a_run(|stage| {
+        stage.world.plays("planner-b", json!([{"error": true}, idle()]));
+        answered(stage)
+    });
+    let world = &stage.world;
+    world.wait_for("the second round", || sessions_of(world, "planner-b").len() == 2);
+    looks(world, 3);
+    assert_eq!(sessions_of(world, "planner-b").len(), 2);
+    stops(world, first, second);
+}
+
+#[test]
+fn a_waiting_copy_runs_no_pass_while_another_planner_has_the_round() {
+    let (stage, first, second) = beside_a_run(|stage| {
+        stage.world.lock_elsewhere("plan-round");
+        answered(stage)
+    });
+    let world = &stage.world;
+    waits_for(world, "dev-b", "#6");
+    looks(world, 3);
+    assert_eq!(of_the_copy(world), 0);
+    assert_eq!(world.pulsar(&["stop", "dev-b"]).code, Some(0));
+    let ran = second.end();
+    assert!(ran.lines_with(&["planning round is taken"]).is_empty(), "no pass tried for it: {ran:?}");
+    world.write("go", "");
+    assert_eq!(first.end().code, Some(0));
+}
+
+#[test]
+fn an_approved_pull_request_is_merged_while_the_copies_wait() {
+    let (stage, first, second) = beside_a_run(blocked_on_the_held_one);
+    let world = &stage.world;
+    let mut pull = stage.work(9);
+    pull.check = "pending";
+    let words = format!("The reviewer approved #9 into {TARGET}");
+    let approval = json!([{"context": "pulsar/review", "state": "success", "description": words, "creator": bot()}]);
+    world.github.answer(&format!("GET /repos/acme/demo/commits/{}/statuses", pull.sha), 200, approval);
+    stage.pulls(&[&pull]);
+    waits_for(world, "dev-b", "#6");
+    looks(world, 3);
+    assert!(stage.sent("PUT", "/pulls/9/merge").is_empty(), "a check still runs");
+    pull.check = "success";
+    stage.pulls(&[&pull]);
+    world.wait_for("the merge", || !stage.sent("PUT", "/pulls/9/merge").is_empty());
+    assert_eq!(of_the_copy(world), 0);
+    stops(world, first, second);
+}
+
+#[test]
+fn the_end_of_a_check_wakes_the_reviewer_again() {
+    let (stage, first, second) = beside_a_run(blocked_on_the_held_one);
+    let world = &stage.world;
+    waits_for(world, "dev-b", "#6");
+    let mut pull = stage.work(12);
+    pull.check = "pending";
+    stage.pulls(&[&pull]);
+    world.wait_for("the pull request", || sessions_of(world, "builder-b").len() == 1);
+    looks(world, 3);
+    assert_eq!(sessions_of(world, "builder-b").len(), 1, "it found nothing to do");
+    pull.check = "failure";
+    stage.pulls(&[&pull]);
+    world.wait_for("the end of the check", || sessions_of(world, "builder-b").len() == 2);
+    stops(world, first, second);
+}
+
+#[test]
+fn a_line_that_found_the_repair_taken_wakes_when_it_is_free() {
+    let (stage, first, second) = beside_a_run(|stage| {
+        let world = &stage.world;
+        let mut plans = held(world, "go-plan");
+        plans["report"] = json!("nothing to do"); // else the pass found work, and nothing is noted as idle
+        world.plays("planner-b", json!([plans, idle()]));
+        let tip = stage.tip(TARGET);
+        let red = json!({"total_count": 1, "check_runs": [{"name": "tests", "status": "completed", "conclusion": "failure"}]});
+        world.github.answer(&format!("GET /repos/acme/demo/commits/{tip}/check-runs"), 200, red);
+        answered(stage)
+    });
+    let world = &stage.world;
+    // Another computer takes the repair between the look and the builder's turn.
+    world.wait_for("the planner of the copy", || sessions_of(world, "planner-b").len() == 1);
+    world.lock_elsewhere("repair");
+    world.write("go-plan", "");
+    looks(world, 3);
+    assert_eq!(sessions_of(world, "builder-b").len(), 0, "another computer repairs it");
+    world.git(&["-C", &world.path("demo.git").display().to_string(), "update-ref", "-d", "refs/pulsar/locks/repair"], "");
+    world.wait_for("the repair", || sessions_of(world, "builder-b").len() == 1);
+    assert_eq!(world.pulsar(&["stop", "dev-b"]).code, Some(0));
+    let ran = second.end();
+    assert!(!ran.lines_with(&["waits for", "nothing that it could start"]).is_empty(), "it paused after that pass: {ran:?}");
+    world.write("go", "");
+    assert_eq!(first.end().code, Some(0));
+}
+
+/// Let `dev-b` come to its wait, and then a fixed time pass in which no look is due. It returns how many passes it ran. A
+/// request to GitHub in that time would be a further look or pass.
+fn passes_until_it_waits(world: &World) -> usize {
+    waits_for(world, "dev-b", "");
+    let asked = std::cell::Cell::new(0);
+    world.wait_for("the copy to sleep", || {
+        let before = asked.replace(world.github.requests().len());
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        asked.get() == before
+    });
+    std::thread::sleep(std::time::Duration::from_secs(4));
+    assert_eq!(world.github.requests().len(), asked.get(), "it asks GitHub with no wait");
+    world.runs("demo-dev-b").len()
+}
+
+/// Every combination of a planner inside a line with what can hold its members back. A new kind of member gets a column here.
+#[test]
+fn a_wake_starts_exactly_what_the_look_decided_and_then_the_copy_waits() {
+    let table = "[branches.build]\nagents = [\"planner\", \"builder\", \"reviewer\"]\n";
+    // Side by side: each has a world of its own.
+    std::thread::scope(|scope| {
+        for combination in 0..8 {
+            scope.spawn(move || {
+                let [work, round_held, repair_held] = [1, 2, 4].map(|bit| combination & bit != 0);
+                let (stage, first, second) = beside_a_run_of(table, &config(), "300", |stage| {
+                    let world = &stage.world;
+                    let mut all = answered(stage);
+                    if work {
+                        all.push(stage.issue(11, bot(), &["ready-for-agent"]));
+                    }
+                    if round_held {
+                        world.lock_elsewhere("plan-round");
+                    }
+                    if repair_held {
+                        world.lock_elsewhere("repair");
+                        let tip = stage.tip(TARGET);
+                        let red =
+                            json!({"total_count": 1, "check_runs": [{"name": "tests", "status": "completed", "conclusion": "failure"}]});
+                        world.github.answer(&format!("GET /repos/acme/demo/commits/{tip}/check-runs"), 200, red);
+                        stage.pulls(&[&stage.work(12)]);
+                    }
+                    all
+                });
+                let world = &stage.world;
+                let passes = passes_until_it_waits(world);
+                let started = ["planner-b", "builder-b", "reviewer-b"].map(|agent| sessions_of(world, agent).len());
+                // A red target branch: the tasks wait, and the reviewer still has the pull request.
+                let expected = [!round_held, work && !repair_held, work || repair_held].map(usize::from);
+                let case = format!("work {work}, round held {round_held}, repair held {repair_held}");
+                assert_eq!(started, expected, "{case}");
+                assert_eq!(passes, usize::from(expected != [0; 3]), "{case}");
+                stops(world, first, second);
+            });
+        }
+    });
+}
+
+#[test]
+fn a_waiting_copy_waits_after_a_pass_that_could_start_no_session() {
+    // GitHub does not list the milestones, so no session starts, and the pass is a failed one.
+    let (stage, first, second) = beside_a_run_of("[branches.build]\nagents = [\"builder\"]\n", &config(), "300", |stage| {
+        stage.world.github.answer("GET /repos/acme/demo/milestones", 500, json!({}));
+        vec![stage.issue(11, bot(), &["ready-for-agent"])]
+    });
+    let world = &stage.world;
+    assert_eq!(passes_until_it_waits(world), 1, "{}", summaries(world, "demo-dev-b"));
+    assert_eq!(of_the_copy(world), 0);
+    world.github.answer("GET /repos/acme/demo/milestones", 200, json!([])); // else the first run fails on and on
+    stops(world, first, second);
 }
