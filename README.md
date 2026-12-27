@@ -237,8 +237,8 @@ pulsar setup remove          # in its checkout, or with its name: pulsar setup r
 ```
 
 It shows what goes and what stays, and asks for your yes. Its timers, its place on the control page and the settings that
-you accepted go. Nothing on GitHub is deleted: no branch, no file and no app. `pulsar setup` links it again. A run, a talk
-or a job that goes on stops the command, which says how to end it.
+you accepted go. The project keeps each branch, file and app on GitHub. Only this computer's entry in the control page's own
+repository goes. `pulsar setup` links it again. A run, a talk or a job that goes on stops the command, which says how to end it.
 
 **All of pulsar.** Do this on each computer. Nothing goes by itself: the timers and the app's key stay until you remove them.
 
