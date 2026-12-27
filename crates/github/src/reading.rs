@@ -30,8 +30,12 @@ pub fn issue(gh: &Gh, policy: &Policy, number: u64) -> Result<String> {
     let mut comments: Vec<(String, Comment)> = comments_of(gh, number)?.into_iter().map(|one| ("comment".into(), one)).collect();
     if issue.pull_request.is_some() {
         let on_lines = as_written(gh, gh.all(&format!("/pulls/{number}/comments"))?)?;
-        // The author of the pull request names its files, so a name may begin no line here.
-        let on_file = |one: &Comment| format!("comment on {}", plain_line(one.path.as_deref().unwrap_or("a file")));
+        // The author of the pull request names its files: a stranger's name is left out, and none may begin a line here.
+        let named = policy.trusts(issue.user.as_ref());
+        let on_file = |one: &Comment| match one.path.as_deref() {
+            Some(path) if named => format!("comment on {}", plain_line(path)),
+            _ => "comment on a file (name left out)".into(),
+        };
         comments.extend(on_lines.into_iter().map(|one| (on_file(&one), one)));
         let mut reviews: Vec<Comment> = gh.all(&format!("/pulls/{number}/reviews"))?;
         reviews.retain(|review| !review.text().trim().is_empty());

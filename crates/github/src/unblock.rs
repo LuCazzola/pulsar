@@ -4,6 +4,7 @@ use std::path::Path;
 
 use base::{Computer, Fault, Result};
 use guard::trust::{Account, Written};
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::data::{Comment, Issue};
@@ -76,6 +77,8 @@ pub enum Unread {
     HeldAgain,
     /// Somebody who is not trusted changed the issue.
     Changed,
+    /// A blocker is a stranger's issue, and nobody who is trusted closed it.
+    Stranger,
 }
 
 impl Unread {
@@ -92,6 +95,10 @@ impl Unread {
             ),
             // No line frees it, so the form is not offered.
             Unread::Changed => "somebody who is not trusted changed it. Check its text, and file it again as a new issue.",
+            Unread::Stranger => concat!(
+                "its blocker is a stranger's issue, and only a stranger closed it. ",
+                "Look at the blocker, and set this task's state by hand when it can go on."
+            ),
         }
     }
 }
@@ -149,8 +156,13 @@ pub fn release(
             Waiting::For(ended) if by.iter().any(|one| ended.contains(one)) => Some(*ended),
             Waiting::For(_) => continue,
         };
-        if !all_closed(github, &by, ended)? {
-            continue;
+        match blockers_are(github, policy, &by, ended)? {
+            Blockers::Ended => {}
+            Blockers::Open => continue,
+            Blockers::Strangers => {
+                unread.push((issue.number, Unread::Stranger));
+                continue;
+            }
         }
         let back = if QUEUE.contains(&was.as_str()) { "ready-for-agent" } else { "needs-triage" };
         let path = format!("/issues/{}", issue.number);
@@ -174,11 +186,31 @@ pub fn last_word<'a>(comments: &'a [Comment], policy: &Policy) -> Option<(&'a Co
         .find_map(|(one, text)| blockers(text).map(|named| (one, Some(named))).or_else(|| ends_a_block(text).then_some((one, None))))
 }
 
-fn all_closed(github: &impl Frees, issues: &[u64], ended: Option<&BTreeSet<u64>>) -> Result<bool> {
+/// Where the blockers of one task stand.
+enum Blockers {
+    Open,
+    Ended,
+    /// All are closed, but one only by a stranger's act: they close their own issue when they like.
+    Strangers,
+}
+
+fn blockers_are(github: &impl Frees, policy: &Policy, issues: &[u64], ended: Option<&BTreeSet<u64>>) -> Result<Blockers> {
+    #[derive(Deserialize)]
+    struct Blocker {
+        state: String,
+        user: Option<Account>,
+        closed_by: Option<Account>,
+    }
+    let mut found = Blockers::Ended;
     for number in issues.iter().filter(|number| ended.is_none_or(|ended| !ended.contains(number))) {
-        if Asks::get::<Issue>(github, &format!("/issues/{number}"))?.state != "closed" {
-            return Ok(false);
+        let one: Blocker = Asks::get(github, &format!("/issues/{number}"))?;
+        if one.state != "closed" {
+            return Ok(Blockers::Open);
+        }
+        // Who may close an issue: its author, and whoever may write here.
+        if !policy.trusts(one.user.as_ref()) && !policy.trusts(one.closed_by.as_ref()) {
+            found = Blockers::Strangers;
         }
     }
-    Ok(!issues.is_empty())
+    Ok(if issues.is_empty() { Blockers::Open } else { found })
 }
