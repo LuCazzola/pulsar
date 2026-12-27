@@ -126,6 +126,14 @@ fn ten_races() {
     assert!(stage.locks().is_empty(), "a session that ended keeps no lock: {:?}", stage.locks());
 }
 
+/// Give the folder of the last run of the constellation a time still to come: the one that it has when the clock was ahead
+/// during that run, and was corrected since.
+fn made_by_a_clock_ahead(world: &World) {
+    let runs = world.path("state/runs/demo-squad");
+    let last = fs::read_dir(&runs).expect("the runs").flatten().map(|run| run.path()).max().expect("a run");
+    fs::rename(last, runs.join("29991231-000000")).expect("the folder of that run");
+}
+
 /// The session of `agent` in the run `id` first fills the disk, and then does `then`. From there on the runner may make no
 /// file longer than nothing: each write of it fails. The kernel says "File too large" then, and a full disk says "No space
 /// left on device". No case here fills a disk or needs root.
@@ -187,7 +195,8 @@ fn a_disk_that_fills_in_the_middle_of_a_run_loses_no_file_and_is_told_until_a_ru
     let [line] = &status.lines_with(&["left no record"])[..] else { panic!("one line: {status:?}") };
     assert!(line.contains("state/runs/demo-squad/") && line.contains("free space, then `pulsar run demo-squad`"), "{line}");
 
-    // There is room again.
+    // There is room again. The clock was ahead during the run that left no record.
+    made_by_a_clock_ahead(&world);
     world.plays("zoe", json!([idle()]));
     let next = world.pulsar(&["run", "demo-squad"]);
     assert_eq!((next.code, world.worked().len()), (Some(0), 3), "{next:?}");
@@ -219,11 +228,15 @@ fn a_github_that_never_answers_the_runner_starts_no_session_and_is_told() {
     let [line] = &status.lines_with(&["GitHub could not be reached"])[..] else { panic!("one line: {status:?}") };
     assert!(line.contains("`pulsar run demo-squad`"), "{line}");
 
-    // GitHub is back.
+    // GitHub is back. The clock was ahead during the run that did not start, and is right again.
+    made_by_a_clock_ahead(&world);
     let next = world.pulsar(&["run", "demo-squad"]);
     assert_eq!((next.code, world.worked().len()), (Some(0), 1), "{next:?}");
     let status = world.pulsar(&["status"]);
     assert!(!status.out.contains("GitHub could not be reached"), "{status:?}");
+    let list = world.pulsar(&["list"]);
+    let [line] = &list.lines_with(&["demo-squad"])[..] else { panic!("one line: {list:?}") };
+    assert!(line.contains("last: success"), "{line}");
 }
 
 /// The disk fills right before a session takes a task, so the runner cannot keep the note of its lock. The task is not half
