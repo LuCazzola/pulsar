@@ -118,6 +118,7 @@ Whoever can merge into your default branch changes what runs on your computer. `
 - None of these may be a link: you would read the link, and not what it leads to. The setup, `pulsar verify` and each start refuse it.
 - When they change, it asks GitHub who pushed or merged. If it was the account of this computer's own `gh` login, it takes the change and tells you in one line.
 - In each other case nothing starts. The run history and the page say why. `pulsar accept` shows the difference and asks you, in a terminal only.
+- Each changed setting stands there with its name, the value before and after, and one sentence that says what it decides. `OPENS MORE` marks a change that gives the repository more, such as one more host or a path that is protected no more. `may open more` marks one where pulsar cannot tell, such as a changed command. These lines stand first.
 - No answer from GitHub counts as "not you".
 - Who is trusted comes from the settings that you accepted, not from the newest merge.
 - The settings may open no folder with keys, tools or start-up files. Then nothing starts, also after your yes.
