@@ -1,6 +1,6 @@
 // The document of standin.mjs: elements, selectors, events, the text that a person sees, and the few things that a click does by itself.
 // It holds what the page and its cases use. What it does not know, it refuses with an error.
-import {readFileSync} from 'node:fs';
+import {appendFileSync, readFileSync} from 'node:fs';
 
 const SVG = 'http://www.w3.org/2000/svg', HTML = 'http://www.w3.org/1999/xhtml';
 const VOID = ['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr'], RAW = ['script', 'style', 'noscript', 'textarea', 'title'];
@@ -89,6 +89,19 @@ class Fragment extends Node { nodeType = 11; }
 const dashed = name => name.replace(/[A-Z]/g, c => `-${c.toLowerCase()}`);
 const FOCUS = 'input, select, textarea, button, a[href], summary, [tabindex]';
 
+// An attribute can change what a person can type or send. So on a field and its form only these are known, and on each other element those in
+// BARS are not. What is not known is an error: it goes to the page's errors, and to the file that quick.mjs reads.
+const PLAIN = 'id class style title hidden tabindex role type name value placeholder autocomplete autocapitalize spellcheck inputmode'.split(' ');
+const FIELDS = {
+  input: [...PLAIN, 'maxlength', 'min', 'max', 'pattern', 'required', 'readonly', 'disabled', 'checked'],
+  textarea: [...PLAIN, 'maxlength', 'required', 'readonly', 'disabled', 'rows'],
+  select: [...PLAIN, 'required', 'disabled'], button: [...PLAIN, 'disabled'], option: ['value', 'selected', 'class', 'id'],
+  form: ['id', 'class'], label: ['id', 'class', 'for'], fieldset: ['id', 'class'], optgroup: ['id', 'class', 'label'], datalist: ['id'],
+};
+const BARS = ['inert', 'contenteditable', 'popover', 'popovertarget', 'popovertargetaction', 'command', 'commandfor'];
+// The input types that `pattern` and `readonly` speak of.
+const TYPED = ['text', 'search', 'url', 'tel', 'email', 'password'];
+
 class Element extends Node {
   nodeType = 1; attributes = new Map(); #value = null; #checked = null; typed = false;
   constructor(document, name, space = HTML) {
@@ -102,7 +115,16 @@ class Element extends Node {
   get nodeName() { return this.tagName; }
   get ownerSVGElement() { return this.namespaceURI === SVG ? this.parentElement?.closest('svg') ?? null : null; }
 
-  #put(name, value) { this.attributes.set(name, String(value)); this.ownerDocument.version++; }
+  #put(name, value) { this.#judge(name); this.attributes.set(name, String(value)); this.ownerDocument.version++; }
+  #judge(name) {
+    const known = FIELDS[this.localName];
+    if (known ? !known.includes(name) && !/^(aria|data)-/.test(name) : BARS.includes(name)) this.#unknown(`the attribute ${name} on <${this.localName}>`);
+  }
+  #unknown(what) {
+    const text = `the stand-in does not know ${what}`, file = process.env.PULSAR_STANDIN_UNKNOWN;
+    if (file) appendFileSync(file, `${text}\n`);
+    this.ownerDocument.view.report(new Error(text));
+  }
   getAttribute(name) { return this.attributes.get(name) ?? null; }
   hasAttribute(name) { return this.attributes.has(name); }
   removeAttribute(name) { if (this.attributes.delete(name)) this.ownerDocument.version++; }
@@ -133,7 +155,16 @@ class Element extends Node {
   set value(text) { if (this.localName === 'option') return this.setAttribute('value', text); this.#value = this.localName === 'input' ? String(text).replace(/[\r\n]/g, '') : String(text); }
   get checked() { return this.#checked ?? this.hasAttribute('checked'); }
   set checked(yes) { this.#checked = !!yes; }
+  // Whether a person cannot write here, so that the browser checks nothing.
+  get fixed() { return this.disabled || this.readOnly && (this.localName === 'textarea' || TYPED.includes(this.type)); }
   checkValidity() {
+    if (this.fixed) return true;
+    const pattern = this.localName === 'input' && TYPED.includes(this.type) ? this.getAttribute('pattern') : null;
+    if (pattern !== null && this.value) {
+      let whole;
+      try { whole = new RegExp(`^(?:${pattern})$`, 'u'); } catch { this.#unknown(`the pattern ${pattern}`); return false; }
+      if (!whole.test(this.value)) return false;
+    }
     const {value} = this, number = this.type === 'number', limit = name => { const x = this.getAttribute(name); return x === null || x === '' ? null : number ? Number(x) : x; };
     if (!value) return !this.hasAttribute('required');
     const now = number ? Number(value) : value, low = limit('min'), high = limit('max');
@@ -180,7 +211,7 @@ class Element extends Node {
   get outerHTML() { return write(this); }
 }
 for (const name of ['id', 'name', 'target', 'rel', 'src', 'alt', 'title', 'placeholder']) Object.defineProperty(Element.prototype, name, {get() { return this.getAttribute(name) ?? ''; }, set(text) { this.setAttribute(name, text); }});
-for (const name of ['disabled', 'open', 'hidden', 'muted']) Object.defineProperty(Element.prototype, name, {get() { return this.hasAttribute(name); }, set(yes) { if (yes) this.setAttribute(name, ''); else this.removeAttribute(name); }});
+for (const [name, attribute] of [...['disabled', 'open', 'hidden', 'muted', 'required', 'inert'].map(x => [x, x]), ['readOnly', 'readonly']]) Object.defineProperty(Element.prototype, name, {get() { return this.hasAttribute(attribute); }, set(yes) { if (yes) this.setAttribute(attribute, ''); else this.removeAttribute(attribute); }});
 
 function write(node) {
   if (node.nodeType === 3) return RAW.slice(0, 3).includes(node.parentNode?.localName) ? node.data : escape(node.data);
@@ -241,11 +272,14 @@ function one(s) {
 }
 
 // --- What a person sees. Of the page's own style only `display` counts, outside of @media. A rule with a selector from above that is not known is left out.
-const RULES = [];
+const RULES = [], PLACED = [], COVERS = [];
 {
   const css = readFileSync(new URL('../../web/page.css', import.meta.url), 'utf8').replace(/\/\*[^]*?\*\//g, '').replace(/@[\w-]+[^{;]*(;|\{(?:[^{}]|\{[^{}]*\})*\})/g, '');
   for (const [, words, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
-    const display = /(?:^|;)\s*display:\s*([\w-]+)/.exec(body)?.[1];
+    const display = /(?:^|;)\s*display:\s*([\w-]+)/.exec(body)?.[1], position = /(?:^|;)\s*position:\s*(relative|absolute|fixed|sticky)/.exec(body);
+    if (position) for (const x of words.split(/,(?![^(]*\))/)) try { PLACED.push({fits: selector(x.trim()), above: /(?:^|;)\s*z-index:\s*[1-9]/.test(body)}); } catch { /* such as ::before */ }
+    // The one cover that is known: a button stretched over its row.
+    if (words.trim() === '.rank .open::after' && position?.[1] === 'absolute' && /(?:^|;)\s*inset:\s*0\s*(;|$)/.test(body)) COVERS.push(selector('.rank .open'));
     if (display) for (const x of words.split(/,(?![^(]*\))/)) try { const fits = selector(x.trim()); RULES.push({fits, display, weight: fits.weight}); } catch { /* such as ::before */ }
   }
   RULES.sort((a, b) => a.weight - b.weight);
@@ -304,7 +338,23 @@ export class Document extends Node {
   createTextNode(text) { return new Text(this, text); }
   createDocumentFragment() { return new Fragment(this); }
   getElementById(id) { for (const x of this.all()) if (x.id === id) return x; return null; }
-  elementFromPoint(x) { return this.points[x] ?? null; }
+  // Nothing lies over anything, but for COVERS. The cover fills the nearest placed element around its host. In it, only what is placed too and
+  // comes later, or has a z-index, stays on top.
+  elementFromPoint(x) {
+    const at = this.points[x] ?? null, placed = el => PLACED.filter(rule => rule.fits(el));
+    for (const host of at ? [...this.all()].filter(el => COVERS.some(fits => fits(el)) && rendered(el)) : []) {
+      let block = host;
+      while (block.parentElement && !placed(block).length) block = block.parentElement;
+      if (at === block || !block.contains(at) || host.contains(at)) continue;
+      let lifted = false;
+      for (let el = at; el !== block; el = el.parentElement) {
+        const rules = placed(el), later = () => { const order = [...block.all()]; return order.indexOf(el) > order.indexOf(host); };
+        if (rules.length && (rules.some(rule => rule.above) || later())) lifted = true;
+      }
+      if (!lifted) return host;
+    }
+    return at;
+  }
 
   // `path` goes from the target to the window.
   fire(event, path) {
@@ -344,7 +394,7 @@ export class Document extends Node {
   }
   type(text) {
     const at = this.activeElement;
-    if (!['input', 'textarea'].includes(at?.localName) || at.disabled) return;
+    if (!['input', 'textarea'].includes(at?.localName) || at.fixed) return;
     const most = Number(at.getAttribute('maxlength') ?? Infinity);
     at.value = (at.value + text).slice(0, Math.max(most, at.value.length));
     at.typed = true;

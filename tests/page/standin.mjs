@@ -2,7 +2,7 @@
 // A stand-in for Chrome, for a computer or a sandbox where none starts: CHROME=tests/page/standin.mjs node --test tests/page/page.test.mjs
 // It answers what browser.mjs sends over the pipe, and runs the real files of the page in a small document (standin-dom.mjs). Node alone.
 // It draws nothing. What needs a layout, a colour, a frame or a video has no answer here, so such a case fails.
-// It does not see what lies over a button, and it runs no handler that stands in an attribute. The proof is the CI's Chrome.
+// Of what lies over a button it sees one cover only (standin-dom.mjs), and it runs no handler that stands in an attribute. The proof is the CI's Chrome.
 import {createReadStream, createWriteStream} from 'node:fs';
 import {resolveObjectURL} from 'node:buffer';
 import {webcrypto as crypto} from 'node:crypto';  // Node 18 has it under its own name only
