@@ -203,6 +203,8 @@ pub fn command(seeded: &mut Seeded) -> Made {
             continue;
         }
         let (start, end) = if seeded.below(2) == 0 { ("", "") } else { AROUND[seeded.below(AROUND.len())] };
+        // As above: a second shell reads this here-document.
+        disguised |= start.starts_with("bash <<") && said.iter().any(|word| word.contains(['\'', '"']));
         pieces.push(before);
         pieces.push(start.to_string());
         pieces.append(&mut said);
