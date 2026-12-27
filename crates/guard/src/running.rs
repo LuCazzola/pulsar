@@ -87,6 +87,9 @@ pub(crate) fn subcommand<'a>(args: &'a [String], with_value: &[&str]) -> (&'a [S
 /// The options of `git` before its subcommand that take the next word.
 pub const GIT_VALUES: [&str; 5] = ["-C", "-c", "--git-dir", "--work-tree", "--namespace"];
 
+/// The options of `gh` that take the next word and can stand around its nouns.
+pub(crate) const GH_VALUES: [&str; 2] = ["-R", "--repo"];
+
 /// The arguments of `gh` without each message, title and body: they are text for a reader.
 fn without_texts(args: &[String]) -> Vec<String> {
     let (mut out, mut args) = (Vec::new(), args.iter());
@@ -117,7 +120,7 @@ fn call(words: &[String]) -> Option<Run> {
             Some(Run::Git(rest.to_vec()))
         }
         "gh" => {
-            let rest = subcommand(args, &["-R", "--repo"]).0;
+            let rest = subcommand(args, &GH_VALUES).0;
             if rest.first().is_some_and(|noun| noun == "alias" || noun == "extension") {
                 return whole();
             }

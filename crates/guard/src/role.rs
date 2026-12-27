@@ -5,8 +5,9 @@ use std::path::Path;
 use crate::call::{Asked, Call, Files};
 use crate::note::Note;
 use crate::paths::{Places, Real};
-use crate::running::{Run, running, without_carried};
+use crate::running::{GH_VALUES, GIT_VALUES, Run, running, subcommand, without_carried};
 use crate::session::api::Api;
+use crate::shell::base;
 use crate::trust::is_work;
 use crate::{Result, pattern, refuse};
 
@@ -185,7 +186,7 @@ fn check_names<'a>(mut words: impl Iterator<Item = &'a str>) -> Result {
 }
 
 fn check_gh(words: &[String]) -> Result {
-    if matches!(words, [noun, verb, ..] if noun == "pr" && verb == "merge") {
+    if merges(words) {
         return refuse(WRITE);
     }
     match words.split_first() {
@@ -195,6 +196,11 @@ fn check_gh(words: &[String]) -> Result {
         },
         _ => Ok(()),
     }
+}
+
+/// `gh pr merge`, also with the repository in between: `gh pr -R o/r merge 5`.
+fn merges(words: &[String]) -> bool {
+    matches!(words, [noun, rest @ ..] if noun == "pr" && subcommand(rest, &GH_VALUES).0.first().is_some_and(|verb| verb == "merge"))
 }
 
 /// A write to this place of GitHub's API.
@@ -222,16 +228,23 @@ fn check_text(text: &str) -> Result {
         return refuse(PUSH);
     }
     for part in text.split(['|', ';', '&', '\n']) {
-        if let Some(found) = pattern!(r"\bgit\s+branch\s+(-\S*[dD]\S*|--delete)\b").find(part) {
-            check_names(part[found.start()..].split_whitespace().skip(2))?;
+        // Each `git` and `gh` in it is read as a call, with the options that can stand in front of its command.
+        let words: Vec<String> = part.split_whitespace().map(|word| word.trim_matches(['\'', '"', '(', ')', '`']).to_string()).collect();
+        let calls = |name: &str, with_value: &[&str]| -> Vec<&[String]> {
+            let at = words.iter().enumerate().filter(|(_, word)| base(word) == name).map(|(at, _)| at + 1);
+            at.map(|at| subcommand(&words[at..], with_value).0).collect()
+        };
+        for call in calls("git", &GIT_VALUES) {
+            check_git(call)?;
         }
-        if pattern!(r"\bgh\s+pr\s+merge\b").is_match(part) {
+        let gh = calls("gh", &GH_VALUES);
+        if gh.iter().any(|call| merges(call)) {
             return refuse(WRITE);
         }
         let writes = pattern!(r"(?i)(?:-X|--method)[\s=]*(POST|PUT|PATCH|DELETE)\b").is_match(part)
             || pattern!(r"(?:^|\s)(?:-f|-F|--field|--raw-field|--input)(?:\s|=)").is_match(part)
                 && !pattern!(r"(?i)(?:-X|--method)[\s=]*GET\b").is_match(part);
-        if writes && pattern!(r"\bgh\s+api\b").is_match(part) {
+        if writes && gh.iter().any(|call| call.first().is_some_and(|noun| noun == "api")) {
             check_write(part)?;
         }
     }
@@ -345,15 +358,40 @@ mod tests {
             "git -C x branch -rd origin/main",
             "git branch -D agents/pulsar/main",
             "x; git branch -D $b",
+            "env git branch -D other",
+            "env git -C . branch -D other",
+            "env -u A git --no-pager -c a.b=c branch -q -D other",
+            "time -p /usr/bin/git branch other --delete",
+            "find . -exec git --git-dir .git branch -f -d other \\;",
         ] {
             assert!(check_command(command).is_err(), "{command}");
         }
         for command in [
             "git branch -D agents/pulsar/a/issue-1",
             "git branch -dr origin/agents/pulsar/a/issue-1",
+            "env git -C . branch -D agents/pulsar/a/issue-1",
+            "env git -C . branch --list dev",
             "git branch --list dev",
             "git branch new",
         ] {
+            assert_eq!(check_command(command), Ok(()), "{command}");
+        }
+    }
+
+    #[test]
+    fn a_merge_is_found_with_the_repository_in_between() {
+        for command in [
+            "gh pr merge 5",
+            "gh -R o/r pr merge 5",
+            "gh pr -R o/r merge 5",
+            "gh pr --repo=o/r merge 5",
+            "env gh pr merge 5",
+            "env gh -R o/r pr merge 5",
+            "env gh pr -R o/r merge 5",
+        ] {
+            assert_eq!(check_command(command), refuse(WRITE), "{command}");
+        }
+        for command in ["gh pr -R o/r view 5", "env gh -R o/r pr list --search merge"] {
             assert_eq!(check_command(command), Ok(()), "{command}");
         }
     }
@@ -367,6 +405,7 @@ mod tests {
             "gh api --method=delete repos/o/r/milestones/2",
             "gh -R o/r api repos/o/r/milestones -ftitle=x",
             "gh api repos/o/r/rulesets --input x.json",
+            "env gh -R o/r api -X DELETE repos/o/r/milestones/2",
             "find . -exec gh api -X DELETE repos/o/r/milestones/2 \\;",
         ] {
             assert!(check_command(command).is_err(), "{command}");
