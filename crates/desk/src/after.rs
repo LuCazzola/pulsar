@@ -2,6 +2,7 @@
 use std::collections::BTreeSet;
 
 use base::lines::labels;
+use base::local::STRICT;
 use base::repository::collection;
 use base::text::{cut, pattern};
 use base::{Fault, Result};
@@ -11,6 +12,7 @@ use github::labels::Labels;
 use github::trust::Whose;
 use github::unblock::{Waiting, release};
 use github::{Asks, Policy};
+use guard::strict::{self, Chosen};
 use guard::trust::Standing;
 use serde::Deserialize;
 use serde_json::json;
@@ -95,6 +97,7 @@ pub fn close_merged(project: &Project) -> Vec<String> {
         let mut closed: Vec<Pull> = now.hands.github().get("/pulls?state=closed&sort=updated&direction=desc&per_page=100")?;
         closed.retain(|pull| pull.merged_at.is_some());
         lines = close(&now, &closed, false)?;
+        lines.extend(unqueue_unjudged(&now)?);
         Ok(())
     };
     if let Err(fault) = each() {
@@ -168,6 +171,56 @@ pub(crate) fn close(now: &Now, merged: &[Pull], just_now: bool) -> Result<Vec<St
         Err(fault) => lines.push(format!("waiting tasks were not looked at: {}", cut(fault.first_line(), 160))),
     }
     Ok(lines)
+}
+
+/// Take each ready task of the agents out of the queue whose text the guard would not have queued. The guard judges a call
+/// before it runs, and the same command can write the file of a new issue after that. So the text that GitHub has counts.
+fn unqueue_unjudged(now: &Now) -> Result<Vec<String>> {
+    let mut lines = Vec::new();
+    if now.project.is_paused() {
+        return Ok(lines);
+    }
+    let github = now.hands.github();
+    let azimuth = now.clone.text(".skills/azimuth/azimuth.toml")?;
+    let labels = Labels::noted(&labels(azimuth.as_deref()));
+    let ready = labels.name("ready-for-agent");
+    let open: Vec<Issue> = github.all("/issues?state=open")?;
+    let queued = open.iter().filter(|issue| {
+        issue.pull_request.is_none()
+            && issue.label_names().contains(&&*ready)
+            && now.policy.standing(issue.user.as_ref()) == Some(Standing::Agents)
+    });
+    let constellation: Chosen =
+        STRICT.iter().filter_map(|(key, _)| Some((key.to_string(), now.project.routine.0.get(*key)?.as_str()?.to_string()))).collect();
+    for issue in queued {
+        let Some(lacks) = lacks(issue, &constellation) else { continue };
+        let number = issue.number;
+        let body = format!("This task left the queue, because {lacks}. Write that into its text, then queue it again.");
+        // The comment comes first: a second try after a cut line finds it.
+        let comments: Vec<Comment> = github.all(&format!("/issues/{number}/comments"))?;
+        if comments.last().is_none_or(|last| last.text() != body) {
+            github.post(&format!("/issues/{number}/comments"), &json!({"body": body}))?;
+        }
+        github.patch(&format!("/issues/{number}"), &json!({"labels": labels.moved(&issue.label_names(), "needs-triage")}))?;
+        lines.push(format!("#{number} left the queue: {lacks}"));
+    }
+    Ok(lines)
+}
+
+/// What the text of a queued task lacks, as far as the guard asks each new one. A milestone with a line that cannot be read
+/// sets nothing here.
+fn lacks(issue: &Issue, constellation: &Chosen) -> Option<&'static str> {
+    let body = issue.body.as_deref().unwrap_or("").replace("\r\n", "\n");
+    if !strict::has_attacks(&body) || !strict::attack_numbers(&body).is_empty() {
+        return None;
+    }
+    let milestone = issue.milestone.as_ref().and_then(|one| {
+        let by = one.creator.as_ref();
+        let (kind, login) = by.map_or(("", ""), |by| (by.kind.as_str(), by.login.as_str()));
+        strict::set_by(kind, login, one.description.as_deref().unwrap_or("")).ok()
+    });
+    (strict::SECURITY.holds(&milestone.unwrap_or_default(), constellation).0 == "listed")
+        .then_some("it has attack cases, security work is listed here, and they are no numbered list (`1. ...`)")
 }
 
 /// False when a person opened it again after the merge: it stays theirs.

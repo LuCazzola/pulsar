@@ -2406,6 +2406,45 @@ fn a_pause_closes_and_frees_nothing() {
     assert_eq!(after::close_merged(&session.project()), FREED);
 }
 
+/// The guard reads the file of a new issue before the command runs, and the command can write it again. So the runner reads
+/// what is in the queue on GitHub.
+#[test]
+fn a_ready_task_of_the_agents_with_a_text_that_no_guard_judged_leaves_the_queue() {
+    let tasks = Tasks::new();
+    tasks.ended(true);
+    let task = |user: Value, body: &str, milestone: Value| {
+        let mut issue = issue_of(12, user, &["bug", "ready-for-agent"], "open");
+        (issue["body"], issue["milestone"]) = (json!(body), milestone);
+        issue
+    };
+    let milestone = |kind: &str, text: &str| {
+        json!({"number": 3, "title": "Rust", "description": text, "state": "open", "creator": {"login": "acme", "id": 1, "type": kind},
+               "html_url": "", "open_issues": 1, "closed_issues": 0})
+    };
+    const UNLISTED: &str = "## Attack cases\n\nEach way in is refused.";
+    const OPEN: &str = "## How to work\n- Security: open.";
+    // What a person wrote, a text with its list, and security work that the person left open.
+    for one in [
+        task(owner(), UNLISTED, Value::Null),
+        task(bot(), "## Attack cases\n\n1. A way in.", Value::Null),
+        task(bot(), "Sort the list.", Value::Null),
+        task(bot(), UNLISTED, milestone("User", OPEN)),
+    ] {
+        tasks.open(&[one]);
+        assert!(tasks.pass().is_empty() && tasks.untouched());
+    }
+    // Only a person's milestone leaves security open.
+    for (body, set, lacks) in [(UNLISTED, Value::Null, "numbered list"), (UNLISTED, milestone("Bot", OPEN), "numbered list")] {
+        let (patches, comments) = (tasks.stage.sent("PATCH", "/issues/12").len(), tasks.comments(12).len());
+        tasks.open(&[task(bot(), body, set)]);
+        let said = tasks.pass();
+        assert!(said.len() == 1 && said[0].starts_with("#12 left the queue: ") && said[0].contains(lacks), "{said:?}");
+        assert_eq!(tasks.stage.sent("PATCH", "/issues/12")[patches..], [json!({"labels": ["bug", "needs-triage"]})]);
+        let comment = tasks.comments(12)[comments]["body"].as_str().expect("a text").to_string();
+        assert!(comment.contains(lacks), "{comment}");
+    }
+}
+
 /// An open issue whose milestone has this text.
 fn goal_issue(number: u64, text: &str) -> Value {
     json!({"number": number, "node_id": format!("I_{number}"), "title": "x", "user": bot(), "state": "open", "labels": [],

@@ -161,6 +161,23 @@ fn a_queued_task_gets_no_text_that_was_not_judged() {
     ]);
 }
 
+/// #378: a command can write the file of a new issue after the guard read it. No session claims such a task.
+#[test]
+fn a_queued_task_whose_text_no_call_showed_is_not_claimed() {
+    let world = world();
+    let issue = |body: &str| {
+        json!({"number": 5, "node_id": "I_5", "title": "A task", "body": body, "state": "open", "labels": [{"name": "ready-for-agent"}],
+               "assignees": [], "user": {"login": "acme", "id": 1, "type": "User"}, "milestone": null})
+    };
+    let claim = "gh issue edit 5 --add-label in-progress";
+    let by_api = "gh api repos/acme/demo/issues/5/labels -f 'labels[]=in-progress'";
+    world.github.answer("GET /repos/acme/demo/issues/5", 200, issue("## Attack cases\n\nEach write is refused.\n"));
+    let session = Session::of(&world).with_role("code");
+    session.check_commands(&[(Refused, claim), (Refused, by_api), (Passes, "gh issue edit 5 --add-label note")]);
+    world.github.answer("GET /repos/acme/demo/issues/5", 200, issue("## Attack cases\n\n1. a write is refused\n"));
+    session.check_commands(&[(Passes, claim), (Passes, by_api), (Refused, "gh api graphql -f query=x")]);
+}
+
 /// The review of #210: a value in a word of its own, behind a long option, is not the program that runs.
 #[test]
 fn a_long_option_with_its_value_hides_no_program() {

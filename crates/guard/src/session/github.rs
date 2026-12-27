@@ -1115,6 +1115,11 @@ impl Session<'_> {
         if readies {
             self.ready(number)?;
         }
+        // A claim. A task can be in the queue with a text that no call showed the guard: the runner takes it out after a pass,
+        // and until then no session takes it.
+        if queues && takes {
+            self.queued_lists_its_attacks(number)?;
+        }
         if takes {
             self.has_opened(number.trim_matches(['\'', '"', '#']))?;
             self.task(number)?;
