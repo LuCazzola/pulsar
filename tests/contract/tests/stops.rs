@@ -220,6 +220,11 @@ fn accept_shows_the_text_of_settings_that_cannot_be_read() {
     let file = "may open more  .skills/pulsar/config.toml: is new  # The whole file of settings, which pulsar cannot read";
     assert!(said.contains(file) && said.contains("    [sandbox"), "{said}");
     assert!(said.contains("may open more  sandbox.deny_read: [\"~\"] -> nothing"), "{said}");
+    // The yes is kept. No timer can be made from such a file, and the command says so.
+    let yes = world.at_terminal(&["accept"], "y\n");
+    assert!(yes.code != Some(0) && yes.out.contains("not valid TOML"), "{yes:?}");
+    let again = world.at_terminal(&["accept"], "y\n").out;
+    assert!(again.contains("no setting waits"), "the same file asks once: {again}");
 }
 
 /// A name or a value of the repository makes no line of its own, no color, and no words of pulsar.

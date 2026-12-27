@@ -122,7 +122,8 @@ fn opens(name: &str, before: Option<&Value>, after: Option<&Value>) -> Opens {
             let most = |value: Option<&Value>| match value {
                 None => Some(f64::INFINITY),
                 Some(Value::String(none)) if none.is_empty() => Some(f64::INFINITY),
-                Some(value) => value.as_f64().map(|most| if most == 0.0 { f64::INFINITY } else { most }),
+                // Below 0 is not the same for each of them.
+                Some(value) => value.as_f64().filter(|most| *most >= 0.0).map(|most| if most == 0.0 { f64::INFINITY } else { most }),
             };
             higher(most(before), most(after))
         }
@@ -211,6 +212,7 @@ mod tests {
             ("budget.daily_usd", json!(5), json!(0), Opens::More),
             ("budget.run_usd", json!(null), json!(5), Opens::NotMore),
             ("budget.run_usd", json!(5), json!("7"), Opens::Maybe),
+            ("limits.run_gb", json!(5), json!(-1), Opens::Maybe),
             ("limits.free_gb", json!(null), json!(1), Opens::More),
             ("limits.scratch_gb", json!(null), json!(1), Opens::NotMore),
             ("review.scope", json!("all"), json!(null), Opens::More),

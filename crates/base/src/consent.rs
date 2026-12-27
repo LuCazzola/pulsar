@@ -37,6 +37,10 @@ pub struct Shown {
     /// The same as a plan of a setup names them: the name and the values, one line each. A file that cannot be read as
     /// settings comes with its text.
     pub lines: Vec<String>,
+    /// The text of a `config.toml` that cannot be read as settings, when it waits.
+    text: Vec<String>,
+    /// Nothing was accepted here yet.
+    first: bool,
 }
 
 /// A look at what waits for a yes on this computer. It changed nothing.
@@ -329,7 +333,7 @@ fn unread(clone: &Clone, commit: &str) -> Vec<String> {
     if more > 0 {
         out.push(format!("    ... and {more} more lines: git show {}:{CONFIG}", commit.chars().take(10).collect::<String>()));
     }
-    out
+    out.iter().map(|line| plain_line(line)).collect()
 }
 
 impl Shown {
@@ -352,11 +356,13 @@ impl Shown {
     fn at(computer: &Computer, clone: &Clone, commit: String) -> Result<Shown> {
         let settings = binding(clone, &commit)?;
         // An acceptance that cannot be read counts as none: the person sees everything.
-        let (changes, mut lines) = match accepted(computer, clone).ok().flatten() {
+        let before = accepted(computer, clone).ok().flatten();
+        let first = before.is_none();
+        let (changes, mut lines) = match before {
             None => {
                 let changes = everything(clone, &commit, &settings);
                 let line = |one: &Change| format!("{}: {}", one.name, one.after.as_ref().map_or_else(String::new, shown));
-                let lines = changes.iter().map(line).collect();
+                let lines = changes.iter().map(line).map(|line| plain_line(&line)).collect();
                 (changes, lines)
             }
             Some(before) => {
@@ -369,33 +375,35 @@ impl Shown {
                 }
                 // A stable sort: the names stay in their order among those that open as much.
                 changes.sort_by_key(|one| one.opens);
-                (changes, differs(old, &settings, None))
+                (changes, differs(old, &settings, None).iter().map(|line| plain_line(line)).collect::<Vec<_>>())
             }
         };
-        if settings.contains_key(CONFIG) {
-            if changes.iter().all(|one| one.opens == Opens::First) {
-                lines = unread(clone, &commit);
+        let text = if settings.contains_key(CONFIG) && !changes.is_empty() { unread(clone, &commit) } else { Vec::new() };
+        if !text.is_empty() {
+            // For a person who accepted nothing, the text is all that there is to see.
+            if first {
+                lines.clear();
             } else {
                 lines.push(String::new());
-                lines.extend(unread(clone, &commit));
             }
+            lines.extend(text.iter().cloned());
         }
-        Ok(Shown { commit, settings, changes, lines: lines.iter().map(|line| plain_line(line)).collect() })
+        Ok(Shown { commit, settings, changes, lines, text, first })
     }
 
     /// Each change with what it decides, as `pulsar accept` shows it.
     pub fn told(&self) -> Vec<String> {
+        if self.first && !self.text.is_empty() {
+            return self.text.clone();
+        }
         let line = |one: &Change| match one.opens {
             Opens::First => one.line(&one.after.as_ref().map_or_else(String::new, shown)),
             _ => one.line(&values(&one.name, one.before.as_ref(), one.after.as_ref(), None)),
         };
         let mut told: Vec<String> = self.changes.iter().map(line).collect();
-        // The text of a file that cannot be read stands below, or alone.
-        if self.settings.contains_key(CONFIG) {
-            if self.changes.iter().all(|one| one.opens == Opens::First) {
-                told.clear();
-            }
-            told.extend(self.lines.iter().skip_while(|line| **line != format!("{CONFIG}:")).cloned());
+        if !self.text.is_empty() {
+            told.push(String::new());
+            told.extend(self.text.iter().cloned());
         }
         told
     }
