@@ -385,6 +385,16 @@ function moreLocks() {
     assert.deepEqual([own(framed), await kept(framed)], [[], '']);
   });
 
+  it('a sign out right after a pause signs out, and the pause still goes out', async t => {
+    const page = await open(t, {path: `/sub/path/#s=${sealed}`});
+    await code(page);
+    await page.says('May we?');
+    await page.press('Pause');
+    await page.press('Sign out');
+    await page.says('nothing is kept');
+    assert.deepEqual(await sent(page), {do: 'pause'});
+  });
+
   it('the app of an iPhone gets a copy of the sign-in that is encrypted', async t => {
     const page = await open(t, {path: `/#s=${sealed}`});
     await page.says('Type the 12 characters');
