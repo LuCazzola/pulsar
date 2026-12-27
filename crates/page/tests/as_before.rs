@@ -1,7 +1,9 @@
-//! What the program before kept of a session, and the code that it drew, are in `fixed/`. This crate does the same.
+//! What the program before kept of a session, and the code that it drew, are in `fixed/`. This crate does the same. No value
+//! here is of the files of `web/`, so a change of the page changes nothing in this folder.
 #[path = "../../base/tests/shared/mod.rs"]
 mod shared;
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -128,10 +130,49 @@ fn the_numbers_of_an_agent_become_the_same_chart() {
 }
 
 #[test]
-fn a_page_of_ones_own_has_the_same_files_and_a_terminal_shows_the_same_code() {
+fn a_terminal_shows_the_same_code() {
     let code = qr::encode(b"Acme").expect("it fits");
     let fixed: Value = serde_json::from_str(include_str!("fixed/code.json")).expect("JSON");
-    assert_eq!(json!([site::stamp_of(&site::files_of("Acme")), qr::lines(&code)]), fixed);
+    assert_eq!(json!(qr::lines(&code)), fixed);
+}
+
+/// A page of a person's own counts as old when its stamp differs, so the same files keep the same one. The files are invented:
+/// a change of the page changes nothing here.
+#[test]
+fn a_stamp_of_the_same_files_is_as_before() {
+    let files =
+        BTreeMap::from([("index.html", b"<p>a</p>\n".to_vec()), ("js/a.js", b"export const a = 1;\n".to_vec()), (".nojekyll", vec![])]);
+    assert_eq!(site::stamp_of(&files), "56306780dca0d08ad854a0e1d088bda6470e4815235d8cdfe149789dc720a569");
+}
+
+/// Each file below `folder`, by its name from there.
+fn below(folder: &Path, under: &str, all: &mut BTreeMap<String, Vec<u8>>) {
+    for entry in fs::read_dir(folder).expect("the folder") {
+        let entry = entry.expect("an entry");
+        let name = format!("{under}{}", entry.file_name().to_string_lossy());
+        if entry.path().is_dir() {
+            below(&entry.path(), &format!("{name}/"), all);
+        } else {
+            all.insert(name, fs::read(entry.path()).expect("a file"));
+        }
+    }
+}
+
+/// The page of a person's own is `web/`, with their address in `index.html` and the file that keeps GitHub from building it.
+#[test]
+fn a_page_of_ones_own_has_the_files_of_web() {
+    let mut web = BTreeMap::new();
+    below(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web"), "", &mut web);
+    let index = String::from_utf8(web.remove("index.html").expect("the page")).expect("text");
+    let own = index.replacen("<html lang=\"en\">", "<html lang=\"en\" data-own=\"acme.github.io\">", 1);
+    assert_ne!(own, index, "index.html has no tag that takes the address");
+    web.insert("index.html".into(), own.into_bytes());
+    web.insert(".nojekyll".into(), Vec::new());
+    let ours = site::files_of("Acme");
+    assert_eq!(ours.keys().map(ToString::to_string).collect::<Vec<_>>(), web.keys().cloned().collect::<Vec<_>>());
+    for (name, content) in ours {
+        assert!(web[name] == content, "`{name}` is not the file of `web/`");
+    }
 }
 
 /// `fixed/codes.txt` has the digest of the rows of each code, one line for each, as `0` and `1` with a line break between rows.

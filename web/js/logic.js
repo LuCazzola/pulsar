@@ -46,6 +46,10 @@ export const word = (table, key) => Object.hasOwn(table, key) ? table[key] : und
 
 const said = v => rows(v, s => ({who: s.who === 'person' ? 'person' : 'agent', text: str(s.text), when: str(s.when)}));
 
+// The branches of a goal. None where an older pulsar wrote. A count that is not a whole number is not known.
+const wayOf = (w, at) => some(w) ? {branch: str(w.branch, 120), next: str(w.next, 120), main: str(w.main, 120), usual: str(w.usual, 120), ask: str(w.ask, 20), set_branch: str(w.set_branch, 120), set_next: str(w.set_next, 120),
+  ahead: Number.isInteger(w.ahead) && w.ahead >= 0 ? w.ahead : null, fault: str(w.fault, 400), changes: rows(w.changes, c => ({number: num(c.number), title: str(c.title), url: at(c.url)}))} : null;
+
 // `repo`: the project that the file stands under.
 export function read(raw, repo) {
   raw = obj(raw);
@@ -54,10 +58,12 @@ export function read(raw, repo) {
   const ready = obj(raw.available);
   return {
     written: str(raw.written), repo: str(raw.repo), runner: str(raw.runner), paused: raw.paused === true, waits_until: str(raw.waits_until, 40),
+    goal: some(raw.goal) && str(raw.goal.text) ? {cause: str(raw.goal.cause, 10), text: str(raw.goal.text, 300), since: str(raw.goal.since, 40),
+      url: at(raw.goal.url), old: raw.goal.old === true} : null,
     agents: rows(ready.agents, a => ({id: str(a.id), name: str(a.name) || str(a.id), ready: a.ready === true, why_not: str(a.why_not),
       models: rows(a.models, m => ({id: str(m.id), name: str(m.name) || str(m.id)})), efforts: strs(a.efforts)})),
     computer: str(list(raw.computers, obj).find(c => c.serves === true)?.name, 60),
-    troubles: rows(raw.troubles, t => ({text: str(t.text), since: str(t.since)})).filter(t => t.text),
+    troubles: rows(raw.troubles, t => ({text: str(t.text), since: str(t.since), news: str(t.news, 90)})).filter(t => t.text),
     asks: rows(raw.asks, ask).filter(a => a.id),
     constellations: rows(raw.constellations, c => {
       const r = c.running;
@@ -66,12 +72,12 @@ export function read(raw, repo) {
         agents: rows(c.agents, a => ({id: str(a.id), harness: str(a.harness), model: str(a.model), effort: str(a.effort), method: str(a.method),
           methods: strs(a.methods), max_minutes: num(a.max_minutes), max_tasks: num(a.max_tasks)})),
         running: some(r) ? {agent: str(r.agent), since: str(r.since), does: str(r.does), url: at(r.url), restless_until: str(r.restless_until),
-          stops: typeof r.stops === 'string' ? r.stops : r.stopping === true ? 'session' : '', undo: typeof r.stops === 'string'} : null};
+          stops: typeof r.stops === 'string' ? r.stops : r.stopping === true ? 'session' : '', undo: typeof r.stops === 'string', branch: str(r.branch, 120)} : null};
     }).filter(c => c.id),
     crew: rows(raw.crew, a => ({id: str(a.id), can: str(a.can), does: str(a.does)})).filter(a => a.id), removed: strs(raw.removed),
     milestones: rows(raw.milestones, m => ({number: num(m.number), short: str(m.short) || str(m.title), title: str(m.title), plain: str(m.plain),
-      done_when: strs(m.done_when), done: num(m.done), total: num(m.total), due: str(m.due, 10), rank: num(m.rank), url: at(m.url)})),
-    tasks: rows(raw.tasks, t => ({number: num(t.number), title: str(t.title), state: str(t.state), url: at(t.url), by: str(t.by, 90), mark: str(t.mark, 40)})),
+      done_when: strs(m.done_when), done: num(m.done), total: num(m.total), due: str(m.due, 10), rank: num(m.rank), url: at(m.url), way: wayOf(m.way, at)})),
+    tasks: rows(raw.tasks, t => ({number: num(t.number), title: str(t.title), state: str(t.state), url: at(t.url), by: str(t.by, 90), mark: str(t.mark, 40), branch: str(t.branch, 120)})),
     merged: rows(raw.merged, t => ({number: num(t.number), title: str(t.title), when: str(t.when), url: at(t.url)})),
     runs: rows(raw.runs, r => ({constellation: str(r.constellation), started: str(r.started), ended: str(r.ended), outcome: str(r.outcome), line: str(r.line),
       cost: num(r.cost_usd), sessions: rows(r.sessions, s => ({agent: str(s.agent), line: str(s.line), cost: num(s.cost_usd)}))})),
@@ -102,7 +108,10 @@ export function join(parts, now = Date.now()) {
   // A question counts from each computer that is on: none of them can take one away that another one asks.
   const asks = newest.filter((p, i) => !i || !isOld(p.state.written, now)).flatMap(p => p.state.asks.map(a => ({...a, at: p.at, computer: p.state.computer})))
     .filter(a => { const id = JSON.stringify([a.id, a.head, a.title, a.why, a.context, a.options.map(o => o.text)]); return !put.has(id) && put.add(id); });
-  return {...top, asks, at: newest[0].at, computers: all.map(p => ({at: p.at, name: p.state.computer || 'A computer', written: p.state.written, runner: p.state.runner, paused: p.state.paused, waits_until: p.state.waits_until, agents: p.state.agents, crew: p.state.crew, removed: p.state.removed})),
+  // A pause or a limit is one computer's own: another one that goes on tells more.
+  const mine = g => g && ['paused', 'limit'].includes(g.cause);
+  const goal = mine(top.goal) ? newest.find(p => all.includes(p) && p.state.goal && !mine(p.state.goal))?.state.goal ?? top.goal : top.goal;
+  return {...top, goal, asks, at: newest[0].at, computers: all.map(p => ({at: p.at, name: p.state.computer || 'A computer', written: p.state.written, runner: p.state.runner, paused: p.state.paused, waits_until: p.state.waits_until, agents: p.state.agents, crew: p.state.crew, removed: p.state.removed})),
     paused: all.every(p => p.state.paused), constellations: many('constellations'), troubles: many('troubles'), talks: many('talks'), results: many('results'), jobs: many('jobs'), places: many('places'),
     runs: many('runs').sort((a, b) => a.started < b.started ? 1 : -1),
     report: many('report').map(r => ({...r, items: r.items.filter(i => !seen.has(i.id) && seen.add(i.id)).map(i => ({...i, at: r.at}))}))};
@@ -116,8 +125,8 @@ export function request(what, keys = {}, now = Date.now()) {
 }
 
 // Git's own hash of the file that holds the request. The computer says it with the result. So the page sees when somebody put another request in its place.
-export async function sum(body) {
-  const bytes = new TextEncoder().encode(JSON.stringify(body)), head = new TextEncoder().encode(`blob ${bytes.length}\0`), all = new Uint8Array(head.length + bytes.length);
+export async function sum(file) {
+  const bytes = Uint8Array.from(atob(file), c => c.charCodeAt(0)), head = new TextEncoder().encode(`blob ${bytes.length}\0`), all = new Uint8Array(head.length + bytes.length);
   all.set(head); all.set(bytes, head.length);
   return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-1', all)), b => b.toString(16).padStart(2, '0')).join('');
 }
@@ -142,7 +151,7 @@ export const reply = (a, value, runner) => ({ask: a.id, value, ...(since(runner,
 
 // Two requests about the same thing have one slot: the later one takes the place of one that still waits.
 const ABOUT = {resume: 'pause', 'stop-round': 'stop', 'stop-undo': 'stop'};
-export const slot = b => [word(ABOUT, b.do) ?? b.do, b.do === 'ask-about' ? b.id : '', b.constellation, b.agent, b.key, b.ask, b.number, b.talk, b.job].join(' ');
+export const slot = b => [word(ABOUT, b.do) ?? b.do, b.do === 'ask-about' ? b.id : '', b.constellation, b.agent, b.key, b.ask, b.number, b.talk, b.job, b.news].join(' ');
 
 const answered = (state, p) => {
   const b = p.body, t = state.talks.find(x => x.id === b.talk);
@@ -190,6 +199,11 @@ export function ahead(state, waiting) {
       .concat(s.milestones.filter(m => !b.order.flat().includes(m.number)));
     if (b.do === 'milestone-close') s.milestones = s.milestones.filter(m => m.number !== b.number);
     if (b.do === 'milestone-due') s.milestones.filter(m => m.number === b.number).forEach(m => { m.due = b.due; });
+    // Only a branch of its own goes where `next` says, as the computer has it. A new branch has no count yet.
+    if (b.do === 'milestone-way') s.milestones.filter(m => m.number === b.number && m.way).forEach(m => {
+      const w = m.way, branch = b.branch || w.usual || w.branch, own = w.usual && branch !== w.usual, next = !w.usual ? b.next || w.next : own ? b.next || w.usual : w.main, moved = branch !== w.branch || next !== w.next;
+      m.way = {...w, set_branch: b.branch, set_next: b.next, ask: b.ask, branch, next, fault: '', ...(moved && {ahead: null, changes: []})};
+    });
     if (b.do === 'set' && c) {
       const to = b.agent ? c.agents.find(a => a.id === b.agent) : c;
       if (to && b.key === 'on') to.to = b.value === c.on ? null : b.value;  // a switch tells what is true, and what it waits for

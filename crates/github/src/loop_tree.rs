@@ -1,7 +1,8 @@
 //! The working copy of a loop: what a try changed, whether what measures is as it was, and the way back.
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+use std::io::ErrorKind;
+use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use base::programs::{self, answer_to, command, must};
@@ -23,6 +24,10 @@ fn link(name: &str) -> Fault {
         "a try makes no link and takes none back, and `May change` has one at or above `{name}`: put a file or a folder there"
     ))
 }
+
+/// For each file and link of what measures: its inode and its change time, of the link and of the file that it leads to.
+/// The system moves that time at each write, rename and new time, and no program can set it back.
+pub type Stamps = BTreeMap<String, Vec<(u64, i64, i64)>>;
 
 /// The first names of a list, for a refusal.
 fn listed<'a>(all: impl IntoIterator<Item = &'a str>) -> String {
@@ -127,7 +132,7 @@ impl Tree<'_> {
         ))
     }
 
-    /// No link and no other repository is at `name` or below it.
+    /// No link, no other repository and no empty folder is at `name` or below it.
     fn plain(&self, name: &str) -> Result<()> {
         let path = self.0.join(name);
         let Ok(about) = fs::symlink_metadata(&path) else { return Ok(()) };
@@ -142,10 +147,18 @@ impl Tree<'_> {
                 "`{name}` is a repository of its own, so no commit of a try would have its files. Delete it, or take away its `.git`"
             ));
         }
+        let mut empty = true;
         for entry in fs::read_dir(&path).map_err(|error| Fault::at(&path, error))? {
             let entry = entry.map_err(|error| Fault::at(&path, error))?;
             let below = entry.file_name().into_string().map_err(|_| Fault::at(&path, "holds a name that is no text"))?;
             self.plain(&format!("{name}/{below}"))?;
+            empty = false;
+        }
+        if empty {
+            return fail(format!(
+                "`{name}` is an empty folder, which no commit holds, so no try can keep it or take it back. Delete it, or put a file \
+                 into it"
+            ));
         }
         Ok(())
     }
@@ -247,6 +260,17 @@ impl Tree<'_> {
         Ok(())
     }
 
+    /// The stamps of these files. A folder has none: a cache that a run adds moves its change time.
+    pub fn stamps(&self, files: &BTreeSet<String>) -> Stamps {
+        let stamp = |name: &String| {
+            let path = self.0.join(name);
+            let both = [fs::symlink_metadata(&path), fs::metadata(&path)];
+            let kept = both.into_iter().flatten().filter(|about| !about.is_dir());
+            (name.clone(), kept.map(|about| (about.ino(), about.ctime(), about.ctime_nsec())).collect())
+        };
+        files.iter().map(stamp).collect()
+    }
+
     /// Take away what a run made where git may not see it: new files of what measures, which had `before`, and ignored files
     /// of `May change`, which had none. Nothing behind a link is deleted.
     pub fn clear(&self, form: &Form, before: &BTreeSet<String>) -> Result<()> {
@@ -264,6 +288,46 @@ impl Tree<'_> {
         let Ok(about) = fs::symlink_metadata(&path) else { return Ok(()) };
         let gone = if about.is_dir() { fs::remove_dir_all(&path) } else { fs::remove_file(&path) };
         gone.map_err(|error| Fault::at(&path, error))
+    }
+
+    /// All folders of the working copy, also those that git does not see: an empty one, and one that it ignores. Git's own and
+    /// pulsar's are left out. Nothing behind a link is looked at, and a folder that the sandbox closes has none.
+    pub fn folders(&self) -> Result<BTreeSet<PathBuf>> {
+        let mut all = BTreeSet::new();
+        let mut open = vec![self.0.to_path_buf()];
+        while let Some(folder) = open.pop() {
+            let entries = match fs::read_dir(&folder) {
+                Ok(entries) => entries,
+                Err(error) if matches!(error.kind(), ErrorKind::PermissionDenied | ErrorKind::NotFound) => continue,
+                Err(error) => return Err(Fault::at(&folder, error)),
+            };
+            for entry in entries {
+                let entry = entry.map_err(|error| Fault::at(&folder, error))?;
+                let name = entry.file_name();
+                let own = name == ".git" || (name == ".pulsar-run" && folder == self.0);
+                if !own && entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                    open.push(entry.path());
+                    all.insert(entry.path());
+                }
+            }
+        }
+        Ok(all)
+    }
+
+    /// Take away each empty folder that is not one of `before`. A new folder with files in it, such as a cache, stays.
+    pub fn remove_new(&self, before: &BTreeSet<PathBuf>) -> Result<()> {
+        // From the last to the first, so that a folder comes after all that it holds.
+        let after = self.folders()?;
+        let new: Vec<&PathBuf> = after.difference(before).collect();
+        for folder in new.into_iter().rev() {
+            match fs::remove_dir(folder) {
+                Err(error) if !matches!(error.kind(), ErrorKind::DirectoryNotEmpty | ErrorKind::NotFound) => {
+                    return Err(Fault::at(folder, error));
+                }
+                _ => {}
+            }
+        }
+        Ok(())
     }
 
     /// The tree that the index holds.
@@ -295,6 +359,27 @@ impl Tree<'_> {
             if named || !self.is_placeholder(&path) {
                 self.delete(&path)?;
             }
+        }
+        // Git takes a file away and leaves its folder.
+        for place in &form.change {
+            self.prune(&self.0.join(place))?;
+        }
+        Ok(())
+    }
+
+    /// Delete each empty folder at `path` and below it. Nothing behind a link is looked at.
+    fn prune(&self, path: &Path) -> Result<()> {
+        if !fs::symlink_metadata(path).is_ok_and(|about| about.is_dir()) {
+            return Ok(());
+        }
+        let mut empty = true;
+        for entry in fs::read_dir(path).map_err(|error| Fault::at(path, error))? {
+            let below = entry.map_err(|error| Fault::at(path, error))?.path();
+            self.prune(&below)?;
+            empty &= fs::symlink_metadata(&below).is_err();
+        }
+        if empty {
+            fs::remove_dir(path).map_err(|error| Fault::at(path, error))?;
         }
         Ok(())
     }

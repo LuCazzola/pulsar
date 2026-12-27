@@ -3,7 +3,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::computer::in_session_of_an_agent;
-use crate::local::{self, AGENT_KEYS, CONSTELLATION_KEYS};
+use crate::local::{self, AGENT_KEYS, CONSTELLATION_KEYS, STRICT};
 use crate::routines::{self, Routine, agent_in};
 use crate::text::{json as shown, slug};
 use crate::{Computer, Result, Table, claude_code, fail, files, sync, tables};
@@ -38,11 +38,12 @@ fn with_default(key: &str, value: Value) -> Value {
 /// Every setting that can be changed, with its value now.
 pub fn all(computer: &Computer, repo: &str) -> Result<Vec<Setting>> {
     let (given, mut out) = (local::read(computer, repo)?, Vec::<Setting>::new());
-    for routine in routines::of(computer, repo) {
+    for routine in routines::of(computer, repo).into_iter().filter(|routine| routine.copy().is_none()) {
         let Some(constellation) = routine.constellation() else { continue };
         let (name, before) = (slug(constellation), routine.local());
         for key in CONSTELLATION_KEYS {
-            let usual = if key == "enabled" { true.into() } else { Value::Null };
+            let strict = STRICT.iter().find(|(strict, _)| *strict == key).map(|(_, values)| Value::from(values[0]));
+            let usual = if key == "enabled" { true.into() } else { strict.unwrap_or_default() };
             let value = routine.0.get(key).cloned().unwrap_or(usual);
             let from = if before.contains_key(key) { "constellation" } else { "repository" };
             out.push(Setting { setting: format!("{name}.{key}"), repository: before.get(key).unwrap_or(&value).clone(), value, from });
@@ -97,7 +98,8 @@ pub fn set(computer: &Computer, change: &Change, agents: &dyn CodingAgents) -> R
         return questions(computer, change);
     }
     let repo = &routines::named_or_here(computer, change.repo)?;
-    let here = routines::by_id(computer, repo)?;
+    let mut here = routines::by_id(computer, repo)?;
+    here.retain(|_, routine| routine.copy().is_none());
     if change.setting.is_empty() {
         let found = all(computer, repo)?;
         let changed: Vec<String> = found.iter().filter(|one| !one.is_usual()).map(|one| one.line(" = ", "  ")).collect();

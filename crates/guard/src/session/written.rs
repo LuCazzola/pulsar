@@ -7,7 +7,7 @@ use super::Session;
 use super::api::Api;
 use super::github::{HOW_TO_STAY, git_verb, is_script, noun_and_verb, runs, script_at};
 use crate::running::{LEADS, PRINTS, is_assignment, is_language};
-use crate::shell::{Part, base, holds_a_command, is_shell, names};
+use crate::shell::{Part, base, can_be_a_printer, holds_a_command, is_shell, names};
 use crate::{Result, pattern, refuse};
 
 const HOW: &str = "a call to GitHub is judged by its words, so write out each word of the call, with no variable and no `*` or `?` \
@@ -93,6 +93,32 @@ impl Unseen {
     }
 }
 
+/// Programs of [`RERUN`] that also run what comes to them as their input: a shell on the other side, or their own commands.
+const RUN_THEIR_INPUT: [&str; 6] = ["ssh", "su", "runuser", "sg", "script", "tmux"];
+/// What makes the shell on the other side of `ssh` read a word in another way than the guard reads it here.
+const SPLITS: [char; 16] = [' ', '\t', '\n', '"', '\'', '\\', '$', '`', ';', '&', '|', '<', '>', '(', '{', '*'];
+
+/// Refuse a program that runs its input when the call writes a `gh` or a script into that input.
+pub fn fed_a_call(parts: &[Part], line: &Line) -> Result {
+    let runs_its_input = |part: &Part| {
+        let is_one = |(at, word): (usize, &String)| RUN_THEIR_INPUT.contains(&base(word)) && !carried(&part.words, at, line);
+        part.words.iter().enumerate().any(is_one)
+    };
+    for (at, part) in parts.iter().enumerate().filter(|(_, part)| runs_its_input(part)) {
+        // What stands in front of it in the same pipe.
+        let upstream = parts[..at].iter().rev().take_while(|before| before.goes_on);
+        let printed = upstream.clone().flat_map(|before| {
+            let prints = names(&before.words).0.into_iter().find(|name| ["echo", "printf", "jq"].contains(&base(&before.words[*name])));
+            prints.map_or(&[][..], |name| &before.words[name + 1..])
+        });
+        let inputs = upstream.flat_map(|before| &before.input).chain(&part.input);
+        if names_a_call(inputs.chain(printed)) {
+            return refuse(ALONE);
+        }
+    }
+    Ok(())
+}
+
 /// What all the commands of one line do, for a setting that lasts beyond its own command.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Line {
@@ -135,7 +161,7 @@ impl Line {
         // `printf -v x` puts its words into a variable, which a later command runs.
         let stores = || {
             program_of(words, at)
-                .is_some_and(|name| base(&words[name]) == "printf" && words[name + 1..at].iter().any(|word| word.starts_with("-v")))
+                .is_some_and(|name| base(&words[name]) == "printf" && words[name + 1..=at].iter().any(|word| word.starts_with("-v")))
         };
         !self.piped && only_reads(words, at) && !((self.substituted || self.onward) && prints() || stores())
     }
@@ -197,6 +223,33 @@ impl Session<'_> {
             || shell && (names_a_call(rest.iter().chain([&self.typed])) || self.typed.is_empty() && reads_input(rest) && self.line.names)
             || lasts && (self.line.calls || self.line.feeds)
     }
+}
+
+/// Whether this command can write one of Bash's two tables that say what runs for a name: of aliases, and of the paths of
+/// programs, as `hash -p` sets them. A word names one with `+=`, `declare`, `read`, `printf -v` or a form that no list has,
+/// or the shell assigns it while it expands a text, as `${BASH_CMDS[cat]:=/usr/bin/env}`. A program that carries the word
+/// writes nothing, and `BASH_ALIASES[ll]=` renames no printer.
+pub(super) fn writes_a_name_table(part: &Part, line: &Line) -> bool {
+    let words = &part.words;
+    // The shell assigns before the program starts, so it does not matter which program gets the text.
+    let assigns = |text: &String| pattern!(r"\$\{BASH_(ALIASES|CMDS)\[.*\]:?=").is_match(text);
+    if part.hidden.iter().any(|at| assigns(&words[*at]))
+        || part.writes.iter().any(assigns)
+        || part.hidden_input && part.input.iter().any(assigns)
+    {
+        return true;
+    }
+    // The rest is looked at only for such a word: the guard answers each command.
+    words.iter().enumerate().filter(|(_, word)| word.contains("BASH_")).any(|(at, word)| {
+        // A `$x` in front can be empty, or a builtin that assigns.
+        let expanded = names(words).0.into_iter().any(|program| program < at && words[program].starts_with('$'));
+        let element = word.strip_prefix("BASH_ALIASES[").or_else(|| word.strip_prefix("BASH_CMDS["));
+        let key = element.filter(|_| is_assignment(word)).and_then(|rest| rest.split_once(']'));
+        // `printf` takes the name in the same word as its option too: `-vBASH_ALIASES[echo]`.
+        pattern!(r"^(-v|[A-Za-z_][A-Za-z0-9_]*=)?BASH_(ALIASES|CMDS)(?-u:\b)").is_match(word)
+            && (expanded || !carried(words, at, line))
+            && key.is_none_or(|(key, _)| can_be_a_printer(key))
+    })
 }
 
 /// Whether a `gh` or a script of azimuth runs from the word at `from` on.
@@ -273,6 +326,15 @@ fn runs_a_text_with_a_call(words: &[String]) -> bool {
     let (mut again, mut handed, mut env) = (false, false, false);
     for (at, word) in words.iter().enumerate() {
         let reads = only_reads(words, at);
+        // `ssh` and `watch` join their words with a blank, and a shell reads the line again: `ssh host gh issue 'view 6'`.
+        let behind = &words[at + 1..];
+        if ["ssh", "watch"].contains(&base(word))
+            && !reads
+            && names_a_call(behind.iter())
+            && behind.iter().any(|word| word.contains(SPLITS))
+        {
+            return true;
+        }
         env |= base(word) == "env" && !reads;
         // `env -S <text>`, also as `-iS<text>` and `--split-string=<text>`.
         let split = env && (word.starts_with("--s") || word.starts_with('-') && !word.starts_with("--") && word.contains('S'));

@@ -3,8 +3,8 @@ use base::constellations::{self, Action};
 use base::repository::Clone as Cached;
 use base::runs::{self, After};
 use base::text::first_written;
-use base::{Fault, Result, Routine, claude_code, pause, routines, set, tables};
-use github::{Gh, data, lines, milestones};
+use base::{Fault, Result, Routine, claude_code, pause, routines, set, tables, trouble};
+use github::{Gh, branches, data, lines, milestones};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 use jobs::{asked, store};
@@ -102,6 +102,14 @@ impl<'a> Actions<'a> {
                 milestones::set_due(computer, &self.gh(), number.get(), *due)?;
                 Ok(due.map_or_else(|| "The milestone has no due date now.".into(), |day| format!("The milestone is due on {day}.")))
             }
+            Act::MilestoneWay { number, branch, next, ask } => {
+                self.github = true;
+                let choices = milestones::Choices { branch: Some(branch.clone()), next: Some(next.clone()), ask: Some(*ask) };
+                let targets = routines::of(computer, self.desk.repo);
+                let usual = branches::usual(targets.iter().map(|routine| routine.text("target")));
+                milestones::set_way(computer, &self.gh(), number.get(), &choices, &self.clone()?.default, &usual)?;
+                Ok("Saved. Tasks at work keep their branch.".into())
+            }
             Act::Answer { ask, value, head } => {
                 self.github = true;
                 self.person(login).answer(&self.base(), ask, value, head)
@@ -120,6 +128,12 @@ impl<'a> Actions<'a> {
                 let found = self.job(job)?;
                 Ok(self.desk.talks.ask_about(&talk::Id::of(&found.id)?, text.trim())?)
             }
+            // It starts nothing, so it works in a pause too.
+            Act::NewsClose { news, since } => match trouble::close(computer, repo, news, since)? {
+                trouble::Closed::Done | trouble::Closed::Gone => Ok("It is closed.".into()),
+                trouble::Closed::Newer => No::because("That news changed after you saw it. Read it again."),
+                trouble::Closed::Stop => No::because("That is not news: it goes when it works again."),
+            },
             Act::TalkStart { talk, about, wish } => Ok(self.desk.talks.start(&talk::Id::of(talk)?, *about, wish.trim())?),
             Act::TalkAnswer { talk, count, value } => {
                 let count = u32::try_from(*count).unwrap_or(u32::MAX);

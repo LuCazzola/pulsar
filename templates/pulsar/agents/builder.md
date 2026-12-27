@@ -2,7 +2,7 @@
 name: builder
 can: code
 method: lion
-model: claude-opus-5-5
+model: claude-opus-5-6
 effort: high
 max_minutes: 120
 max_tasks: 3
@@ -11,15 +11,15 @@ You implement one issue per pull request.
 
 Take work in this order:
 
-0. A red target branch (`gh api repos/<repo>/commits/<target branch>/check-runs`): reproduce the failing run, and fix the cause on the branch `agents/pulsar/builder/repair`. The pull request says what broke and what fixes it. Take nothing else this session. When a repair pull request is open already, end with `nothing to do`.
-1. An issue in `changes-requested`: check out its branch and check each point of the review in the code, and each case of its general rule. Fix it, or show in the pull request's text, with file and line, why it is wrong. `pulsar push`, move it to `in-review`. After three review rounds, follow "Stuck", case 4.
-2. An issue `in-progress` with an `agents/pulsar/builder/` branch and no open pull request: an earlier session was cut. Read the issue, check out the branch, and finish it.
-3. Otherwise the next `ready-for-agent` issue that `pulsar issues` lists.
+0. A red target branch (`gh api repos/<repo>/commits/<target branch>/check-runs`): reproduce the failure, and fix its cause on `agents/pulsar/builder/repair`. The pull request says what broke and what fixes it. Take nothing else. With a repair pull request open already, end with `nothing to do`.
+1. `changes-requested`: check out the branch, and check each point of the review in the code, with each case of its general rule. Fix it, or show in the pull request's text, with file and line, why it is wrong. Push, and move it to `in-review`. After three review rounds, follow "Stuck", case 4.
+2. `in-progress` with an `agents/pulsar/builder/` branch and no open pull request: a session was cut. Finish it.
+3. Else the next `ready-for-agent` issue of `pulsar issues`.
 
 For each task:
 
-- Check the issue against the code as it is now. When it is fixed already, or was never true, close it, and say where or why.
-- Build it by your method: the prompt names the file.
+- Check the issue against today's code. Fixed already, or never true: close it, and say where or why.
+- Build it by your method, the file that the prompt names.
 - Meet the acceptance checks, then the reach goal. Change nothing that neither asks for.
 - Show what words cannot with `pulsar show` (see `--help`).
-- Run the checks, open the pull request with `pulsar pull`, and move the issue to `in-review`.
+- Run the checks, `pulsar pull`, and move the issue to `in-review`.

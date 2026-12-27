@@ -57,6 +57,12 @@ struct Shape {
     max_rounds: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     runs: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    finish_line: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    task_size: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    security: Option<String>,
     #[serde(skip_serializing_if = "String::is_empty")]
     usual_schedule: String,
     /// The last one: in TOML a table ends the plain values before it.
@@ -81,7 +87,11 @@ impl Shape {
     fn of(spec: &Table, read: Constellation, own: &OfConstellation, can: impl Fn(&str) -> String) -> Shape {
         let number = |key: &str| own.table.get(key).or(spec.get(key)).and_then(Value::as_i64);
         let schedule = [own.table.get("schedule"), spec.get("schedule"), spec.get("usual_schedule")].into_iter().flatten().next();
+        let word = |key: &str| own.table.get(key).or(spec.get(key)).and_then(Value::as_str).map(str::to_string);
         let mut out = Shape {
+            finish_line: word("finish_line"),
+            task_size: word("task_size"),
+            security: word("security"),
             description: read.description,
             max_rounds: number("max_rounds"),
             runs: number("runs"),
@@ -305,7 +315,7 @@ impl Team {
 
     /// The projects, each with the constellation of this team that would start there by itself: it has a time already.
     pub fn timed(&self, computer: &Computer) -> Result<Vec<(String, String)>> {
-        let (mut out, all) = (Vec::new(), routines::all(computer));
+        let (mut out, all) = (Vec::new(), originals(computer));
         for repo in projects(&all).into_keys() {
             let given = local::read(computer, &repo)?;
             for name in self.0.constellations.keys() {
@@ -338,7 +348,7 @@ impl Team {
             files::write_whole(&path, text)?;
         }
         let mut out = Vec::new();
-        for (repo, url) in projects(&routines::all(computer)) {
+        for (repo, url) in projects(&originals(computer)) {
             let own = local::own_folder(computer, &repo);
             let covered: Vec<&str> =
                 new.iter().filter(|(kind, name, _)| path_in(&own, *kind, name).is_file()).map(|(_, name, _)| name.as_str()).collect();
@@ -376,6 +386,11 @@ fn may(role: &str) -> &'static str {
         "challenge" => "writes its points on a result, once for each question, and nothing else",
         _ => "has a role that this pulsar does not know", // `checked` lets none pass
     }
+}
+
+/// The routines that files make: a copy that runs is none of a team.
+fn originals(computer: &Computer) -> Vec<routines::Routine> {
+    routines::all(computer).into_iter().filter(|routine| routine.copy().is_none()).collect()
 }
 
 #[cfg(test)]

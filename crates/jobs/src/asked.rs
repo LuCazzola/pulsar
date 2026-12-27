@@ -17,6 +17,7 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 
 use crate::launcher::HOME;
+use crate::names::Leaving;
 use crate::store::{self, Job};
 use crate::there::There;
 use crate::{choose, issue, view};
@@ -211,8 +212,17 @@ impl Asker<'_> {
     }
 }
 
+/// A fault of this computer can name a folder of the person, and a session reads it.
+fn told(asker: &Asker, fault: Fault) -> Fault {
+    Fault::new(Leaving::here(asker.computer, &routines::full_name(asker.url)).fit(&fault.to_string()))
+}
+
 /// Take a job into the queue. `claim` takes its issue for the session, or refuses it.
 pub fn start(asker: &Asker, wanted: Wanted, clone: &Clone, github: &Runner, claim: impl FnOnce(u64) -> Result<()>) -> Result<Queued> {
+    queue(asker, wanted, clone, github, claim).map_err(|fault| told(asker, fault))
+}
+
+fn queue(asker: &Asker, wanted: Wanted, clone: &Clone, github: &Runner, claim: impl FnOnce(u64) -> Result<()>) -> Result<Queued> {
     asker.may_write()?;
     let computer = asker.computer;
     let project = routines::full_name(asker.url);
@@ -268,9 +278,16 @@ pub fn start(asker: &Asker, wanted: Wanted, clone: &Clone, github: &Runner, clai
         return Err(fault);
     }
     store::look_now(computer);
-    let full = no_room(computer, &job)?;
+    let full = no_room(computer, &job).map_err(|fault| told(asker, fault));
+    Ok(queued_as(job, full))
+}
+
+/// The answer for a job that is in the queue. A fault of `no_room` says nothing against that: a caller that took it for "not
+/// started" would take back what the job runs.
+fn queued_as(job: Job, full: Result<Option<String>>) -> Queued {
     let waits = format!(", and #{} waits for it. Your work on that issue ends here: record it", job.issue);
-    Ok(Queued { text: format!("{} is in the queue{}", job.id, if job.waited_for { "" } else { &waits }), id: job.id, waits: full })
+    let full = full.unwrap_or_else(|fault| Some(format!("the reason for its wait is not known: {fault}")));
+    Queued { text: format!("{} is in the queue{}", job.id, if job.waited_for { "" } else { &waits }), id: job.id, waits: full }
 }
 
 /// Why the job waits: no place that could take it has room now. From what is known without a question to a place.
@@ -321,6 +338,8 @@ fn pack(clone: &Clone, sha: &str, file: &Path) -> Result<()> {
 pub enum Act {
     Places,
     List,
+    /// The ids of the jobs of this name, as JSON. A loop finds with it a job whose name it could not note.
+    Named(String),
     /// What to do with the job of this name.
     Of(String, OfJob),
 }
@@ -341,6 +360,7 @@ impl Act {
         let of_job = match request["act"].as_str() {
             Some("places") => return Ok(Act::Places),
             Some("list") => return Ok(Act::List),
+            Some("named") => return Ok(Act::Named(request["id"].as_str().unwrap_or("").into())),
             Some("show") => OfJob::Show,
             Some("state") => OfJob::State,
             Some("log") => OfJob::Log,
@@ -355,6 +375,10 @@ impl Act {
 
 /// `answers`: the folder that the session reads and cannot write.
 pub fn look(asker: &Asker, act: &Act, answers: &Path) -> Result<String> {
+    answer(asker, act, answers).map_err(|fault| told(asker, fault))
+}
+
+fn answer(asker: &Asker, act: &Act, answers: &Path) -> Result<String> {
     let computer = asker.computer;
     let (id, act) = match act {
         Act::Places => return view::places(computer, &routines::full_name(asker.url)),
@@ -362,6 +386,10 @@ pub fn look(asker: &Asker, act: &Act, answers: &Path) -> Result<String> {
             let jobs: Vec<Job> = store::every(computer).into_iter().filter(|job| job.repo == asker.repo).collect();
             let lines: Vec<String> = jobs[jobs.len().saturating_sub(LISTED)..].iter().map(view::line).collect();
             return Ok(if lines.is_empty() { "no job yet".into() } else { lines.join("\n") });
+        }
+        Act::Named(name) => {
+            let jobs = store::every(computer).into_iter().filter(|job| job.repo == asker.repo && job.name == *name);
+            return Ok(serde_json::json!(jobs.map(|job| job.id).collect::<Vec<_>>()).to_string());
         }
         Act::Of(id, act) => (id, act),
     };
@@ -447,4 +475,17 @@ pub fn put_away(answers: &Path) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_fault_after_the_job_is_queued_leaves_it_queued() {
+        let job = Job { id: "j00000001".into(), issue: 5, ..Job::default() };
+        let queued = queued_as(job, Err(Fault::new("the words make no pattern")));
+        assert!(queued.text.starts_with("j00000001 is in the queue, and #5 waits for it"), "{}", queued.text);
+        assert_eq!(queued.waits.as_deref(), Some("the reason for its wait is not known: the words make no pattern"));
+    }
 }

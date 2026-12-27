@@ -129,6 +129,8 @@ pub struct Script {
     pub inner: Vec<String>,
     /// A pipe goes into a group, such as `| (...)` or `| while ...`, whose commands are not told apart.
     pub into_group: bool,
+    /// The files of each redirect that has no command of its own, as `> x` and what stands behind `( ... )`.
+    pub bare: Vec<Vec<String>>,
 }
 
 /// The index after the quoted text that starts at `at`.
@@ -922,6 +924,8 @@ struct Reader {
     arm: bool,
     /// A function is defined in the text, so a command in it gets the input of each call.
     defines: bool,
+    /// See [`Script::bare`].
+    bare: Vec<Vec<String>>,
     /// A name in this pipeline that is not plain. In the pattern of a `case` there is no name, and that shows at its `)`.
     odd_name: Option<String>,
     /// The word has a `$` or a backquote that its quotes keep from the shell.
@@ -1185,6 +1189,11 @@ impl Reader {
         self.after_pipe = piped;
         let mut part = std::mem::take(&mut self.now);
         part.grouped = piped && part.words.first().is_none_or(|word| CLOSERS.contains(&word.as_str()));
+        // Such a redirect is no command: the rules about pipes and groups know a group by it. It empties or fills a file all the
+        // same, so it is noted here.
+        if part.words.is_empty() && part.writes.iter().any(|file| file != "/dev/null") {
+            self.bare.push(part.writes.clone());
+        }
         if !part.words.is_empty() || !part.input.is_empty() || part.grouped || part.reads_output {
             self.line.push(self.parts.len());
         }
@@ -1495,13 +1504,18 @@ fn read_at(text: &str, level: usize) -> Result<Script, Unsure> {
     if to.asleep && to.woken || to.index_asleep && counts() {
         return Err(Form);
     }
-    let Reader { parts, lines, values, into_group, defines, .. } = to;
+    let Reader { parts, lines, values, into_group, defines, bare, .. } = to;
     inner.extend(values);
     if may_run_output(&lines, &parts) {
         return Err(Output);
     }
     inner.extend(input::from_outside(&parts, &lines, &inner, input::Around { into_group, defines }, level)?);
-    Ok(Script { lines: lines.into_iter().map(|line| line.into_iter().map(|at| parts[at].clone()).collect()).collect(), inner, into_group })
+    Ok(Script {
+        lines: lines.into_iter().map(|line| line.into_iter().map(|at| parts[at].clone()).collect()).collect(),
+        inner,
+        into_group,
+        bare,
+    })
 }
 
 /// Whether a line gives the output of `<(...)` to something that is known to run a text. The commands in the brackets are read by
@@ -1601,10 +1615,32 @@ fn is_a_printer(word: &str) -> bool {
     PRINTS.contains(&base(word))
 }
 
-/// Whether a command gives such a name another meaning: `alias echo=env`.
-pub fn aliases_a_printer(words: &[String]) -> bool {
-    let Some(at) = names(words).0.into_iter().find(|at| base(&words[*at]) == "alias") else { return false };
-    words[at + 1..].iter().any(|word| word.split_once('=').is_some_and(|(name, _)| is_a_printer(name)))
+/// Whether a name is one of them, or can be: one that is not written out can be any name.
+pub(crate) fn can_be_a_printer(name: &str) -> bool {
+    is_a_printer(name) || name.contains(['$', '`'])
+}
+
+/// Whether a command gives such a name another meaning: `alias echo=env` or `hash -p /usr/bin/env cat`. Bash's table of
+/// aliases has its own rule in the session.
+pub fn renames_a_printer(words: &[String]) -> bool {
+    let (programs, _) = names(words);
+    programs.iter().any(|&at| {
+        let args = &words[at + 1..];
+        match base(&words[at]) {
+            "alias" => args.iter().any(|word| word.split_once('=').is_some_and(|(name, _)| is_a_printer(name))),
+            "hash" => hashes_a_printer(args),
+            _ => false,
+        }
+    })
+}
+
+/// `hash -p <path> <name>` runs the program at the path for the name.
+fn hashes_a_printer(args: &[String]) -> bool {
+    let option = args.iter().position(|word| word.starts_with('-') && word.contains('p'));
+    let Some(option) = option else { return false };
+    // The path is joined to the option, or is the next word.
+    let path = usize::from(args[option].find('p') == Some(args[option].len() - 1));
+    args.iter().skip(option + 1 + path).any(|name| can_be_a_printer(name))
 }
 
 /// Whether a word names a shell. `$SHELL` and `$BASH` do: their values are known.
@@ -1670,7 +1706,9 @@ fn collect(text: &str, level: usize, onward: bool, out: &mut Vec<Part>) -> Resul
     if level > LEVELS {
         return Err(Form);
     }
-    let Script { lines, inner, into_group } = read(text)?;
+    let Script { lines, inner, into_group, bare } = read(text)?;
+    // Bash runs a redirect alone as `: > x`, and so a rule about commands gets it.
+    out.extend(bare.into_iter().map(|writes| Part { words: vec![":".into()], writes, ..Part::default() }));
     for text in &inner {
         collect(text, level + 1, false, out)?;
     }

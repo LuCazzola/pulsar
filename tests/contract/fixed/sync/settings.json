@@ -31,15 +31,33 @@
   },
   {
     "from": "repository",
+    "repository": "closed",
+    "setting": "bug-squad.finish_line",
+    "value": "closed"
+  },
+  {
+    "from": "repository",
+    "repository": "large",
+    "setting": "bug-squad.task_size",
+    "value": "large"
+  },
+  {
+    "from": "repository",
+    "repository": "listed",
+    "setting": "bug-squad.security",
+    "value": "listed"
+  },
+  {
+    "from": "repository",
     "repository": "claude-code",
     "setting": "bug-squad.builder.harness",
     "value": "claude-code"
   },
   {
     "from": "repository",
-    "repository": "claude-opus-5-5",
+    "repository": "claude-opus-5-6",
     "setting": "bug-squad.builder.model",
-    "value": "claude-opus-5-5"
+    "value": "claude-opus-5-6"
   },
   {
     "from": "repository",
@@ -79,9 +97,9 @@
   },
   {
     "from": "repository",
-    "repository": "claude-opus-5-5",
+    "repository": "claude-opus-5-6",
     "setting": "bug-squad.reviewer.model",
-    "value": "claude-opus-5-5"
+    "value": "claude-opus-5-6"
   },
   {
     "from": "repository",
@@ -145,15 +163,33 @@
   },
   {
     "from": "repository",
+    "repository": "closed",
+    "setting": "code-gardeners.finish_line",
+    "value": "closed"
+  },
+  {
+    "from": "repository",
+    "repository": "large",
+    "setting": "code-gardeners.task_size",
+    "value": "large"
+  },
+  {
+    "from": "repository",
+    "repository": "listed",
+    "setting": "code-gardeners.security",
+    "value": "listed"
+  },
+  {
+    "from": "repository",
     "repository": "claude-code",
     "setting": "code-gardeners.gardener.harness",
     "value": "claude-code"
   },
   {
     "from": "repository",
-    "repository": "claude-opus-5-5",
+    "repository": "claude-opus-5-6",
     "setting": "code-gardeners.gardener.model",
-    "value": "claude-opus-5-5"
+    "value": "claude-opus-5-6"
   },
   {
     "from": "repository",
@@ -193,9 +229,9 @@
   },
   {
     "from": "repository",
-    "repository": "claude-opus-5-5",
+    "repository": "claude-opus-5-6",
     "setting": "code-gardeners.reviewer.model",
-    "value": "claude-opus-5-5"
+    "value": "claude-opus-5-6"
   },
   {
     "from": "repository",
@@ -259,15 +295,33 @@
   },
   {
     "from": "repository",
+    "repository": "closed",
+    "setting": "dev-squad.finish_line",
+    "value": "closed"
+  },
+  {
+    "from": "repository",
+    "repository": "large",
+    "setting": "dev-squad.task_size",
+    "value": "large"
+  },
+  {
+    "from": "repository",
+    "repository": "listed",
+    "setting": "dev-squad.security",
+    "value": "listed"
+  },
+  {
+    "from": "repository",
     "repository": "claude-code",
     "setting": "dev-squad.planner.harness",
     "value": "claude-code"
   },
   {
     "from": "repository",
-    "repository": "claude-opus-5-5",
+    "repository": "claude-opus-5-6",
     "setting": "dev-squad.planner.model",
-    "value": "claude-opus-5-5"
+    "value": "claude-opus-5-6"
   },
   {
     "from": "repository",
@@ -307,9 +361,9 @@
   },
   {
     "from": "repository",
-    "repository": "claude-opus-5-5",
+    "repository": "claude-opus-5-6",
     "setting": "dev-squad.builder.model",
-    "value": "claude-opus-5-5"
+    "value": "claude-opus-5-6"
   },
   {
     "from": "repository",
@@ -349,9 +403,9 @@
   },
   {
     "from": "repository",
-    "repository": "claude-opus-5-5",
+    "repository": "claude-opus-5-6",
     "setting": "dev-squad.reviewer.model",
-    "value": "claude-opus-5-5"
+    "value": "claude-opus-5-6"
   },
   {
     "from": "repository",
@@ -415,15 +469,33 @@
   },
   {
     "from": "repository",
+    "repository": "closed",
+    "setting": "dream-team.finish_line",
+    "value": "closed"
+  },
+  {
+    "from": "repository",
+    "repository": "large",
+    "setting": "dream-team.task_size",
+    "value": "large"
+  },
+  {
+    "from": "repository",
+    "repository": "listed",
+    "setting": "dream-team.security",
+    "value": "listed"
+  },
+  {
+    "from": "repository",
     "repository": "claude-code",
     "setting": "dream-team.planner.harness",
     "value": "claude-code"
   },
   {
     "from": "repository",
-    "repository": "claude-opus-5-5",
+    "repository": "claude-opus-5-6",
     "setting": "dream-team.planner.model",
-    "value": "claude-opus-5-5"
+    "value": "claude-opus-5-6"
   },
   {
     "from": "repository",
@@ -463,9 +535,9 @@
   },
   {
     "from": "repository",
-    "repository": "claude-opus-5-5",
+    "repository": "claude-opus-5-6",
     "setting": "dream-team.builder.model",
-    "value": "claude-opus-5-5"
+    "value": "claude-opus-5-6"
   },
   {
     "from": "repository",
@@ -505,9 +577,9 @@
   },
   {
     "from": "repository",
-    "repository": "claude-opus-5-5",
+    "repository": "claude-opus-5-6",
     "setting": "dream-team.reviewer.model",
-    "value": "claude-opus-5-5"
+    "value": "claude-opus-5-6"
   },
   {
     "from": "repository",
@@ -547,9 +619,9 @@
   },
   {
     "from": "repository",
-    "repository": "claude-opus-5-5",
+    "repository": "claude-opus-5-6",
     "setting": "dream-team.scientist.model",
-    "value": "claude-opus-5-5"
+    "value": "claude-opus-5-6"
   },
   {
     "from": "repository",
@@ -589,9 +661,9 @@
   },
   {
     "from": "repository",
-    "repository": "claude-opus-5-5",
+    "repository": "claude-opus-5-6",
     "setting": "dream-team.reviewer-2.model",
-    "value": "claude-opus-5-5"
+    "value": "claude-opus-5-6"
   },
   {
     "from": "repository",
@@ -655,15 +727,33 @@
   },
   {
     "from": "repository",
+    "repository": "closed",
+    "setting": "research-lab.finish_line",
+    "value": "closed"
+  },
+  {
+    "from": "repository",
+    "repository": "large",
+    "setting": "research-lab.task_size",
+    "value": "large"
+  },
+  {
+    "from": "repository",
+    "repository": "listed",
+    "setting": "research-lab.security",
+    "value": "listed"
+  },
+  {
+    "from": "repository",
     "repository": "claude-code",
     "setting": "research-lab.planner.harness",
     "value": "claude-code"
   },
   {
     "from": "repository",
-    "repository": "claude-opus-5-5",
+    "repository": "claude-opus-5-6",
     "setting": "research-lab.planner.model",
-    "value": "claude-opus-5-5"
+    "value": "claude-opus-5-6"
   },
   {
     "from": "repository",
@@ -703,9 +793,9 @@
   },
   {
     "from": "repository",
-    "repository": "claude-opus-5-5",
+    "repository": "claude-opus-5-6",
     "setting": "research-lab.scientist.model",
-    "value": "claude-opus-5-5"
+    "value": "claude-opus-5-6"
   },
   {
     "from": "repository",
@@ -745,9 +835,9 @@
   },
   {
     "from": "repository",
-    "repository": "claude-opus-5-5",
+    "repository": "claude-opus-5-6",
     "setting": "research-lab.reviewer-2.model",
-    "value": "claude-opus-5-5"
+    "value": "claude-opus-5-6"
   },
   {
     "from": "repository",
@@ -812,6 +902,24 @@
     "value": [
       "One"
     ]
+  },
+  {
+    "from": "repository",
+    "repository": "closed",
+    "setting": "squad.finish_line",
+    "value": "closed"
+  },
+  {
+    "from": "repository",
+    "repository": "large",
+    "setting": "squad.task_size",
+    "value": "large"
+  },
+  {
+    "from": "repository",
+    "repository": "listed",
+    "setting": "squad.security",
+    "value": "listed"
   },
   {
     "from": "repository",
@@ -935,15 +1043,33 @@
   },
   {
     "from": "repository",
+    "repository": "closed",
+    "setting": "task-radar.finish_line",
+    "value": "closed"
+  },
+  {
+    "from": "repository",
+    "repository": "large",
+    "setting": "task-radar.task_size",
+    "value": "large"
+  },
+  {
+    "from": "repository",
+    "repository": "listed",
+    "setting": "task-radar.security",
+    "value": "listed"
+  },
+  {
+    "from": "repository",
     "repository": "claude-code",
     "setting": "task-radar.planner.harness",
     "value": "claude-code"
   },
   {
     "from": "repository",
-    "repository": "claude-opus-5-5",
+    "repository": "claude-opus-5-6",
     "setting": "task-radar.planner.model",
-    "value": "claude-opus-5-5"
+    "value": "claude-opus-5-6"
   },
   {
     "from": "repository",

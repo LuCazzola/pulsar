@@ -2,9 +2,11 @@
 //!
 //! With the policy it writes what the guards of the session read, beside the working copy, where the session cannot write. So
 //! no session has a policy without its guards, and a check has the same sandbox as a run.
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use base::lines::{Line, labels};
+use base::local;
 use base::places::{caches_here, hidden, in_a_cache, problems};
 use base::routines::{self, agent_in, full_name};
 use base::text::{pattern, slug};
@@ -13,6 +15,7 @@ use serde_json::{Value, json};
 
 use crate::WorkingCopy;
 use crate::agent::{self, CodingAgent, Guard, Kind, Policy};
+use crate::scratch::Scratch;
 
 /// Beside the working copy: what the guards know of the session, and what its file tools may read.
 pub const NOTE: &str = "session.json";
@@ -97,13 +100,15 @@ impl Reach<'_> {
         let mut own = vec![work.folder().to_path_buf()];
         own.extend([LOGIN, NOTE, ANSWERS, TEXTS].map(|name| around.join(name)));
         own.push(cache.clone());
+        let tasks = Scratch::make(around)?;
+        own.push(tasks.clone());
         own.extend(self.program.parent().map(Path::to_path_buf));
         let shown = once([given("allow_read")?, named(&own)].concat());
 
         // Settings from before 0.2 open the person's own package caches. Each session has caches of its own instead.
         let mut writes = given("allow_write")?;
         writes.retain(|path| !in_a_cache(computer, path));
-        writes.push(cache.display().to_string());
+        writes.extend([&cache, &tasks].map(|path| path.display().to_string()));
         // The guards refuse an edit of these files, and this refuses it to a command.
         let mut closed: Vec<PathBuf> =
             self.protected.iter().filter(|name| one_place(name)).map(|name| work.folder().join(name.trim_end_matches('/'))).collect();
@@ -177,6 +182,11 @@ impl Reach<'_> {
             "questions": self.questions, "mark": mark_of(routine, &lines), "marks": marks,
             "free_gb": limit("free_gb", FREE_GB), "run_gb": limit("run_gb", 0.0),
         });
+        // What the constellation sets of how strict the work is. The guard knows the usual values itself.
+        let strict: BTreeMap<_, _> = local::STRICT.iter().filter_map(|(key, _)| Some((*key, routine.0.get(*key)?.as_str()?))).collect();
+        if !strict.is_empty() {
+            note["strict"] = json!(strict);
+        }
         // The guard reads the times of a session from here. A routine that has none leaves them out.
         for key in ["started", "ends"] {
             if let Some(time) = routine.0.get(key) {

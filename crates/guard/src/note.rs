@@ -64,6 +64,9 @@ pub struct Note {
     /// The issues about which the human asked something.
     #[serde(default)]
     pub questions: Vec<u64>,
+    /// What the constellation sets of [`crate::strict::RULES`].
+    #[serde(default)]
+    pub strict: crate::strict::Chosen,
     /// The label of the tasks that the session takes, "" for those with none, and every such label.
     #[serde(default)]
     pub mark: Option<String>,
@@ -74,6 +77,26 @@ pub struct Note {
     pub free_gb: f64,
     #[serde(default)]
     pub run_gb: f64,
+}
+
+/// The name of a label. GitHub does not tell `AFK` from `afk`, so this has no `==` with a text, and none that tells them apart.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Label(String);
+
+impl Label {
+    pub fn of(name: &str) -> Label {
+        Label(name.trim().to_lowercase())
+    }
+
+    /// Whether this name holds the other one: a value of a call can have more than the name.
+    pub fn holds(&self, other: &Label) -> bool {
+        self.0.contains(&other.0)
+    }
+
+    /// Whether this JSON text has the name as a string.
+    pub fn is_quoted_in(&self, json: &str) -> bool {
+        json.to_lowercase().contains(&format!("\"{}\"", self.0))
+    }
 }
 
 pub const WORK_STATES: [&str; 6] = ["ready-for-agent", "in-progress", "in-review", "changes-requested", "blocked", "ready-for-human"];
@@ -91,8 +114,8 @@ impl Note {
     }
 
     /// The labels of these states, and the names of the states themselves.
-    pub fn labels_of<'a>(&'a self, states: &[&'a str]) -> BTreeSet<&'a str> {
-        states.iter().flat_map(|state| [*state, self.labels.get(*state).map_or(*state, String::as_str)]).collect()
+    pub fn labels_of(&self, states: &[&str]) -> BTreeSet<Label> {
+        states.iter().flat_map(|state| [*state, self.labels.get(*state).map_or(*state, String::as_str)]).map(Label::of).collect()
     }
 }
 

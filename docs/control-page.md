@@ -9,7 +9,7 @@ Look at it first: <https://lucazzola-pulsar.github.io/?demo>. The example speaks
 **<https://lucazzola-pulsar.github.io>. Everybody uses this one page, so you host nothing.** You need a GitHub account.
 
 - What you see comes from your own private repository, `pulsar-state`, with your own token. Your browser speaks to GitHub, and to no other server.
-- What your computers write there is [sealed](#the-sealed-page): GitHub, and somebody who has the token alone, cannot read it.
+- What your computers write there, and what you ask from the page, is [sealed](#the-sealed-page): GitHub, and somebody who has the token alone, cannot read it, and orders nothing.
 - Several repositories are on the same page. Run `pulsar page` in each one, then choose at the top. Each has its own constellations, questions and "Pause".
 - Several computers can work on one repository. The page shows the project once, and the agents of each computer under its name, with their own switches.
 - You choose that name at `pulsar page`; `--name` changes it. People who can read the project can read it. `--off` takes this computer off the page.
@@ -61,10 +61,12 @@ A computer encrypts `state.json` and each picture before it pushes them: AES-256
 - Each file is bound to its folder and its kind. A device with the secret shows nothing of a file that was changed, moved, or is not sealed, and says so. Of a state that is not sealed, it takes only the computer's name.
 - A picture has a name there that says nothing about it: an HMAC of its name here.
 - All repositories and computers of yours have one secret. A second computer asks for it once, at `pulsar page` in a terminal. `pulsar page --code` shows it on a computer that has it.
+- Each request is sealed too, for one computer and one id, with a key of its own. A computer opens the seal before it reads anything of the request. A plain, changed or moved one is refused.
 - Without the secret, or with a damaged file of it, a computer writes nothing and does no request of the page. `pulsar status` and `pulsar doctor` say why.
-- What stays visible there: the names of the folders, which hold the names of your repositories, the sizes and the times. Your requests from the page are still plain text.
+- After a lost device, `pulsar page --new-secret` in a terminal makes a new secret and shows the code that signs a device in. It leaves a note, sealed with the old secret, in `changed/`. Each other computer that reads it gives its old secret up and does nothing until you type the new code at `pulsar page`. The computer that made the new secret runs `pulsar page` as before. A new sign-in takes no request along that still waited on the device: the page says how many were not sent.
+- What stays visible there: the names of the folders, which hold the names of your repositories, the sizes and the times.
 
-**When you come from an older pulsar.** On each computer, run `pulsar update`, then `pulsar page`. Then scan the new code on each device: a sign-in from before has no secret. Until then the page says what to run. The first sealed state takes the plain files away. GitHub replaces the history of `pulsar-state` at most writes, but it is not known how long it keeps the old commits. Who must be sure deletes the repository, and runs `pulsar page` again.
+**When you come from an older pulsar.** On each computer, run `pulsar update`, then `pulsar page`. Then scan the new code on each device: a sign-in from before has no secret. Until then the page says what to run. A page of an older version sends plain requests, which are refused: load the page again. The first sealed state takes the plain files away. GitHub replaces the history of `pulsar-state` at most writes, but it is not known how long it keeps the old commits. Who must be sure deletes the repository, and runs `pulsar page` again.
 
 ## The password
 
@@ -95,6 +97,18 @@ The page sets no cookies and tracks nobody. It keeps three things in the browser
 
 "Forget this device" deletes all of them. GitHub delivers the page, so its [privacy statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement) holds for what GitHub sees, such as your internet address.
 
+## The branch of a goal
+
+A goal under "Work" says on which branch its work is collected, and how many changes that branch is ahead of where it goes next. Its page draws the way to your default branch, and says when you are asked to merge. A tap on "The changes that are ahead" lists them. "Tasks in progress" and a constellation at work name the branch too.
+
+"Change the branch" opens three choices: the branch `agents/pulsar/<name>` that collects the work, the one that it goes into next, and when you are asked. An empty field is the usual one. The second field shows only for a goal with a branch of its own: the usual branch goes into your default branch only, and a `Next:` without such a branch is refused. Before you save, the page says what will be different. Tasks at work keep their branch. Your computer refuses a branch that is the default branch or is not under `agents/pulsar/`, and writes nothing.
+
+- A change is a merged pull request. Goals that share a branch show the same count.
+- When GitHub does not say how far a branch is ahead, such as before the branch is made, the page says "not known".
+- A line of a milestone that cannot be read shows on its goal, with the lines as they stand. Its tasks wait until you save the three choices again.
+
+In a terminal, `pulsar status` prints the same for each goal, and `pulsar milestone way <number> --branch agents/pulsar/<name> --next usual --ask "each change"` changes them. What you leave out stays.
+
 ## A merge
 
 The question comes when a goal says so: at its end, at each change, or never. A milestone says it in a line `Ask:`, and without one it is at the end.
@@ -114,6 +128,7 @@ The page never merges. "OK" opens the pull request on GitHub, in a new tab, and 
 | You tap a line | It shows its tasks. "To Research" gives a task another label on GitHub, so the other line takes it. A task that an agent works on stays. |
 | A task has a label that nobody takes | The page says how many wait. They stay in the queue until a constellation with that line is on. |
 | A session reached the usage limit | When the message names the end, the top says until when the agents wait. After that moment it says nothing. The page reads it from `waits_until` in `state.json`, which is there only while the account waits. |
+| The first goal with open work is held back, or moves | The first screen says it in one sentence, with the time since when it holds, and `pulsar status` prints the same. A cause that waits for you has a link. When GitHub does not answer, the last sentence stays and is marked as old. The page reads it from `goal` in `state.json`, which is null where no goal has open work. |
 | You switch Restless off | The agents of this round finish, then no new round starts. The run ends. |
 | You tap "Stop after this session" | The run ends when the present session is done. |
 | An end is planned | The card says which one. "Undo", or the Restless switch, lets the run go on to its old end time. When the run has ended already, the page says so. |
@@ -129,9 +144,10 @@ The page never merges. "OK" opens the pull request on GitHub, in a new tab, and 
 | The page is hidden | It reads nothing. |
 | The state is older than 20 minutes | It says "Last seen …", and names the computer that may be off. |
 | You want to see what was asked | "Last requests" under "Work" shows each one, its time and its result. One that this device did not send is marked. |
-| A state was changed, moved, or is not sealed | The page shows nothing of it, and names the computer that needs an update. |
+| A state was changed, moved, or is not sealed | The page shows nothing of it, and names the computer that needs an update. What waited for that computer is told as not done. |
 | Somebody else changed the state | A push of your computer that fails does not count. Your computer writes its own again within a minute, and the page says so for 3 days. |
 | Something stopped | It says what, why, and since when. The note goes when it works again. |
+| Something happened and is over, such as settings that this computer took | It is under "News", apart from what stopped. "Close" closes it on each device, and it goes by itself after a few days. |
 
 ## How it stays safe
 

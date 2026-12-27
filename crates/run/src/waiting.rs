@@ -25,7 +25,7 @@ pub fn has_work(computer: &Computer, clone: &Clone, routine: &Routine, line: &Li
         let gh = Gh::at(&clone.folder);
         let policy = Policy::accepted(computer, &gh, clone)?;
         let tasks = Tasks { computer, clone, repo: routine.repo(), url: routine.text("url"), gh: &gh, policy: &policy };
-        Ok(tasks.waiting(|mark| mark == line.mark)?.contains_key(&line.mark)
+        Ok(tasks.waiting(routine.copy(), |mark| mark == line.mark)?.contains_key(&line.mark)
             || line.mark.is_empty() && (a_pull_waits(&gh, &policy)? || target_is_red(clone, routine, &gh, &policy)?))
     };
     pause::on(computer, routine.repo())
@@ -47,8 +47,9 @@ pub struct Tasks<'a> {
 
 impl Tasks<'_> {
     /// How many tasks an agent can take now, by the mark of their line: "" is the line that takes every other task. A task is an
-    /// open issue of a trusted person or of the agents, and no person and no other computer works on it. `wanted` picks the marks.
-    pub fn waiting(&self, wanted: impl Fn(&str) -> bool) -> Result<BTreeMap<String, usize>> {
+    /// open issue of a trusted person or of the agents, and no person, no other computer and no other copy of a constellation
+    /// works on it. `copy` is the letter of the one that asks, and `wanted` picks the marks.
+    pub fn waiting(&self, copy: Option<&str>, wanted: impl Fn(&str) -> bool) -> Result<BTreeMap<String, usize>> {
         let labels = lines::labels(self.clone.text(AZIMUTH)?.as_deref());
         let known = marks(&routines::of(self.computer, self.repo));
         let issues: Vec<Issue> = self.gh.all("/issues?state=open")?;
@@ -61,7 +62,9 @@ impl Tasks<'_> {
         }
         let hands = Hands::open(self.computer, self.repo, self.url)?;
         let held = Locks::of(self.computer, self.repo, "")?.held(&hands)?;
-        let elsewhere = |number: u64| held.iter().any(|lock| !lock.here && lock.name == Some(Name::Issue(number)));
+        let of_another = |agent: &str| routines::load(self.computer, agent).is_ok_and(|agent| agent.copy() != copy);
+        let elsewhere =
+            |number: u64| held.iter().any(|lock| lock.name == Some(Name::Issue(number)) && (!lock.here || of_another(&lock.agent)));
         for (_, mark) in found.into_iter().filter(|(number, _)| !elsewhere(*number)) {
             *count.entry(mark.to_string()).or_default() += 1;
         }

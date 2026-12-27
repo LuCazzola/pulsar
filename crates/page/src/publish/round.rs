@@ -71,6 +71,7 @@ impl Look<'_> {
     /// The repository changed, or a request waits: read it, tell what is strange there, and have the requests done.
     fn come(&mut self, work: &mut dyn Work, fresh: &mut BTreeSet<String>) -> Result<()> {
         let tree = self.here.fetch(&self.blobs())?;
+        self.still_ours(&tree)?; // before any request: the note locks out who has the old secret
         self.tell(&tree)?;
         for (repo, place) in self.places.clone() {
             let folder = format!("{place}/requests/");

@@ -1,6 +1,8 @@
 {
   "answer": ["ask", "head", "value"],
   "job-stop": ["job"],
+  "milestone-way": ["ask", "branch", "next", "number"],
+  "news-close": ["news", "since"],
   "pause": [],
   "set": ["agent", "constellation", "key", "value"]
 }

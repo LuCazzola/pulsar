@@ -14,7 +14,11 @@ use crate::{Computer, Fault, Result, Table, claude_code, fail, files, tables};
 
 /// `[agents.<name>]` holds everywhere. `[constellations.<name>.agents.<name>]` holds in that constellation only, and wins.
 pub const AGENT_KEYS: [&str; 7] = ["harness", "model", "effort", "method", "max_minutes", "max_tasks", "max_tries"];
-pub const CONSTELLATION_KEYS: [&str; 5] = ["schedule", "enabled", "max_rounds", "runs", "prefer"];
+pub const CONSTELLATION_KEYS: [&str; 8] = ["schedule", "enabled", "max_rounds", "runs", "prefer", "finish_line", "task_size", "security"];
+/// How strict the work is: each key with its values, the first one the usual one. `guard::strict` reads the same from a
+/// milestone, and imports no crate of ours, so a test of `run` keeps the two equal.
+pub const STRICT: [(&str, [&str; 2]); 3] =
+    [("finish_line", ["closed", "open"]), ("task_size", ["large", "small"]), ("security", ["listed", "open"])];
 /// What `pulsar constellation` writes there, never `pulsar set`: `order`, the agents of a constellation that this computer
 /// alone has or runs with other agents than its file says, and `removed`, for one that this project leaves out.
 pub const MADE_KEYS: [&str; 3] = ["order", "description", "removed"];
@@ -33,6 +37,8 @@ pub fn own_folder(computer: &Computer, repo: &str) -> PathBuf {
 pub struct Local {
     pub agents: BTreeMap<String, Table>,
     pub constellations: BTreeMap<String, OfConstellation>,
+    /// How many of one constellation run at once at most.
+    pub copies: Option<u64>,
 }
 
 #[derive(Debug, Default)]
@@ -69,16 +75,20 @@ pub fn read(computer: &Computer, repo: &str) -> Result<Local> {
         let fault = table.iter().find_map(|(key, value)| problem(keys, key, value));
         fault.map_or(Ok(()), |fault| Err(Fault::at(&path, format!("[{place}] {fault}"))))
     };
-    if let Some(kind) = given.keys().find(|kind| *kind != "agents" && *kind != "constellations") {
+    if let Some(kind) = given.keys().find(|kind| !["agents", "constellations", "copies"].contains(&kind.as_str())) {
         return Err(Fault::at(
             &path,
             format!(
-                "`{kind}` cannot be set on one machine. It holds [agents.<name>] and [constellations.<name>] only; \
+                "`{kind}` cannot be set on one machine. It holds `copies`, [agents.<name>] and [constellations.<name>] only; \
                  any other setting is the repository's, in .skills/pulsar/config.toml"
             ),
         ));
     }
     let mut out = Local { agents: named("agents", given.get("agents"))?, ..Local::default() };
+    if let Some(value) = given.get("copies") {
+        let number = value.as_u64().filter(|number| *number >= 1);
+        out.copies = Some(number.ok_or_else(|| Fault::at(&path, format!("`copies` is a whole number, 1 or more, not {value}")))?);
+    }
     for (name, table) in &out.agents {
         check(&format!("agents.{name}"), &AGENT_KEYS, table)?;
     }
@@ -102,6 +112,10 @@ pub fn problem(keys: &[&str], key: &str, value: &Value) -> Option<String> {
         return Some(format!("`{key}` cannot be set on one machine, only {}", keys.join(", ")));
     }
     let texts = |value: &Value| value.as_array().filter(|all| all.iter().all(Value::is_string)).cloned();
+    if let Some((_, values)) = STRICT.iter().find(|(strict, _)| *strict == key) {
+        let good = value.as_str().is_some_and(|one| values.contains(&one));
+        return (!good).then(|| format!("`{key}` is `{}` or `{}`, not {}", values[0], values[1], json(value)));
+    }
     let (good, what) = match key {
         "max_minutes" | "max_tasks" | "max_tries" | "max_rounds" | "runs" => {
             (value.as_i64().is_some_and(|number| number >= 1), "a whole number, 1 or more".to_string())

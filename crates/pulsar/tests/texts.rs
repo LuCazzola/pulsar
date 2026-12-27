@@ -5,6 +5,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use github::milestones::Preference;
+
 /// The lines that may name Python: the file, and words of the line. Each is about the version before, or about the project of
 /// somebody else.
 const ABOUT_PYTHON: &[(&str, &str)] = &[("docs/safety.md", "azimuth's `open_ticket.py`")];
@@ -223,4 +225,35 @@ fn the_readme_and_the_changelog_name_the_way_back() {
         let part = if path == "CHANGELOG.md" { &newest } else { &text };
         assert!(part.contains("`pulsar update --back`"), "{path} does not name `pulsar update --back`");
     }
+}
+
+/// A prompt and the texts of a session send it to a part of the protocol by its name, in quotes. Each such part is there.
+#[test]
+fn each_part_of_the_protocol_that_is_named_is_there() {
+    let read = |path: &str| fs::read_to_string(root().join(path)).expect("a text");
+    let protocol = read("templates/pulsar/PROTOCOL.md");
+    let parts: BTreeSet<&str> = protocol
+        .lines()
+        .filter_map(|line| line.strip_prefix("## ").or_else(|| Some(line.strip_prefix("**")?.split_once(".**")?.0)))
+        .collect();
+    let mut texts = vec![("the prompt of a run with a list `prefer`".to_string(), Preference::of(&["Speed".to_string()]).words)];
+    for folder in ["templates/pulsar", "templates/pulsar/agents", "templates/pulsar/methods"] {
+        for entry in fs::read_dir(root().join(folder)).expect("the folder") {
+            let name = entry.expect("an entry").file_name().into_string().expect("a plain name");
+            if name.ends_with(".md") {
+                texts.push((format!("{folder}/{name}"), read(&format!("{folder}/{name}"))));
+            }
+        }
+    }
+    let naming = regex::Regex::new(r#"(?:\b(?:see|follow) "([^"]+)")|(?:"([^"]+)" in the protocol)"#).expect("a pattern");
+    let mut seen = BTreeSet::new();
+    for (path, text) in &texts {
+        for found in naming.captures_iter(text) {
+            let part = found.get(1).or_else(|| found.get(2)).expect("a name").as_str();
+            assert!(parts.contains(part), "{path} names the part \"{part}\", which PROTOCOL.md lacks: {parts:?}");
+            seen.insert(part.to_string());
+        }
+    }
+    // The pattern finds the names, so that the case cannot pass on nothing.
+    assert!(seen.contains("Preferences") && seen.contains("Stuck"), "{seen:?}");
 }

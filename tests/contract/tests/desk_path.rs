@@ -54,6 +54,84 @@ fn an_issue_goes_from_its_claim_to_its_merge() {
     assert_eq!(stage.tip(mine), "", "the merged branch is still there");
 }
 
+/// What a session puts into the scratch folder of its task is there for the next one, also for another agent. A link there
+/// brings nothing with it, and git sees nothing of the folder.
+#[test]
+fn the_next_session_on_a_task_finds_its_scratch_folder() {
+    let stage = Stage::new(world!(&config()));
+    stage.issue(5, bot(), &["ready-for-agent"]);
+    stage.world.github.answer("GET /repos/acme/demo/issues/5/events", 200, json!([]));
+    let mine = "agents/pulsar/builder/issue-5";
+    let claims = format!("git switch -q -c {mine} --no-track origin/{TARGET} && pulsar push");
+    let works = "echo 'x = 1' > list.py && git add list.py && git commit -q -m list && pulsar push";
+    let keeps = "echo measured > \"$PULSAR_SCRATCH/5/note\" && ln -s /etc/hostname \"$PULSAR_SCRATCH/5/link\" && git status --porcelain";
+    let said = stage.session("builder", vec![does(claims), does(keeps), does(works), does("git rev-parse HEAD")]);
+    assert!(said[0].contains("The scratch folder of #5 is ") && said[0].contains("0 kB of 2.0 GB. It is empty"), "{}", said[0]);
+    assert_eq!(said[1].trim(), "", "git sees the folder");
+    let sha = said[3].trim().to_string();
+
+    let open = stage.issue(5, bot(), &["in-review"]);
+    stage.world.github.answer("GET /repos/acme/demo/issues", 200, json!([open]));
+    let pull = Pull {
+        number: 9,
+        branch: mine.into(),
+        sha: sha.clone(),
+        base: TARGET.into(),
+        user: bot(),
+        from: 10,
+        mergeable: true,
+        check: "success",
+    };
+    stage.pulls(&[&pull]);
+    let finds = does("cat \"$PULSAR_SCRATCH/5/note\" && ls \"$PULSAR_SCRATCH/5\"");
+    let said = stage.session("reviewer", vec![stage.reads(&sha), finds]);
+    assert_eq!(said[1].trim(), "measured\nnote");
+
+    // The task is closed, so the next start takes the folder away.
+    let kept = stage.world.path("state/scratch/demo/5");
+    assert!(kept.join("note").is_file(), "{}", kept.display());
+    stage.world.github.answer("GET /repos/acme/demo/issues", 200, json!([]));
+    stage.pulls(&[]);
+    stage.session("builder", vec![does("true")]);
+    assert!(!kept.exists(), "the folder of a closed task stays");
+}
+
+/// A folder that is not kept is said in the record, and never in the place of the report's first line: it says why a session
+/// could not work.
+#[test]
+fn a_blocked_session_says_why_also_when_its_folder_is_not_kept() {
+    let stage = Stage::new(world!(&config().replace("[limits]\n", "[limits]\nscratch_gb = 0.000001\n")));
+    stage.issue(5, bot(), &["ready-for-agent"]);
+    stage.world.github.answer("GET /repos/acme/demo/issues/5/events", 200, json!([]));
+    let claims = format!("git switch -q -c agents/pulsar/builder/issue-5 --no-track origin/{TARGET} && pulsar push");
+    let fills = "head -c 2000 /dev/zero > \"$PULSAR_SCRATCH/5/large\"";
+    let call = |command: &str| json!({"tool": "Bash", "input": {"command": command}});
+    stage.world.plays("builder", json!([{"calls": [call(&claims), call(fills)], "report": "blocked: gh has no login."}]));
+    let ran = stage.world.pulsar(&["run", "demo-builder"]);
+    let record = stage.world.runs("demo-builder").pop().expect("a record");
+    let summary = record["summary"].as_str().expect("a summary");
+    assert!(summary.starts_with("blocked: gh has no login.\n"), "{summary}\n{ran:?}");
+    assert!(summary.contains("\nscratch folder of #5: It holds 2 kB"), "{summary}");
+}
+
+/// The record of a run has a part of a long report only. The lines of the folders are not in that cut.
+#[test]
+fn a_long_report_leaves_the_line_of_the_folder_in_the_record() {
+    let stage = Stage::new(world!(&config().replace("[limits]\n", "[limits]\nscratch_gb = 0.000001\n")));
+    stage.issue(5, bot(), &["ready-for-agent"]);
+    stage.world.github.answer("GET /repos/acme/demo/issues/5/events", 200, json!([]));
+    let claims = format!("git switch -q -c agents/pulsar/builder/issue-5 --no-track origin/{TARGET} && pulsar push");
+    let fills = "head -c 2000 /dev/zero > \"$PULSAR_SCRATCH/5/large\"";
+    let call = |command: &str| json!({"tool": "Bash", "input": {"command": command}});
+    let report = format!("Built the list of #5.\n{}\nLeft: nothing.", "The checks pass on the new head. ".repeat(18));
+    stage.world.plays("builder", json!([{"calls": [call(&claims), call(fills)], "report": report}]));
+    let ran = stage.world.pulsar(&["run", "demo-builder"]);
+    let record = stage.world.runs("demo-builder").pop().expect("a record");
+    let summary = record["summary"].as_str().expect("a summary");
+    assert!(summary.starts_with("Built the list of #5.\n"), "{summary}\n{ran:?}");
+    assert!(summary.contains("\nscratch folder of #5: It holds 2 kB"), "{summary}");
+}
+
 /// In the first half of its time a session takes a next task. The one before needs its pull request first, and the branch of a
 /// rework has one already.
 #[test]
@@ -151,4 +229,27 @@ fn a_block_that_a_person_sets_again_by_hand_is_not_released() {
     assert_eq!(ran.code, Some(0), "{ran:?}");
     let moved = |number: u64| stage.sent("PATCH", &format!("/issues/{number}")).len();
     assert_eq!((moved(5), moved(6), moved(7)), (0, 1, 1), "{ran:?}");
+}
+
+/// A blocked issue whose blocker cannot be read is named with the reason. One that waits for an open issue or a job is not.
+#[test]
+fn unblock_names_each_blocked_issue_whose_blocker_it_cannot_read() {
+    let stage = Stage::new(world!(&config()));
+    let held: Vec<_> = (5..=9).map(|number| stage.issue(number, bot(), &["blocked"])).collect();
+    stage.world.github.answer("GET /repos/acme/demo/issues", 200, json!(held));
+    stage.world.github.answer("GET /repos/acme/demo/issues/1", 200, stage.issue(1, bot(), &[]));
+    let (waits, freed) = ("Blocked by #1. Was: ready-for-agent.", "Unblocked: #1 closed.");
+    stage.comments(5, &[(owner(), "- **Blocked by:** #1")]);
+    stage.comments(6, &[(bot(), waits), (bot(), freed), (owner(), "Hold this one for now.")]);
+    stage.comments(7, &[(stranger(), waits)]);
+    stage.comments(8, &[(bot(), waits)]);
+    stage.comments(9, &[(bot(), "Blocked by job ab12. Was: in-progress.")]);
+    let ran = stage.world.pulsar(&["unblock"]);
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    let named: Vec<&str> = ran.out.lines().filter(|line| line.contains("stays blocked")).collect();
+    assert_eq!(named.len(), 3, "{ran:?}");
+    for (line, number) in named.iter().zip(5..) {
+        assert!(line.contains(&format!("#{number} ")) && line.contains("Blocked by #<n>. Was: ready-for-agent."), "{line}");
+    }
+    assert!((5..=9).all(|number| stage.sent("PATCH", &format!("/issues/{number}")).is_empty()), "{ran:?}");
 }

@@ -11,6 +11,8 @@ const HOURS = Array.from({length: 25}, (_, i) => `${i}:00`);
 const tide = wind => HOURS.map((_, i) => Math.round((2.1 + 1.3 * Math.sin((i - 3) / 12.4 * 6.283) + wind * Math.exp(-(((i - 7) / 5) ** 2))) * 100) / 100);
 const job = (id, name, more) => ({id, name, issue: 0, place: 'attic', state: 'running', note: '', gpus: 1, progress: null, asked: ago(400), started: '', ended: '', hours: 4, most: 6, files: 0, stopping: false, say: [], thinking: false, why: '', ...more});
 const spot = (name, about, more) => ({name, kind: 'ssh', about, jobs: 0, jobs_most: 1, gpus: [{name: 'Example GPU', gb: 24, taken: false}], away: '', needs_login: false, ready: true, ...more});
+// The way of a goal's branch. `set` names what the milestone itself chooses.
+const way = (branch, next, ahead, changes, more) => ({branch, next, main: 'main', usual: 'agents/pulsar/main', ask: 'goal done', set_branch: '', set_next: '', ahead, changes, fault: '', ...more});
 const item = (id, title, text, state, number, media = null, say = []) => ({id, title, text, state, number, url: `${at}issues/${number}`, media, say});
 
 function project() {
@@ -37,18 +39,19 @@ function project() {
         context: ['The agent made the water darker, so that the curve is easy to read in the sun. You wanted to show it to three friends.', 'Their words decide if the dark water stays. Until then, the change is not in the app.']}],
     constellations: [
       c('dream-team', 'Builds what is clear, and answers what is open.', '*-*-* 22:30:00', [agent('planner', {max_minutes: 45, max_tasks: 8}), builder(), agent('reviewer', {model: 'small'}), agent('scientist', {max_minutes: 120, max_tasks: 1}), agent('reviewer-2', {harness: 'ember', model: 'e2', effort: 'deep'})],
-        {first: ['planner'], lines: [{id: 'build', mark: '', agents: ['builder', 'reviewer']}, {id: 'research', mark: 'explore', agents: ['scientist', 'reviewer-2']}], rounds: 3, running: {agent: 'builder', since: ago(24), does: 'Draws the tide curve on the map.', url: at + 'issues/27', restless_until: new Date(Date.now() + 40 * 36e5).toISOString(), stops: ''}}),
+        {first: ['planner'], lines: [{id: 'build', mark: '', agents: ['builder', 'reviewer']}, {id: 'research', mark: 'explore', agents: ['scientist', 'reviewer-2']}], rounds: 3, running: {agent: 'builder', since: ago(24), does: 'Draws the tide curve on the map.', url: at + 'issues/27', branch: 'agents/pulsar/map', restless_until: new Date(Date.now() + 40 * 36e5).toISOString(), stops: ''}}),
       c('task-radar', 'Reads your answers and queues the next tasks.', 'Mon..Fri *-*-* 13:00:00', [agent('planner')], {on: false}),
       c('code-gardeners', 'Keeps the repository healthy.', 'Sun *-*-* 05:00:00', [agent('gardener', {max_minutes: 90}), agent('reviewer')]),
       c('bug-squad', 'Builds and reviews now, without planning.', '', [builder(), agent('reviewer')], {on: false, by_hand: true, loop: ['builder', 'reviewer']})],
     crew: [{id: 'planner', can: 'plan', does: 'Turn milestones into tasks.'}, {id: 'builder', can: 'code', does: 'Implement one issue per pull request.'}, {id: 'reviewer', can: 'review', does: 'Decide whether a pull request merges.'},
       {id: 'scientist', can: 'research', does: 'Answer one open question with experiments.'}, {id: 'reviewer-2', can: 'challenge', does: 'Try to break the result of the scientist.'},
       {id: 'gardener', can: 'code', does: 'Keep the repository healthy.'}], removed: [],
+    goal: {cause: 'you', text: 'Tides without a connection waits for your answer on #18.', since: ago(180), url: at + 'issues/18', old: false},
     milestones: [
-      {number: 2, short: 'Tides without a connection', title: '', plain: 'The tables of the week are on the phone, also at sea.', done_when: ['The app opens in flight mode.', 'The tables renew when the phone is online.', 'Old tables say how old they are.'], done: 22, total: 26, due: day(14), url: at + 'milestone/2'},
-      {number: 3, short: 'A map of the coast', title: '', plain: 'You tap a harbour, and you see its tide.', done_when: ['Forty harbours are on the map.', 'A tap shows the curve of today.'], done: 5, total: 12, due: day(40), url: at + 'milestone/3'},
-      {number: 4, short: 'Warn me', title: '', plain: 'The phone tells you before the water is high.', done_when: ['You choose the height.', 'The warning comes one hour before.'], done: 0, total: 0, due: day(75), url: at + 'milestone/4'}],
-    tasks: [{number: 27, title: 'Draw the tide curve on the map', state: 'in-progress', url: at + 'issues/27'}, {number: 29, title: 'Names of the harbours', state: 'blocked', url: at + 'issues/29'},
+      {number: 2, short: 'Tides without a connection', title: '', plain: 'The tables of the week are on the phone, also at sea.', done_when: ['The app opens in flight mode.', 'The tables renew when the phone is online.', 'Old tables say how old they are.'], done: 22, total: 26, due: day(14), url: at + 'milestone/2', way: way('agents/pulsar/main', 'main', 2, [{number: 30, title: 'The table opens with today', url: at + 'pull/30'}, {number: 28, title: 'Heights in feet, too', url: at + 'pull/28'}])},
+      {number: 3, short: 'A map of the coast', title: '', plain: 'You tap a harbour, and you see its tide.', done_when: ['Forty harbours are on the map.', 'A tap shows the curve of today.'], done: 5, total: 12, due: day(40), url: at + 'milestone/3', way: way('agents/pulsar/map', 'agents/pulsar/main', 1, [{number: 36, title: 'The coast as a map', url: at + 'pull/36'}], {set_branch: 'agents/pulsar/map', ask: 'each change'})},
+      {number: 4, short: 'Warn me', title: '', plain: 'The phone tells you before the water is high.', done_when: ['You choose the height.', 'The warning comes one hour before.'], done: 0, total: 0, due: day(75), url: at + 'milestone/4', way: way('agents/pulsar/main', 'main', null, [])}],
+    tasks: [{number: 27, title: 'Draw the tide curve on the map', state: 'in-progress', url: at + 'issues/27', branch: 'agents/pulsar/map'}, {number: 29, title: 'Names of the harbours', state: 'blocked', url: at + 'issues/29'},
       {number: 32, title: 'Show the wind beside the tide', state: 'ready-for-agent', url: at + 'issues/32'}, {number: 34, title: 'A darker map at night', state: 'ready-for-agent', url: at + 'issues/34'},
       {number: 33, title: 'Does the wind make the forecast better?', state: 'ready-for-agent', url: at + 'issues/33', mark: 'explore'}],
     merged: [{number: 30, title: 'The table opens with today', when: ago(70), url: at + 'pull/30'}, {number: 28, title: 'Heights in feet, too', when: ago(130), url: at + 'pull/28'}],
@@ -98,7 +101,9 @@ function apply(s, b) {
     case 'rank': b.order.forEach((g, i) => g.forEach(n => { s.milestones.find(m => m.number === n).rank = i + 1; })); s.milestones.sort((x, y) => x.rank - y.rank); return 'The ranking is saved.';
     case 'milestone-close': s.milestones = s.milestones.filter(m => m.number !== b.number); return 'The milestone is closed.';
     case 'milestone-due': s.milestones.find(m => m.number === b.number).due = b.due; return 'The date is changed.';
+    case 'milestone-way': { const w = s.milestones.find(m => m.number === b.number).way; Object.assign(w, {set_branch: b.branch, set_next: b.next, ask: b.ask, branch: b.branch || 'agents/pulsar/main', next: b.next || (b.branch ? 'agents/pulsar/main' : 'main'), ahead: 0, changes: [], fault: ''}); return 'Saved. Tasks at work keep their branch.'; }
     case 'ask-about': s.report.flatMap(r => r.items).find(i => i.id === b.item).say.push({who: 'person', text: (b.at == null ? '' : `At ${b.at.toFixed(1)} s: `) + b.text, when: ago(0)}); return 'Your question is there.';
+    case 'news-close': s.troubles = s.troubles.filter(x => x.news !== b.news); return 'It is closed.';
     case 'job-stop': j.stopping = true; LATER.push([Date.now() + 5000, () => Object.assign(j, {state: 'stopped', note: 'the person stopped it on the page', ended: ago(0)})]); return 'It is being stopped.';
     case 'job-ask': j.say.push({who: 'person', text: b.text, when: ago(0)}); j.thinking = true; LATER.push([Date.now() + 4000, () => { j.thinking = false; j.say.push({who: 'agent', text: 'It is on time. The error gets smaller with each step.', when: ago(0)}); }]); return 'The agent reads the log.';
     case 'talk-start': s.talks.push({id: b.talk, about: b.about, wish: b.wish, status: 'thinking', count: 0, ask: null, draft: null, why: ''}); return 'The interview starts.';
@@ -121,8 +126,9 @@ function think(t) {
 export async function connect(kind) {
   const s = project();
   if (kind === 'quiet') { s.asks = []; s.constellations.forEach(c => { c.running = null; }); s.jobs.shift(); Object.assign(s.places[0], {jobs: 0, gpus: []}); }
-  if (kind === 'new') Object.assign(s, {asks: [], constellations: [], milestones: [], tasks: [], merged: [], runs: [], report: [], jobs: [], places: []});
+  if (kind === 'new') Object.assign(s, {asks: [], constellations: [], milestones: [], tasks: [], merged: [], runs: [], report: [], jobs: [], places: [], goal: null});
   if (kind === 'trouble') {
+    s.troubles.push({text: 'This computer took the settings that you changed: protect.paths: added "docs/"', since: ago(120), news: 'settings-taken'});
     Object.assign(s.jobs[0], {note: 'no new line in its log for 3 hours', started: ago(500), say: [{who: 'person', text: 'Does it still work?', when: ago(9)}], why: 'The agent took too long. Ask again.'});
     s.jobs.push(job('j0000000c', 'Tides of the north coast', {issue: 35, state: 'failed', note: 'it was killed: most often it used too much memory', started: ago(300), ended: ago(240)}),
       job('j0000000d', 'Tides of the south coast', {issue: 36, state: 'queued', place: '', note: 'attic has 1 job, its most; harbour cannot be used now: it needs a login'}));
@@ -135,7 +141,7 @@ export async function connect(kind) {
     s.report.forEach(r => { r.line = LONG; r.items.forEach(i => { i.title = i.text = LONG; i.say.forEach(x => { x.text = LONG; }); }); });
     s.constellations.push(...['a', 'b'].map(x => ({...structuredClone(s.constellations[0]), id: `${x}-constellation-with-a-very-long-name`, does: LONG, running: null})));
     const c = s.constellations[0]; c.running.does = LONG; c.agents.push(...['documentation-writer', 'tester'].map(id => ({...c.agents[0], id, model: 'a-model-with-a-very-long-name'})));
-    Object.assign(s.milestones[0], {short: LONG, plain: LONG, done_when: [LONG, LONG]}); s.tasks[0].title = s.merged[0].title = s.runs[0].line = LONG;
+    Object.assign(s.milestones[0], {short: LONG, plain: LONG, done_when: [LONG, LONG]}); s.goal.text = s.tasks[0].title = s.merged[0].title = s.runs[0].line = LONG;
     s.jobs.forEach(x => { x.name = LONG.replaceAll(' ', '-').slice(0, 80); x.note = LONG; x.say = [{who: 'person', text: LONG, when: ago(1)}, {who: 'agent', text: LONG, when: ago(0)}]; }); s.places[0].about = LONG;
   }
   const main = 'example/tidepool', second = `example.${'2'.repeat(32)}/tidepool`, b2 = project();
@@ -160,8 +166,10 @@ export async function connect(kind) {
     },
     // The person merges on GitHub. Here, that takes four seconds.
     opened(n) { setTimeout(() => { s.asks = s.asks.filter(a => a.id !== `merge-${n}`); s.merged.unshift({number: n, title: 'Three changes', when: ago(0), url: `${at}pull/${n}`}); count++; }, 4000); },
-    async send(place, b) {
+    async seal(place, b) { return btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(b)))); },
+    async send(place, id, file) {
       if (kind === 'silent') return;
+      const b = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(file), c => c.charCodeAt(0))));
       setTimeout(() => {
         all[place].results.push({id: b.id, when: ago(0), do: b.do, by: 'example', ...(kind === 'failing' ? {ok: false, text: 'The branch has moved. Look again.'} : {ok: true, text: apply(all[place], b)})}); count++;
       }, 900);

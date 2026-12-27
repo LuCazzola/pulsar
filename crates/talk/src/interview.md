@@ -19,6 +19,8 @@ The interview is done when no branch is open, nothing is assumed in silence, and
 | **Out of scope** | What a reasonable agent would add and must not. |
 | **Decisions** | Every choice with more than one sensible answer: an interface, a format, a library, a name the user will see, what happens on bad input. |
 | **Limits** | What must not change: a public interface, a file format, a dependency, a performance bound. |
+| **How to work** | The usual values hold: finish line `closed`, task size `large`, security `listed`. Ask only when the goal needs another, and write only that one. |
+| **Branch** | One question for all three, the usual answer first: the work collects on `agents/pulsar/main`, goes into the default branch, and you are asked when the goal is done. That answer writes no line. Another one writes `Branch: agents/pulsar/<name>`, `Next: agents/pulsar/<name>` or `Ask: each change` or `Ask: never` as the last lines of the milestone. |
 | **Order** | What must exist first, and a due date. The agents follow the owner's ranking on the control page. A new milestone has no rank: it comes after the ranked ones, by due date. |
 
 Push back on a vague answer before you go on. When two answers contradict each other, say so and ask which one holds.

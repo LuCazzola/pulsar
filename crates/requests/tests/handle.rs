@@ -17,6 +17,7 @@ use base::{Computer, Fault, files, sync};
 use github::{Gh, Policy};
 use guard::trust::Account;
 use jiff::{SignedDuration, Timestamp};
+use page::secret::{Keys, Secret};
 use requests::inbox::{Came, Letter, StateFiles};
 use requests::{Desk, Offer, PageLock};
 use serde_json::{Value, json};
@@ -24,6 +25,8 @@ use talk::Talks;
 
 const URL: &str = "https://github.com/acme/demo.git";
 const CHILD: &str = "PULSAR_TEST_REQUESTS";
+/// The person's secret of the page, as `page.key` holds it.
+const SECRET: &str = "82SM6ETN8NV5GG3TE7K88T57ESMYHP";
 const FOLDER: &str = "acme/demo/requests/";
 const CONFIG: &str = "version = \"0.3.22\"\n[identity]\ngithub_app = \"pulsar-acme-demo\"\n[sandbox]\nbash_sandbox = true\n\
                       allowed_domains = [\"github.com\"]\ndeny_read = [\"~\"]\nverified = \"2026-12-24\"\n[schedule]\ntimezone = \"Europe/Rome\"\n\
@@ -66,6 +69,7 @@ impl Place {
         place.program("bin/gh", &stand_in("gh-of-requests", place.0.path()));
         place.program("state/bin/pulsar", &format!("#!/bin/sh\nprintf '%s|' \"$@\" >> '{}'\n", place.at("started").display()));
         place.write("state/setup/demo.json", r#"{"ready": "2026-12-24"}"#);
+        place.write("config/page.key", SECRET);
         for (name, can) in [("planner", "plan"), ("builder", "code"), ("runner", "code")] {
             let text = format!("---\nname: {name}\ncan: {can}\nmodel: opus\neffort: high\nmax_minutes: 5\n---\nYou work as {name}.\n");
             place.write(&format!("config/demo/agents/{name}.md"), &text);
@@ -250,8 +254,8 @@ fn nightly() -> Value {
 
 // --- the process of a look ----------------------------------------------------
 
-/// The letters of a test, in place of the state repository.
-struct Letters(Vec<Value>);
+/// The letters of a test, in place of the state repository. Each is sealed as a device does it, unless it says `plain`.
+struct Letters(Vec<Value>, Keys);
 
 impl StateFiles for Letters {
     fn under(&self, folder: &str, since: Timestamp) -> base::Result<Vec<Letter>> {
@@ -275,7 +279,15 @@ impl StateFiles for Letters {
         let text = self.0.iter().find(|one| one["path"] == letter.path.as_str()).and_then(|one| one["text"].as_str());
         match text {
             Some("unreadable") => Err(Fault::new("git: a broken object")),
-            text => Ok(text.map(|text| text.as_bytes().to_vec()).filter(|text| text.len() <= most)),
+            text => {
+                let found = self.0.iter().find(|one| one["path"] == letter.path.as_str()).expect("it was listed");
+                let name = letter.path.strip_prefix(FOLDER).and_then(|name| name.strip_suffix(".json")).unwrap_or_default();
+                let file = text.map(|text| match found["plain"] == true {
+                    true => text.as_bytes().to_vec(),
+                    false => self.1.seal_request("acme/demo", name, text.as_bytes()).expect("sealed"),
+                });
+                Ok(file.filter(|file| file.len() <= most))
+            }
         }
     }
 }
@@ -305,7 +317,8 @@ fn a_look_in_a_process_of_its_own() {
     let computer = Arc::new(computer);
     let talks = Talks::of(&computer, "demo", URL);
     let desk = Desk { computer: &computer, repo: "demo", policy: &policy, offers: &offers, talks: &talks };
-    let letters = Letters(wish["letters"].as_array().expect("letters").clone());
+    let keys = Secret::from_code(SECRET).expect("a secret").keys();
+    let letters = Letters(wish["letters"].as_array().expect("letters").clone(), keys);
     let alone = PageLock::hold(&computer, false).expect("the lock").expect("nobody else looks");
     let end = match desk.handle(&alone, &letters, FOLDER) {
         Ok(handled) => json!([handled.gone, handled.github]),
@@ -391,6 +404,44 @@ impl Place {
     fn rows_or_none(&self) -> Vec<Value> {
         if self.at("state/page/demo/results.json").exists() { self.rows() } else { Vec::new() }
     }
+}
+
+#[test]
+fn a_request_without_the_seal_of_this_computer_is_refused_and_its_words_go_nowhere() {
+    let place = Place::new();
+    let words = "words-of-a-thief";
+    let pause = request("pause", json!({}));
+    let id = pause["id"].as_str().expect("an id");
+    let other = Secret::from_code(SECRET).expect("a secret").keys();
+    let hex = |place: &str, id: &str| other.seal_request(place, id, pause.to_string().as_bytes()).expect("sealed");
+    assert!(other.open_request("acme/demo", id, &hex("acme/demo", id)).is_some());
+    for (folder, name) in [("acme/other", id), ("acme/demo", "00000000-9999-4000-8000-000000000000")] {
+        assert!(other.open_request("acme/demo", id, &hex(folder, name)).is_none(), "{folder} {name}");
+    }
+    let mut plain = sent(&pause);
+    plain["plain"] = true.into();
+    plain["text"] = words.into();
+    let refused = |plain: &Value, why: &str| {
+        place.look(std::slice::from_ref(plain));
+        let row = place.rows().last().expect("a result").clone();
+        assert!(row["ok"] == false && row["text"].as_str().is_some_and(|said| said.contains(why)), "{why}: {row}");
+        assert!(!place.at("state/paused/demo").exists());
+        for file in ["results.json", "requests.log", "trouble.json"] {
+            assert!(!place.text(&format!("state/page/demo/{file}")).contains(words), "{file}");
+        }
+        fs::remove_file(place.at("state/page/demo/seen.json")).expect("the ids that are known");
+    };
+    refused(&plain, "It is not sealed");
+    plain["text"] = format!("PSL1{words}{words}{words}").into();
+    refused(&plain, "not sealed with this computer's secret");
+    // With no secret, or a damaged file of it, a request that is good in all else is not done either.
+    plain = sent(&pause);
+    for (content, why) in [("82SM6", "is damaged"), ("changed\n", "was changed on another computer"), ("", "is damaged")] {
+        place.write("config/page.key", content);
+        refused(&plain, why);
+    }
+    fs::remove_file(place.at("config/page.key")).expect("the secret");
+    refused(&plain, "has no secret");
 }
 
 #[test]
@@ -976,6 +1027,22 @@ fn a_job_of_this_project_is_stopped_also_in_a_pause() {
 }
 
 #[test]
+fn news_is_closed_from_the_page_and_a_stop_is_not() {
+    let place = Place::new();
+    let then = "2026-12-01T00:00:00Z";
+    let notes = json!({"settings-taken": {"text": "This computer took them.", "since": then, "news": true},
+                       "build": {"text": "no state", "since": then}});
+    place.write("state/page/demo/trouble.json", &notes.to_string());
+    let close = |key: &str, since: &str| json!({"news": key, "since": since});
+    place.is_refused("news-close", close("build", then), "That is not news");
+    place.is_refused("news-close", close("settings-taken", "2026-12-02T00:00:00Z"), "changed after you saw it");
+    assert_eq!(place.json("state/page/demo/trouble.json"), notes);
+    place.is_done("news-close", close("settings-taken", then), "It is closed.");
+    assert_eq!(place.json("state/page/demo/trouble.json"), json!({"build": {"text": "no state", "since": then}}));
+    place.is_done("news-close", close("settings-taken", then), "It is closed.");
+}
+
+#[test]
 fn a_planner_starts_after_the_quiet_time_and_only_when_nothing_holds_it() {
     let place = Place::new();
     assert!(!place.planner_soon(), "nothing came from the page");
@@ -1040,4 +1107,33 @@ fn the_words_of_a_person_are_written_as_before() {
     let ours = json!({"changes": place.changes(), "declined": file("declined"), "questions": questions, "results": results, "log": log});
     let fixed: Value = serde_json::from_str(include_str!("fixed/words.json")).expect("JSON");
     assert_eq!(ours, fixed);
+}
+
+#[test]
+fn the_branches_of_a_goal_are_written_at_the_end_of_its_text() {
+    let place = Place::new();
+    let keys = json!({"number": 3, "branch": "agents/pulsar/rust", "next": "", "ask": "never"});
+    place.is_done("milestone-way", keys, "Saved. Tasks at work keep their branch.");
+    let text = json!({"description": "A user can save it.\n\nBranch: agents/pulsar/rust\nAsk: never"});
+    assert_eq!(place.writes(), [("PATCH milestones/3".to_string(), text)]);
+}
+
+#[test]
+fn branches_that_cannot_be_chosen_are_refused_and_nothing_is_written() {
+    let place = Place::new();
+    let mut answers = place.json("answers.json");
+    answers["GET /repos/acme/demo/milestones/4"]["state"] = "closed".into();
+    place.write("answers.json", &answers.to_string());
+    let way = |number: u64, branch: &str, next: &str| json!({"number": number, "branch": branch, "next": next, "ask": "goal done"});
+    for (keys, why) in [
+        (way(4, "agents/pulsar/rust", ""), "closed"),
+        (way(1, "agents/pulsar/rust", ""), "pulsar's own"),
+        (way(3, "agents/pulsar/rust", "agents/pulsar/rust"), "names the branch"),
+        (way(3, "", "agents/pulsar/night"), "a branch of its own"),
+        (way(3, "agents/pulsar/main", "agents/pulsar/night"), "a branch of its own"),
+    ] {
+        let (ok, said) = place.does_one("milestone-way", keys.clone());
+        assert!(!ok && said.contains(why), "{keys}: {said}");
+    }
+    assert_eq!(place.writes(), []);
 }

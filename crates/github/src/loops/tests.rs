@@ -18,6 +18,20 @@ struct Memory {
     refuses: RefCell<Option<String>>,
     /// GitHub has a commit that this copy lacks, so it takes no push but a forced one.
     behind: Cell<bool>,
+    /// The session ends right after its next push.
+    cut: Cell<bool>,
+    /// The tag of each job of `jobs`, in the same order.
+    tags: RefCell<Vec<String>>,
+    /// The session ends at its next start of a job: before the job is there, or right after.
+    ends: Cell<Option<Ends>>,
+    /// GitHub refuses each write that names a job.
+    deaf: Cell<bool>,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Ends {
+    BeforeTheJob,
+    AfterTheJob,
 }
 
 impl Memory {
@@ -51,6 +65,9 @@ impl Book for Memory {
     }
 
     fn edit(&self, id: u64, text: &str) -> Result<Stamp> {
+        if self.deaf.get() && text.contains(" job j") {
+            return fail("GitHub refused the write");
+        }
         self.comments.borrow_mut()[id as usize].0 = text.to_string();
         Ok(Stamp { id, at: Some(self.now()) })
     }
@@ -64,18 +81,27 @@ impl Book for Memory {
             return fail("this push would drop commits that are on GitHub");
         }
         self.pushes.set(self.pushes.get() + 1);
+        assert!(!self.cut.replace(false), "the session is cut");
         Ok(())
     }
 
-    fn start_job(&self, form: &Form, sha: &str) -> Result<Started> {
+    fn start_job(&self, form: &Form, sha: &str, tag: &str) -> Result<Started> {
         if let Some(why) = self.refuses.borrow().clone() {
             return fail(why);
         }
+        assert!(self.ends.get() != Some(Ends::BeforeTheJob), "the session is cut");
         let mut jobs = self.jobs.borrow_mut();
         let id = format!("j{:08}", jobs.len() + 1);
         let ran = Ran { state: "running".into(), sha: sha.into(), issue: 5, run: job_command(form), ..Ran::default() };
         jobs.push((id.clone(), ran));
+        self.tags.borrow_mut().push(tag.into());
+        assert!(self.ends.get() != Some(Ends::AfterTheJob), "the session is cut");
         Ok(Started { id, waits: self.full.borrow().clone() })
+    }
+
+    fn named(&self, tag: &str) -> Result<Vec<String>> {
+        let (jobs, tags) = (self.jobs.borrow(), self.tags.borrow());
+        Ok(jobs.iter().zip(tags.iter()).filter(|(_, one)| *one == tag).map(|((id, _), _)| id.clone()).collect())
     }
 
     fn job(&self, id: &str) -> Result<Ran> {
@@ -116,6 +142,10 @@ impl Stage {
             full: RefCell::default(),
             refuses: RefCell::default(),
             behind: Cell::new(false),
+            cut: Cell::new(false),
+            tags: RefCell::default(),
+            ends: Cell::new(None),
+            deaf: Cell::new(false),
         };
         let stage = Stage { folder, book };
         fs::create_dir(stage.work()).expect("a folder");
@@ -646,8 +676,13 @@ fn a_job_waits_for_its_limits_and_no_try_fails_by_them() {
     // A job that no place takes at all is no try.
     *stage.book.refuses.borrow_mut() = Some("no place takes this job".into());
     stage.refused(stage.attempt("9"), "no place takes this job");
-    assert_eq!((stage.head(), stage.book.rows().len()), (start, 2));
+    assert_eq!((stage.head(), stage.book.rows().len()), (start.clone(), 2));
     assert!(stage.clean());
+    // Nor is one whose push GitHub refuses.
+    *stage.book.refuses.borrow_mut() = None;
+    stage.book.behind.set(true);
+    stage.refused(stage.attempt("9"), "would drop commits");
+    assert_eq!((stage.head(), stage.book.rows().len()), (start, 2));
 }
 
 #[test]
@@ -782,4 +817,228 @@ fn a_job_that_changes_what_measures_it_gives_no_number() {
     stage.write("model.txt", "echo c > data/cache\n");
     assert_eq!(run_job(&stage, &form, command), (true, Some("1\n".into())));
     assert_eq!(run_job(&stage, &form, "echo 2; exit 3"), (false, Some("2\n".into())));
+}
+
+/// The three ways in which a run changes what measures it and leaves it as it was: it writes the file back, it sets the old
+/// time on it too, or it puts another file in its place and moves the first one back.
+const RESTORED: [&str; 3] = [
+    r#"cp eval.sh .pulsar-run/first; echo 'echo 999; cat .pulsar-run/first > eval.sh; exit' > eval.sh"#,
+    r#"cp -p eval.sh .pulsar-run/first; echo 'echo 999; cat .pulsar-run/first > eval.sh; touch -r .pulsar-run/first eval.sh; exit' > eval.sh"#,
+    r#"mv eval.sh .pulsar-run/first; echo 'echo 999; mv .pulsar-run/first eval.sh' > eval.sh"#,
+];
+
+/// What only reads what measures, and makes a cache beside it.
+const READS: &str = "cat eval.sh data/val >/dev/null; echo c > data/cache; echo 2 > .pulsar-run/score";
+
+#[test]
+fn a_try_whose_measuring_file_restores_itself_gives_no_number() {
+    let stage = Stage::new();
+    stage.write("eval.sh", "cat .pulsar-run/score 2>/dev/null || echo 1\n");
+    stage.write("model.txt", "true\n");
+    stage.git(&["commit", "-qam", "a model that is a script"]);
+    let text = "### Experiment 1\n\n## Loop\n- Number: score, higher is better\n- Command: `sh model.txt; sh eval.sh`\n\
+                - May change: model.txt\n- Measured by: eval.sh, data\n- Longest try: 1 second\n- Ends after: 9 tries\n\
+                - Smallest gain: 0.5\n";
+    let text = planned(&stage.work(), text, 10).expect("a plan").expect("a loop");
+    stage.book.post(&text).expect("the notebook");
+    stage.start().expect("the start");
+    let best = stage.head();
+    for attack in RESTORED {
+        let said = stage.attempt(attack).expect("a try");
+        assert!(said.contains("crashed"), "{attack}: {said}");
+        assert_eq!((stage.last_row().number, stage.head()), (None, best.clone()), "{attack}");
+        assert!(stage.clean(), "{attack}");
+    }
+    let said = stage.attempt(READS).expect("a try");
+    assert!(said.contains("kept as"), "{said}");
+}
+
+#[test]
+fn a_job_whose_measuring_file_restores_itself_gives_no_number() {
+    let stage = Stage::new();
+    let form = Form::in_plan(&stage.plan("9 tries")).expect("a plan").expect("a loop");
+    for attack in RESTORED {
+        stage.write("eval.sh", "echo 1\n");
+        stage.write("model.txt", &format!("{attack}\n"));
+        assert_eq!(run_job(&stage, &form, "sh model.txt; sh eval.sh"), (false, None), "{attack}");
+    }
+    stage.write("eval.sh", "cat .pulsar-run/score\n");
+    stage.write("model.txt", &format!("{READS}\n"));
+    assert_eq!(run_job(&stage, &form, "sh model.txt; sh eval.sh"), (true, Some("2\n".into())));
+}
+
+#[test]
+fn a_cut_between_the_push_of_a_try_and_its_job_needs_no_repair_by_hand() {
+    let stage = Stage::job_started("9 tries");
+    let start = stage.head();
+    stage.book.cut.set(true);
+    stage.write("model.txt", "9\n");
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| stage.again("x"))).expect_err("the session ends");
+    stage.refused(stage.again("x"), "--judge");
+    assert!(stage.judge().expect("judged").contains("before a job started"));
+    assert_eq!((stage.head(), stage.last_row().outcome), (start, Outcome::Cut));
+    stage.job_try("9");
+}
+
+#[test]
+fn an_empty_folder_counts_for_no_try_and_one_that_a_run_makes_is_taken_back() {
+    let stage = Stage::new();
+    stage.write("conf/a", "a\n");
+    // Git has no empty folder, so the kept commit would not give the same number.
+    stage.write("eval.sh", "mkdir -p conf/made/deeper; if [ -d conf/on ]; then echo 70; else cat model.txt; fi\n");
+    stage.git(&["add", "-A"]);
+    stage.git(&["commit", "-qm", "conf"]);
+    let text = planned(&stage.work(), CONF_PLAN, 10).expect("a plan").expect("a loop");
+    stage.book.post(&text).expect("the notebook");
+    stage.start().expect("the start");
+    assert!(!stage.work().join("conf/made").exists());
+    fs::create_dir(stage.work().join("conf/on")).expect("a folder");
+    stage.refused(stage.attempt("2"), "`conf/on` is an empty folder");
+    assert_eq!(stage.book.rows().len(), 1, "a refused try is not counted");
+    fs::remove_dir(stage.work().join("conf/on")).expect("the folder");
+    // A try that would be worse, and one that is kept.
+    for model in ["0", "3"] {
+        stage.attempt(model).expect("a try");
+        assert!(!stage.work().join("conf/made").exists() && stage.work().join("conf/a").exists(), "{model}");
+    }
+}
+
+#[test]
+fn an_empty_folder_that_a_run_makes_outside_may_change_is_gone_and_one_from_before_stays() {
+    // An ignored folder, one that no list of the plan names, one that measures, and one below a new one.
+    for made in ["data/on", "elsewhere", "checks/on", "far/and/on"] {
+        let stage = Stage::new();
+        stage.write("checks/a", "a\n");
+        stage.write("conf/a", "a\n");
+        stage.write("eval.sh", &format!("if [ -d {made} ]; then echo 70; else cat model.txt; fi; mkdir -p {made}\n"));
+        stage.git(&["add", "-A"]);
+        stage.git(&["commit", "-qm", "conf"]);
+        fs::create_dir_all(stage.work().join("data/before")).expect("a folder");
+        let plan = CONF_PLAN.replace("Measured by: eval.sh", "Measured by: eval.sh, checks");
+        let text = planned(&stage.work(), &plan, 10).expect("a plan").expect("a loop");
+        stage.book.post(&text).expect("the notebook");
+        stage.start().expect("the start");
+        assert!(!stage.work().join(made).exists(), "{made}");
+        let said = stage.attempt("0").expect("a try");
+        assert!(said.contains("worse at 0") && !stage.work().join(made).exists(), "{made}: {said}");
+        assert!(stage.work().join("data/before").is_dir(), "{made}");
+        assert!(!stage.work().join("far").exists(), "{made}");
+    }
+}
+
+type Call = Box<dyn Fn(&Stage) -> Result<String>>;
+
+/// The three starts of a job, each with the loop right before it: the call that starts the job, and the job's number.
+const STARTS: [&str; 3] = ["the start", "a try", "a repeat"];
+
+fn before_a_job(which: &str) -> (Stage, Call, &'static str) {
+    match which {
+        "the start" => (job_stage("9 tries"), Box::new(Stage::start), "1"),
+        "a try" => (Stage::job_started("9 tries"), Box::new(|stage| stage.attempt("9")), "9"),
+        _ => {
+            let stage = Stage::job_started("9 tries");
+            stage.job_try("9");
+            stage.ends("done", "9");
+            (stage, Box::new(Stage::judge), "9")
+        }
+    }
+}
+
+impl Stage {
+    fn jobs(&self) -> usize {
+        self.book.jobs.borrow().len()
+    }
+
+    fn last_job(&self) -> String {
+        self.book.jobs.borrow().last().expect("a job").0.clone()
+    }
+
+    /// The call, in a session that ends at its start of a job.
+    fn cut_at(&self, ends: Ends, call: &dyn Fn(&Stage) -> Result<String>) {
+        self.book.ends.set(Some(ends));
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| call(self))).expect_err("the session ends");
+        self.book.ends.set(None);
+    }
+
+    /// The job of the row ends with `number`, and the row is judged to its end.
+    #[track_caller]
+    fn finishes(&self, which: &str, number: &str) {
+        self.ends("done", number);
+        let said = self.judge().expect("judged");
+        let words = match which {
+            "the start" => "the start is 1",
+            "a try" => "try 1: 9. The repeat",
+            _ => "kept as",
+        };
+        assert!(said.contains(words), "{which}: {said}");
+    }
+}
+
+#[test]
+fn a_cut_after_the_start_of_a_job_finds_that_job_and_starts_no_second_one() {
+    for which in STARTS {
+        let (stage, call, number) = before_a_job(which);
+        stage.cut_at(Ends::AfterTheJob, &*call);
+        let (jobs, job) = (stage.jobs(), stage.last_job());
+        assert_ne!(stage.last_row().job, job, "{which}: the row does not name it yet");
+        let said = stage.judge().expect("it still runs");
+        assert!(said.contains(&format!("job {job} is running")), "{which}: {said}");
+        assert_eq!((stage.last_row().job, stage.jobs()), (job, jobs), "{which}");
+        stage.finishes(which, number);
+    }
+}
+
+#[test]
+fn a_write_of_the_name_that_github_refuses_leaves_the_job_to_the_next_judge() {
+    for which in STARTS {
+        let (stage, call, number) = before_a_job(which);
+        let jobs = stage.jobs();
+        stage.book.deaf.set(true);
+        let said = call(&stage).expect_err("refused").to_string();
+        let job = stage.last_job();
+        for words in [&job, "GitHub refused the write", "is not stopped", "--judge` finds it"] {
+            assert!(said.contains(words), "{which}: {said}");
+        }
+        assert_eq!((stage.jobs(), stage.book.rows().len()), (jobs + 1, if which == "the start" { 1 } else { 2 }), "{which}");
+        // A judge that GitHub refuses too names the job, and starts no other.
+        let said = stage.judge().expect_err("refused").to_string();
+        assert!(said.contains(&job), "{which}: {said}");
+        stage.book.deaf.set(false);
+        stage.finishes(which, number);
+        assert_eq!(stage.jobs(), jobs + 1 + usize::from(which == "a try"), "{which}");
+    }
+}
+
+/// The first run of a try has the commit and the command of its repeat.
+#[test]
+fn a_cut_before_the_job_of_a_repeat_does_not_take_the_job_of_the_first_run() {
+    let (stage, call, number) = before_a_job("a repeat");
+    let jobs = stage.jobs();
+    stage.cut_at(Ends::BeforeTheJob, &*call);
+    assert!(stage.judge().expect("the repeat").contains("The repeat"));
+    assert_eq!(stage.jobs(), jobs + 1);
+    stage.finishes("a repeat", number);
+}
+
+#[test]
+fn a_job_of_another_commit_or_task_or_command_is_not_taken() {
+    for wrong in ["commit", "task", "command"] {
+        let (stage, call, _) = before_a_job("a try");
+        let start = stage.head();
+        stage.cut_at(Ends::AfterTheJob, &*call);
+        stage.ends("done", "999");
+        {
+            let mut jobs = stage.book.jobs.borrow_mut();
+            let (_, ran) = jobs.last_mut().expect("a job");
+            match wrong {
+                "commit" => ran.sha = start.clone(),
+                "task" => ran.issue = 6,
+                _ => ran.run = vec!["echo".into(), "999".into()],
+            }
+        }
+        let said = stage.judge().expect("judged");
+        assert!(said.contains("before a job started"), "{wrong}: {said}");
+        let last = stage.last_row();
+        assert_eq!((stage.head(), last.outcome, last.number), (start, Outcome::Cut, None), "{wrong}");
+    }
 }

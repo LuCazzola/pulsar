@@ -9,6 +9,7 @@ use github::data::Milestone;
 use github::milestones::{file_of, fill_the_bucket, left_by_the_person, ranking, words_in};
 use github::way::{self, Collection, Watching};
 use github::{Gh, Policy};
+use guard::strict::{self, Chosen};
 use guard::trust::Standing;
 use serde_json::json;
 
@@ -17,6 +18,14 @@ const NOTE_DAYS: i64 = 3;
 /// How much of a title a line has, in signs.
 const TITLE: usize = 60;
 const ALL: &str = "/milestones?state=all";
+
+/// A line about a milestone, as the control page keeps it.
+enum Told {
+    /// It happened and it is over.
+    News(String),
+    /// The person still has to do something.
+    Stop(String),
+}
 
 /// The milestones as they were before the session, or why GitHub did not say.
 pub(crate) struct Goals(Result<Vec<Milestone>>, Option<Watching>);
@@ -43,6 +52,37 @@ impl Goals {
     /// The owner's order, "" when it is not known or there is none.
     pub fn ranking(&self) -> String {
         self.0.as_deref().map(ranking).unwrap_or_default()
+    }
+
+    /// How strict the work is, in the words of a prompt: each value and who set it. `own` is what the constellation sets. A
+    /// milestone that sets others is named for its tasks.
+    pub fn strictness(&self, own: &Chosen) -> String {
+        let usual: Vec<String> = strict::RULES
+            .iter()
+            .map(|rule| {
+                let (value, by) = rule.holds(&Chosen::new(), own);
+                format!("{}: {value} (from {by})", rule.name)
+            })
+            .collect();
+        let mut said = vec![format!("How strict the work is: {}.", usual.join(", "))];
+        for one in self.0.iter().flatten().filter(|one| !is_closed(one)) {
+            let by = one.creator.as_ref();
+            let (kind, login) = by.map_or(("", ""), |by| (by.kind.as_str(), by.login.as_str()));
+            let title = title_of(one);
+            match strict::set_by(kind, login, one.description.as_deref().unwrap_or("")) {
+                Ok(chosen) if chosen.is_empty() => {}
+                Ok(chosen) => {
+                    let theirs: Vec<String> = strict::RULES
+                        .iter()
+                        .filter(|rule| chosen.contains_key(rule.key))
+                        .map(|rule| format!("{}: {}", rule.name, rule.holds(&chosen, own).0))
+                        .collect();
+                    said.push(format!("For a task of the milestone \"{title}\", the milestone sets {}.", theirs.join(", ")));
+                }
+                Err(fault) => said.push(format!("The text of the milestone \"{title}\" has a line that cannot be read: {fault}.")),
+            }
+        }
+        said.join(" ")
     }
 
     /// The goals that collect on a branch of their own, in the words of a prompt, "" without one. With `keeps` each such
@@ -89,7 +129,7 @@ impl Goals {
                 return Vec::new();
             }
         };
-        let mut lines: Vec<(u64, String)> = Vec::new();
+        let mut lines: Vec<(u64, Told)> = Vec::new();
         for old in before {
             let new = after.iter().find(|new| new.number == old.number);
             if let Some(what) = change(old, new, left_by_the_person(computer, old).as_ref()) {
@@ -98,18 +138,20 @@ impl Goals {
                 let words = what.words;
                 lines.push((
                     old.number,
-                    format!("The milestone \"{title}\" {words} while the {agent} worked. GitHub does not say who did it. If it was not you, {end}"),
+                    Told::News(format!(
+                        "The milestone \"{title}\" {words} while the {agent} worked. GitHub does not say who did it. If it was not you, {end}"
+                    )),
                 ));
             }
             if let Some(new) = new {
                 match way::disown(computer, old, new) {
                     Ok(true) => lines.push((
                         old.number,
-                        format!(
+                        Told::News(format!(
                             "The choice of a branch in the milestone \"{}\" changed while the {agent} worked, so it counts for \
                              nothing. If it was you, set it with `pulsar milestone edit`.",
                             title_of(old)
-                        ),
+                        )),
                     )),
                     Ok(false) => {}
                     Err(fault) => computer.warn(format!("a changed choice of a branch could not be noted: {fault}")),
@@ -132,13 +174,24 @@ impl Goals {
                 Err(fault) => computer.warn(format!("it is not known who made a new milestone, so it stays open: {fault}")),
             }
         }
-        for (number, line) in &lines {
-            if let Err(fault) = trouble::note(computer, routine.repo(), &format!("milestone-{number}"), line, Some(NOTE_DAYS)) {
-                computer.warn(format!("the page does not show this: {line} {fault}"));
-            }
-        }
-        lines.into_iter().map(|(_, line)| line).collect()
+        keep(computer, routine.repo(), lines)
     }
+}
+
+/// Note each line for the control page, and give its words.
+fn keep(computer: &Computer, repo: &str, lines: Vec<(u64, Told)>) -> Vec<String> {
+    let note = |(number, told): (u64, Told)| {
+        let key = format!("milestone-{number}");
+        let (noted, line) = match told {
+            Told::News(line) => (trouble::news(computer, repo, &key, &line, NOTE_DAYS), line),
+            Told::Stop(line) => (trouble::note(computer, repo, &key, &line, Some(NOTE_DAYS)), line),
+        };
+        if let Err(fault) = noted {
+            computer.warn(format!("the page does not show this: {line} {fault}"));
+        }
+        line
+    };
+    lines.into_iter().map(note).collect()
 }
 
 struct Change {
@@ -171,12 +224,17 @@ fn put_back(old: &Milestone, folder: &Path) -> String {
     }
 }
 
-fn close(gh: &Gh, new: &Milestone, agent: &str) -> String {
-    let made = format!("The {agent} made the milestone \"{}\". Only you make milestones", title_of(new));
-    let closed: Result<_> = gh.patch(&format!("/milestones/{}", new.number), &json!({"state": "closed"}));
+fn close(gh: &Gh, new: &Milestone, agent: &str) -> Told {
+    let closed = gh.patch(&format!("/milestones/{}", new.number), &json!({"state": "closed"}));
+    closing(&title_of(new), agent, closed.map(drop))
+}
+
+/// What the person is told of a milestone that an agent made. One that stays open waits for them.
+fn closing(title: &str, agent: &str, closed: Result<()>) -> Told {
+    let made = format!("The {agent} made the milestone \"{title}\". Only you make milestones");
     match closed {
-        Ok(_) => format!("{made}, so pulsar closed it"),
-        Err(fault) => format!("{made}. Pulsar could not close it, so close it on GitHub: {}", fault.first_line()),
+        Ok(()) => Told::News(format!("{made}, so pulsar closed it")),
+        Err(fault) => Told::Stop(format!("{made}. Pulsar could not close it, so close it on GitHub: {}", fault.first_line())),
     }
 }
 
@@ -214,5 +272,51 @@ mod tests {
         let theirs = words_in(&one("Other.", "open"));
         assert!(change(&open, Some(&one("Other.", "open")), Some(&theirs)).is_none(), "the person wrote it with pulsar");
         assert!(change(&open, Some(&one("Third.", "open")), Some(&theirs)).is_some(), "somebody wrote after the person");
+    }
+
+    #[test]
+    fn a_milestone_that_could_not_be_closed_is_a_stop() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let at = folder.path();
+        let systemd = base::systemd::Systemd { units: at.join("units"), live: false };
+        let computer = Computer::at(at, at.join("state"), at.join("config"), systemd, vec![]);
+        let lines = vec![(1, closing("Shut", "planner", Ok(()))), (2, closing("Open", "planner", Err(Fault::new("refused"))))];
+        let said = keep(&computer, "demo", lines);
+        let news: Vec<String> = trouble::news_of(&computer, "demo").into_keys().collect();
+        assert_eq!(news, [trouble::as_kept(&said[0])]);
+        assert_eq!(trouble::noted(&computer, "demo").len(), 2);
+        assert!(said[1].ends_with("close it on GitHub: refused"), "{}", said[1]);
+    }
+
+    #[test]
+    fn a_prompt_names_each_value_and_who_set_it() {
+        let by = |kind: &str| Some(guard::trust::Account { kind: kind.into(), login: "sam".into(), ..Default::default() });
+        let one = |title: &str, text: &str, kind: &str| Milestone {
+            title: title.into(),
+            description: Some(text.into()),
+            creator: by(kind),
+            ..Milestone::default()
+        };
+        let goals = Goals(
+            Ok(vec![
+                one("Export", "## How to work\n- Finish line: open. It grows.\n", "User"),
+                one("Quiet", "Text.", "User"),
+                one("Made by an app", "## How to work\n- Security: open\n", "Bot"),
+            ]),
+            None,
+        );
+        let said = goals.strictness(&Chosen::from([("security".into(), "open".into())]));
+        assert_eq!(
+            said,
+            "How strict the work is: Finish line: closed (from pulsar), Task size: large (from pulsar), Security: open (from the \
+             constellation). For a task of the milestone \"Export\", the milestone sets Finish line: open."
+        );
+    }
+
+    /// `base` checks a constellation's file and `guard` a milestone's text, and neither imports the other.
+    #[test]
+    fn both_places_take_the_same_values() {
+        let of_guard = strict::RULES.map(|rule| (rule.key, rule.values));
+        assert_eq!(of_guard, base::local::STRICT);
     }
 }

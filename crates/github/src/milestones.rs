@@ -5,13 +5,15 @@ use std::sync::LazyLock;
 
 use base::text::{pattern, slug};
 use base::{Computer, Fault, Result, fail, files};
+use guard::strict;
 use jiff::Zoned;
 use jiff::civil::Date;
 use regex::Regex;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::way::{self, Way};
+use crate::branches::carried_on;
+use crate::way::{self, Ask, Collection, Way};
 use crate::{Gh, data};
 
 /// Pulsar's own milestone. It holds each open issue that no other one claims.
@@ -55,6 +57,28 @@ impl Milestone {
             let all: String = faults.iter().map(|fault| format!("\n- {fault}")).collect();
             Fault::new(format!("nothing was written. The milestone needs:{all}"))
         })
+    }
+
+    pub fn names_next(&self) -> bool {
+        self.way().is_ok_and(|way| way.next.is_some())
+    }
+
+    /// Refuse a `Next:` that the runner would never follow. The page and `milestone way` refuse it too.
+    pub fn next_takes_effect(&self, usual: &str) -> Result<()> {
+        let way = self.way()?;
+        let branch = way.collect.as_ref().map_or("", Collection::branch);
+        if way.next.is_none() || carried_on(branch, usual) {
+            return Ok(());
+        }
+        fail(format!(
+            "nothing was written: `Next:` does nothing on the usual branch `{usual}`. Name another branch with `Branch:`, or take \
+             `Next:` out"
+        ))
+    }
+
+    /// The choices of a new text. The default branch is not known here: `check` refused a choice that no branch can be.
+    fn way(&self) -> Result<Way> {
+        Way::of_text(&self.description, "main")
     }
 
     /// The same, with each gap as a line of its own.
@@ -101,6 +125,7 @@ impl Milestone {
         if is_bucket(&title) {
             faults.push(format!("`{BUCKET}` is pulsar's own milestone: it is never written here"));
         }
+        faults.extend(strict::of_milestone(&rest).err().map(|fault| format!("`## How to work`: {fault}")));
         // The default branch is not known here. A choice of it is refused anyway: it is not under `agents/pulsar/`.
         faults.extend(Way::of_text(&rest, "main").err().map(|fault| fault.to_string()));
         if !faults.is_empty() {
@@ -324,6 +349,72 @@ pub fn ask_when_done(computer: &Computer, gh: &Gh, number: u64) -> Result<()> {
     way::vouch(computer, &made)
 }
 
+/// The three choices that a person changes. None: as it is. An empty branch: the usual one.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Choices {
+    pub branch: Option<String>,
+    pub next: Option<String>,
+    pub ask: Option<Ask>,
+}
+
+/// Write the choices of a goal's way, for the person. `default` is the default branch, and `usual` the one of a goal that
+/// chooses none. Each branch is checked before anything is read or written, so a refused one changes nothing.
+pub fn set_way(computer: &Computer, gh: &Gh, number: u64, choices: &Choices, default: &str, usual: &str) -> Result<()> {
+    for branch in [&choices.branch, &choices.next].into_iter().flatten().filter(|branch| !branch.is_empty()) {
+        Collection::of(branch, default)?;
+    }
+    let path = format!("/milestones/{number}");
+    let before: data::Milestone = gh.get(&path)?;
+    if before.state.as_deref() == Some("closed") {
+        return fail(format!("milestone {number} is closed, so nothing was written"));
+    }
+    if is_bucket(&before.title) {
+        return fail(format!("`{BUCKET}` is pulsar's own milestone: it chooses no branch"));
+    }
+    if before.creator.as_ref().is_some_and(|by| by.kind == "Bot" || by.login.ends_with("[bot]")) {
+        return fail(format!("an app made milestone {number}, so its choices count for nothing. Make one of your own"));
+    }
+    let lines = lines_of(&way::counted(computer, None, &before)?, choices, default, usual)?;
+    keep(computer, number, &before)?;
+    let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+    let text = with_rank(&way::with_choices(before.description.as_deref().unwrap_or(""), &lines), rank_of(&before));
+    let made = note(computer, gh.patch(&path, &json!({"description": text}))?)?;
+    way::vouch(computer, &made)
+}
+
+/// The lines at the end of the text, from those that count now and what the person chose. The usual choice writes none.
+fn lines_of(counted: &str, choices: &Choices, default: &str, usual: &str) -> Result<Vec<String>> {
+    // A line that cannot be read is repaired by naming all three.
+    let all = choices.branch.is_some() && choices.next.is_some() && choices.ask.is_some();
+    let now = if all { Way::default() } else { Way::of_text(counted, default)? };
+    let of = |chosen: &Option<String>, now: Option<Collection>| match chosen {
+        Some(branch) => branch.clone(),
+        None => now.map_or_else(String::new, |branch| branch.branch().to_string()),
+    };
+    let (branch, mut next) = (of(&choices.branch, now.collect), of(&choices.next, now.next));
+    // The runner carries on only a branch of the goal's own. A `Next:` without one would promise what never happens.
+    if !carried_on(&branch, usual) {
+        if choices.next.as_ref().is_some_and(|chosen| !chosen.is_empty()) {
+            return fail(format!(
+                "nothing was written: the usual branch `{usual}` goes into `{default}` only. Give the goal a branch of its own \
+                 to choose where its work goes next"
+            ));
+        }
+        next = String::new();
+    }
+    let ask = choices.ask.unwrap_or(now.ask);
+    let mut lines: Vec<String> = [("Branch", &branch), ("Next", &next)]
+        .iter()
+        .filter(|(_, value)| !value.is_empty())
+        .map(|(key, value)| format!("{key}: {value}"))
+        .collect();
+    if ask != Ask::default() {
+        lines.push(format!("Ask: {}", ask.word()));
+    }
+    Way::of_text(&lines.join("\n"), default)?;
+    Ok(lines)
+}
+
 /// Change the due date alone. None: it has none any more.
 pub fn set_due(computer: &Computer, gh: &Gh, number: u64, day: Option<Date>) -> Result<()> {
     if let Some(day) = day.filter(|day| *day < today()) {
@@ -430,6 +521,7 @@ mod tests {
         assert_eq!(read(&WHOLE.replace("2099-03-01", "none")).map(|one| one.due), Ok(Due::Never));
         assert_eq!(read(&WHOLE.replace("Due: 2099-03-01\n", "")).map(|one| one.due), Ok(Due::Unsaid));
         let gaps = [
+            ("- CSV", "- CSV\n\n## How to work\n- Finish line: ajar", "`closed` or `open`"),
             ("- CSV", "- <each behaviour>", "`## In scope`"),
             ("2099-03-01", "2099-3-1", "the due date is a day"),
             ("# Export", "Export", "the title"),

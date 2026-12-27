@@ -20,7 +20,7 @@ mod update;
 mod verify;
 
 use std::io::{IsTerminal, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
@@ -33,7 +33,7 @@ use github::download;
 use run::restless::{Asked, GoingOn};
 use run::{passes, preflight, restless, review, stop};
 use serde_json::json;
-use session::agent;
+use session::{agent, take_in};
 
 /// Local routines for coding agents.
 #[derive(Parser)]
@@ -68,6 +68,9 @@ enum Command {
         constellation: String,
         #[arg(long)]
         hours: Option<f64>,
+        /// Start one more copy beside the one that runs, with a letter of its own
+        #[arg(long)]
+        another: bool,
         #[arg(long, default_value = "")]
         repo: String,
         /// What this run is for, in words for its agents
@@ -237,6 +240,16 @@ enum Command {
         #[command(subcommand)]
         action: place::Action,
     },
+    /// Merge a branch into what is checked out, and leave each file that the sandbox holds (for an agent session)
+    TakeIn {
+        #[arg(required_unless_present = "abort")]
+        branch: Option<String>,
+        /// Take back a merge that is not finished
+        #[arg(long, conflicts_with = "branch")]
+        abort: bool,
+    },
+    /// Check out a branch, and leave each file that the sandbox holds (for an agent session)
+    Switch { branch: String },
     /// Where this project's jobs can run, and how to start one (for an agent session)
     Places,
     /// A long command in a closed box, at a place that the person connected
@@ -390,10 +403,10 @@ fn run(computer: &Arc<Computer>, command: Command) -> Result<ExitCode> {
         Command::Doctor { path, plugin } => doctor::doctor(computer, &path, plugin.as_deref())?.ends(),
         Command::Sync { path } => sync::in_checkout(computer, &path)?.ends(),
         Command::Run { id } => passes::run(computer, &id)?.ends(),
-        Command::Restless { constellation, hours, repo, goal, prefer, until, cycle } => {
+        Command::Restless { constellation, hours, another, repo, goal, prefer, until, cycle } => {
             let repo = routines::named_or_here(computer, &repo)?;
             let going_on = (!until.is_empty()).then_some(GoingOn { until, passes: cycle });
-            restless::restless(computer, &Asked { repo, constellation, hours, goal, prefer, going_on })?.ends()
+            restless::restless(computer, &Asked { repo, constellation, hours, goal, prefer, going_on, another })?.ends()
         }
         Command::Review { pr, repo } => review::review(computer, &routines::named_or_here(computer, &repo)?, pr)?.ends(),
         Command::List => show::list(computer)?.ends(),
@@ -453,6 +466,15 @@ fn run(computer: &Arc<Computer>, command: Command) -> Result<ExitCode> {
         }
         Command::Constellation { action } => constellation(computer, &action)?.ends(),
         Command::Place { action } => place::place(computer, action)?.ends(),
+        // Without a branch there is `--abort`: the parser asks for one of the two.
+        Command::TakeIn { branch, abort: _ } => said(
+            computer,
+            match branch {
+                Some(branch) => take_in::take_in(Path::new("."), &branch)?,
+                None => take_in::abort(Path::new("."))?,
+            },
+        ),
+        Command::Switch { branch } => said(computer, take_in::switch(Path::new("."), &branch)?),
         Command::Places => job::places(computer)?.ends(),
         Command::Job { action } => job::job(computer, action)?.ends(),
         Command::JobLook => jobs::watcher::watch(computer)?.ends(),
@@ -482,6 +504,12 @@ impl Ends for bool {
     fn ends(self) -> ExitCode {
         if self { ExitCode::SUCCESS } else { ExitCode::FAILURE }
     }
+}
+
+/// A command whose whole work is what it says.
+fn said(computer: &Computer, text: String) -> ExitCode {
+    computer.tell(text);
+    ExitCode::SUCCESS
 }
 
 /// `pulsar set --json`: one JSON object on standard output, also for a fault.

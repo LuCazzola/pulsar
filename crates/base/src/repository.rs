@@ -30,7 +30,7 @@ pub struct Clone {
 
 impl Clone {
     /// It has no tags, and each branch in it is asked for by its whole name: git takes a tag `origin/main` before the branch.
-    /// Two fetches of one clone fail on a locked ref, so each takes the clone's lock, and one that still fails is tried again.
+    /// Two fetches of one clone fail on a locked ref, so each takes the clone's lock. A call that failed is made again ([`far`]).
     pub fn open(computer: &Computer, repo: &str, url: &str) -> Result<Clone> {
         let around = computer.state.join("repos").join(repo);
         let folder = around.join("base");
@@ -47,9 +47,13 @@ impl Clone {
             if part.exists() {
                 fs::remove_dir_all(&part).map_err(|error| Fault::at(&part, error))?;
             }
-            let mut clone = command("git", &["clone", "--quiet", "--no-tags", "--", url], None);
-            clone.arg(&part);
-            must(end_of(clone, Some(CLONE)), &format!("git clone {url}"))?;
+            // git takes away what a clone that failed had made, so the next try finds no folder.
+            let clone = || {
+                let mut clone = command("git", &["clone", "--quiet", "--no-tags", "--", url], None);
+                clone.arg(&part);
+                end_of(clone, Some(CLONE))
+            };
+            must(far(&computer.fetch_retries, clone), &format!("git clone {url}"))?;
             fs::rename(&part, &folder).map_err(|error| Fault::at(&folder, error))?;
         }
         let default = default_branch(&folder)?;
@@ -153,7 +157,7 @@ impl Clone {
             return Ok(());
         }
         let commit = if !there || contains(&theirs, &ours) { theirs } else { self.merged(target, next, &ours, &theirs)? };
-        self.send(&commit, target)
+        self.send(computer, &commit, target)
     }
 
     /// Whether git cannot merge the two collection branches by itself: both changed the same lines.
@@ -179,7 +183,7 @@ impl Clone {
         let tip = self.git(&["rev-parse", "--verify", &ours]).text();
         let tree = self.git(&["rev-parse", "--verify", &format!("{goal}^{{tree}}")]).text();
         let commit = self.commit(&tree, &[&tip, goal], &format!("Merge {branch} into {next}"))?;
-        self.send(&commit, next)
+        self.send(computer, &commit, next)
     }
 
     /// A commit of pulsar's own, with these parents.
@@ -196,13 +200,16 @@ impl Clone {
     }
 
     /// Put a commit on a collection branch, and only forward.
-    fn send(&self, commit: &str, target: &str) -> Result<()> {
-        let pushed = git_far(&self.folder, &["push", "--quiet", "origin", &format!("{commit}:refs/heads/{target}")], FETCH);
+    fn send(&self, computer: &Computer, commit: &str, target: &str) -> Result<()> {
+        // A push only moves a branch forward, so one that did arrive does no harm when it is made again.
+        let push = ["push", "--quiet", "origin", &format!("{commit}:refs/heads/{target}")];
+        let pushed = far(&computer.fetch_retries, || git_far(&self.folder, &push, FETCH));
         if !pushed.ok {
             return fail(format!("could not push `{target}`: {}", last_line(&pushed.err)));
         }
         let spec = format!("+refs/heads/{target}:refs/remotes/origin/{target}");
-        let fetched = git_far(&self.folder, &["fetch", "--quiet", "--no-tags", "origin", &spec], FETCH);
+        let fetch = ["fetch", "--quiet", "--no-tags", "origin", &spec];
+        let fetched = far(&computer.fetch_retries, || git_far(&self.folder, &fetch, FETCH));
         if fetched.ok { Ok(()) } else { fail(format!("could not fetch `{target}`: {}", last_line(&fetched.err))) }
     }
 
@@ -225,16 +232,44 @@ impl Clone {
     }
 }
 
+/// What says that no second try can help: a refusal of the login, of the repository, of the host or of a push. A clone that
+/// had no end in its time is one too. Git leaves half a clone then, and a second one could hold a run for hours.
+const NEVER: [&str; 14] = [
+    "permission denied",
+    "authentication fail",
+    "could not read username",
+    "could not read password",
+    "repository not found",
+    "' not found",
+    "does not appear to be a git repository",
+    "host key verification failed",
+    "identification has changed",
+    "returned error: 401",
+    "returned error: 403",
+    "returned error: 404",
+    "rejected]",
+    "no end after 180 minutes",
+];
+
+/// Make a call that asks GitHub, and make it again when it failed: three times at most, after these waits in seconds. A
+/// connection is cut with more texts than a list can hold, so only what is in [`NEVER`] is not tried again.
+pub fn far(waits: &[u64], mut call: impl FnMut() -> Said) -> Said {
+    let mut said = call();
+    for wait in waits.iter().take(3) {
+        let err = said.err.to_lowercase();
+        if said.ok || NEVER.iter().any(|words| err.contains(words)) {
+            break;
+        }
+        std::thread::sleep(Duration::from_secs(*wait));
+        said = call();
+    }
+    said
+}
+
 fn fetch(computer: &Computer, folder: &Path) -> Result<()> {
     drop_tags(folder)?;
     let args = ["fetch", "--quiet", "--no-tags", "--prune", "origin"];
-    for wait in &computer.fetch_retries {
-        if git_far(folder, &args, FETCH).ok {
-            return Ok(());
-        }
-        std::thread::sleep(Duration::from_secs(*wait));
-    }
-    must(git_far(folder, &args, FETCH), "git fetch origin").map(drop)
+    must(far(&computer.fetch_retries, || git_far(folder, &args, FETCH)), "git fetch origin").map(drop)
 }
 
 /// A clone from before 0.3.17 can hold tags, and a tag stands in for a branch of the same name.
@@ -270,4 +305,69 @@ fn named(file: &str) -> Option<String> {
     let name = file.strip_prefix("ref: refs/remotes/origin/")?.strip_suffix('\n')?;
     let plain = !name.is_empty() && !name.chars().any(|one| one.is_whitespace() || one.is_control());
     plain.then(|| name.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use super::*;
+
+    /// How often a call is made that says `err` each time, and whether it ends well when the call after `fails` does.
+    fn calls(waits: &[u64], err: &str, fails: u32) -> (u32, bool) {
+        let made = Cell::new(0);
+        let said = far(waits, || {
+            made.set(made.get() + 1);
+            Said { ok: made.get() > fails, err: err.into(), ..Said::default() }
+        });
+        (made.get(), said.ok)
+    }
+
+    #[test]
+    fn a_call_that_failed_is_made_again_three_times_at_most() {
+        for err in [
+            "ssh: Connection reset by 140.82.121.3 port 22\nfatal: Could not read from remote repository.",
+            "kex_exchange_identification: read: Connection reset by peer",
+            "Received disconnect from 140.82.121.4 port 22:11: Bye Bye",
+            "Connection closed by 140.82.121.3 port 22\nfatal: Could not read from remote repository.",
+            "fatal: the remote end hung up unexpectedly\nfatal: early EOF",
+            "fatal: unable to access 'https://github.com/a/b/': Could not resolve host: github.com",
+            "fatal: unable to access 'https://github.com/a/b/': The requested URL returned error: 502",
+            "error: cannot lock ref 'refs/remotes/origin/main': Unable to create '/x/main.lock': File exists.",
+            "fatal: unable to access 'https://github.com/a/b/': Operation too slow. Less than 1 bytes/sec transferred the last 300 seconds",
+            "fatal: unable to access 'https://github.com/a/b/': transfer closed with 4970 bytes remaining to read",
+            "fatal: unable to access 'https://github.com/a/b/': Failed to connect to github.com port 443: Couldn't connect to server",
+            "ssh: connect to host 10.1.2.3 port 22: Network is unreachable",
+            "fatal: unable to access 'https://github.com/a/authentication/': The requested URL returned error: 503",
+            "no end after 30 minutes, so it was stopped",
+            "a text that nobody has seen yet",
+        ] {
+            assert_eq!(calls(&[0, 0, 0, 0], err, 1), (2, true), "{err}");
+            assert_eq!(calls(&[0, 0, 0, 0], err, 9), (4, false), "{err}");
+        }
+        assert_eq!(calls(&[], "Connection reset by peer", 1), (1, false), "with no wait there is no second try");
+    }
+
+    #[test]
+    fn a_refused_login_a_missing_repository_and_a_wrong_host_key_are_not_tried_again() {
+        for err in [
+            "git@github.com: Permission denied (publickey).\nfatal: Could not read from remote repository.",
+            "Received disconnect from 140.82.121.4 port 22:2: Too many authentication failures",
+            "remote: Invalid username or password.\nfatal: Authentication failed for 'https://github.com/a/b/'",
+            "fatal: could not read Username for 'https://github.com': terminal prompts disabled",
+            "ERROR: Repository not found.\nfatal: Could not read from remote repository.",
+            "fatal: unable to access 'https://github.com/a/b/': The requested URL returned error: 403",
+            "Host key verification failed.\nfatal: Could not read from remote repository.",
+            "@@@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @@@\nConnection closed by 1.2.3.4 port 22",
+            "fatal: '/x' does not appear to be a git repository",
+            "! [rejected] main -> main (non-fast-forward)",
+            "! [remote rejected] main -> main (protected branch hook declined)",
+            "fatal: repository 'https://github.com/a/b/' not found",
+        ] {
+            assert_eq!(calls(&[0, 0, 0], err, 9), (1, false), "{err}");
+        }
+        // Git leaves half a clone when it is stopped, and a second one of that length holds a run for hours.
+        let stopped = format!("no end after {} minutes, so it was stopped", CLONE / 60);
+        assert_eq!(calls(&[0, 0, 0], &stopped, 9), (1, false), "{stopped}");
+    }
 }

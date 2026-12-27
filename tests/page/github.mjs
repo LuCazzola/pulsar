@@ -1,5 +1,5 @@
 // An invented GitHub with one small state repository, and the sign-in as the computer makes it.
-import {createCipheriv, createHmac, hkdfSync, pbkdf2, randomBytes} from 'node:crypto';
+import {createCipheriv, createDecipheriv, createHmac, hkdfSync, pbkdf2, randomBytes} from 'node:crypto';
 import {promisify} from 'node:util';
 
 export const TOKEN = `github_pat_${'x1'.repeat(20)}`, CODE = 'ABCD2345EFGH';
@@ -28,16 +28,23 @@ export async function sealLink(text, code = CODE, salt = Buffer.from('0123456789
   return Buffer.concat([salt, gcm(key, text, 'pulsar sign-in 2')]).toString('base64url');
 }
 
-// The two keys of a secret, as `crates/page/src/secret.rs` makes them.
+// The keys of a secret, as `crates/page/src/secret.rs` makes them.
 function keysOf(code) {
   let bits = 0n;
   for (const letter of code.slice(0, 26)) bits = bits << 5n | BigInt(LETTERS.indexOf(letter));
   const secret = Buffer.from((bits >> 2n).toString(16).padStart(32, '0'), 'hex');
   const key = info => Buffer.from(hkdfSync('sha256', secret, Buffer.alloc(0), info, 32));
-  return {files: key('pulsar page state 1'), names: key('pulsar page names 1')};
+  return {files: key('pulsar page state 1'), names: key('pulsar page names 1'), requests: key('pulsar page requests 1')};
 }
 export const sealFile = (kind, place, name, data, code = SECRET) => Buffer.concat([Buffer.from('PSL1'), gcm(keysOf(code).files, data, `pulsar ${kind}\n${place}\n${name}`)]);
 export const nameOf = (name, code = SECRET) => createHmac('sha256', keysOf(code).names).update(name).digest('hex');
+
+// What is in the sealed file of a request, as the computer of the folder `place` opens it. It throws for any other.
+export function openRequest(place, id, file, code = SECRET) {
+  if (file.subarray(0, 4).toString() !== 'PSL1') throw new Error('a request went out plain');
+  const open = createDecipheriv('aes-256-gcm', keysOf(code).requests, file.subarray(4, 16)).setAAD(Buffer.from(`pulsar request\n${place}\n${id}`)).setAuthTag(file.subarray(-16));
+  return Buffer.concat([open.update(file.subarray(16, -16)), open.final()]);
+}
 
 const stamp = () => new Date().toISOString().replace(/\.\d+/, '');
 
@@ -58,13 +65,15 @@ export const state = more => ({
 // A state with something in each list, so that each screen has all its parts.
 export function full() {
   const say = [{who: 'agent', text: 'a', when: 'a'}], url = 'a', option = {text: 'a', effect: 'a'};
+  const goal = {cause: 'you', text: 'a', since: 'a', url, old: true};
   const chart = {kind: 'chart', alt: 'a', chart: {type: 'line', unit: 'a', x: ['a', 'a'], series: [{name: 'a', values: [1, 2], main: true}]}};
   const result = {id: 'r1', title: 'a', text: 'a', state: 'a', number: 5, url, media: chart, say}, task = {number: 1, title: 'a', state: 'a', when: 'a', url};
-  const small = state(), running = {agent: 'a', since: 'a', does: 'a', url, restless_until: 'a', stops: 'a'};
-  return {...small,
+  const small = state(), running = {agent: 'a', since: 'a', does: 'a', url, restless_until: 'a', stops: 'a', branch: 'a'};
+  const way = {branch: 'a', next: 'a', main: 'a', usual: 'a', ask: 'never', set_branch: 'a', set_next: 'a', ahead: 1, changes: [{number: 1, title: 'a', url}], fault: ''};
+  return {...small, goal,
     constellations: [{...small.constellations[0], running}],
     asks: ['yes-no', 'choice', 'text', 'merge'].map(kind => ({...question, kind, options: [option], media: chart})),
-    tasks: [task], merged: [task],
+    milestones: [{...small.milestones[0], way}], tasks: [{...task, branch: 'a'}], merged: [task],
     runs: [{constellation: 'a', started: 'a', ended: 'a', outcome: 'a', line: 'a', cost_usd: 1, sessions: [{agent: 'a', line: 'a', cost_usd: 1}]}],
     talks: ['asking', 'draft', 'failed', 'thinking'].map(status => ({id: 'a', about: 'a', wish: 'a', status, count: 1, why: 'a', ask: {kind: 'choice', title: 'a', options: [option], best: 0}, draft: {short: 'a', plain: 'a', done_when: ['a'], due: 'a', tasks: 1}})),
     report: [{constellation: 'nightly', line: 'a', items: [result, {...result, id: 'r2', media: {kind: 'image', alt: 'a', file: 'a'}}]}],
@@ -80,7 +89,8 @@ export class GitHub {
   token = TOKEN; login = 'me'; private = ['me/pulsar-state']; readOnly = false;
   others = {};  // the folders of more computers, each with its state
   files = {};  // pictures and clips, by name
-  sealed = false;  // whether the computers seal what they write, with SECRET
+  sealed = true;  // whether the computers seal what they write, with SECRET
+  offline = false;  // whether a request gets no connection
   raw = {};  // what a folder's state.json holds instead, as bytes
   constructor(first = state()) { this.state = first; }
 
@@ -95,6 +105,7 @@ export class GitHub {
     if (method === 'OPTIONS') return say(200, {}, {'Access-Control-Allow-Headers': 'authorization, content-type, if-none-match, x-github-api-version', 'Access-Control-Allow-Methods': 'GET, PUT'});
     if (method === 'GET' && path.startsWith('/repos/LuCazzola/pulsar')) { this.publicHeads.push(heads); return say(404); }  // pulsar's own public numbers, asked without a token
     if (heads.authorization !== `Bearer ${this.token}`) return say(401);
+    if (method === 'PUT' && this.offline) return null;
     const states = {'me/app': this.state, ...this.others};
     if (method === 'GET') {
       if (path === '/user') return say(200, {login: this.login});
@@ -115,7 +126,7 @@ export class GitHub {
     const [, place, name] = method === 'PUT' && /^\/repos\/me\/pulsar-state\/contents\/([\w.]+\/app)\/requests\/([0-9a-f-]{36})\.json$/.exec(path) || [];
     if (name) {
       if (this.readOnly) return say(403);
-      const sent = JSON.parse(postData), body = JSON.parse(Buffer.from(sent.content, 'base64'));
+      const sent = JSON.parse(postData), body = JSON.parse(openRequest(place, name, Buffer.from(sent.content, 'base64')));
       if (sent.branch !== 'main' || 'sha' in sent || body.id !== name) this.wrong.push(sent);
       this.requests.push(body);
       this.to.push(place);

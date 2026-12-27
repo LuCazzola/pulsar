@@ -23,9 +23,13 @@ fn contract() -> Value {
         {"kind": "text", "alt": "text", "chart": chart},
     ]});
     let options = json!([{"text": "text", "effect": "text"}]);
+    // The branches of a goal. `ahead` is null where GitHub did not say.
+    let way = json!({"branch": "text", "next": "text", "main": "text", "usual?": "text", "ask": "text", "set_branch": "text", "set_next": "text",
+                     "ahead": {"any of": ["null", "whole"]}, "fault": "text", "changes": [{"number": "whole", "title": "text", "url": "text"}]});
     let number = json!({"any of": ["null", "number"]});
     let time = json!({"any of": ["null", "time"]});
     json!({
+        "goal": {"any of": ["null", {"milestone": "whole", "name": "text", "cause": "text", "text": "text", "since": time, "url": "text", "old": "yes or no"}]},
         "v": "whole", "written": "time", "repo": "text", "runner": "text", "paused": "yes or no",
         "computers": [{"id": "text", "name": "text", "serves": "yes or no", "seen": "time"}],
         "troubles": [{"text": "text", "since": "time"}],
@@ -39,13 +43,13 @@ fn contract() -> Value {
             "id": "text", "own": "yes or no", "changed": "yes or no", "does": "text", "on": "yes or no", "by_hand": "yes or no", "schedule": "text", "timezone": "text",
             "next": time, "rounds": "whole", "loop": ["text"], "first?": ["text"], "lines?": [{"id": "text", "mark": "text", "agents": ["text"]}],
             "agents": [{"id": "text", "harness": "text", "model": "text", "effort": "text", "method": "text", "methods": ["text"], "max_minutes": "whole", "max_tasks": "whole"}],
-            "running": {"any of": ["null", {"agent": "text", "since": "time", "does": "text", "url": "text", "restless_until": time, "stopping": "yes or no", "stops": "text"}]},
+            "running": {"any of": ["null", {"agent": "text", "since": "time", "does": "text", "url": "text", "restless_until": time, "stopping": "yes or no", "stops": "text", "branch": "text"}]},
         }],
         "crew": [{"id": "text", "can": "text", "does": "text"}],
         "removed": ["text"],
         "milestones": [{"number": "whole", "short": "text", "title": "text", "plain": "text", "done_when": ["text"], "done": "whole", "total": "whole", "due": "day or empty",
-                        "rank": "whole", "url": "text"}],
-        "tasks": [{"number": "whole", "title": "text", "state": "text", "url": "text", "by": "text", "mark?": "text"}],
+                        "rank": "whole", "url": "text", "way?": way}],
+        "tasks": [{"number": "whole", "title": "text", "state": "text", "url": "text", "by": "text", "mark?": "text", "branch?": "text"}],
         "merged": [{"number": "whole", "title": "text", "when": "time", "url": "text"}],
         "runs": [{"constellation": "text", "started": "time", "ended": time, "outcome": "text", "line": "text", "cost_usd": number,
                   "sessions": [{"agent": "text", "line": "text", "cost_usd": number}]}],
@@ -1359,6 +1363,12 @@ fn a_milestone_is_written_from_a_whole_file_only() {
         let file = write(&MILESTONE.replacen(whole, wrong, 1));
         assert_ne!(world.pulsar(&["milestone", "create", &file]).code, Some(0), "{whole:?} became {wrong:?}");
     }
+    // A `Next:` of a goal on the usual branch promises what the runner never does.
+    let file = write(&format!("{MILESTONE}\n\nNext: agents/pulsar/night\n"));
+    for words in [vec!["milestone", "create", &file, "--check"], vec!["milestone", "create", &file]] {
+        let ran = world.pulsar(&words);
+        assert_ne!(ran.code, Some(0), "{ran:?}");
+    }
     let file = write(MILESTONE);
     assert_ne!(world.pulsar(&["milestone", "edit", "1", &file]).code, Some(0), "`Issueless` is never edited");
     assert!(written(&world).is_empty(), "{:#?}", written(&world));
@@ -1369,6 +1379,83 @@ fn a_milestone_is_written_from_a_whole_file_only() {
     let calls: Vec<String> =
         written(&world).into_iter().filter(|(_, body)| body["title"] == "Export works").map(|(call, _)| call).collect();
     assert_eq!(calls, ["POST /milestones", "PATCH /milestones/3"]);
+}
+
+#[test]
+fn the_person_changes_the_branches_of_a_goal_and_a_session_does_not() {
+    let mut world = world!();
+    world.with_work();
+    goal(&world, "", ("open", &[]));
+    world.github.answer("GET /repos/acme/demo", 200, json!({"id": 10, "default_branch": "main", "owner": owner()}));
+    let way = |world: &World, branch: &str| world.pulsar(&["milestone", "way", "3", "--branch", branch]).code;
+    assert_ne!(way(&world, "main"), Some(0), "the default branch collects no work");
+    assert_ne!(way(&world, "agents/pulsar/a..b"), Some(0));
+    world.set("PULSAR_CAN", "code");
+    assert_ne!(way(&world, "agents/pulsar/rust"), Some(0), "a session writes no milestone");
+    assert!(written(&world).is_empty(), "{:#?}", written(&world));
+    world.set("PULSAR_CAN", "");
+    assert_eq!(way(&world, "agents/pulsar/rust"), Some(0));
+    let calls: Vec<(String, Value)> = written(&world);
+    assert_eq!(calls, [("PATCH /milestones/3".to_string(), json!({"description": "A goal.\n\nBranch: agents/pulsar/rust"}))]);
+}
+
+#[test]
+fn the_state_and_status_tell_the_branch_of_each_goal_and_task_and_how_far_it_is() {
+    let mut world = world!();
+    world.with_work();
+    let page = world.with_page();
+    let world = page.world;
+    let serve = |path: &str, body: Value| world.github.answer(&format!("GET /repos/acme/demo{path}"), 200, body);
+    let milestone = json!({"number": 3, "id": 3, "title": "Export the list", "state": "open", "open_issues": 1, "closed_issues": 1,
+                           "description": "A goal.\n\nBranch: agents/pulsar/rust", "html_url": "https://github.com/acme/demo/milestone/3"});
+    serve("/milestones", json!([milestone]));
+    let mut task = issue(7, bot(), "A shorter list", &["ready-for-agent"]);
+    task["milestone"] = json!({"number": 3, "title": "Export the list"});
+    serve("/issues/7", task.clone());
+    serve("/issues", json!([task]));
+    let told = || {
+        let state = state_with(&page, &["state.milestones", "state.tasks"]);
+        (entry(&state["milestones"], "number", 3)["way"].clone(), entry(&state["tasks"], "number", 7)["branch"].clone())
+    };
+    let publish = || {
+        let ran = page.publish();
+        assert_eq!(ran.code, Some(0), "{ran:?}");
+    };
+
+    // Nobody made the branch yet, so how far ahead it is stays open. It is never 0.
+    publish();
+    let (way, branch) = told();
+    assert_eq!((&way["branch"], &way["next"], &way["ahead"]), (&json!("agents/pulsar/rust"), &json!("agents/pulsar/main"), &Value::Null));
+    assert_eq!(branch, "agents/pulsar/rust");
+
+    let hub = world.path("demo.git").display().to_string();
+    let head = world.git(&["-C", &hub, "commit-tree", "-p", "main", "-m", "x", "main^{tree}"], "");
+    world.git(&["-C", &hub, "update-ref", "refs/heads/agents/pulsar/main", "main"], "");
+    world.git(&["-C", &hub, "update-ref", "refs/heads/agents/pulsar/rust", &head], "");
+    let done = json!({"state": "closed", "merged_at": hours(-1.0), "title": "feat: the first part", "merge_commit_sha": head});
+    serve("/pulls", json!([pull(30, bot(), "agents/pulsar/builder/issue-4", "agents/pulsar/rust", done)]));
+    publish();
+    let (way, _) = told();
+    assert_eq!((&way["ahead"], &way["changes"][0]["number"]), (&json!(1), &json!(30)), "{way:#}");
+    let said = status(&page);
+    let line = "#3 Export the list: on `agents/pulsar/rust`, 1 change ahead, then into `agents/pulsar/main`; you are asked when";
+    assert!(said.contains(line), "{said}");
+
+    // A task keeps the branch that it started with.
+    world.write("state/goals/demo/7", "agents/pulsar/night\n");
+    publish();
+    assert_eq!(told().1, "agents/pulsar/night");
+
+    world.github.answer("GET /repos/acme/demo/pulls", 500, json!({}));
+    let said = status(&page);
+    assert!(said.contains("on `agents/pulsar/rust`, how far ahead is not known"), "{said}");
+}
+
+/// What `pulsar status` prints.
+fn status(page: &Page) -> String {
+    let ran = page.pulsar(&["status", "demo"]);
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    ran.out
 }
 
 // --- when the question about a merge comes ------------------------------------

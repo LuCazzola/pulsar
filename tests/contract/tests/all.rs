@@ -5,9 +5,11 @@
 
 mod alarms;
 mod commands;
+mod copies;
 mod coverage;
 mod desk_path;
 mod github;
+mod goal;
 mod held;
 mod isolation;
 mod kept_lines;
@@ -62,8 +64,12 @@ mod locks;
 mod logins;
 #[path = "../found/merge_rules.rs"]
 mod merge_rules;
+#[path = "../found/names_leave.rs"]
+mod names_leave;
 #[path = "../found/page_forged.rs"]
 mod page_forged;
+#[path = "../found/page_requests.rs"]
+mod page_requests;
 #[path = "../found/page_sealed.rs"]
 mod page_sealed;
 #[path = "../found/page_words.rs"]
@@ -90,6 +96,8 @@ mod runner_killed;
 mod scheduler;
 #[path = "../found/settings_wait.rs"]
 mod settings_wait;
+#[path = "../found/take_in.rs"]
+mod take_in;
 #[path = "../found/team_save.rs"]
 mod team_save;
 #[path = "../attacks/trust.rs"]

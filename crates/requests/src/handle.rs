@@ -7,6 +7,7 @@ use base::{Computer, Result, trouble};
 use github::Policy;
 use jiff::Timestamp;
 use page::PageLock;
+use page::secret::Secret;
 use talk::Talks;
 
 use crate::acts::{Actions, Offer};
@@ -17,7 +18,8 @@ use crate::{No, Request};
 /// How many files that were refused unread the page hears of, one by one.
 const TOLD: usize = 10;
 /// How long the page shows that something was refused, or that a result was lost.
-const DAYS: Option<i64> = Some(3);
+const NEWS_DAYS: i64 = 3;
+const DAYS: Option<i64> = Some(NEWS_DAYS);
 const TOKENS: &str = "https://github.com/settings/personal-access-tokens";
 
 /// Where the requests of one repository are done.
@@ -50,7 +52,9 @@ impl Desk<'_> {
     pub fn handle(&self, _alone: &PageLock, state: &dyn StateFiles, folder: &str) -> Result<Handled> {
         let mut book = Book::open(self.computer, self.repo)?;
         let (mut handled, mut refused) = (Handled::default(), Vec::new());
-        for one in inbox::open(state, folder, self.policy, Timestamp::now())? {
+        // A computer without its secret does no request: each one is refused, and says why.
+        let keys = Secret::need(self.computer).map(|secret| secret.keys()).map_err(|fault| fault.first_line().to_string());
+        for one in inbox::open(state, folder, self.policy, keys.as_ref().map_err(String::as_str), Timestamp::now())? {
             handled.gone.push(one.letter.path.clone());
             let known = one.id.as_ref().map_or(Known::New, |id| book.known(id));
             let (Some(id), true) = (&one.id, known != Known::New || one.request.is_ok()) else {
@@ -110,7 +114,7 @@ impl Desk<'_> {
     fn keep(&self, book: &mut Book, outcome: &Outcome) {
         if let Err(fault) = book.keep(outcome) {
             let said = format!("A request was done, and its result could not be saved: {}", line_of(&fault.to_string(), 120));
-            if let Err(fault) = trouble::note(self.computer, self.repo, "results", &said, DAYS) {
+            if let Err(fault) = trouble::news(self.computer, self.repo, "results", &said, NEWS_DAYS) {
                 self.computer.warn(format!("{said}. The page cannot tell it: {fault}"));
             }
         }

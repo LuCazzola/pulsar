@@ -11,7 +11,7 @@ use crate::repository::{COLLECT, CONFIG, Clone, collection};
 use crate::routines::{self, Routine, agent_in};
 use crate::team::{self, AGENTS, CONSTELLATIONS, Constellation, ROLES};
 use crate::text::{first_sentence, one_spaced, pattern, slug};
-use crate::{Computer, Fault, Result, Table, claude_code, consent, fail, files, lines, places, tables};
+use crate::{Computer, Fault, Result, Table, claude_code, consent, copies, fail, files, lines, places, tables};
 
 /// What all routines of one sync have in common.
 struct Sync<'a> {
@@ -117,14 +117,17 @@ pub fn repository(computer: &Computer, repo: &str, url: &str) -> Result<()> {
     sync.constellations(&mut wanted)?;
     let given = local::read(computer, repo)?;
     sync.made_here(&mut wanted, &given)?;
-    let existing: Wanted = routines::of(computer, repo).into_iter().map(|routine| (routine.id().to_string(), routine)).collect();
+    // The routines of a copy are no part of what the files make: a sync takes none of them away.
+    let existing = routines::of(computer, repo).into_iter().filter(|routine| routine.copy().is_none());
+    let existing: Wanted = existing.map(|routine| (routine.id().to_string(), routine)).collect();
     for (id, routine) in &mut wanted {
         // An `off` from before 0.3 holds until `pulsar set <x>.enabled on`. A value from this computer's file ends with its line.
         let on = existing.get(id).is_none_or(|old| old.local().contains_key("enabled") || old.enabled());
         routine.0.insert("enabled".into(), on.into());
     }
     sync.apply_local(&mut wanted, given)?;
-    sync.write(&wanted, &existing)
+    sync.write(&wanted, &existing)?;
+    copies::refresh(computer, repo)
 }
 
 impl Sync<'_> {
@@ -227,6 +230,9 @@ impl Sync<'_> {
             let mut routine = json!({"id": id, "repo": clone.repo, "url": self.url, "constellation": name, "description": spec.description,
                                      "agents": spec.agents(), "loop": spec.again, "max_rounds": rounds, "target": target, "runs": spec.runs,
                                      "schedule": self.time(&spec.schedule).map_err(|fault| wrong(fault.to_string()))?, "prefer": spec.prefer});
+            for (key, value) in &spec.strict {
+                routine[key] = json!(value);
+            }
             if !spec.lines.is_empty() {
                 routine["first"] = json!(spec.first);
                 routine["lines"] = json!(spec.lines);

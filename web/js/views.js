@@ -44,12 +44,14 @@ export const tabs = tab => h('nav', {'aria-label': 'Views'}, h('div', {class: 'i
 
 // --- Requests that went wrong. Each stays until the person has seen it.
 const lost = app => app.waiting.filter(p => p.repo === app.repo && ['silent', 'unsent', 'failed'].includes(p.phase));
-const wrong = (app, view) => view.troubles.length + lost(app).length > 0;
-export const notes = (app, act) => lost(app).map(p =>
+const wrong = (app, view) => down(view).length + lost(app).length > 0;
+export const notes = (app, act) => [app.lost > 0 && h('div', {class: 'note', key: 'lost', role: 'alert'},
+  h('p', null, h('b', null, app.lost === 1 ? '1 request that waited here was not sent.' : `${app.lost} requests that waited here were not sent.`), h('br'), 'A new sign-in takes none along. Send again what you still want.'),
+  acts(press('Close', () => act.seen()))), ...lost(app).map(p =>
   h('div', {class: 'note', key: p.body.id, role: 'alert'},
     h('p', null, h('b', null, cut(p.label, 80)), h('br'), p.phase === 'silent' ? 'The computer did not answer. It may be off. Your request waits there for 24 hours.'
       : p.phase === 'unsent' ? NOT_SENT[p.text] ?? NOT_SENT.github : p.text || 'This did not work.'),
-    acts(p.phase !== 'failed' && press('Send again', () => act.again(p)), press(p.phase === 'unsent' ? 'Drop it' : 'Close', () => act.drop(p)))));
+    acts(p.phase !== 'failed' && press('Send again', () => act.again(p)), press(p.phase === 'unsent' ? 'Drop it' : 'Close', () => act.drop(p)))))];
 // A computer that this device did not hear of yet. Until the person says yes, nothing of it is shown and nothing is sent to it.
 export const newcomers = (app, act) => app.newcomers.map(m => h('div', {class: 'note', key: `new ${m.at}`, role: 'alert'},
   h('p', null, h('b', null, m.name ? `A new computer, “${m.name}”, writes here.` : 'A new computer writes here.'), h('br'), 'Did you set this page up on it? If you did not, somebody else has your sign-in: say no, and delete ', h('a', {href: TOKENS, ...out}, 'your tokens'), '.'),
@@ -57,17 +59,22 @@ export const newcomers = (app, act) => app.newcomers.map(m => h('div', {class: '
 // A state that the page does not show, and what to do about it.
 const UNREAD = {
   plain: m => [h('b', null, `${m.computer || 'A computer'} needs an update.`), h('br'), 'What it writes is not sealed, so the page does not show it. On it, run ', h('code', null, 'pulsar update'), ', then ', h('code', null, 'pulsar page'), '.'],
-  sealed: () => [h('b', null, 'Something was changed there.'), h('br'), 'A state was changed or moved, so the page does not show it. If it was not you, delete ', h('a', {href: TOKENS, ...out}, 'your tokens'), '.'],
+  sealed: () => [h('b', null, 'Something was changed there.'), h('br'), 'A state was changed or moved, or the secret of the page was changed. So the page does not show it, and what you ask there is not done. After “pulsar page --new-secret”, scan the new code. If that was not you, delete ', h('a', {href: TOKENS, ...out}, 'your tokens'), '.'],
   nosecret: () => [h('b', null, 'This sign-in cannot open a computer’s state.'), h('br'), 'On your computer, run ', h('code', null, 'pulsar page'), ', and scan the new code.'],
 };
 export const unread = app => app.unread.map(m => h('div', {class: 'note', key: `unread ${m.at}`, role: 'alert'}, h('p', null, UNREAD[m.kind](m))));
 // The way over: this sign-in has no secret, so what it shows is not sealed.
-export const readable = app => app.client?.sealed === false && h('div', {class: 'note', key: 'readable'}, h('p', null, h('b', null, 'Your token alone reads this page.'), h('br'),
+export const readable = app => app.client?.sealed === false && h('div', {class: 'note', key: 'readable'}, h('p', null, h('b', null, 'Your token alone reads this page, and it can send nothing.'), h('br'),
   'To seal it, run on each computer ', h('code', null, 'pulsar update'), ', then ', h('code', null, 'pulsar page'), ', and scan the new code.'));
 // What stopped, and why. It stays until it works again: there is nothing to close.
-export const stopped = view => view.troubles.length > 0 && h('div', {class: 'note', key: 'stopped', role: 'alert'},
-  h('p', null, h('b', null, view.troubles.length === 1 ? 'Something needs a look' : `There are ${view.troubles.length} things to look at`)),
-  view.troubles.map(t => h('p', {key: `${t.at} ${t.text}`}, view.computers.length > 1 && `${t.computer}: `, t.text.trim().replace(/[^.!?]$/, '$&.'), t.since && h('span', {class: 'dim'}, ` First seen ${ago(t.since)}.`))));
+const down = view => view.troubles.filter(t => !t.news);
+const trouble = (view, t) => [view.computers.length > 1 && `${t.computer}: `, t.text.trim().replace(/[^.!?]$/, '$&.'), t.since && h('span', {class: 'dim'}, t.news ? ` ${cap(ago(t.since))}.` : ` First seen ${ago(t.since)}.`)];
+export const stopped = view => down(view).length > 0 && h('div', {class: 'note', key: 'stopped', role: 'alert'},
+  h('p', null, h('b', null, down(view).length === 1 ? 'Something needs a look' : `There are ${down(view).length} things to look at`)),
+  down(view).map(t => h('p', {key: `${t.at} ${t.text}`}, trouble(view, t))));
+// What happened and is over. It needs nothing, so it stands apart and can be closed.
+export const news = (view, act) => view.troubles.filter(t => t.news).map(t => h('div', {class: 'note news', key: `${t.at} ${t.news}`},
+  h('p', null, h('b', null, 'News'), h('br'), trouble(view, t)), acts(press('Close', () => act.closeNews(t)))));
 // Which computer has an older pulsar, and what to run there. The page cannot do it: a stolen phone would then install code.
 export function late(app, view) {
   const {last, late} = behind(view.computers, app.release);
@@ -75,7 +82,7 @@ export function late(app, view) {
     late.map(m => h('p', {key: m.at}, `${m.name} has ${m.runner}. `, since(m.runner, '0.3.20') ? 'In a terminal on it, run: ' : 'Update the pulsar plugin of the coding agent there, then run: ',
       h('code', null, since(m.runner, '0.3.20') ? 'pulsar update' : 'pulsar install'))));  // before 0.3.20, no command does both
 }
-const NOT_SENT = {offline: 'Not sent: no connection. It goes out when the connection is back.', readonly: 'Not sent: the token may read but not write. Make a new one.', limit: 'Not sent: GitHub asks us to wait. It goes out after that.', github: 'Not sent: GitHub did not take it.'};
+const NOT_SENT = {offline: 'Not sent: no connection. It goes out when the connection is back.', readonly: 'Not sent: the token may read but not write. Make a new one.', limit: 'Not sent: GitHub asks us to wait. It goes out after that.', github: 'Not sent: GitHub did not take it.', nosecret: 'Not sent: this sign-in cannot seal it. Run “pulsar page” on your computer, and scan the new code.'};
 
 // --- Questions. A tap selects a choice, and Confirm sends it. A text is possible too.
 export function needs(view) {
@@ -136,7 +143,12 @@ function card(app, a, id, send, more) {
     more);
 }
 
-export const now = (app, view, act) => [question(app, view, act), onTheWay(app, view, act), jobs.glance(view)];
+// What holds the first goal back, in the sentence of the computer. A cause that waits for the person has its link.
+const holds = ({goal}) => goal && h('div', {class: 'goal', key: 'goal'},
+  h('p', null, goal.text, goal.since && h('span', {class: 'dim'}, ` Since ${moment(goal.since)}.`)),
+  goal.old && h('p', {class: 'old'}, 'GitHub does not answer, so this is old.'),
+  goal.url && h('p', null, link(goal.url, 'Open it')));
+export const now = (app, view, act) => [holds(view), question(app, view, act), onTheWay(app, view, act), jobs.glance(view)];
 function question(app, view, act) {
   const list = needs(view), {ui} = app;
   if (!list.length) return wrong(app, view) ? empty('No question waits for you.') : empty('You are done.', view.paused ? 'The agents wait for you to resume.' : 'The agents go on alone.');
@@ -237,7 +249,7 @@ function constellation(app, view, act, c, ci) {
     h('header', null, h('div', null, h('h3', {tabindex: -1}, name), h('small', null, c.does)),
       !c.by_hand && h('button', {type: 'button', class: 'sw', role: 'switch', 'aria-checked': String(c.on), 'aria-busy': String(turns), 'aria-label': `${name} timer`, onclick: () => act.set(c, null, 'on', !(c.to ?? c.on), `${name}: ${c.to ?? c.on ? 'off' : 'on'}`)})),
     lines.chart(c, ci, app.width, a => [model(a), a.effort].filter(Boolean).join(', '), chosen, id => { ui.agent = chosen === id ? null : [c.key, id]; act.redo(); }, lines.load(view, c)),
-    h('div', {class: 'low'}, r && h('p', {class: 'job'}, h('b', null, cap(r.agent)), ' ', r.does ? r.does[0].toLowerCase() + r.does.slice(1).replace(/[^.!?]$/, '$&.') : 'is at work.', ' ', link(r.url, task && !r.does.includes(`#${task}`) ? `#${task}` : 'See it')),
+    h('div', {class: 'low'}, r && h('p', {class: 'job'}, h('b', null, cap(r.agent)), ' ', r.does ? r.does[0].toLowerCase() + r.does.slice(1).replace(/[^.!?]$/, '$&.') : 'is at work.', ' ', link(r.url, task && !r.does.includes(`#${task}`) ? `#${task}` : 'See it'), r.branch && h('small', {class: 'on'}, `Its work goes to ${r.branch}`)),
     (soon || !rest) && h('p', {class: 'when'}, say, r?.stops && r.stops !== 'now' && r.undo && press('Undo', () => act.goOn(c), 'txt', {'aria-label': `Undo the stop of ${name}`})),
     c.lines.length > 0 && lines.rule(c),
     agent && panel(agents, act, c, agent, kit(agent)), line && lines.tasks(view, act, c, line),
@@ -303,7 +315,7 @@ export function work(app, view, act) {
   if (what === 'talk') { const t = view.talks.find(x => x.id === id); if (t) return talk(app, act, t); }
   if (what === 'jobs' && jobs.some(view)) return jobs.jobs(app, view, act);
   if (what === 'new' || (m && id === 'change')) return wish(app, act, m);
-  if (m) return milestone(view, act, m);
+  if (m) return milestone(app, view, act, m);
   const {order, sure} = app.ui, many = view.milestones.length > 1, now = ranks(view.milestones), groups = order ? arranged(view.milestones, order) : now;
   const numbers = groups.map(g => g.map(x => x.number)), said = g => JSON.stringify(g.map(x => x.map(m => m.number).sort())), same = said(groups) === said(now);
   return [
@@ -313,7 +325,7 @@ export function work(app, view, act) {
     many && h('p', {class: 'dim', key: 'how'}, 'The agents work on number 1 first. Two with the same number are equally important.'),
     groups.map((group, n, all) => group.map(x => h('div', {class: 'mrow rank', key: `m${x.number}`},
       h('b', {class: 'nr', 'aria-label': `Rank ${n + 1}`}, n + 1),
-      h(order ? 'div' : 'button', {type: !order && 'button', class: 'open', onclick: order ? null : () => act.go(`work/${x.number}`)}, h('b', null, x.short), !order && x.plain && h('span', null, x.plain), h('small', null, far(x), date(x.due) && `, due ${date(x.due)}`)),
+      h(order ? 'div' : 'button', {type: !order && 'button', class: 'open', onclick: order ? null : () => act.go(`work/${x.number}`)}, h('b', null, x.short), !order && x.plain && h('span', null, x.plain), h('small', null, far(x), date(x.due) && `, due ${date(x.due)}`), !order && x.way && h('small', {class: 'on'}, onBranch(x.way))),
       order && h('div', {class: 'move'}, [[-1, 'higher', 'M4 10l5-5 5 5'], [1, 'lower', 'M4 6l5 5 5-5']].map(([by, word, d]) =>
         h('button', {type: 'button', 'aria-label': `${x.short}: ${word}`, disabled: group.length < 2 && !all[n + by], onclick: () => act.move(moved(groups, x, by))}, h('svg', {viewBox: '0 0 18 16', 'aria-hidden': 'true'}, h('path', {d}))))),
       bar(x.done, x.total)))),
@@ -324,11 +336,47 @@ export function work(app, view, act) {
     lists(app, view)];
 }
 
-function milestone(view, act, m) {
+// --- The branches of a goal. A state of an older pulsar has no `way`, and then nothing is said of them.
+const WHEN = {'each change': 'at each change', 'goal done': 'when the goal is done', never: 'never'};
+const count = n => typeof n !== 'number' ? 'how far ahead is not known' : n === 1 ? '1 change ahead' : `${n} changes ahead`;
+const onBranch = w => w.fault ? 'Its branch cannot be read, so its tasks wait' : `On ${w.branch}, ${count(w.ahead)}`;
+
+// The way of the work, from the goal's branch to the default branch. A screen reader gets the same as a sentence.
+function path(w) {
+  const stops = [...new Set([w.branch, w.next, w.main])];
+  return h('div', {class: 'path', role: 'img', 'aria-label': `The work is collected on ${stops[0]}${stops.slice(1).map(s => `, then goes into ${s}`).join('')}.`},
+    stops.map((s, i) => [i > 0 && h('i', {'aria-hidden': 'true', key: `to ${s}`}, '→'), h('code', {'aria-hidden': 'true', key: s}, s)]));
+}
+
+function branches(app, act, m) {
+  const w = m.way, {ui} = app;
+  if (!w) return null;
+  const now = {branch: w.set_branch, next: w.set_next, ask: w.ask || 'goal done'};
+  const open = ui.way?.number === m.number, typed = open && {...now, ...ui.way.to};
+  // Only a branch of its own goes on to another one. The usual branch goes into the default one.
+  const own = open && !!typed.branch && typed.branch !== w.usual, to = open && {...typed, next: own ? typed.next : ''};
+  const set = (key, value) => { ui.way.to[key] = value; act.redo(); };
+  const branch = (key, label) => h('label', null, label, h('input', {id: `way-${key}`, maxlength: 120, autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', placeholder: 'The usual one', value: typed[key], oninput: e => set(key, e.target.value.trim())}));
+  // A line that cannot be read is repaired by a save, also of the usual values.
+  const changed = open && (w.fault || Object.keys(now).some(k => to[k] !== now[k]));
+  return h('section', {class: 'way-of', key: 'branch'}, h('h3', null, 'Branch'),
+    w.fault ? h('p', {class: 'bad', role: 'alert'}, `Its tasks wait: ${w.fault}`)
+      : [path(w), h('p', null, `${typeof w.ahead === 'number' ? `${cap(count(w.ahead))} of ${w.next}` : `How far it is ahead of ${w.next} is not known`}. You are asked ${word(WHEN, w.ask) ?? w.ask}.`)],
+    w.changes?.length > 0 && h('details', {key: 'changes'}, h('summary', null, 'The changes that are ahead'), w.changes.map(c => h('p', {key: c.number}, link(c.url, `#${c.number} ${c.title}`)))),
+    !open ? acts(press('Change the branch', () => { ui.way = {number: m.number, to: {}}; act.redo(); }))
+      : h('div', {class: 'pan'},
+        branch('branch', 'The work is collected on'), own && branch('next', 'Then it goes into'),
+        h('label', null, 'Ask me to merge', select(Object.entries(WHEN), to.ask, v => set('ask', v), {'aria-label': 'Ask me to merge'})),
+        changed && h('p', {role: 'status'}, `New tasks will be collected on ${to.branch || 'the usual branch'}, and go into ${own ? to.next || 'the usual branch' : w.main}. You are asked ${WHEN[to.ask]}. Tasks at work keep their branch.`),
+        acts(press('Save', () => { ui.way = null; act.way(m, to); }, 'go', {disabled: !changed}), press('Cancel', () => { ui.way = null; act.redo(); }))));
+}
+
+function milestone(app, view, act, m) {
   const open = view.talks.find(t => t.about === String(m.number) && t.status !== 'done');
   return h('div', {class: 'mile', key: `m${m.number}`}, h('div', {class: 'hd'}, back('work', 'Milestones'), head(m.short)), h('p', null, m.plain),
     h('div', {class: 'far'}, bar(m.done, m.total), h('small', null, far(m))),
     m.done_when.length > 0 && [h('h3', null, 'Done when'), h('ul', null, m.done_when.map(x => h('li', null, x)))],
+    branches(app, act, m),
     h('label', {class: 'due'}, 'Due', h('input', {type: 'date', value: m.due, onchange: e => { if (goodDate(e.target.value)) act.due(m, e.target.value); }})),
     acts(press(open ? 'Go on with the planner' : 'Change with the planner', () => act.go(open ? `work/talk/${open.id}` : `work/${m.number}/change`)), link(m.url, 'Open on GitHub', {class: 'btn'}), press('Close it', () => act.close(m), 'halt')),
     dim(m.done < m.total ? 'When you close it, its open tasks go to the general list.' : 'It stays open until you close it, because work can come back.'));
@@ -340,8 +388,8 @@ const fold = (name, items, none) => h('details', {key: name}, h('summary', null,
 // What the computers did with the last requests. Who has the page's token can send one too, and GitHub names the owner then: so the others are marked.
 const DID = {pause: 'Pause', resume: 'Resume', answer: 'An answer', set: 'A setting', 'run-once': 'One run', restless: 'A restless run', stop: 'Stop after this session', 'stop-round': 'Stop after this round', 'stop-undo': 'A stop undone',
   'constellation-add': 'A new constellation', 'constellation-agents': 'The agents of a constellation', 'constellation-remove': 'A constellation removed', 'constellation-back': 'A constellation back',
-  rank: 'The order of the milestones', 'milestone-close': 'A milestone closed', 'milestone-due': 'The due date of a milestone', 'talk-start': 'A new interview', 'talk-answer': 'An answer in an interview',
-  'talk-create': 'A milestone from an interview', 'talk-cancel': 'An interview stopped', 'ask-about': 'A question about a result', 'task-line': 'A task on another line', 'job-stop': 'A job stopped', 'job-ask': 'A question about a job'};
+  rank: 'The order of the milestones', 'milestone-close': 'A milestone closed', 'milestone-due': 'The due date of a milestone', 'milestone-way': 'The branch of a milestone', 'talk-start': 'A new interview', 'talk-answer': 'An answer in an interview',
+  'talk-create': 'A milestone from an interview', 'talk-cancel': 'An interview stopped', 'ask-about': 'A question about a result', 'task-line': 'A task on another line', 'job-stop': 'A job stopped', 'job-ask': 'A question about a job', 'news-close': 'News closed'};
 const mine = (app, r) => app.sent.some(x => x.id === r.id && same(r, x.sum));
 const last = (app, view) => view.results.filter(r => r.when).sort((a, b) => a.when < b.when ? 1 : -1).slice(0, 30).map(r => line(Object.hasOwn(DID, r.what) ? DID[r.what] : 'A request that was not read',
   [moment(r.when) + on(view, r), !r.ok && 'Refused', r.text].filter(Boolean).join('. '), mine(app, r) ? 'This device' : `Not this device${r.by && r.by !== app.client.me ? `: ${r.by}` : ''}`, mine(app, r) ? 'tag' : 'tag w'));
@@ -349,7 +397,7 @@ const last = (app, view) => view.results.filter(r => r.when).sort((a, b) => a.wh
 function lists(app, view) {
   const cost = r => r.cost ? `$${r.cost.toFixed(2)}` : '';
   return h('div', {class: 'rest', key: 'rest'},
-    fold('Tasks in progress', view.tasks.map(t => line(t.title, (word(lines.WORDS, t.state) ?? cap(t.state).replaceAll('-', ' ')) + (t.by && t.by !== view.computers[0].name || view.computers.length > 1 && t.by ? `: ${t.by}` : ''), number(t), 'tag')), 'No task is in progress.'),
+    fold('Tasks in progress', view.tasks.map(t => line(t.title, (word(lines.WORDS, t.state) ?? cap(t.state).replaceAll('-', ' ')) + (t.by && t.by !== view.computers[0].name || view.computers.length > 1 && t.by ? `: ${t.by}` : '') + (t.branch ? `, on ${t.branch}` : ''), number(t), 'tag')), 'No task is in progress.'),
     fold('Merged', view.merged.map(t => line(t.title, moment(t.when), number(t), 'tag')), 'Nothing merged yet.'),
     fold('Last requests', [...last(app, view), view.results.some(r => r.when && !mine(app, r)) && dim('Your other devices are “not this device” too. You sent none of these? Delete the token on GitHub.')].filter(Boolean), 'No request yet.'),
     fold('Runs', [...view.runs.map(r => [
@@ -459,7 +507,7 @@ const HELP = {
   version: 'Update this page, or update pulsar on your computer.',
   framed: 'Another page shows this one inside it. That is not safe.',
   plain: 'On that computer, run “pulsar update”, then “pulsar page”.',
-  sealed: 'What is there was changed or moved, so the page does not show it. If it was not you, delete your tokens on GitHub.',
+  sealed: 'What is there was changed or moved, or the secret of the page was changed. After “pulsar page --new-secret”, scan the new code. If that was not you, delete your tokens on GitHub.',
   nosecret: 'On your computer, run “pulsar page”, and scan the new code.',
 };
 export const wait = (app, act) => {

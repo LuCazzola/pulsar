@@ -38,7 +38,7 @@ pulsar place add big --slurm --ssh my-cluster --folder /scratch/me/pulsar-jobs \
 
 `place add` writes the file, signs in, and runs a small test job. The test tries to leave the box, and prints one line for each thing that the box must hold back. A place takes no job before each line says `pass`. On a cluster the test waits in the queue: `pulsar place list` shows the result later.
 
-Quote a `~` as above, so that it means the home folder there and not the one here.
+Quote a `~` as above, so that it means the home folder there and not the one here. A place over SSH or Slurm without `--folder` gets `~/pulsar-jobs`. When the path of the folder holds the name of the user there, `pulsar place add` says that a job can read it.
 
 ## Limits, and who may use a place
 
@@ -114,8 +114,9 @@ A research loop (`pulsar loop`, [design.md](design.md)) can run each try as a jo
 
 - **A job runs a commit.** So `--try` commits the change and pushes it, then starts the job. The session ends, and the issue waits as `blocked`.
 - **A later session judges it** with `pulsar loop <n> --judge`. A better number starts a second job of the same commit. Only a try that is better twice stays. The commit of each other try is taken off the branch.
+- **A job is not lost with its name.** Before a job starts, the row of the try gets a tag, and the name of the job carries it. A session can end before the row names the job, or GitHub can refuse that write. Then the job goes on, and the next `--judge` asks the runner for the job with that tag, writes its name into the row, and starts no second one.
 - **Only its own job counts.** The job must have run the commit of the try, for this issue, with the command of the plan. A job that failed, was stopped, ran out of time or gave no number is a crashed try.
-- **A run that changes what measures it gives no number**, so its try is crashed, as in a session. The job compares the files of `Measured by` before and after the command. The box needs `find`, `sha256sum`, `readlink`, `sort` and `uniq` for that: without them a job gives no number, and its log says so. A file that the run adds there, such as a cache, does not count. A process that the command leaves running is not held: it can still write after the comparison, until the box ends.
+- **A run that changes what measures it gives no number**, so its try is crashed, as in a session. The job compares the files of `Measured by` before and after the command: their contents, their modes and links, and the inode and change time of each file and link. So a file that the run changed and put back counts too. The box needs `find`, `sha256sum`, `readlink`, `sort`, `uniq`, `stat` and `sleep` for that: without them a job gives no number, and its log says so. A file that the run adds there, such as a cache, does not count. A process that the command leaves running is not held: it can still write after the comparison, until the box ends.
 - **The command prints the number** on its standard output, as in a session. The job gets only what git tracks, so none of `Measured by` may be a file that git ignores.
 - **The limits hold.** A job waits in the queue while a limit or the repository's share is used up. The notebook says why, and no try fails by it.
 - **A stop or a pause starts no further job.** In a pause nothing is judged either. `--judge` works again after it.
@@ -127,7 +128,7 @@ It is `~/.config/pulsar/places/<nickname>.toml`, and only you can read it. Chang
 ```toml
 kind = "ssh"                    # here, ssh, slurm
 about = "One GPU. Free at night."   # agents read this line
-public_log = false              # true: the end of a log goes on the issue of a public repository too
+public_log = false              # true: the end of a log goes on the issue, also of a public repository
 
 [private]                       # no agent reads this
 ssh = "my-host"
@@ -188,7 +189,7 @@ It cannot:
 
 **A job ends** at 1.5 times the hours that the agent estimated, or at your limit, whichever comes first. The place ends it. When it does not, this computer ends it 5 minutes later. Its issue is `blocked` meanwhile, and goes back into the queue at the end.
 
-**The issue** gets the state, the time and the job's id. In a private repository it also gets the last lines of the log and the way to the results. In a public one everybody would read them, so the agent reads the log with `pulsar job log`. The line `public_log = true` in the file of the place puts them on the issue there too.
+**The issue** gets the state, the time and the job's id. In a private repository it also gets the name, the commit, the place and the way to the results. The log goes to no issue: an agent reads it with `pulsar job log <id>`, and you with the same command on this computer. The line `public_log = true` in the file of the place puts the last lines on the issue, in a public repository too.
 
 The logs and the results lie on the computer that started the job. An agent on another computer sees the issue only.
 

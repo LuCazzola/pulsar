@@ -7,6 +7,7 @@ use std::sync::LazyLock;
 use base::Table;
 use base::text::pattern;
 use github::milestones;
+use github::way::{Ask, Collection};
 use jiff::civil::Date;
 use jiff::{SignedDuration, Timestamp};
 use regex::Regex;
@@ -192,6 +193,8 @@ requests! {
     "rank" => Rank { order: Vec<Vec<Number>> = order };
     "milestone-close" => MilestoneClose { number: Number = number };
     "milestone-due" => MilestoneDue { number: Number = number, due: Option<Date> = day };
+    /// An empty branch is the usual one.
+    "milestone-way" => MilestoneWay { number: Number = number, branch: String = branch, next: String = branch, ask: Ask = ask };
     "talk-start" => TalkStart { talk: Id = id, about: talk::About = about, wish: Words = words(1, 2000) };
     "talk-answer" => TalkAnswer { talk: Id = id, count: u64 = within(0, 1000), value: Words = words(1, 4000) };
     "talk-create" => TalkCreate { talk: Id = id };
@@ -200,6 +203,8 @@ requests! {
     "ask-about" => AskAbout { item: Item = item, text: Words = words(1, 4000), at: Option<f64> = second };
     "job-stop" => JobStop { job: String = matching(&JOB) };
     "job-ask" => JobAsk { job: String = matching(&JOB), text: Words = words(1, 2000) };
+    /// `since` is the time of the news as the person saw it, so that newer news under that name stays.
+    "news-close" => NewsClose { news: Name = name, since: String = matching(&SINCE) };
 }
 
 impl Request {
@@ -306,6 +311,17 @@ fn id(value: &Value) -> Option<Id> {
     Id::of(value.as_str()?)
 }
 
+/// A branch that can collect work, or "" for the usual one. The default branch of the repository is checked again where it
+/// is known.
+fn branch(value: &Value) -> Option<String> {
+    let text = value.as_str()?;
+    (text.is_empty() || Collection::of(text, "main").is_ok()).then(|| text.into())
+}
+
+fn ask(value: &Value) -> Option<Ask> {
+    Ask::of_word(value.as_str()?)
+}
+
 fn mark(value: &Value) -> Option<Option<Name>> {
     if value == "" { Some(None) } else { short_name(value).map(Some) }
 }
@@ -337,6 +353,7 @@ fn second(value: &Value) -> Option<Option<f64>> {
 
 // `$` of a pattern is the end of the text here, and not also the place before a last new line.
 static JOB: LazyLock<Regex> = LazyLock::new(|| pattern("^j[0-9a-f]{8}$"));
+static SINCE: LazyLock<Regex> = LazyLock::new(|| pattern("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"));
 static HEAD: LazyLock<Regex> = LazyLock::new(|| pattern("^[0-9a-f]{40,64}$"));
 static MODEL: LazyLock<Regex> = LazyLock::new(|| pattern(r"^[A-Za-z0-9][\w.:/\[\]-]{0,80}$"));
 static EFFORT: LazyLock<Regex> = LazyLock::new(|| pattern("^[a-z]{1,12}$"));

@@ -8,7 +8,7 @@ import {join} from 'node:path';
 import {after, before, describe, it} from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {Browser, Page, serve} from './browser.mjs';
-import {CODE, full, GitHub, question, seal, state, TOKEN} from './github.mjs';
+import {CODE, full, GitHub, question, seal, sealFile, sealLink, SECRET, state, TOKEN} from './github.mjs';
 
 const WEB = fileURLToPath(new URL('../../web', import.meta.url)), PASSWORD = 'tide pool 47 Lamp';
 const KEYS = JSON.parse(await readFile(new URL('requests.json', import.meta.url)));  // a test of crates/requests compares it with the program's list
@@ -427,6 +427,45 @@ function moreLocks() {
     assert.deepEqual(github.to, ['me/app']);
   });
 
+  it('a request that waits for a computer whose state no longer opens is told as not done, and stays here', async t => {
+    const page = await signed(t), {github} = page, online = `dispatchEvent(new Event('online')); 1`;
+    github.offline = true;
+    await page.press('Pause');
+    await page.says('Not sent: no connection');
+    github.raw['me/app'] = sealFile('state', 'me/app', '', JSON.stringify(github.state), '2'.repeat(30));
+    github.edition++;
+    await page.js(online);
+    await page.says('Your request was not done');
+    // The state opens again: what only waited for the connection would go out now.
+    delete github.raw['me/app'];
+    github.offline = false;
+    github.edition++;
+    const {reads} = github;
+    await page.js(online);
+    for (const end = Date.now() + 10e3; github.reads === reads && Date.now() < end;) await pause(page, 500);
+    await pause(page, 3e3);
+    assert.ok(github.reads > reads, 'the page read the state again');
+    assert.deepEqual([github.requests, github.wrong, page.errors], [[], [], []]);
+    assert.ok((await page.text()).includes('Your request was not done'), 'it stays until the person closes it');
+  });
+
+  it('a new code on a locked device says how many requests were not sent', async t => {
+    const page = await signed(t), {github} = page;
+    github.offline = true;
+    await page.press('Pause');
+    await page.says('Not sent: no connection');
+    await page.wait(`localStorage['pulsar.unsent'] === '1'`);
+    await page.press('Lock');
+    await page.says('Welcome back');
+    github.offline = false;
+    await page.go(`${site.address}/#s=${sealed}`);
+    await code(page);
+    await choose(page);
+    await page.says('1 request that waited here was not sent.');
+    await pause(page, 8e3);
+    assert.deepEqual([github.requests, github.wrong, page.errors], [[], [], []]);
+  });
+
   it('a request that was replaced is told, and one from elsewhere is marked', async t => {
     const when = new Date().toISOString(), others = [{id: 'o1', ok: true, text: 'Resumed.', when, do: 'resume', by: 'me'}, {id: 'o2', ok: false, text: 'No.', when, do: '', by: 'mallory'}];
     const page = await signed(t, {github: new GitHub(state({results: others}))}), {github} = page;
@@ -476,6 +515,20 @@ function moreLocks() {
       ['<a>x</a>', '<a href="#work/7">x</a>', '<b>&lt;i&gt;x&lt;/i&gt;</b>']);
   });
 
+  it('a goal shows its branches as plain text, says when a count is not known, and sends a change of them', async t => {
+    const way = {branch: 'agents/pulsar/<b>x</b>', next: 'agents/pulsar/main', main: 'main', ask: 'goal done', set_branch: '', set_next: '', ahead: null, changes: [], fault: ''};
+    const one = state().milestones[0], page = await signed(t, {github: new GitHub(state({milestones: [{...one, way}]}))});
+    await tab(page, 'work/7');
+    await page.says('agents/pulsar/<b>x</b>');
+    await page.says('is not known');
+    assert.equal(await page.js(`document.querySelectorAll('.way-of b').length`), 0, 'markup in a name is text');
+    await page.press('Change the branch');
+    await page.type('#way-branch', 'agents/pulsar/night');
+    await page.says('Tasks at work keep their branch.');
+    await page.press('Save');
+    assert.deepEqual(await sent(page), {do: 'milestone-way', number: 7, branch: 'agents/pulsar/night', next: '', ask: 'goal done'});
+  });
+
   it('nothing goes out before the last yes: an undo, a removal, a new order, a stop of a job', async t => {
     const one = state().milestones[0], crew = [{id: 'builder', can: 'code', does: 'Build.'}, {id: 'reviewer', can: 'review', does: 'Decide.'}];
     const job = {id: 'j0000000a', name: 'Train', issue: 5, place: 'attic', state: 'running', progress: [4, 10], hours: 4, most: 6, say: []};
@@ -502,7 +555,7 @@ function moreLocks() {
 }
 
 describe('the control page', {concurrency: 6, timeout: 120e3}, () => {
-  before(async () => { chrome = new Browser(); [site, sealed] = await Promise.all([serve(WEB), seal(`${TOKEN} 2099-01-01`)]); });
+  before(async () => { chrome = new Browser(); [site, sealed] = await Promise.all([serve(WEB), sealLink(`${TOKEN} 2099-01-01 ${SECRET}`)]); });
   after(async () => { site?.close(); await chrome?.close(); });
 
   // The longest one starts first: the others then run beside it.
@@ -549,6 +602,80 @@ describe('the control page', {concurrency: 6, timeout: 120e3}, () => {
     await page.wait(`!document.body.innerText.includes('the usage limit is reached')`, 30);
     assert.deepEqual(page.errors, []);
   });
+  it('the first screen says what holds the first goal back, and one tap leads to it', async t => {
+    const goal = {cause: 'you', text: 'Fast waits for your answer on #12.', since: '2026-12-24T07:00:00Z', url: 'https://github.com/me/app/issues/12', old: false};
+    const github = new GitHub(state({goal})), page = await signed(t, {github});
+    await page.says('Fast waits for your answer on #12. Since 24 December');
+    assert.deepEqual(await page.js(`[...document.querySelectorAll('.goal a')].map(a => a.href)`), [goal.url]);
+    github.change({goal: {...goal, old: true, url: 'https://evil.example/'}});
+    await page.says('GitHub does not answer, so this is old.');
+    assert.equal(await page.js(`document.querySelectorAll('.goal a').length`), 0);
+    assert.deepEqual(page.errors, []);
+  });
+
+  it('the sentence on the first goal reads at 320 pixels, by day and by night', async t => {
+    const long = `${'Longname'.repeat(8)} waits in a circle: #1003 waits for #1005, #1005 waits for #1007, and #1007 waits for #1003.`;
+    const goal = {cause: 'circle', text: long, since: '2026-12-24T07:00:00Z', url: 'https://github.com/me/app/issues/12', old: true};
+    const page = await signed(t, {github: new GitHub(state({goal}))});
+    await page.call('Emulation.setDeviceMetricsOverride', {width: 320, height: 800, deviceScaleFactor: 1, mobile: true});
+    await page.says('Open it');
+    for (const scheme of ['light', 'dark']) {
+      await page.call('Emulation.setEmulatedMedia', {features: [{name: 'prefers-color-scheme', value: scheme}]});
+      assert.ok(await page.js(`matchMedia('(prefers-color-scheme: ${scheme})').matches`));
+      // The line of the milestones scrolls on purpose, and what a drawing holds is cut at its edge.
+      const wide = await page.js(`[...document.querySelectorAll('body *')].filter(e => !e.closest('#trace') && !e.ownerSVGElement)
+        .filter(e => { const r = e.getBoundingClientRect(); return r.width && (r.left < -0.5 || r.right > 320.5 || e.closest('.goal') && e.scrollWidth > e.clientWidth + 1); })
+        .map(e => e.outerHTML.slice(0, 120))`);
+      assert.deepEqual(wide, [], `wider than the screen, ${scheme}`);
+      // The contrast of each text of the sentence against the colour behind it: WCAG asks for 4.5.
+      const faint = await page.js(`{const light = rgb => rgb.match(/[0-9.]+/g).slice(0, 3).map(v => v / 255).map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+        const ratio = (a, b) => (Math.max(light(a), light(b)) + 0.05) / (Math.min(light(a), light(b)) + 0.05);
+        let under = document.querySelector('.goal');
+        while (under && getComputedStyle(under).backgroundColor === 'rgba(0, 0, 0, 0)' && getComputedStyle(under).backgroundImage === 'none') under = under.parentElement;
+        const behind = getComputedStyle(under ?? document.body).backgroundColor;
+        const texts = [...document.querySelectorAll('.goal p, .goal span, .goal a')];
+        [texts.length, texts.map(e => ({text: e.textContent.slice(0, 40), ratio: ratio(getComputedStyle(e).color, behind)})).filter(x => !(x.ratio >= 4.5))];}`);
+      assert.ok(faint[0] >= 5, `only ${faint[0]} texts of the sentence were looked at`);
+      assert.deepEqual(faint[1], [], `too faint, ${scheme}`);
+    }
+    assert.deepEqual(page.errors, []);
+  });
+
+  it('a goal with long branch names reads at 320 pixels, in the list and on its page with the form open', async t => {
+    const long = `agents/pulsar/${'longbranch'.repeat(9)}`, url = 'https://github.com/me/app/pull/1';
+    const way = {branch: long, next: 'agents/pulsar/main', main: 'main', usual: 'agents/pulsar/main', ask: 'goal done', set_branch: long, set_next: '', ahead: 2, changes: [{number: 1, title: 'x'.repeat(90), url}], fault: ''};
+    const one = state().milestones[0], task = {number: 5, title: 'A task', state: 'in-progress', url, branch: long};
+    const page = await signed(t, {github: new GitHub(state({milestones: [{...one, way}], tasks: [task]}))});
+    await page.call('Emulation.setDeviceMetricsOverride', {width: 320, height: 800, deviceScaleFactor: 1, mobile: true});
+    const wide = () => page.js(`[...document.querySelectorAll('main *')].filter(e => !e.ownerSVGElement)
+      .filter(e => { const r = e.getBoundingClientRect(); return r.width && (r.left < -0.5 || r.right > 320.5); }).map(e => e.outerHTML.slice(0, 120))`);
+    await tab(page, 'work');
+    await page.says('2 changes ahead');
+    assert.deepEqual(await wide(), [], 'the list of goals is wider than the screen');
+    await tab(page, 'work/7');
+    await page.press('Change the branch');
+    await page.wait(`!!document.querySelector('#way-next')`);
+    await page.js(`document.querySelector('.way-of details').open = true`);
+    assert.deepEqual(await wide(), [], 'the page of the goal is wider than the screen');
+    assert.deepEqual(page.errors, []);
+  });
+
+  it('a goal on the usual branch offers no next branch, and a saved one shows the way that the computer takes', async t => {
+    const way = {branch: 'agents/pulsar/main', next: 'main', main: 'main', usual: 'agents/pulsar/main', ask: 'goal done', set_branch: '', set_next: '', ahead: 0, changes: [], fault: ''};
+    const one = state().milestones[0], page = await signed(t, {github: new GitHub(state({milestones: [{...one, way}]}))});
+    await tab(page, 'work/7');
+    await page.press('Change the branch');
+    const next = () => page.js(`!!document.querySelector('#way-next')`);
+    assert.equal(await next(), false);
+    await page.type('#way-branch', 'agents/pulsar/night');
+    assert.equal(await next(), true);
+    await page.type('#way-branch', 'agents/pulsar/main');
+    assert.equal(await next(), false);
+    const read = await inPage(page, 'logic', `const way = ${JSON.stringify({...way, branch: 'agents/pulsar/night', next: 'agents/pulsar/main', set_branch: 'agents/pulsar/night'})};
+      return m.ahead({milestones: [{number: 7, way}], asks: [], constellations: [], computers: [], talks: [], jobs: []}, [{phase: 'sent', body: {do: 'milestone-way', number: 7, branch: '', next: '', ask: 'goal done'}}]).milestones[0].way;`);
+    assert.deepEqual([read.branch, read.next], ['agents/pulsar/main', 'main']);
+  });
+
   it('an answer leaves as one request, with the id of its question', async t => {
     const second = {...question, id: 'issue-13', title: 'And this?', head: 'b'.repeat(40)}, page = await signed(t, {github: new GitHub(state({asks: [question, second]}))});
     await page.press('Question 2 of 2');
@@ -587,6 +714,20 @@ describe('the control page', {concurrency: 6, timeout: 120e3}, () => {
     await page.says('Builder in Nightly');
     await page.js(`{const e = document.querySelectorAll('.pan select')[1]; e.value = 'low'; e.dispatchEvent(new Event('change', {bubbles: true}));}`);
     assert.deepEqual(await sent(page), {do: 'set', constellation: 'nightly', agent: 'builder', key: 'effort', value: 'low'});
+  });
+
+  it('news stands apart from what stopped, and only news can be closed', async t => {
+    const since = '2026-12-01T00:00:00Z', troubles = [{text: 'No state.', since}, {text: 'This computer took your settings.', since, news: 'settings-taken'}];
+    const page = await signed(t, {github: new GitHub(state({troubles}))});
+    await page.says('Something needs a look');
+    assert.deepEqual(await page.js(`[...document.querySelectorAll('main .note')].map(n => [n.textContent.includes('No state.'), n.textContent.includes('your settings'), [...n.querySelectorAll('button')].map(b => b.textContent)]).filter(n => n[0] || n[1])`),
+      [[true, false, []], [false, true, ['Close']]]);
+    await page.press('Close');
+    assert.deepEqual(await sent(page), {do: 'news-close', news: 'settings-taken', since});
+    assert.equal(await page.js(`document.querySelector('main').textContent.includes('your settings')`), false);
+    page.github.result(true, 'It is closed.', {troubles: [troubles[0]]});
+    await page.says('Something needs a look');
+    assert.equal(await page.js(`document.querySelector('main').textContent.includes('your settings')`), false);
   });
 
   it('a refused request shows its reason, and the question is back', async t => {

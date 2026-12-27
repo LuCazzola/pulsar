@@ -6,13 +6,34 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 
 **New**
 
+- `pulsar restless <constellation> --hours <n> --another` starts one more copy beside a run that goes on, with its own hours, priorities and stop. Its names end in a letter, such as `builder-b`. At most 4 run at once; `copies = <n>` in this computer's file for the repository changes that. A second start without `--another` now ends at once, also while a timer's pass runs: before, it waited.
+- The control page and `pulsar status` show the branch of each goal, how many changes it is ahead, where it goes next and when you are asked. You change the three on the page of the goal, or with `pulsar milestone way`. The interview for a new milestone asks for them in one question.
+- The first screen of the app and `pulsar status` say what holds the first goal back, and since when.
 - A loop on one number for the scientist: a plan with a `## Loop` part, then `pulsar loop`. It keeps a try only when it is better twice, as a commit, and takes each other one back.
 - A try of that loop can be a job at a place, with the line `- Job:` in `## Loop`, so that it may take hours.
+- How strict the work is: `finish_line`, `task_size` and `security` in a constellation, or `## How to work` in a milestone. With the usual values, a task of the agents joins a milestone only with a line `Proves:` of one of its "Done when" lines.
+- `pulsar unblock` names each blocked task whose blocker it cannot read, with the line that frees it. The first screen and `pulsar status` name such a task too.
+- Each task has a scratch folder that its next session finds again, in `$PULSAR_SCRATCH/<issue>/`, until the task is closed. `[limits] scratch_gb` (2) limits one.
 
 **Changed**
 
+- The texts that each session reads are 30% shorter: the protocol and the files of the planner, the reviewer and the builder. An agent that you changed yourself stays as it is. The agents now name Claude Opus 5.6.
+- A session's first `git checkout -b` or `git switch -c` makes its branch in one step, also inside the sandbox. The branch gets no upstream.
+- The guard reads a file before the command runs, so it refuses a text from a file that the same command can change: write the file first, then send it in a command of its own. This holds for a task that is queued or joins a milestone, and for a comment.
+- The control page shows news, such as settings that this computer took, apart from what stopped, with a button "Close". A changed list of a setting shows what was added and taken away.
+- A session that was cut goes on also after it checked out a branch of an agent with other versions of protected files, and after your change of a protected program or workflow. After your change of a text or of the list under `[protect]`, the new session gets the branch, commits and notes of the cut one.
+- A `git clone`, `fetch` or push of the runner that failed is tried again, three times at most. A refusal is not.
+- A fetch for a request of a session that failed is tried again too, twice at most. It ends after 187 seconds at most. A push of a session keeps one try.
+- A reviewer's `Fails:` line may name several attack cases, such as `Fails: 1, 2`, and may go on after `.` or `:`.
+- `pulsar switch` and `take-in` take an empty read-only file of the sandbox for a placeholder, not for a version of the file. They add each line to `.git/info/exclude` once.
+- A loop on one number counts no run that changed a measuring file and put it back, and no try with an empty folder in `May change`. An empty folder that a run made is deleted. A session that was cut after the push of a try goes on with `pulsar loop` alone.
+- The end of a job's log goes to no issue, also in a private repository, unless the file of the place says `public_log = true`. A text for the control page names no path and no machine of this computer.
 - What your computers write into `pulsar-state` is encrypted with a secret that GitHub never gets. On each computer, run `pulsar page`, then scan the new code on each device. A second computer asks for the code that `pulsar page --code` shows on the first.
+- What you ask from the page is sealed with that secret too, so the token of the page alone orders nothing. Load the page again after the update: a plain request of an older page is refused. After a lost device, `pulsar page --new-secret` locks it out.
 - The question about a merge into your default branch comes when a goal says so. Without a line `Ask:` in its milestone, that is when its last task is closed. `Ask: each change` asks as before, and `Ask: never` not at all. A new third answer, "Not until the goal is done", is kept in the milestone.
+- A session's guard refuses a `gh` call that is hidden behind `hash -p`, `BASH_ALIASES`, or the input or the joined words of `ssh`.
+- The guard also refuses a call that writes Bash's table of aliases by its name, and a `gh` call that `watch` joins from words.
+- After you change a protected file, each open branch of an agent can still take it in. A session has two new commands for that: `pulsar take-in` and `pulsar switch`. `pulsar take-in --abort` takes a merge with conflicts back.
 - `pulsar update` alone brings a computer up to date: no repository needs a change for a version. It opens one pull request where the owner's workflow is an untouched older one. A new repository gets no line `version`, and an older line decides nothing.
 - A setting that the program does not know in a table on safety, such as `[sandbox]` or `[review]`, stops the start and says `pulsar update`.
 - Settings without `[sandbox] deny_read` now hide the home folder, as the template does.
@@ -21,6 +42,7 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 - The setup does not offer a command again after your "no" to it.
 - Where the checks did not pass on this computer, the refusal says so and names `pulsar setup`.
 - `pulsar install` names the process of a run also when one read of the system's lock list misses its lock.
+- A session's guard reads a label in other letters as the same label, such as `AFK` for `afk`. A task in the queue gets no new text without its numbered list of attack cases, and no text from a pipe.
 
 ## 0.4.0 (2026-12-26)
 
