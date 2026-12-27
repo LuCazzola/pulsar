@@ -37,7 +37,12 @@ pub struct Project<'a> {
     on_github: OnGithub,
     /// The answers of an earlier setup on this computer.
     pub answered: Option<Json>,
+    /// The pulsar program that runs. It is this process, but for a caller that is not pulsar, such as a test.
+    pub myself: PathBuf,
 }
+
+/// This process, also after its file was replaced.
+pub(crate) const SELF: &str = "/proc/self/exe";
 
 /// The default branch, as the runner's own clone has it.
 enum OnGithub {
@@ -89,7 +94,8 @@ impl<'a> Project<'a> {
             let record: Json = serde_json::from_str(&text).map_err(|error| Fault::at(&file, format!("is damaged: {error}")))?;
             answered = record.get("answers").filter(|answers| says(answers)).cloned();
         }
-        Ok(Project { computer, material: Material::at(&root)?, url, owner, name, repo, default, on_github, answered })
+        let myself = PathBuf::from(SELF);
+        Ok(Project { computer, material: Material::at(&root)?, url, owner, name, repo, default, on_github, answered, myself })
     }
 
     fn there(&self) -> Option<&There> {
