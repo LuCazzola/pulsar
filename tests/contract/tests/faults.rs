@@ -119,17 +119,19 @@ fn ten_races() {
     assert!(stage.locks().is_empty(), "a session that ended keeps no lock: {:?}", stage.locks());
 }
 
-/// The runner may make no file longer than nothing, from the middle of its session on: each later write of it fails, as on a
-/// full disk. The kernel says "File too large" then, and a full disk says "No space left on device". No case here fills a
-/// disk or needs root.
-fn run_that_cannot_write(world: &World) -> contract::Ran {
+/// The session of `agent` in the run `id` first fills the disk, and then does `then`. From there on the runner may make no
+/// file longer than nothing: each write of it fails. The kernel says "File too large" then, and a full disk says "No space
+/// left on device". No case here fills a disk or needs root.
+fn run_that_cannot_write(world: &World, agent: &str, id: &str, then: &[&str]) -> contract::Ran {
     // The session finds the runner above itself. The signal that would end it at the limit is ignored from its start on, so a
     // write fails instead, as it does on a full disk.
     let fill = "p=$PPID; while [ \"$p\" -gt 1 ]; do tr '\\0' ' ' </proc/$p/cmdline | grep -q ' run demo-' && break; \
                 p=$(awk '/^PPid:/ {print $2}' /proc/$p/status); done; prlimit --pid $p --fsize=0:";
-    world.plays("zoe", json!([{"calls": [{"tool": "Bash", "input": {"command": fill}, "inside": true}], "report": "Did it."}]));
+    let call = |command: &&str| json!({"tool": "Bash", "input": {"command": command}, "inside": true});
+    let calls: Vec<Value> = [fill].iter().chain(then).map(call).collect();
+    world.plays(agent, json!([{"calls": calls, "report": "Did it."}]));
     let mut run = world.command("sh".as_ref());
-    run.args(["-c", "trap '' XFSZ; exec \"$0\" \"$@\""]).arg(contract::program::under_test()).args(["run", "demo-squad"]);
+    run.args(["-c", "trap '' XFSZ; exec \"$0\" \"$@\""]).arg(contract::program::under_test()).args(["run", id]);
     let out = run.output().expect("a shell");
     let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
     contract::Ran { code: out.status.code(), out: text(&out.stdout), err: text(&out.stderr) }
@@ -159,7 +161,7 @@ fn a_disk_that_fills_in_the_middle_of_a_run_loses_no_file_and_is_told_until_a_ru
     let mut before = Default::default();
     state(&world.path("state"), &mut before);
 
-    let ran = run_that_cannot_write(&world);
+    let ran = run_that_cannot_write(&world, "zoe", "demo-squad", &[]);
     assert!(ran.code != Some(0) && ran.err.contains("meta.json: File too large"), "{ran:?}");
     // Each file of before is there and whole, and no part of a write stays behind.
     let mut after = std::collections::BTreeMap::new();
@@ -215,4 +217,23 @@ fn a_github_that_never_answers_the_runner_starts_no_session_and_is_told() {
     assert_eq!((next.code, world.worked().len()), (Some(0), 1), "{next:?}");
     let status = world.pulsar(&["status"]);
     assert!(!status.out.contains("GitHub could not be reached"), "{status:?}");
+}
+
+/// The disk fills right before a session takes a task, so the runner cannot keep the note of its lock. The task is not half
+/// taken: once there is room, a session takes it.
+///
+/// Covers: run
+#[test]
+fn a_disk_that_is_full_when_a_task_is_taken_leaves_it_to_the_next_start() {
+    let stage = Stage::new(world!(&config()));
+    stage.issue(5, bot(), &["ready-for-agent"]);
+    let branch = "agents/pulsar/builder/issue-5";
+    let claim = stage.script(&format!("git branch -q --no-track -f {branch} origin/{TARGET} || exit 99\npulsar push {branch}\n"));
+    let ran = run_that_cannot_write(&stage.world, "builder", "demo-builder", &[&format!("timeout 5 {}", claim.command)]);
+    assert!(ran.code != Some(0) && ran.err.contains("File too large"), "{ran:?}");
+    // The claim did not go half way: no lock and no branch is on GitHub.
+    assert_eq!((stage.locks(), stage.tip(branch)), (vec![], String::new()), "{ran:?}");
+    // There is room again.
+    stage.session("builder", vec![does(claim)]);
+    assert!(!stage.tip(branch).is_empty() && stage.locks().is_empty(), "{:?}", stage.locks());
 }
