@@ -9,11 +9,11 @@ use ::github::milestones::{BUCKET, ISSUELESS, is_bucket};
 use base::computer::variable;
 use base::programs::{FETCH, git_far};
 use base::repository::COLLECT;
-use base::text::{last_line, mark_of};
+use base::text::{last_line, mark_of, plain_line};
 use base::{Fault, github, tables};
 use serde_json::{Value, json};
 
-use super::{Gate, Person, Setup, Stop, files};
+use super::{Gate, Person, Question, Setup, Step, Stop, files};
 use crate::project::{BRANCH, Protection, wanted_labels};
 use crate::protection::{App, EVENT, OWNERS, needs_policy, policy};
 
@@ -97,7 +97,7 @@ pub fn identity(setup: &mut Setup) -> Gate {
 
 pub fn make_identity(setup: &mut Setup, person: &dyn Person) -> Result<(), Stop> {
     if !app::is_here(setup.computer, &setup.project.repo) {
-        person.make_app(&setup.project.repo)?;
+        person.ask(Question::App { repo: &setup.project.repo })?;
     }
     if app::is_here(setup.computer, &setup.project.repo) && !setup.installed()? {
         files::write_files(setup)?; // config.toml names the app
@@ -192,12 +192,13 @@ pub fn wait_for_merge(setup: &mut Setup, person: &dyn Person) -> Result<(), Stop
     let pull = setup_pull(setup, "open")?;
     let (wait, look) = (seconds("PULSAR_SETUP_WAIT", WAIT), seconds("PULSAR_SETUP_LOOK", LOOK));
     if let Some(pull) = pull.as_ref().filter(|_| !wait.is_zero()) {
-        setup.computer.tell(format!("wait  merge the pull request: {}\n      The setup goes on by itself after it.", address(pull)));
-        person.open_page(&address(pull));
+        let address = plain_line(&address(pull));
+        person.tell(&Step::WaitsForMerge { address: address.clone() });
+        person.ask(Question::Page { address: &address })?;
         setup.ask_last(person)?;
     }
     let start = Instant::now();
-    while start.elapsed() < wait {
+    while start.elapsed() < wait && person.waits() {
         std::thread::sleep(look.min(wait.saturating_sub(start.elapsed())));
         setup.clone = None; // fetched again
         // A line that is down for a moment ends no wait.

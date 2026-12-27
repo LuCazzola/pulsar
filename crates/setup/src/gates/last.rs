@@ -1,5 +1,4 @@
 //! The last gates: the checks in a real session, the settings that bind this computer, the timers, `pulsar doctor`.
-use std::path::Path;
 use std::sync::LazyLock;
 
 use ::github::rights;
@@ -13,13 +12,10 @@ use jiff::Zoned;
 use regex::Regex;
 use serde_json::{Value, json};
 
-use super::{Gate, Person, Setup, Stop};
+use super::{Gate, Person, Setup, Step, Stop};
 use crate::doctor::{self, Found};
 use crate::project::{AZIMUTH, BRANCH};
 use crate::record::kept;
-
-/// The program that runs, also after its file was replaced.
-const MYSELF: &str = "/proc/self/exe";
 
 /// What a passed test of the checks is a proof of.
 fn proof_of(setup: &mut Setup, config: &Table) -> Result<String> {
@@ -69,10 +65,7 @@ pub fn run_verify(setup: &mut Setup, person: &dyn Person) -> Result<(), Stop> {
     must(clone.git(&["worktree", "add", "-q", "--detach", &copy.display().to_string(), &accepted]), "git worktree add")?;
     setup.record.save([("url", Json::Text(setup.project.url.clone()))])?;
     setup.ask_last(person)?;
-    setup.computer.tell(
-        "      You can go now. The checks of the merged commit run in real sessions, then the timers are made. If this terminal \
-         closes, run `pulsar setup` again.",
-    );
+    person.tell(&Step::CanGo);
     let program = setup.computer.installed().display().to_string();
     let mut verify = command(&program, &["verify"], None);
     verify.arg(&copy);
@@ -209,7 +202,7 @@ pub fn make_timers(setup: &mut Setup, _: &dyn Person) -> Result<(), Stop> {
 
 pub fn health(setup: &mut Setup) -> Gate {
     let mut wrong = Vec::new();
-    doctor::look(setup.computer, setup.project.root(), Some(Path::new(MYSELF)), &mut |line| {
+    doctor::look(setup.computer, setup.project.root(), Some(&setup.project.myself), &mut |line| {
         if let Found::Wrong(why) = line.found {
             wrong.push(format!("FAIL  {}: {why}", line.item));
         }

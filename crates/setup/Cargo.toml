@@ -24,6 +24,10 @@ serde_json = "1"
 session = { workspace = true }
 tempfile = "3"
 
+# The fake world of the outside suite, for the case that links a repository with no terminal.
+[dev-dependencies]
+contract = { path = "../../tests/contract" }
+
 [lib]
 doctest = false
 
