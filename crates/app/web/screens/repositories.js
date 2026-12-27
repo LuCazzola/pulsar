@@ -34,16 +34,29 @@ function repositoriesScreen(screen) {
   const submit = classed(element("button", "Link it"), "go single");
   submit.type = "submit";
   form.append(label, submit);
-  form.hidden = true;
+  // What "Link a repository" opens: the projects to pick from, and the typed path for one at another place.
+  const pick = element("div");
+  pick.hidden = true;
+  const show = (open) => {
+    pick.hidden = !open;
+    linkOne.setAttribute("aria-expanded", String(open));
+  };
   const linkOne = repoButton("Link a repository", "", () => {
-    form.hidden = !form.hidden;
-    linkOne.setAttribute("aria-expanded", String(!form.hidden));
-    if (!form.hidden) folder.focus();
+    show(pick.hidden);
+    if (!pick.hidden) look().catch((fault) => tell("Not done", fault.message));
   });
   linkOne.className = "go single";
   linkOne.setAttribute("aria-expanded", "false");
   list.append(classed(element("p", "Reading the repositories. This takes a moment."), "state"));
-  whole.append(said, box("div", "part", linkOne), form, link, box("div", "part", element("h3", "Linked here"), list));
+  const near = element("div"), far = element("div");
+  near.setAttribute("aria-live", "polite");
+  far.setAttribute("aria-live", "polite");
+  pick.append(
+    box("div", "part", element("h3", "On this computer"), near),
+    box("div", "part", element("h3", "Not on this computer yet"), repoButton("From GitHub", "", () => fromGithub()), far),
+    box("div", "part", element("h3", "At another place"), form),
+  );
+  whole.append(said, box("div", "part", linkOne), pick, link, box("div", "part", element("h3", "Linked here"), list));
   screen.append(whole);
 
   const tell = (title, text) => {
@@ -96,19 +109,77 @@ function repositoriesScreen(screen) {
       }, 1000);
     }
   };
-  form.addEventListener("submit", async (event) => {
-    event.preventDefault();
+  const begin = async (address, words) => {
     try {
-      await repoAsk("POST", "/link/start", {folder: folder.value});
-      form.hidden = true;
-      linkOne.setAttribute("aria-expanded", "false");
+      await repoAsk("POST", address, words);
+      show(false);
       tell("Started", "The link runs. Its steps come below.");
       seen = "";
       await follow();
     } catch (fault) {
       tell("Not done", fault.message);
     }
+  };
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    await begin("/link/start", {folder: folder.value});
   });
+
+  const state = (text) => classed(element("p", text), "state");
+  const look = async () => {
+    near.replaceChildren(state("Looking in your home folder."));
+    const {projects, stopped} = await repoAsk("POST", "/link/found");
+    const rows = projects.map((one) => {
+      const button = repoButton("Link it", one.repo + " in " + one.shown, () => begin("/link/start", {folder: one.folder}));
+      button.className = "go";
+      return box("li", "", element("strong", one.repo), state(one.shown), button);
+    });
+    near.replaceChildren(rows.length ? box("ul", "rows", ...rows) : state("No project that can be linked was found in your home folder."));
+    if (stopped) near.append(state("The search stopped at its limit of depth or time. Type the folder of a project that is not here."));
+  };
+
+  // The yes to the folder comes before a clone.
+  const where = async (repo, panel) => {
+    try {
+      const at = await repoAsk("POST", "/link/where", {repo});
+      const no = repoButton("Not now", repo, () => panel.replaceChildren());
+      if (at.same) {
+        panel.replaceChildren(prose("p", at.shown + " is a copy of this repository already."),
+          box("div", "act", repoButton("Link it", repo + " in " + at.shown, () => begin("/link/start", {folder: at.folder})), no));
+      } else if (at.there) {
+        panel.replaceChildren(element("p", at.shown + " is there already, and it is something else. Pulsar does not write into it."));
+      } else {
+        const yes = repoButton("Clone and link", repo, () => begin("/link/clone", {repo}));
+        yes.className = "go";
+        panel.replaceChildren(element("p", "Pulsar copies " + repo + " into the new folder " + at.shown + ", then links it."), box("div", "act", yes, no));
+      }
+    } catch (fault) {
+      tell("Not done", fault.message);
+    }
+  };
+  const fromGithub = async () => {
+    far.replaceChildren(state("Asking GitHub."));
+    try {
+      const {repos, login, fault} = await repoAsk("POST", "/link/from-github").catch((error) => ({fault: error.message}));
+      if (fault) return far.replaceChildren(classed(prose("p", fault), "warning"));
+      if (login) return far.replaceChildren(element("p", "Log in to GitHub first. Run this in a terminal, then press From GitHub again:"), command(login));
+      if (!repos.length) return far.replaceChildren(state("GitHub has no other repository that you may administer."));
+      const label = element("label", "Filter the repositories"), filter = element("input");
+      filter.type = "search";
+      label.append(filter);
+      const rows = repos.map((repo) => {
+        const panel = element("div");
+        const item = box("li", "", element("strong", repo), repoButton("Pick", repo, () => where(repo, panel)), panel);
+        return {repo, item};
+      });
+      filter.addEventListener("input", () => {
+        for (const {repo, item} of rows) item.hidden = !repo.toLowerCase().includes(filter.value.trim().toLowerCase());
+      });
+      far.replaceChildren(label, box("ul", "rows", ...rows.map((row) => row.item)));
+    } catch (fault) {
+      tell("Not done", fault.message);
+    }
+  };
   draw().then(follow).catch((fault) => {
     list.replaceChildren(classed(element("p", "The repositories are not shown. Open the app again with its icon."), "state"));
     tell("No answer", fault.message);
