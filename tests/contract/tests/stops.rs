@@ -362,6 +362,30 @@ fn handed(session: &Value) -> bool {
     told
 }
 
+/// The coding agent of the new session ends with an error and no result: it never heard what was left.
+#[test]
+fn a_hand_over_outlives_a_coding_agent_that_fails_at_its_start() {
+    for failures in [1, 2] {
+        let mut next = vec![json!({"dies": "the coding agent broke"}); failures];
+        next.extend([json!({"error": true}), json!({})]);
+        let world = cut_world(COMMITS, next);
+        world.merge(ACME, &[(SETTINGS, &one_more_host())]);
+        // Each is looked at right after its run: an older working copy goes.
+        for run in 1..=failures + 1 {
+            world.pulsar(&["run", "demo-zoe"]);
+            let sessions = world.sessions();
+            assert_eq!(sessions.len(), run + 1, "{sessions:#?}");
+            assert!(handed(&sessions[run]), "session {run} of {failures} failed starts: what was left is gone");
+        }
+        world.pulsar(&["run", "demo-zoe"]);
+        let sessions = world.sessions();
+        assert_eq!(sessions.len(), failures + 3, "{sessions:#?}");
+        // The one that got it, worked and was cut is the one that goes on.
+        let (worked, last) = (&sessions[failures + 1], &sessions[failures + 2]);
+        assert_eq!((&last["id"], &last["work"], &last["resumed"]), (&worked["id"], &worked["work"], &json!(true)));
+    }
+}
+
 /// Covers: `run`
 #[test]
 fn a_refused_start_keeps_what_a_cut_session_left_for_the_next() {

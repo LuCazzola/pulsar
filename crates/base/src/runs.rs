@@ -1,7 +1,7 @@
 //! What ran, and what runs now: the records under `runs/`, the note of the agent at work, and a planned end. This file alone
 //! knows where they are and what form they have.
 use std::fmt;
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -307,7 +307,14 @@ fn note_path(computer: &Computer, id: &str) -> PathBuf {
 }
 
 pub fn write_note(computer: &Computer, id: &str, note: &Note) -> Result<()> {
-    files::write_whole(&note_path(computer, id), &text::json(note))
+    #[derive(Serialize)]
+    struct Kept<'a> {
+        #[serde(flatten)]
+        note: &'a Note,
+        /// The process of the run, which writes its own note.
+        pid: u32,
+    }
+    files::write_whole(&note_path(computer, id), &text::json(&Kept { note, pid: std::process::id() }))
 }
 
 /// The run ended, so it does nothing any more.
@@ -326,19 +333,40 @@ fn read_note(path: &Path) -> Result<Option<Table>> {
     files::object(path)
 }
 
-/// What a constellation is doing at this moment, or None. The note of a run that died is told by its free lock.
+/// Whether the process `pid` is the restless run of this constellation. It holds no lock while it takes up a new program,
+/// and it is the same process after. Another program can have the number of a dead run, so its words count too.
+fn is_the_run(pid: u64, constellation: &str, repo: &str) -> bool {
+    let words = fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+    let words: Vec<&[u8]> = words.split(|byte| *byte == 0).collect();
+    let run = ["restless", constellation, "--repo", repo].map(str::as_bytes);
+    words.windows(run.len()).any(|some| some == run)
+}
+
+/// The lock of the run `id` when that run is over: nobody holds it, and its process is gone. No new run starts while the
+/// caller has it. `pid` is asked for the process only once the lock is taken.
+pub(crate) fn over(
+    computer: &Computer,
+    id: &str,
+    constellation: &str,
+    repo: &str,
+    pid: impl FnOnce() -> Option<u64>,
+) -> Result<Option<File>> {
+    let lock = files::lock(computer, &format!("{id}.lock"), false)?;
+    Ok(lock.filter(|_| !pid().is_some_and(|pid| is_the_run(pid, constellation, repo))))
+}
+
+/// What a constellation is doing at this moment, or None. A run that died is told by its free lock and its gone process.
 pub fn active(computer: &Computer, routine: &Routine) -> Result<Option<Table>> {
     let id = routine.id();
     let note = note_path(computer, id);
     if !note.exists() {
         return Ok(None);
     }
-    let lock = computer.state.join("locks").join(format!("{id}.lock"));
-    let Ok(file) = OpenOptions::new().append(true).create(true).open(&lock) else { return Ok(None) };
-    match file.try_lock() {
-        Err(fs::TryLockError::WouldBlock) => read_note(&note),
-        Err(fs::TryLockError::Error(_)) => Ok(None),
-        Ok(()) => {
+    let pid = || read_note(&note).ok().flatten().and_then(|note| note.get("pid").and_then(Value::as_u64));
+    match over(computer, id, routine.constellation().unwrap_or_default(), routine.repo(), pid) {
+        Ok(None) => read_note(&note),
+        Err(_) => Ok(None),
+        Ok(Some(_held)) => {
             // Nobody holds the constellation. When the note is gone, another reader was here first and told it.
             if fs::remove_file(&note).is_ok() {
                 write_stop(computer, id, &[ENDED_OUTSIDE.into()], Outcome::Error)?;
@@ -417,4 +445,35 @@ pub fn planned_end(computer: &Computer, id: &str, active: &Table) -> Result<Stri
         Some(Plan::After(After::Round)) => "ends after this round".into(),
         None => String::new(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::process::{Command, Stdio};
+
+    use super::*;
+
+    /// A shell that waits for the end of its input, started with `words` after its script.
+    fn process(words: &[&str]) -> std::process::Child {
+        let mut shell = Command::new("sh");
+        shell.args(["-c", "read line"]).args(words).stdin(Stdio::piped());
+        shell.spawn().expect("a shell starts")
+    }
+
+    #[test]
+    fn only_the_process_of_this_restless_run_keeps_it_alive() {
+        let run = ["pulsar", "restless", "squad", "--repo", "demo"];
+        let other: [&[&str]; 3] =
+            [&["pulsar", "restless", "squad-b", "--repo", "demo"], &["pulsar", "restless", "squad", "--repo", "shop"], &["pulsar"]];
+        let mut alive = process(&run);
+        assert!(is_the_run(alive.id().into(), "squad", "demo"));
+        for words in other {
+            let mut reused = process(words);
+            assert!(!is_the_run(reused.id().into(), "squad", "demo"), "{words:?}");
+            reused.kill().and_then(|()| reused.wait()).expect("it ends");
+        }
+        let gone = alive.id().into();
+        alive.kill().and_then(|()| alive.wait()).expect("it ends");
+        assert!(!is_the_run(gone, "squad", "demo"));
+    }
 }

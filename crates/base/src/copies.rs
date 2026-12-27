@@ -3,7 +3,7 @@
 //! A copy is there only as long as the restless run that a person started for it. It has a note, and routines that are
 //! rebuilt from those of the original at each sync, with no timer. So it has the rights and the settings of its original
 //! from one source, and its names give it its own locks, branches and history.
-use std::fs::{self, File};
+use std::fs::File;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -53,14 +53,10 @@ fn alone(computer: &Computer, repo: &str) -> Result<Option<File>> {
     files::lock(computer, &format!("copies-{repo}.lock"), true)
 }
 
-/// Whether its run is over: nobody holds its lock, and its process is gone.
+/// Whether its run is over.
 fn is_over(computer: &Computer, repo: &str, note: &Note) -> Result<bool> {
-    let name = format!("{}.lock", id(repo, &format!("{}-{}", note.constellation, note.letter)));
-    if files::lock(computer, &name, false)?.is_none() {
-        return Ok(false);
-    }
-    let words = fs::read(format!("/proc/{}/cmdline", note.pid)).unwrap_or_default();
-    Ok(!words.split(|byte| *byte == 0).any(|word| word == b"restless"))
+    let name = format!("{}-{}", note.constellation, note.letter);
+    Ok(runs::over(computer, &id(repo, &name), &name, repo, || Some(note.pid.into()))?.is_some())
 }
 
 /// The routines of a copy, made out of those of its original. Empty when the original is gone.
