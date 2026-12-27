@@ -388,8 +388,14 @@ fn answer(asker: &Asker, act: &Act, answers: &Path) -> Result<String> {
             return Ok(if lines.is_empty() { "no job yet".into() } else { lines.join("\n") });
         }
         Act::Named(name) => {
-            let jobs = store::every(computer).into_iter().filter(|job| job.repo == asker.repo && job.name == *name);
-            return Ok(serde_json::json!(jobs.map(|job| job.id).collect::<Vec<_>>()).to_string());
+            let (jobs, damaged) = store::all(computer);
+            let ids: Vec<String> = jobs.into_iter().filter(|job| job.repo == asker.repo && job.name == *name).map(|job| job.id).collect();
+            // Nobody can read whose a damaged record is, so without a job that has the name, "none" is not known.
+            if ids.is_empty() && !damaged.is_empty() {
+                let each: Vec<String> = damaged.iter().map(ToString::to_string).collect();
+                return fail(format!("whether a job has this name is not known. {}", each.join(". ")));
+            }
+            return Ok(serde_json::json!(ids).to_string());
         }
         Act::Of(id, act) => (id, act),
     };
