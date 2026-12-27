@@ -9,6 +9,8 @@ mod memory;
 pub mod runner;
 mod written;
 
+pub use github::{CHORES, Goal};
+
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 

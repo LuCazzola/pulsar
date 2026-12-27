@@ -12,6 +12,8 @@
   "gpu",
   "gpu_gb",
   "gpus",
+  "granted_disk_gb",
+  "granted_seconds",
   "hours",
   "id",
   "image",
