@@ -54,6 +54,8 @@ pub struct Computer {
     aside: AtomicBool,
     /// Whether nobody hears them.
     hushed: AtomicBool,
+    /// Who gets each line as soon as it is told, in place of a terminal.
+    hear: Option<Hear>,
     /// How a line looks at a terminal. Without it, and everywhere else, a line goes out as it is.
     look: OnceLock<fn(&str) -> String>,
     /// The lines that a listener has not taken yet. None: nobody listens, and they go out.
@@ -69,6 +71,9 @@ pub struct Said {
     /// It tells of a fault.
     pub fault: bool,
 }
+
+/// Who gets the lines of a [`Computer`], from any of its threads.
+pub type Hear = std::sync::Arc<dyn Fn(&str) + Send + Sync>;
 
 /// A variable of the environment that is set and not empty.
 pub fn variable(name: &str) -> Option<String> {
@@ -99,15 +104,25 @@ impl Computer {
     pub fn at(home: &Path, state: PathBuf, config: PathBuf, timer: Systemd, fetch_retries: Vec<u64>) -> Computer {
         let (aside, hushed) = (AtomicBool::new(false), AtomicBool::new(false));
         let (home, look, heard) = (home.into(), OnceLock::new(), Mutex::new(None));
-        Computer { home, state, config, timer, fetch_retries, aside, hushed, look, heard, as_fetched: false }
+        Computer { home, state, config, timer, fetch_retries, aside, hushed, hear: None, look, heard, as_fetched: false }
     }
 
     /// The same computer for one act that must not wait for GitHub, with words of its own that another thread does not hush.
     pub fn without_github(&self) -> Computer {
-        let timer = Systemd { units: self.timer.units.clone(), live: self.timer.live };
-        let mut copy = Computer::at(&self.home, self.state.clone(), self.config.clone(), timer, self.fetch_retries.clone());
+        let mut copy = self.apart();
         copy.as_fetched = true;
         copy
+    }
+
+    /// The same computer with words of its own, for an act beside others: its listener gets its lines alone.
+    pub fn apart(&self) -> Computer {
+        let timer = Systemd { units: self.timer.units.clone(), live: self.timer.live };
+        Computer::at(&self.home, self.state.clone(), self.config.clone(), timer, self.fetch_retries.clone())
+    }
+
+    /// From now on each line goes to `hear` as soon as it is told, and to no terminal: for an act that a screen follows.
+    pub fn tell_to(&mut self, hear: Hear) {
+        self.hear = Some(hear);
     }
 
     /// The state and the keys are this person's alone, whatever umask the shell or the timer has.
@@ -205,6 +220,10 @@ impl Computer {
 
     /// Whether a listener took the line.
     fn kept(&self, line: &str, fault: bool) -> bool {
+        if let Some(hear) = &self.hear {
+            hear(line);
+            return true;
+        }
         self.lines().as_mut().map(|lines| lines.push(Said { line: line.to_string(), fault })).is_some()
     }
 

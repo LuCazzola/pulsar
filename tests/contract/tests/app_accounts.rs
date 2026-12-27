@@ -7,13 +7,13 @@ use contract::world::CONFIG;
 use contract::{World, world};
 use serde_json::{Value, json};
 
-struct App {
+pub(crate) struct App {
     port: String,
-    session: String,
+    pub(crate) session: String,
 }
 
 impl App {
-    fn open(world: &mut World) -> App {
+    pub(crate) fn open(world: &mut World) -> App {
         let told = world.path("told");
         world.program("browser", &format!("echo \"$1\" >'{}'", told.display()));
         for (name, value) in [("DISPLAY", ":0"), ("BROWSER", "browser"), ("PULSAR_APP_IDLE_SECONDS", "10")] {
@@ -32,7 +32,19 @@ impl App {
         app
     }
 
-    fn request(&self, method: &str, address: &str, headers: &[(&str, &str)]) -> (u16, String) {
+    pub(crate) fn post(&self, address: &str, headers: &[(&str, &str)], body: &str) -> String {
+        let mut stream = TcpStream::connect(format!("127.0.0.1:{}", self.port)).expect("the app listens");
+        let mut asked = format!("POST {address} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n", self.port);
+        for (name, value) in headers {
+            asked += &format!("{name}: {value}\r\n");
+        }
+        stream.write_all(format!("{asked}\r\n{body}").as_bytes()).expect("the request goes");
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).expect("an answer");
+        answer.split_once("\r\n\r\n").map_or_else(String::new, |(_, body)| body.into())
+    }
+
+    pub(crate) fn request(&self, method: &str, address: &str, headers: &[(&str, &str)]) -> (u16, String) {
         let mut stream = TcpStream::connect(format!("127.0.0.1:{}", self.port)).expect("the app listens");
         let mut asked = format!("{method} {address} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n", self.port);
         for (name, value) in headers {
@@ -58,13 +70,13 @@ impl App {
         found.unwrap_or_else(|| panic!("no repository {name}: {view}")).clone()
     }
 
-    fn send(&self, act: &Value) -> (u16, String) {
+    pub(crate) fn send(&self, act: &Value) -> (u16, String) {
         let encoded: String = act.to_string().bytes().map(|byte| format!("%{byte:02X}")).collect();
         self.request("POST", "/act", &[("X-Session", &self.session), ("X-Act", &encoded)])
     }
 
     /// Whether the act went well, and what it said.
-    fn act(&self, act: &Value) -> (bool, String) {
+    pub(crate) fn act(&self, act: &Value) -> (bool, String) {
         let (status, body) = self.send(act);
         assert_eq!(status, 200, "{act}: {body}");
         assert!(!body.contains("PLANTED"), "{body}");
