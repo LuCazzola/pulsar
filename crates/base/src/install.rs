@@ -61,7 +61,9 @@ pub fn install(computer: &Computer) -> Result<()> {
         put(computer, &program).map_err(|fault| Fault::new(format!("nothing is installed: {fault}")))?;
         computer.tell(format!("installed {}, version {}, from {}", installed.display(), Version::mine(), me.display()));
     }
-    link_for_terminal(computer)
+    link_for_terminal(computer)?;
+    icon_in_the_menu(computer);
+    Ok(())
 }
 
 /// `pulsar update`: the coding agent updates its plugin, and what that plugin brings becomes the installed program.
@@ -152,11 +154,19 @@ fn install_found(computer: &Computer, found: &Look, fetch: Fetch) -> Result<()> 
             };
             let installed = install_release(computer, release, &here, fetch).map_err(cut)?;
             let linked = link_for_terminal(computer);
+            icon_in_the_menu(computer);
             // Whatever became of the link: the next update finds this program installed, and would tell nothing.
             if installed {
                 found.news.iter().for_each(|line| computer.tell(line));
             }
-            linked.map_err(cut)?;
+            // The new program is in its place already, so these are other words than those of `cut`.
+            linked.map_err(|fault| {
+                Fault::new(format!(
+                    "{fault}\nthe program {} is installed, and only the link for a terminal failed.\nRepair what the line above \
+                     names, and run `pulsar update` again, which makes the link",
+                    present(computer)
+                ))
+            })?;
         }
         None => computer.tell(format!("no plugin here names a release of the owner that is newer than {here}: it stays")),
     }
@@ -219,7 +229,10 @@ fn hand_over(computer: &Computer) -> Result<()> {
     if !program.exists() || Command::new(&program).args(["update", "--after"]).status().is_ok_and(|status| status.success()) {
         return Ok(());
     }
-    fail("the plugin and the program are up to date, and the rest of the update did not finish: run `pulsar update` again")
+    fail(format!(
+        "the plugin and the program {} are up to date, and the rest of the update did not finish: run `pulsar update` again",
+        present(computer)
+    ))
 }
 
 /// A program inside a plugin has no seal, so it is never run. Who has one is told why nothing came of it.
@@ -525,6 +538,54 @@ pub fn in_terminal(computer: &Computer) -> Option<PathBuf> {
     let link = folder_for_terminal(computer).join("pulsar");
     (link.is_symlink() && claude_code::same(&link, &computer.installed())).then_some(link)
 }
+
+/// A computer whose menu cannot be written has the program all the same.
+fn icon_in_the_menu(computer: &Computer) {
+    if let Err(fault) = menu_entry(computer) {
+        computer.warn(format!("the app menu gets no icon: {fault}"));
+    }
+}
+
+/// The line by which an entry of the app menu is known as pulsar's own.
+const OURS: &str = "X-Pulsar=app";
+
+/// The icon in the app menu, which opens the local app. Each install writes the same two files again.
+fn menu_entry(computer: &Computer) -> Result<()> {
+    let data = variable("XDG_DATA_HOME").map(PathBuf::from).filter(|folder| folder.is_absolute());
+    let data = data.unwrap_or_else(|| computer.home.join(".local/share"));
+    let entry = data.join("applications/pulsar.desktop");
+    let there = fs::symlink_metadata(&entry).is_ok();
+    if there && !fs::read_to_string(&entry).is_ok_and(|text| text.lines().any(|line| line == OURS)) {
+        computer.tell(format!("{} is not of pulsar, so it stays: the app menu gets no icon", entry.display()));
+        return Ok(());
+    }
+    // A quoted word of `Exec` takes a `\` before these, and the file reads each `\` once more.
+    let mut program = String::new();
+    for sign in computer.installed().to_string_lossy().chars() {
+        match sign {
+            '"' | '`' | '$' => program.extend(["\\\\", &sign.to_string()]),
+            '\\' => program.push_str("\\\\\\\\"),
+            '%' => program.push_str("%%"),
+            _ => program.push(sign),
+        }
+    }
+    let text = format!(
+        "[Desktop Entry]\nType=Application\nName=Pulsar\nComment=Agents that work alone\nExec=\"{program}\" open\n\
+         Icon=pulsar\nTerminal=false\nCategories=Development;\n{OURS}\n"
+    );
+    for (file, text) in [(data.join("icons/hicolor/scalable/apps/pulsar.svg"), ICON), (entry, text.as_str())] {
+        let folder = file.parent().ok_or_else(|| Fault::at(&file, "is no file"))?;
+        fs::create_dir_all(folder).map_err(|error| Fault::at(folder, error))?;
+        files::write_whole(&file, text)?;
+    }
+    Ok(())
+}
+
+/// A star with its two beams.
+const ICON: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 64 64\">\
+    <rect width=\"64\" height=\"64\" rx=\"14\" fill=\"#171a2e\"/>\
+    <path d=\"M14 54 50 10\" stroke=\"#8f9cff\" stroke-width=\"4\" stroke-linecap=\"round\"/>\
+    <circle cx=\"32\" cy=\"32\" r=\"11\" fill=\"#fff\"/></svg>\n";
 
 /// Only a session of a coding agent has the plugin's folder on its PATH. A terminal finds the command through a link in a
 /// folder of the person's PATH.

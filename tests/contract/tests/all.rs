@@ -27,6 +27,7 @@ mod passes;
 mod places;
 mod plans;
 mod refusals;
+mod remove;
 mod repository;
 mod runs;
 mod setup;
@@ -34,6 +35,8 @@ mod state;
 mod stops;
 mod update;
 
+#[path = "../found/app.rs"]
+mod app;
 #[path = "../found/attack_install.rs"]
 mod attack_install;
 #[path = "../found/boxes.rs"]

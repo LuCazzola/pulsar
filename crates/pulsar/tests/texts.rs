@@ -284,3 +284,21 @@ fn the_command_for_the_before_copy_works_where_worktrees_cannot_be_written() {
     mode(0o755);
     assert_eq!(fs::read_to_string(work.join(".pulsar-run/before/file")).expect("the file"), "old\n");
 }
+
+/// The commands that `pulsar --help` lists and that have no row in the table of `page`.
+fn without_a_row(known: &mut BTreeMap<Vec<String>, Option<String>>, page: &str) -> Vec<String> {
+    let listed = help(known, &[]).and_then(|text| text.split_once("\nCommands:\n")).map_or("", |(_, rest)| rest);
+    let names = listed.lines().take_while(|line| !line.is_empty()).filter_map(|line| line.strip_prefix("  ")?.split_whitespace().next());
+    let guards = |name: &str| name.ends_with("-guard") || name == "help";
+    let without = names.filter(|name| !guards(name) && !page.lines().any(|line| line.starts_with(&format!("| `pulsar {name}` |"))));
+    without.map(str::to_string).collect()
+}
+
+#[test]
+fn each_command_for_a_person_is_in_the_page_of_the_app() {
+    let mut known = BTreeMap::new();
+    let page = fs::read_to_string(root().join("docs/app.md")).expect("the page");
+    assert_eq!(without_a_row(&mut known, &page), Vec::<String>::new(), "docs/app.md has no row for these commands");
+    let less: String = page.lines().filter(|line| !line.starts_with("| `pulsar open` |")).map(|line| format!("{line}\n")).collect();
+    assert_eq!(without_a_row(&mut known, &less), ["open"]);
+}

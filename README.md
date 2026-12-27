@@ -126,6 +126,7 @@ In a terminal, in the repo's folder. `pulsar --help` lists the rest.
 
 | Command | Does |
 |---|---|
+| `pulsar open` | Opens the [local app](docs/app.md) in your browser |
 | `pulsar status`, `pulsar list` | The settings in use; every constellation with its next start |
 | `pulsar status --all` | What needs you now, in all repositories of this computer: questions, stops and settings that wait |
 | `pulsar milestone way <number>` | Changes the branch of a goal, where it goes next, and when you are asked to merge |
@@ -141,7 +142,7 @@ In a terminal, in the repo's folder. `pulsar --help` lists the rest.
 | `pulsar page` | Connects this computer with the [control page](docs/control-page.md) |
 | `pulsar place add <nickname>` | Lets agents run [long jobs](docs/jobs.md) here, on another computer or on a Slurm cluster |
 | `pulsar job list`, `pulsar job stop <id>` | The jobs of this computer; ends one |
-| `pulsar doctor` | Checks the install, and says how to repair it |
+| `pulsar doctor` | Checks the install, and says how to repair it. `--repair` does what needs no decision: missing labels and milestone, the page's state and timer |
 | `pulsar update` | Brings this computer to the newest pulsar, and says what is new in it |
 
 ## The files you own
@@ -235,18 +236,27 @@ From a version before 0.3.19, update to 0.3.22 first. Only that version moves yo
 
 ## How to uninstall
 
-Do this on each computer. Nothing goes by itself: the timers and the app's key stay until you remove them.
+**One repository**, on each computer where it is linked:
+
+```sh
+pulsar setup remove          # in its checkout, or with its name: pulsar setup remove demo
+```
+
+It shows what goes and what stays, and asks for your yes. Its timers, its place on the control page and the settings that
+you accepted go. The project keeps each branch, file and app on GitHub. Only this computer's entry in the control page's own
+repository goes. `pulsar setup` links it again. A run, a talk or a job that goes on stops the command, which says how to end it.
+
+**All of pulsar.** Do this on each computer. Nothing goes by itself: the timers and the app's key stay until you remove them.
 
 1. `pulsar page --off`, then delete the page's token on [GitHub](https://github.com/settings/personal-access-tokens).
 2. The timers: `cd ~/.config/systemd/user && systemctl --user disable --now pulsar-*.timer`, then delete the files `pulsar-*` there.
 3. The agents' GitHub App: on GitHub, "Settings", "Developer settings", "GitHub Apps". Delete it there. Its key then opens nothing.
 4. `~/.config/pulsar` holds the key and this computer's settings. `~/.local/share/pulsar` holds the program, the run records,
    the accepted settings, its own clones and the old texts of your milestones. Delete both, and `~/.local/bin/pulsar`.
+   The app menu's icon is `~/.local/share/applications/pulsar.desktop` and `~/.local/share/icons/hicolor/scalable/apps/pulsar.svg`.
 5. The plugin: `claude plugin uninstall pulsar@lucazzola`.
 6. In the repository: `.skills/pulsar/`, `.github/workflows/pulsar-owner.yml`, and pulsar's lines in `CLAUDE.md`, also in
    `.claude/settings.json` when an older version wrote them. Take the status `pulsar/review` out of the branch protection, else no pull request merges.
-
-For one repository of several, delete only the files and timers with its name, and take it out of the app.
 
 ## Status
 

@@ -8,7 +8,7 @@
 //! - [`last`] is what comes after all of these: the checks in a real session, the settings, the timers, the doctor.
 mod computer;
 mod files;
-mod hosted;
+pub(crate) mod hosted;
 mod last;
 
 pub use last::TROUBLE;

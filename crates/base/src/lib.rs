@@ -14,6 +14,7 @@ pub mod computer;
 pub mod consent;
 pub mod constellations;
 pub mod copies;
+pub mod door;
 pub mod fault;
 pub mod files;
 pub mod github;
@@ -45,6 +46,7 @@ pub mod version;
 
 pub use computer::Computer;
 pub use fault::{Fault, Result, fail};
+pub use old_runs::hold_off_repo;
 pub use routines::Routine;
 pub use state::State;
 pub use tables::Table;

@@ -67,7 +67,8 @@ The program reads and writes the files of 0.3, so an update keeps everything. It
 
 | Crate | For | May import |
 |---|---|---|
-| `crates/base` | the files of this computer, settings, team, routines, timers, the cache clone, what this computer accepted | no other crate of ours |
+| `crates/app` | the local app: the server on this computer, its codes and sessions, and its page | `crates/base` |
+| `crates/base` | the files of this computer, settings, team, routines, timers, the cache clone, what this computer accepted, the small server on this computer | no other crate of ours |
 | `crates/desk` | what the runner does on GitHub with its own token: what a session asks for, the locks of several computers, and the watch over the default branch | `crates/base`, `crates/github`, `crates/guard` and `crates/jobs` |
 | `crates/github` | issues, pull requests, runs, records, notebooks and milestones, whose word counts, the pull request of the collected work, the loop on one number, and the app: how it is made, its checks and its tokens | `crates/base` and `crates/guard` |
 | `crates/guard` | the guards of a session: what a tool call may do, and who is trusted | no other crate of ours |
@@ -75,7 +76,7 @@ The program reads and writes the files of 0.3, so an update keeps everything. It
 | `crates/repository` | what pulsar puts into a repository and takes out of it: its files against their templates, and the clean-up of an older pulsar | `crates/base` |
 | `crates/requests` | what the control page asks of this computer: each request in its exact form, from a person who may control pulsar, and once | `crates/base`, `crates/github`, `crates/guard`, `crates/jobs`, `crates/page`, `crates/run` and `crates/talk` |
 | `crates/session` | one session of a coding agent: its account, its environment, its texts, its setup in a box, the locked start, its end, and whether a cut one may go on | `crates/base` |
-| `crates/setup` | the setup of a repository: what it says by itself, the answers, the plan, the files and protection from it, the one yes, and the gates up to the first timers. And an install against what this program expects, on this computer and on GitHub. And the account of a repository's sessions, with what they cost and how long it waits | every other crate of ours but `crates/pulsar` and `crates/requests` |
+| `crates/setup` | the setup of a repository: what it says by itself, the answers, the plan, the files and protection from it, the one yes, and the gates up to the first timers. Its removal from this computer. And an install against what this program expects, on this computer and on GitHub. And the account of a repository's sessions, with what they cost and how long it waits | every other crate of ours but `crates/pulsar` and `crates/requests` |
 | `crates/jobs` | places for jobs, the one way there, the box, and one job from its start to its end | `crates/base` and `crates/github` |
 | `crates/run` | a constellation from its start to its end, each of its sessions with the preflight, the desk and the record, what follows a pass, a restless run of many passes, a review alone, and what holds a run back: a person's stop, the budget and the disk | `crates/base`, `crates/desk`, `crates/github`, `crates/guard`, `crates/page` and `crates/session` |
 | `crates/talk` | the talks of a person with the planner: the interview for a milestone, a talk about a job, the form of each message, and the loop that starts their turns | `crates/base`, `crates/github`, `crates/guard`, `crates/run` and `crates/session`. Its tests also use `crates/page`, which shows its records |

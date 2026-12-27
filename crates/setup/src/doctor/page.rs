@@ -13,7 +13,7 @@ use page::statebox::StateBox;
 use page::{publish, site};
 use run::preflight;
 
-use super::{Install, Report, not_known};
+use super::{Act, Found, Install, Repair, Report, not_known};
 
 const PAGE: &str = "the control page";
 /// The page's loop writes at least this often, in minutes.
@@ -39,8 +39,10 @@ pub fn look(install: &Install, clone: Option<&Clone>, report: &mut Report) {
     let closed = preflight::page_is_closed(install.computer, install.repo, install.url);
     report.done("no agent session reaches the state repository", closed);
 
-    let looks = install.computer.timer.has(TIMER);
-    report.check("this computer looks for the page's requests", looks, "run `pulsar page`");
+    report.mended("this computer looks for the page's requests", || match install.computer.timer.has(TIMER) {
+        true => Found::Good(String::new()),
+        false => Found::Wrong(Repair::Pulsar(Act::PageTimer, "run `pulsar page`".into())),
+    });
     last_written(install, &state, report);
     if let Some(org) = Some(tables::text(&setup.0, "site")).filter(|org| !org.is_empty()) {
         report.done("nothing else is at the page's address", site::is_fit(org));
@@ -82,10 +84,17 @@ fn repository(install: &Install, state: &StateBox, report: &mut Report) {
         Some(odd) => report.note(only, format!("{} is not of pulsar. It stays there, and stops nothing", plain_line(odd))),
     }
     match publish::place_of(install.computer, install.url) {
-        Ok(place) => {
-            let there = tree.files.contains_key(&format!("{place}/state.json"));
-            report.check("this computer is on the page", there, format!("nothing wrote its state yet: `pulsar publish {}`", install.repo));
-        }
+        Ok(place) => report.mended("this computer is on the page", || {
+            // Anew each time: a repair writes between two looks.
+            match state.fetch(&publish::written_blobs(state)) {
+                Ok(tree) if tree.files.contains_key(&format!("{place}/state.json")) => Found::Good(String::new()),
+                Ok(_) => {
+                    let words = format!("nothing wrote its state yet: `pulsar publish {}`", install.repo);
+                    Found::Wrong(Repair::Pulsar(Act::State, words))
+                }
+                Err(fault) => Found::Wrong(Repair::Person(fault.to_string())),
+            }
+        }),
         Err(fault) => report.wrong("this computer is on the page", fault.to_string()),
     }
 }

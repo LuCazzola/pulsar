@@ -23,7 +23,7 @@ function project() {
   const c = (id, does, schedule, agents, more) => ({id, does, on: true, by_hand: false, schedule, timezone: '', next: '', last: null, today: {sessions: 0, merged: 0}, rounds: 1, loop: [], agents, running: null, most: 4, copies: [], ...more});
   const at_work = (number, does, hours) => ({agent: 'gardener', since: ago(12), does, url: `${at}issues/${number}`, branch: 'agents/pulsar/main', run: ago(12 + number), restless_until: soon(hours), stops: '', prefer: ''});
   return {
-    v: 1, written: ago(0), repo: 'example/tidepool', runner: '0.3.20', paused: false,
+    v: 1, written: ago(0), repo: 'example/tidepool', runner: '0.3.20', paused: false, troubles: [],
     available: {agents: [
       {id: 'spark', name: 'Spark', ready: true, why_not: '', models: [{id: 'large', name: 'Large'}, {id: 'small', name: 'Small'}], efforts: ['high', 'medium', 'low']},
       {id: 'ember', name: 'Ember', ready: true, why_not: '', models: [{id: 'e2', name: 'Ember 2'}], efforts: ['deep', 'quick']}], accounts: [{id: 'a1', name: 'personal'}]},
