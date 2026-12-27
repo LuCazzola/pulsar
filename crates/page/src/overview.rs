@@ -3,7 +3,8 @@
 //!
 //! What this computer knows comes from its files, and is complete. The questions are GitHub's. A repository whose last answer
 //! is old asks again in a process of its own, all of them at the same time, and each process is stopped at one deadline. So a
-//! GitHub that never answers holds up nothing, and the last answers stand.
+//! GitHub that never answers holds up nothing, and the last answers stand. Such a process also ends when the one that
+//! started it is gone, so none is left to write without the lock.
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
@@ -12,7 +13,7 @@ use std::time::{Duration, Instant};
 use base::text::plain_line;
 use base::{Computer, Result, Routine, limit, pause, programs, routines, runs, tables, trouble};
 use jiff::Timestamp;
-use rustix::process::{Pid, Signal, kill_process_group};
+use rustix::process::{Pid, Signal, getpid, kill_process_group};
 use session::agent;
 
 use crate::known::{self, Age};
@@ -84,22 +85,37 @@ pub struct Overview {
     pub needs: Vec<Need>,
     pub news: Vec<News>,
     pub repos: Vec<Repo>,
+    /// The routine files that are damaged. Whose they are is in them, so their repository can be missing from `repos`.
+    pub unread: Vec<String>,
 }
 
-/// Ask GitHub about one repository and keep the answer. It is the work of the process that [`look`] starts.
+/// Ask GitHub about one repository and keep the answer. It is the work of the process that [`look`] starts, and only of
+/// that one: it ends itself when its input closes.
 pub fn refresh(computer: &Computer, repo: &str) -> Result<()> {
+    end_with_parent();
     let url = routines::address_of(computer, repo)?;
     known::now(computer, repo, &url).map(drop)
 }
 
+/// The input is a pipe that only the parent holds, so it closes however the parent ends: also by Ctrl-C, which does not
+/// reach this group of processes.
+fn end_with_parent() {
+    std::thread::spawn(|| {
+        let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink()); // an input that fails is closed too
+        let _ = kill_process_group(getpid(), Signal::TERM); // this process leads the group of all that it started
+        std::process::exit(1); // it led none
+    });
+}
+
 /// What needs the person now, in each repository that has a routine here.
 pub fn look(computer: &Computer, ask: &Ask) -> Overview {
-    let routines = routines::all(computer);
+    let (routines, damaged) = routines::all_and_damaged(computer);
     let mut names: Vec<&str> = routines.iter().map(Routine::repo).collect();
     names.sort_unstable();
     names.dedup();
     ask_github(computer, ask, &names);
-    let mut all = Overview::default();
+    let unread = damaged.iter().map(|path| plain_line(&path.display().to_string())).collect();
+    let mut all = Overview { unread, ..Overview::default() };
     for name in names {
         let of: Vec<&Routine> = routines.iter().filter(|routine| routine.repo() == name).collect();
         one(computer, name, &of, &mut all);
@@ -121,7 +137,7 @@ fn ask_github(computer: &Computer, ask: &Ask, names: &[&str]) {
     let end = Instant::now() + ask.within;
     let start = |name: &&&str| {
         let mut command = Command::new(ask.program);
-        command.args(["status", "--all", "--refresh", name]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        command.args(["status", "--all", "--refresh", name]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
         command.process_group(0).spawn().ok() // one that does not start leaves the last answer, which is marked as old
     };
     let started: Vec<Child> = old.iter().filter_map(start).collect();
@@ -157,6 +173,10 @@ fn one(computer: &Computer, name: &str, routines: &[&Routine], all: &mut Overvie
         Ok(why) if why.is_empty() => {}
         Ok(why) => need(Kind::Paused, &format!("pulsar paused it: {why}"), pause::since(computer, name), format!("pulsar resume {name}")),
         Err(fault) => faults.push(plain_line(fault.first_line())),
+    }
+
+    if let Err(fault) = trouble::readable(computer, name) {
+        faults.push(plain_line(fault.first_line()));
     }
 
     // GitHub's trouble is told by the age of the questions, and settings that wait have a next step of their own.

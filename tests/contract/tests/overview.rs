@@ -209,3 +209,60 @@ fn while_the_loop_of_the_page_looks_the_command_does_not_wait_for_it() {
     assert!(!said.contains("May I add a package?") && said.contains("old or missing"), "{said}");
     assert!(!world.path("state/page/demo/github.json").exists(), "nothing is written beside the loop");
 }
+
+#[test]
+fn damaged_notes_of_a_repository_are_its_fault_and_not_silence() {
+    let world = linked();
+    serve(&world, "/issues", json!([]));
+    serve(&world, "/pulls", json!([]));
+    world.write("state/page/demo/trouble.json", "{{{");
+    let said = overview(&world);
+    assert_eq!(said.lines().next(), Some("Nothing that this computer could read needs you."), "{said}");
+    let line = |line: &str| line.starts_with("demo: ") && line.contains("not read: ") && line.contains("trouble.json: is damaged");
+    assert!(said.lines().any(line), "{said}");
+}
+
+#[test]
+fn a_damaged_routine_file_is_named_also_when_it_was_the_only_one_of_its_repository() {
+    let world = linked();
+    serve(&world, "/issues", json!([]));
+    serve(&world, "/pulls", json!([]));
+    world.write("state/routines/other-morning.json", "{{{");
+    let said = overview(&world);
+    assert_eq!(said.lines().next(), Some("Nothing that this computer could read needs you."), "{said}");
+    assert!(said.lines().any(|line| line.starts_with("not read: ") && line.contains("other-morning.json")), "{said}");
+}
+
+/// Whether a process still works. One that ended and waits for its parent does not.
+fn works(pid: &str) -> bool {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+    stat.rsplit_once(')').is_some_and(|(_, rest)| !rest.trim_start().starts_with('Z'))
+}
+
+fn within(seconds: u64, mut done: impl FnMut() -> bool) -> bool {
+    let end = Instant::now() + Duration::from_secs(seconds);
+    while !done() {
+        if Instant::now() > end {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    true
+}
+
+#[test]
+fn what_asks_github_ends_with_all_that_it_started_when_the_command_is_ended() {
+    let world = linked();
+    overview(&world);
+    age(&world);
+    let note = world.path("asking");
+    world.program("gh", &format!("echo $$ > '{}'; exec sleep 600", note.display()));
+    let mut command = world.command(&program::under_test());
+    let mut running = command.args(["status", "--all"]).stdout(std::process::Stdio::null()).spawn().expect("it starts");
+    let asking = || std::fs::read_to_string(&note).unwrap_or_default().trim().to_string();
+    assert!(within(10, || !asking().is_empty()), "nothing asked GitHub");
+    // As at Ctrl-C, or a terminal that is closed: the command cannot end anything itself.
+    running.kill().expect("it is ended");
+    running.wait().expect("it ended");
+    assert!(within(5, || !works(&asking())), "gh still runs");
+}

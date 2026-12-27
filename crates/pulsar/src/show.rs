@@ -140,9 +140,9 @@ pub fn all(computer: &Computer) -> Result<()> {
 fn said(all: &Overview) -> String {
     let since = |since: Option<Timestamp>| since.map_or_else(String::new, |since| format!(", since {}", limit::words(since)));
     let old: Vec<&str> = all.repos.iter().filter(|repo| repo.questions != Age::Current).map(|repo| repo.name.as_str()).collect();
-    let whole = old.is_empty() && all.repos.iter().all(|repo| repo.faults.is_empty());
+    let whole = old.is_empty() && all.unread.is_empty() && all.repos.iter().all(|repo| repo.faults.is_empty());
     let first = match all.needs.len() {
-        0 if all.repos.is_empty() => "Nothing needs you: no repository has a routine on this computer.".into(),
+        0 if all.repos.is_empty() && all.unread.is_empty() => "Nothing needs you: no repository has a routine on this computer.".into(),
         0 if whole => "Nothing needs you.".into(),
         0 => "Nothing that this computer could read needs you.".into(),
         1 => "1 thing needs you:".into(),
@@ -162,6 +162,7 @@ fn said(all: &Overview) -> String {
         out.push(String::new());
         out.extend(all.repos.iter().map(works));
     }
+    out.extend(all.unread.iter().map(|path| format!("not read: {path} is damaged: `pulsar sync` in its repository writes it again")));
     if !old.is_empty() {
         out.push(format!("No new answer of GitHub for {}, so questions there can be old or missing.", old.join(", ")));
     }

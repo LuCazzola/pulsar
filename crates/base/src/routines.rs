@@ -206,15 +206,23 @@ pub fn load(computer: &Computer, id: &str) -> Result<Routine> {
 
 /// All routines here. One damaged file holds up nothing but itself: it is named, and the next sync writes it again.
 pub fn all(computer: &Computer) -> Vec<Routine> {
-    let mut found = Vec::new();
+    let (found, damaged) = all_and_damaged(computer);
+    for path in damaged {
+        computer.warn(format!("pulsar: {} is damaged and was left out: `pulsar sync` in its repository writes it again", path.display()));
+    }
+    found
+}
+
+/// The same with the files that are no routine, for whoever shows them instead of a warning.
+pub fn all_and_damaged(computer: &Computer) -> (Vec<Routine>, Vec<PathBuf>) {
+    let (mut found, mut damaged) = (Vec::new(), Vec::new());
     for path in files::with_ending(&computer.state.join("routines"), "json") {
         match read(&path) {
             Some(routine) => found.push(routine),
-            None => computer
-                .warn(format!("pulsar: {} is damaged and was left out: `pulsar sync` in its repository writes it again", path.display())),
+            None => damaged.push(path),
         }
     }
-    found
+    (found, damaged)
 }
 
 /// Those of one repository.

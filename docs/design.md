@@ -57,7 +57,7 @@ The last three versions stay. A session keeps the version that it started with. 
 
 **What holds everything back** is in three small modules. `base::pause` has the one pause flag, with the runner's reason when it set the flag. `run::spend` has a ledger of each paid session, written before it starts, so a killed one is not free. `desk::watch` compares GitHub's push record with its own note. It sets the pause first and writes the note after, so a crash between the two tells it again.
 
-**One look at all repositories** (`page::overview`, `pulsar status --all`) reads what this computer knows, and the questions that GitHub gave last. An answer older than 8 minutes is asked again, by one process for each repository, all at the same time. Each is stopped after 20 seconds, because GitHub can take a connection and never answer. While the page's loop works, nothing is asked. An agent's session is refused.
+**One look at all repositories** (`page::overview`, `pulsar status --all`) reads what this computer knows, and the questions that GitHub gave last. An answer older than 8 minutes is asked again, by one process for each repository, all at the same time. Each is stopped after 20 seconds, because GitHub can take a connection and never answer, and ends by itself when the command is ended before. A file of this computer that is damaged is named, and then the command never says that nothing needs you. While the page's loop works, nothing is asked. An agent's session is refused.
 
 **No stop is silent.** A run that does not start, breaks, or ends with the computer is recorded. The page shows it with its reason. When GitHub itself is out of reach, `pulsar doctor` tells it.
 
