@@ -336,7 +336,16 @@ fn read_note(path: &Path) -> Result<Option<Table>> {
 /// Whether the process `pid` is the restless run of this constellation. It holds no lock while it takes up a new program,
 /// and it is the same process after. Another program can have the number of a dead run, so its words count too.
 fn is_the_run(pid: u64, constellation: &str, repo: &str) -> bool {
-    let words = fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+    let read = || fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+    let mut words = read();
+    // In the middle of `exec` the system shows no words for an instant.
+    for _ in 0..5 {
+        if !words.is_empty() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+        words = read();
+    }
     let words: Vec<&[u8]> = words.split(|byte| *byte == 0).collect();
     let run = ["restless", constellation, "--repo", repo].map(str::as_bytes);
     words.windows(run.len()).any(|some| some == run)
