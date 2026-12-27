@@ -7,10 +7,11 @@ use std::path::PathBuf;
 
 use serde_json::{Value, json};
 
+use crate::meaning::{Change, Opens};
 use crate::programs::must;
 use crate::repository::{CONFIG, Clone};
 use crate::text::{as_written, cut, json as shown, line_of, plain_line, sha256};
-use crate::{Computer, Fault, Result, Table, fail, files, github, routines, tables, trouble};
+use crate::{Computer, Fault, Result, Table, fail, files, github, routines, sync, tables, trouble};
 
 const SECTIONS: [&str; 10] = ["environment", "checks", "sandbox", "trust", "identity", "protect", "budget", "limits", "merge", "review"];
 /// It moves each start.
@@ -31,8 +32,60 @@ const TEXT_LINES: usize = 400;
 pub struct Shown {
     commit: String,
     settings: Table,
-    /// One line for each setting that is not accepted yet.
+    /// Each setting that is not accepted yet: those that open more first, or in the order of the file.
+    pub changes: Vec<Change>,
+    /// The same as a plan of a setup names them: the name and the values, one line each. A file that cannot be read as
+    /// settings comes with its text.
     pub lines: Vec<String>,
+}
+
+/// A look at what waits for a yes on this computer. It changed nothing.
+pub struct Look {
+    pub repo: String,
+    url: String,
+    clone: Clone,
+    /// GitHub's default branch, when it is another one than this computer works with. `shown` is what lies on it.
+    pub new_default: Option<String>,
+    pub shown: Shown,
+}
+
+/// What waits for a yes in the repository `named`, or in that of this folder.
+pub fn look(computer: &Computer, named: &str) -> Result<Look> {
+    let repo = routines::named_or_here(computer, named)?;
+    let url = routines::address_of(computer, &repo)?;
+    let clone = Clone::open(computer, &repo, &url)?;
+    let new_default = clone.moved_default();
+    let there = Clone {
+        repo: clone.repo.clone(),
+        folder: clone.folder.clone(),
+        default: new_default.clone().unwrap_or_else(|| clone.default.clone()),
+    };
+    let shown = Shown::of(computer, &there)?;
+    Ok(Look { repo, url, clone, new_default, shown })
+}
+
+impl Look {
+    /// The default branch that this computer works with.
+    pub fn old_default(&self) -> &str {
+        &self.clone.default
+    }
+
+    /// The person said yes to what `shown` holds, and to the new default branch. Ask before this: no agent's session may.
+    pub fn accept(mut self, computer: &Computer) -> Result<()> {
+        if crate::computer::in_session_of_an_agent() {
+            return fail("no agent session can say yes to settings");
+        }
+        if let Some(now) = self.new_default.take() {
+            self.clone.take_default(now)?;
+            // The record of who changed the other branch says nothing about this one.
+            files::remove(&computer.state.join("watch").join(format!("{}.json", self.repo)))?;
+        }
+        self.shown.accept(computer, &self.clone)?;
+        if !self.shown.lines.is_empty() && !sync::setup_unfinished(computer, &self.repo) {
+            sync::repository(computer, &self.repo, &self.url)?;
+        }
+        Ok(())
+    }
 }
 
 struct Accepted {
@@ -97,7 +150,7 @@ pub fn no_links(clone: &Clone) -> Result<()> {
 }
 
 /// Whether a setting still binds. An acceptance from before 0.3.19 also names agents, constellations and the guard.
-fn binds(name: &str) -> bool {
+pub(crate) fn binds(name: &str) -> bool {
     name == CONFIG || name == ZONE || name == WAITS || SECTIONS.contains(&name.split('.').next().unwrap_or(""))
 }
 
@@ -183,21 +236,34 @@ const PART: usize = 80;
 /// How many of them one entry takes there.
 const ENTRY: usize = 60;
 
-/// One line for each setting that is not as it was. `room` is how many signs the entries of one part of a changed list may
-/// take, for a line that is cut later. None names each entry, for the person who says yes to them.
-fn differs(old: &Table, new: &Table, room: Option<usize>) -> Vec<String> {
+/// The names of the settings that are not as they were.
+fn changed<'a>(old: &'a Table, new: &'a Table) -> Vec<&'a String> {
     let mut names: Vec<&String> = old.keys().chain(new.keys()).filter(|name| binds(name) && old.get(*name) != new.get(*name)).collect();
     names.sort();
     names.dedup();
+    names
+}
+
+/// What the value of a setting was and is. `room` is how many signs the entries of one part of a changed list may take, for
+/// a line that is cut later. None names each entry, for the person who says yes to them.
+fn values(name: &str, old: Option<&Value>, new: Option<&Value>, room: Option<usize>) -> String {
     let said = |value: Option<&Value>| value.map_or_else(|| "nothing".into(), shown);
-    let line = |name: &String| match (old.get(name), new.get(name)) {
-        (Some(_), Some(_)) if name == CONFIG => format!("{name} changed"),
-        (None, _) if name == CONFIG => format!("{name} is new"),
-        (_, None) if name == CONFIG => format!("{name} is gone"),
-        (Some(Value::Array(old)), Some(Value::Array(new))) => format!("{name}: {}", of_a_list(old, new, room)),
-        (old, new) => format!("{name}: {} -> {}", said(old), said(new)),
+    match (old, new) {
+        (Some(_), Some(_)) if name == CONFIG => "changed".into(),
+        (None, _) if name == CONFIG => "is new".into(),
+        (_, None) if name == CONFIG => "is gone".into(),
+        (Some(Value::Array(old)), Some(Value::Array(new))) => of_a_list(old, new, room),
+        (old, new) => format!("{} -> {}", said(old), said(new)),
+    }
+}
+
+/// One line for each setting that is not as it was, for [`in_short`].
+fn differs(old: &Table, new: &Table, room: Option<usize>) -> Vec<String> {
+    let line = |name: &String| {
+        let apart = if name == CONFIG { " " } else { ": " };
+        format!("{name}{apart}{}", values(name, old.get(name), new.get(name), room))
     };
-    names.into_iter().map(line).collect()
+    changed(old, new).into_iter().map(line).collect()
 }
 
 /// The changes for one line of `most` signs. Each changed setting gets its share of the room.
@@ -240,20 +306,23 @@ pub fn head_of(clone: &Clone) -> Result<String> {
     if main.ok { Ok(main.text()) } else { fail("git cannot read the default branch") }
 }
 
-/// All that binds in a commit, for a person who accepted nothing of it yet: each setting, or the text of the file.
-fn everything(clone: &Clone, commit: &str, settings: &Table) -> Vec<String> {
+/// All that binds in a commit, in the order of the file, so that a person finds each one there.
+fn everything(clone: &Clone, commit: &str, settings: &Table) -> Vec<Change> {
     let bytes = clone.show(commit, CONFIG).unwrap_or_default();
     let text = String::from_utf8_lossy(&bytes);
-    if !settings.contains_key(CONFIG) {
-        // In the order of the file, so that a person finds each one there.
-        let place = |name: &str| {
-            let (section, key) = name.split_once('.').unwrap_or((name, ""));
-            (SECTIONS.iter().position(|one| *one == section), tables::written_order(&text, section).iter().position(|one| one == key))
-        };
-        let mut all: Vec<(&String, &Value)> = settings.iter().collect();
-        all.sort_by_key(|(name, _)| if *name == ZONE { (usize::MAX, None) } else { (place(name).0.unwrap_or(usize::MAX), place(name).1) });
-        return all.into_iter().map(|(name, value)| format!("{name}: {}", shown(value))).collect();
-    }
+    let place = |name: &str| {
+        let (section, key) = name.split_once('.').unwrap_or((name, ""));
+        (SECTIONS.iter().position(|one| *one == section), tables::written_order(&text, section).iter().position(|one| one == key))
+    };
+    let mut all: Vec<(&String, &Value)> = settings.iter().collect();
+    all.sort_by_key(|(name, _)| if *name == ZONE { (usize::MAX, None) } else { (place(name).0.unwrap_or(usize::MAX), place(name).1) });
+    all.into_iter().map(|(name, value)| Change::first(name, None, Some(value))).collect()
+}
+
+/// The text of a `config.toml` that cannot be read as settings, which is then all that can be shown of it.
+fn unread(clone: &Clone, commit: &str) -> Vec<String> {
+    let bytes = clone.show(commit, CONFIG).unwrap_or_default();
+    let text = String::from_utf8_lossy(&bytes);
     let more = text.lines().count().saturating_sub(TEXT_LINES);
     let mut out = vec![format!("{CONFIG}:")];
     out.extend(text.lines().take(TEXT_LINES).map(|line| format!("    {line}")));
@@ -283,18 +352,52 @@ impl Shown {
     fn at(computer: &Computer, clone: &Clone, commit: String) -> Result<Shown> {
         let settings = binding(clone, &commit)?;
         // An acceptance that cannot be read counts as none: the person sees everything.
-        let lines = match accepted(computer, clone).ok().flatten() {
-            None => everything(clone, &commit, &settings),
+        let (changes, mut lines) = match accepted(computer, clone).ok().flatten() {
+            None => {
+                let changes = everything(clone, &commit, &settings);
+                let line = |one: &Change| format!("{}: {}", one.name, one.after.as_ref().map_or_else(String::new, shown));
+                let lines = changes.iter().map(line).collect();
+                (changes, lines)
+            }
             Some(before) => {
-                let mut lines = differs(&before.settings, &settings, None);
-                if !lines.is_empty() && settings.contains_key(CONFIG) {
-                    lines.push(String::new());
-                    lines.extend(everything(clone, &commit, &settings));
+                let old = &before.settings;
+                let mut changes: Vec<Change> =
+                    changed(old, &settings).into_iter().map(|name| Change::from(name, old.get(name), settings.get(name))).collect();
+                // What a file that cannot be read took away, nobody can tell.
+                if settings.contains_key(CONFIG) {
+                    changes.iter_mut().for_each(|one| one.opens = Opens::Maybe);
                 }
-                lines
+                // A stable sort: the names stay in their order among those that open as much.
+                changes.sort_by_key(|one| one.opens);
+                (changes, differs(old, &settings, None))
             }
         };
-        Ok(Shown { commit, settings, lines: lines.iter().map(|line| plain_line(line)).collect() })
+        if settings.contains_key(CONFIG) {
+            if changes.iter().all(|one| one.opens == Opens::First) {
+                lines = unread(clone, &commit);
+            } else {
+                lines.push(String::new());
+                lines.extend(unread(clone, &commit));
+            }
+        }
+        Ok(Shown { commit, settings, changes, lines: lines.iter().map(|line| plain_line(line)).collect() })
+    }
+
+    /// Each change with what it decides, as `pulsar accept` shows it.
+    pub fn told(&self) -> Vec<String> {
+        let line = |one: &Change| match one.opens {
+            Opens::First => one.line(&one.after.as_ref().map_or_else(String::new, shown)),
+            _ => one.line(&values(&one.name, one.before.as_ref(), one.after.as_ref(), None)),
+        };
+        let mut told: Vec<String> = self.changes.iter().map(line).collect();
+        // The text of a file that cannot be read stands below, or alone.
+        if self.settings.contains_key(CONFIG) {
+            if self.changes.iter().all(|one| one.opens == Opens::First) {
+                told.clear();
+            }
+            told.extend(self.lines.iter().skip_while(|line| **line != format!("{CONFIG}:")).cloned());
+        }
+        told
     }
 
     /// Name to value of each setting there that decides what runs here, the accepted ones too.
