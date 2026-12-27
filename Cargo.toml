@@ -18,6 +18,7 @@ app = { path = "crates/app", version = "0.4.0" }
 base = { path = "crates/base", version = "0.4.0" }
 desk = { path = "crates/desk", version = "0.4.0" }
 github = { path = "crates/github", version = "0.4.0" }
+generate = { path = "crates/generate", version = "0.4.0" }
 guard = { path = "crates/guard", version = "0.4.0" }
 jobs = { path = "crates/jobs", version = "0.4.0" }
 page = { path = "crates/page", version = "0.4.0" }

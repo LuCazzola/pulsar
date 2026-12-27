@@ -8,12 +8,14 @@ publish = false
 autotests = false
 
 [dependencies]
-generate = { path = "../../crates/generate" }
 regex = "1"
 ring = "0.17"
 rustix = { version = "1", features = ["fs", "param", "process", "pty"] }
 serde_json = "1"
 tempfile = "3"
+
+[dev-dependencies]
+generate = { workspace = true }
 
 # What stands in for `claude`, `gh`, `systemctl` and the like in the PATH of a case.
 [[bin]]
