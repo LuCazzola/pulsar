@@ -1,7 +1,7 @@
 //! Copies of a constellation side by side: `restless --another`.
 use contract::github::{bot, owner, stranger};
-use contract::stage::{Act, TARGET, config, does};
 use contract::page::Page;
+use contract::stage::{Act, TARGET, config, does};
 use contract::world::Running;
 use contract::{Stage, World, json_file, world};
 use serde_json::{Value, json};
