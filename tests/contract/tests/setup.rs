@@ -1072,3 +1072,129 @@ fn doctor_says_the_home_folder_is_hidden_unless_the_settings_open_it() {
         assert!(line.starts_with(level) && (level == "note" || line.contains('~')), "{setting:?}: {line}");
     }
 }
+
+/// How many writes of this kind reached GitHub.
+fn posts(world: &World, what: &str) -> usize {
+    let is_it = |call: &&contract::github::Request| call.method == "POST" && call.path.ends_with(what);
+    world.github.requests().iter().filter(is_it).count()
+}
+
+#[test]
+fn doctor_repairs_the_labels_and_the_milestone_and_nothing_else() {
+    let world = finished();
+    let bin = program::under_test().display().to_string();
+    assert_eq!(world.pulsar(&["install"]).code, Some(0));
+    let doctor = |more: &[&str]| world.pulsar(&[&["doctor", ".", "--plugin", &bin], more].concat());
+    let offer = "`pulsar doctor --repair` repairs: labels, the milestone Issueless";
+    let whole = doctor(&[]);
+    assert!(whole.code == Some(0) && !whole.out.contains("--repair"), "{}", whole.out);
+
+    let lose = |label: &str| {
+        world.github.kept(|kept| {
+            kept.lists.get_mut("labels").expect("the labels").retain(|one| one["name"] != label);
+            kept.lists.get_mut("milestones").expect("the milestones").clear();
+        });
+    };
+    lose("ci");
+    let strange = json!({"name": "x\u{1b}[2J\nfake  pass"});
+    world.github.kept(|kept| kept.lists.get_mut("labels").expect("the labels").push(strange));
+    world.write("state/paused/demo", "");
+    let sessions = world.sessions().len();
+    let plain = doctor(&[]);
+    assert!(plain.code == Some(1) && plain.out.contains("FAIL  labels: missing: ci. `pulsar setup` makes them"), "{}", plain.out);
+    assert!(plain.out.contains(offer), "{}", plain.out);
+    // An agent's session repairs nothing.
+    let made = (posts(&world, "/labels"), posts(&world, "/milestones"));
+    assert!(doctor(&[]).code == Some(1) && (posts(&world, "/labels"), posts(&world, "/milestones")) == made, "plain doctor repairs");
+    let mut in_session = world.command(&program::under_test());
+    let refused = in_session.args(["doctor", ".", "--repair"]).env("PULSAR_CAN", "code").output().expect("it starts");
+    assert!(!refused.status.success() && String::from_utf8_lossy(&refused.stderr).contains("agent session"), "{refused:?}");
+    assert_eq!((posts(&world, "/labels"), posts(&world, "/milestones")), made);
+
+    let done = doctor(&["--repair"]);
+    assert_eq!(done.code, Some(0), "{}", done.out);
+    assert!(done.out.contains("repaired  labels") && done.out.contains("repaired  the milestone Issueless"), "{}", done.out);
+    assert!(!done.out.contains('\u{1b}') && !done.out.contains("fake  pass"), "{}", done.out);
+    assert_eq!((posts(&world, "/labels"), posts(&world, "/milestones")), (made.0 + 1, made.1 + 1));
+    let again = doctor(&["--repair"]);
+    assert!(again.code == Some(0) && !again.out.contains("repaired"), "{}", again.out);
+    assert_eq!((posts(&world, "/labels"), posts(&world, "/milestones")), (made.0 + 1, made.1 + 1));
+    assert!(world.path("state/paused/demo").exists(), "the pause is gone");
+    assert_eq!(world.sessions().len(), sessions, "a repair started a session");
+
+    // A closed milestone is opened again.
+    let bucket = |world: &World| world.github.kept(|kept| kept.lists["milestones"][0]["state"].clone());
+    world.github.kept(|kept| kept.lists.get_mut("milestones").expect("the milestones")[0]["state"] = json!("closed"));
+    assert_eq!(doctor(&["--repair"]).code, Some(0));
+    assert_eq!(bucket(&world), json!("open"));
+
+    // One repair that fails stops no other one.
+    lose("ci");
+    world.github.answer("POST /repos/acme/demo/labels", 500, json!({"message": "bad\u{1b}[2J\u{202e}"}));
+    let part = doctor(&["--repair"]);
+    assert!(!part.out.contains('\u{1b}') && !part.out.contains('\u{202e}'), "{}", part.out);
+    assert!(part.code == Some(1) && part.out.contains("repaired  the milestone Issueless"), "{}", part.out);
+    let line = part.out.lines().find(|line| line.starts_with("FAIL  labels")).unwrap_or_else(|| panic!("{}", part.out));
+    assert!(line.contains("The repair failed"), "{line}");
+    // A repair that did not help says so, with what the second look finds.
+    world.github.answer("POST /repos/acme/demo/labels", 201, json!({}));
+    let empty = doctor(&["--repair"]);
+    assert!(empty.code == Some(1) && !empty.out.contains("repaired  labels"), "{}", empty.out);
+    let line = empty.out.lines().find(|line| line.starts_with("FAIL  labels")).unwrap_or_else(|| panic!("{}", empty.out));
+    assert!(line.contains("missing: ci") && line.contains("The repair ran, and the item is still wrong"), "{line}");
+    world.github.answer_as_before("POST /repos/acme/demo/labels");
+
+    // With no answer from GitHub nothing is made.
+    let made = posts(&world, "/labels");
+    world.github.answer("GET /repos/acme/demo/labels", 502, json!({"message": "Server Error"}));
+    let silent = doctor(&["--repair"]);
+    assert!(silent.code == Some(1) && silent.out.contains("FAIL  labels: not known"), "{}", silent.out);
+    assert_eq!(posts(&world, "/labels"), made);
+    world.github.answer_as_before("GET /repos/acme/demo/labels");
+
+    // Settings that this computer did not accept stay unaccepted.
+    let accepted = || {
+        let text = fs::read(world.path("state/setup/demo.accepted.json")).expect("what was accepted");
+        serde_json::from_slice::<Value>(&text).expect("JSON")["settings"].clone()
+    };
+    let before = accepted();
+    world.merge(BOB, &[(CONFIG, "[trust]\npeople = [\"mallory\"]\n\n[sandbox]\nallowed_domains = [\"evil.example\"]\n")]);
+    doctor(&["--repair"]);
+    assert_eq!(accepted(), before);
+}
+
+#[test]
+fn doctor_repairs_the_timer_and_the_state_of_the_page() {
+    let mut world = world!();
+    let page = world.with_page();
+    let world = page.world;
+    let (looks, on) = ("this computer looks for the page's requests", "this computer is on the page");
+    let repair = || world.pulsar(&["doctor", ".", "--repair"]);
+    let written = || !page.git(&["for-each-ref"], "").is_empty();
+
+    // A repository that a session or the public reads gets no state.
+    world.github.hosted(|page| page.open_to_the_app = true);
+    let ran = repair();
+    assert!(ran.out.contains(&format!("FAIL  {on}")) && ran.out.contains("The repair failed"), "{}", ran.out);
+    assert!(!written(), "a state is where a session reads it");
+    assert!(ran.out.contains(&format!("repaired  {looks}")), "{}", ran.out);
+    world.github.hosted(|page| page.open_to_the_app = false);
+    world.github.hosted(|page| page.about.as_mut().expect("the state repository")["private"] = json!(false));
+    let ran = repair();
+    assert!(ran.out.contains("FAIL  the state repository") && !written(), "{}", ran.out);
+    world.github.hosted(|page| page.about.as_mut().expect("the state repository")["private"] = json!(true));
+
+    let ran = repair();
+    assert!(ran.out.contains(&format!("repaired  {on}")), "{}", ran.out);
+    assert!(written());
+    assert_eq!(line_on(world, looks), format!("pass  {looks}"));
+    assert_eq!(line_on(world, on), format!("pass  {on}"));
+}
+
+#[test]
+fn doctor_makes_no_timer_for_a_repository_that_is_not_on_the_page() {
+    let world = finished();
+    let ran = world.pulsar(&["doctor", ".", "--repair"]);
+    assert!(ran.out.contains("note  the control page: not set up here"), "{}", ran.out);
+    assert!(!world.systemctl().iter().any(|told| told.contains("pulsar-page")), "{:?}", world.systemctl());
+}

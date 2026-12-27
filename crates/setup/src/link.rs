@@ -53,6 +53,47 @@ pub fn link(computer: &Computer, start: &Start, person: &dyn Person) -> Result<S
     }
     refuse_pulsars_own(computer, start.folder)?;
     computer.keep_private();
+    let person = Heard { computer, person };
+    computer.listening(|| {
+        let states = linked(computer, start, &person);
+        person.pass_on();
+        states
+    })
+}
+
+/// The caller, which also gets each line that a part under the link has for the person, before the next step or question.
+struct Heard<'a> {
+    computer: &'a Computer,
+    person: &'a dyn Person,
+}
+
+impl Heard<'_> {
+    fn pass_on(&self) {
+        for said in self.computer.heard() {
+            let step = Step::Said { line: gates::plain(&said.line), fault: said.fault };
+            self.computer.aloud(|| self.person.tell(&step));
+        }
+    }
+}
+
+impl Person for Heard<'_> {
+    fn ask(&self, question: Question) -> Result<Reply> {
+        self.pass_on();
+        self.computer.aloud(|| self.person.ask(question))
+    }
+
+    fn tell(&self, step: &Step) {
+        self.pass_on();
+        self.computer.aloud(|| self.person.tell(step));
+    }
+
+    fn waits(&self) -> bool {
+        self.pass_on();
+        self.computer.aloud(|| self.person.waits())
+    }
+}
+
+fn linked(computer: &Computer, start: &Start, person: &dyn Person) -> Result<States> {
     let folder = start.folder;
     if start.prepare {
         gates::prepare(person);

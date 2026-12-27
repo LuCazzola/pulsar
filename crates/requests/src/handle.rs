@@ -7,12 +7,13 @@ use base::{Computer, Result, trouble};
 use github::Policy;
 use jiff::Timestamp;
 use page::PageLock;
+use page::devices;
 use page::secret::Secret;
 use talk::Talks;
 
 use crate::acts::{Actions, Offer};
 use crate::book::{Book, Known, Outcome};
-use crate::inbox::{self, Letter, StateFiles};
+use crate::inbox::{self, Came, Letter, StateFiles};
 use crate::{No, Request};
 
 /// How many files that were refused unread the page hears of, one by one.
@@ -66,6 +67,7 @@ impl Desk<'_> {
                 (Known::Done, _) => None,
                 (Known::New, Ok(request)) => {
                     book.note([id], false)?;
+                    self.seen(request, &one.letter);
                     let (end, github) = self.run(request, &one.login);
                     handled.github |= github;
                     Some(end)
@@ -99,6 +101,14 @@ impl Desk<'_> {
             book.note(named.iter().map(|(id, _)| *id), true)?; // last: a stop before it tells them again
         }
         Ok(handled)
+    }
+
+    /// Note the sign of life of the device that the request names. It holds up no request: a fault is only told.
+    fn seen(&self, request: &Request, letter: &Letter) {
+        let (Some(mark), Came::From(_, pushed)) = (&request.device, &letter.came) else { return };
+        if let Err(fault) = devices::note_request(self.computer, mark, *pushed) {
+            self.computer.warn(format!("The time of a device's last request is not noted: {fault}"));
+        }
     }
 
     /// What came of a request, and whether GitHub changed. Whatever goes wrong is an answer, also a panic.

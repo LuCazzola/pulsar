@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Local page</title>
+<link rel="icon" href="data:,">
+<main id="app">Open this page again with its icon.</main>
+<script nonce="NONCE">
+"use strict";
+(async () => {
+  const nonce = document.currentScript.nonce;
+  const code = location.hash.slice(1);
+  // The code leaves the address bar and the history before anything else.
+  history.replaceState(null, "", "/");
+  if (code) {
+    const opened = await fetch("/session", {method: "POST", headers: {"X-Code": code}});
+    if (opened.ok) sessionStorage.setItem("session", (await opened.json()).session);
+  }
+  const session = sessionStorage.getItem("session");
+  if (!session) return;
+  const get = async (address) => {
+    const got = await fetch(address, {headers: {"X-Session": session}});
+    if (!got.ok) throw new Error(address);
+    return got.text();
+  };
+  try {
+    const [style, script] = await Promise.all([get("/app.css"), get("/app.js")]);
+    for (const [tag, text] of [["style", style], ["script", script]]) {
+      const made = document.createElement(tag);
+      made.nonce = nonce;
+      made.textContent = text;
+      window.get = get;
+      document.head.append(made);
+    }
+  } catch {
+    sessionStorage.removeItem("session");
+  }
+})();
+</script>

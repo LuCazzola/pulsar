@@ -233,6 +233,8 @@ impl Person for AtTerminal<'_> {
                 "      You can go now. The checks of the merged commit run in real sessions, then the timers are made. If this \
                  terminal closes, run `pulsar setup` again.",
             ),
+            Step::Said { line, fault: false } => computer.tell(line),
+            Step::Said { line, fault: true } => computer.warn(line),
             Step::ControlPage { said, faults } => {
                 said.iter().for_each(|line| computer.tell(line));
                 faults.iter().for_each(|line| computer.warn(line));

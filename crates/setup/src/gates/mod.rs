@@ -8,7 +8,7 @@
 //! - [`last`] is what comes after all of these: the checks in a real session, the settings, the timers, the doctor.
 mod computer;
 mod files;
-mod hosted;
+pub(crate) mod hosted;
 mod last;
 
 pub use last::TROUBLE;
@@ -123,6 +123,9 @@ pub enum Step {
     CanGo,
     /// What putting the repository on the control page said.
     ControlPage { said: Vec<String>, faults: Vec<String> },
+    /// A line that a part under the link has for the person, such as which settings this computer took. `fault`: it tells
+    /// of something that is wrong.
+    Said { line: String, fault: bool },
     /// The gates are done. `yours`: those that wait for the person.
     End { passed: usize, of: usize, yours: Vec<&'static str>, failed: bool },
     /// The coding agent's skills. `by_hand`: the commands for the person when it did not take them.
@@ -249,7 +252,7 @@ fn settle(setup: &mut Setup, step: &Gated, person: Option<&dyn Person>) -> (Stat
 }
 
 /// Some words of a gate come from the repository and from GitHub.
-fn plain(text: &str) -> String {
+pub(crate) fn plain(text: &str) -> String {
     text.lines().map(plain_line).collect::<Vec<_>>().join("\n")
 }
 

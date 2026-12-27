@@ -126,6 +126,7 @@ In a terminal, in the repo's folder. `pulsar --help` lists the rest.
 
 | Command | Does |
 |---|---|
+| `pulsar open` | Opens the [local app](docs/app.md) in your browser |
 | `pulsar status`, `pulsar list` | The settings in use; every constellation with its next start |
 | `pulsar milestone way <number>` | Changes the branch of a goal, where it goes next, and when you are asked to merge |
 | `pulsar set <name>.<key> <value>` | Changes a setting on this computer only, such as `builder.model opus` or `dev-squad.enabled off` |
@@ -140,7 +141,7 @@ In a terminal, in the repo's folder. `pulsar --help` lists the rest.
 | `pulsar page` | Connects this computer with the [control page](docs/control-page.md) |
 | `pulsar place add <nickname>` | Lets agents run [long jobs](docs/jobs.md) here, on another computer or on a Slurm cluster |
 | `pulsar job list`, `pulsar job stop <id>` | The jobs of this computer; ends one |
-| `pulsar doctor` | Checks the install, and says how to repair it |
+| `pulsar doctor` | Checks the install, and says how to repair it. `--repair` does what needs no decision: missing labels and milestone, the page's state and timer |
 | `pulsar update` | Brings this computer to the newest pulsar, and says what is new in it |
 
 ## The files you own
@@ -251,6 +252,7 @@ repository goes. `pulsar setup` links it again. A run, a talk or a job that goes
 3. The agents' GitHub App: on GitHub, "Settings", "Developer settings", "GitHub Apps". Delete it there. Its key then opens nothing.
 4. `~/.config/pulsar` holds the key and this computer's settings. `~/.local/share/pulsar` holds the program, the run records,
    the accepted settings, its own clones and the old texts of your milestones. Delete both, and `~/.local/bin/pulsar`.
+   The app menu's icon is `~/.local/share/applications/pulsar.desktop` and `~/.local/share/icons/hicolor/scalable/apps/pulsar.svg`.
 5. The plugin: `claude plugin uninstall pulsar@lucazzola`.
 6. In the repository: `.skills/pulsar/`, `.github/workflows/pulsar-owner.yml`, and pulsar's lines in `CLAUDE.md`, also in
    `.claude/settings.json` when an older version wrote them. Take the status `pulsar/review` out of the branch protection, else no pull request merges.

@@ -5,7 +5,7 @@ use std::time::Duration;
 use base::{Computer, Fault, Result, computer, fail, routines, tables, text};
 use clap::Args;
 use page::connect::{self, Person, Wish as Connect};
-use page::devices::{self, Devices, Standing};
+use page::devices::{self, Devices, LastRequest, Standing};
 use page::publish::{self, Outcome};
 use page::secret::Secret;
 use page::show::{self, Wish};
@@ -132,15 +132,18 @@ fn show_devices(computer: &Computer) -> Result<()> {
     let devices = devices::list(computer)?;
     computer.tell("Devices that signed in from this computer. One that signed in from another computer is not in this list.");
     for one in &devices.named {
-        computer.tell(format!("  {:28}  signed in {}, {}", one.name, one.signed_in, standing(one.standing, &one.ends)));
+        let how = standing(one.standing, &one.ends);
+        computer.tell(format!("  {:28}  signed in {}, {how}, {}", one.name, one.signed_in, last_request(one.last_request)));
     }
     if let Some((ends, how)) = &devices.unnamed {
         let how = standing(*how, ends);
-        computer.tell(format!("  A device signed in before pulsar kept this list, so its name is not known: {how}"));
+        computer
+            .tell(format!("  A device signed in before pulsar kept this list, so its name is not known: {how}, last request: not known"));
     }
     if devices.named.is_empty() && devices.unnamed.is_none() {
         computer.tell("  none. Sign one in with: pulsar page");
     }
+    computer.tell("Only a request counts, such as an answer or a pause: a device that only reads leaves no sign.");
     match devices::computers(computer) {
         Ok(all) => {
             computer.tell("\nComputers on the page:");
@@ -152,6 +155,14 @@ fn show_devices(computer: &Computer) -> Result<()> {
         Err(fault) => computer.tell(format!("\nThe computers on the page are not known: {}", fault.first_line())),
     }
     Ok(())
+}
+
+fn last_request(last: LastRequest) -> String {
+    match last {
+        LastRequest::NotKnown => "last request: not known".into(),
+        LastRequest::NoneYet => "no request yet".into(),
+        LastRequest::At(at) => format!("last request: {}", at.strftime("%Y-%m-%d %H:%M UTC")),
+    }
 }
 
 fn standing(standing: Standing, ends: &str) -> String {
@@ -199,7 +210,7 @@ fn sign_in(computer: &Computer, full: &str, address: &str, known: &str, was_used
     let devices = devices::list(computer)?;
     let sign_in = SignIn { full, address, known, was_used, secret: &secret, devices: &devices };
     if let Some(done) = sign_in.run(computer)? {
-        devices::note_sign_in(computer, &done.device, &done.ends)?;
+        devices::note_sign_in(computer, &done.device, &done.ends, &done.mark)?;
     }
     Ok(())
 }

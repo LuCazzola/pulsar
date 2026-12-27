@@ -1,0 +1,8 @@
+:root { color-scheme: light dark; --line: #8884; --accent: #5b6ee1; }
+body { margin: 0 auto; max-width: 56rem; padding: 1.5rem; font: 16px/1.5 system-ui, sans-serif; }
+header { display: flex; align-items: baseline; gap: .75rem; }
+h1 { margin: 0; font-size: 1.4rem; }
+small { opacity: .7; }
+nav { display: flex; flex-wrap: wrap; gap: .25rem; margin: 1rem 0; border-bottom: 1px solid var(--line); }
+nav button { border: 0; border-bottom: 3px solid transparent; background: none; color: inherit; font: inherit; padding: .5rem .75rem; cursor: pointer; }
+nav button[aria-current="true"] { border-bottom-color: var(--accent); }

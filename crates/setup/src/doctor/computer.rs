@@ -64,7 +64,7 @@ fn coding_agents(computer: &Computer, repo: &str, report: &mut Report) {
         match agent::named(&id) {
             Err(fault) => report.wrong(format!("the coding agent {}", plain_line(&id)), fault.to_string()),
             Ok(agent) if seen.insert(agent.id()) => {
-                let found = account(computer, repo, agent.as_ref()).unwrap_or_else(|fault| Found::Wrong(fault.to_string()));
+                let found = account(computer, repo, agent.as_ref()).unwrap_or_else(|fault| Found::person(fault.to_string()));
                 report.say(format!("{} is ready", agent.name()), found);
                 report.done(format!("{} holds every rule that pulsar needs", agent.name()), Fit::of(agent.as_ref()).map(drop));
             }
@@ -83,7 +83,7 @@ fn account(computer: &Computer, repo: &str, agent: &dyn CodingAgent) -> Result<F
     Ok(if state.ready() {
         Found::Good(format!("its account is {}; `pulsar account <folder>` changes it", account.display()))
     } else {
-        Found::Wrong(state.reason())
+        Found::person(state.reason())
     })
 }
 

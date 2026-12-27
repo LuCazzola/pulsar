@@ -90,7 +90,12 @@ fn call(world: &World, folder: &Path, plan: &str, waits: &str) -> String {
     command.args(["--exact", "the_caller", "--nocapture"]);
     let done = command.env(CALL, format!("{}|{plan}|{waits}", folder.display())).output().expect("it starts");
     let out = String::from_utf8_lossy(&done.stdout).into_owned();
-    assert!(done.status.success(), "{out}\n{}", String::from_utf8_lossy(&done.stderr));
+    let err = String::from_utf8_lossy(&done.stderr);
+    assert!(done.status.success(), "{out}\n{err}");
+    // The link itself prints nothing: each line is the caller's, or the test program's own.
+    let own = ["running 1 test", "test the_caller ... ", "ok", "ASKED ", "STEP ", "ENDED ", "REFUSED ", "test result: "];
+    let strange: Vec<&str> = out.lines().filter(|line| !line.is_empty() && !own.iter().any(|start| line.starts_with(start))).collect();
+    assert!(strange.is_empty() && err.is_empty(), "the link printed: {strange:?}\n{err}");
     out
 }
 
@@ -120,6 +125,22 @@ fn a_caller_with_no_terminal_is_asked_what_the_terminal_asks_and_reaches_all_gat
     assert!(!shown.out.contains("Start?") && shown.out.contains("Set it up now?"), "{}", shown.out);
     assert!(last.contains("STEP CanGo") && gate(&last, "health").contains("state: Pass"), "{last}");
     assert!(last.contains("STEP End {") && !last.contains("state: You"), "{last}");
+}
+
+#[test]
+fn what_a_part_under_the_link_says_is_a_step() {
+    let world = world();
+    call(&world, &world.checkout(), "", "");
+    world.merge_setup();
+    call(&world, &world.checkout(), "", "");
+    let config = fs::read_to_string(world.checkout().join(".skills/pulsar/config.toml")).expect("the settings of the setup");
+    let more = config.replace("allowed_domains = [", "allowed_domains = [\"example.com\", ");
+    world.merge(ACME, &[(".skills/pulsar/config.toml", &more)]);
+    world.write("state/routines/broken.json", "{");
+    let out = call(&world, &world.checkout(), "", "");
+    let said = |words: &str| out.lines().any(|line| line.starts_with("STEP Said {") && line.contains(words));
+    assert!(said("This computer took the settings that you changed") && said("example.com"), "{out}");
+    assert!(said("broken.json is damaged"), "{out}");
 }
 
 #[test]

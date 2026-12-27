@@ -202,9 +202,9 @@ pub fn make_timers(setup: &mut Setup, _: &dyn Person) -> Result<(), Stop> {
 
 pub fn health(setup: &mut Setup) -> Gate {
     let mut wrong = Vec::new();
-    doctor::look(setup.computer, setup.project.root(), Some(&setup.project.myself), &mut |line| {
+    doctor::look(setup.computer, setup.project.root(), Some(&setup.project.myself), false, &mut |line| {
         if let Found::Wrong(why) = line.found {
-            wrong.push(format!("FAIL  {}: {why}", line.item));
+            wrong.push(format!("FAIL  {}: {}", line.item, why.words()));
         }
     })?;
     if !wrong.is_empty() {

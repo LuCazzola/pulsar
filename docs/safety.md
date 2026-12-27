@@ -170,6 +170,27 @@ What is not covered:
 - `PULSAR_SITE` and `PULSAR_DIGESTS` in your own environment name other addresses. The seal and the digest of what comes from there still hold.
 - A program that you downloaded and start yourself with `install` takes the place of a newer one.
 
+## The local app
+
+`pulsar open` starts a small server on `127.0.0.1` ([the local app](app.md)). Each program and each user of the computer can connect to it, and so can a box that shares the network.
+
+| Lock | It stops |
+|---|---|
+| A code in a private file | Another user who wants a session. The code is 48 characters, opens one session, and lasts 60 seconds. It is on no command line, in no log and in no output. |
+| A header for the session | Another site in your browser. It cannot send the header to the app, and it gets no permission to read an answer. No cookie is used. |
+| The name in `Host` | A site that points its own name at this computer. |
+| One fixed refusal | Each request without a session. It does not name pulsar, and the start page does not either. |
+| Limits | Many requests or open connections. The oldest request that is not whole goes first, so your own gets in. |
+| The owner's command | An agent session that types `pulsar open`. |
+| The guards and the sandbox of a session | A session that reads the file with the code or the app's folder, or that connects to the port. Its commands reach the hosts of `allowed_domains` only. |
+
+What it does not cover:
+
+- **A program that runs as you**, outside every box, can read the file with the code.
+- **A box that shares the network**, such as the setup of a repository or a job at a place with `network = true`, can connect. It gets what each stranger gets.
+- **A box that sends requests without end** can slow your tab. It cannot get a session.
+- **A project whose `[sandbox] deny_read` leaves your home folder open.** Its sessions can read the file with the code while it is there, for 60 seconds at most. The app's own folder stays hidden. A code gets a session only for one who reaches the port.
+
 ## What this does not cover
 
 - **Folders outside your home folder**, such as `/mnt` and `/var/log`, are readable when your user can read them. Add them to `[sandbox] deny_read`.
@@ -285,6 +306,8 @@ The token opens no other repository, so the thief cannot fetch or change code wi
 The thief can also put back an old state with an old question about a merge, until your computer writes the state again. So read the pull request on GitHub before you merge: GitHub shows what is really in it.
 
 **With the secret too.** Somebody who holds an unlocked device of yours, or the token and the secret, can do all that the page does: answer and ask the agents in your name, start and stop runs and jobs, change settings and milestones, and use up your plan up to your `[budget]`. No request merges into your default branch, or changes trust, the sandbox, protected files, accounts or tokens. That somebody also reads all that the page shows. That includes parts of your project: the questions and the draft of an interview, and what an answer about a job tells of its log, some sentences at a time. The limits below make this slow. They do not stop it.
+
+**What a request tells of its device.** A request holds a mark: a part of a hash of the device's token, inside the seal. From it nobody finds the token, and without the secret nobody reads it. The mark is **no proof**: each device has the same secret, so one could send the mark of another one. The time of the last request in `pulsar page --devices` is a help for you, and no guard rests on it.
 
 **A device with no secret** is one that signed in with a computer of an older pulsar. It sends nothing. It still shows a plain state, so until you scan a new code on it, the thief can show it an invented computer, or change the words of a question there.
 

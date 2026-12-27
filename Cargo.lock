@@ -62,6 +62,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "app"
+version = "0.4.0"
+dependencies = [
+ "base",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "base"
 version = "0.4.0"
 dependencies = [
@@ -466,6 +475,7 @@ dependencies = [
 name = "pulsar"
 version = "0.4.0"
 dependencies = [
+ "app",
  "base",
  "clap",
  "contract",
