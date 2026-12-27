@@ -2,8 +2,9 @@
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
+use base::computer::PersonsUmask;
 use base::repository::Clone;
-use base::{Computer, Fault, Result, fail, files, routines};
+use base::{Computer, Fault, Result, fail, files, programs, routines};
 use clap::{ArgAction, ArgGroup, ArgMatches, Args, FromArgMatches, Subcommand, ValueEnum};
 use github::ask::{Draft, Kind};
 use github::branches;
@@ -267,12 +268,29 @@ fn text_of(file: &Path) -> Result<String> {
     files::text(file)?.ok_or_else(|| Fault::at(file, "is not there"))
 }
 
+/// Who is trusted is read from pulsar's clone, else from the checkout. git notes the default branch in a checkout that has
+/// none noted, and that file is the person's: it gets the rights that their shell gives.
+fn note_default_branch(computer: &Computer, checkout: &Path) -> Result<()> {
+    let Some(url) = routines::address_in(checkout) else { return Ok(()) };
+    let clone = computer.state.join("repos").join(routines::short_name(computer, &url)?).join("base");
+    if clone.is_dir() || programs::git(checkout, &["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"]).ok {
+        return Ok(());
+    }
+    let note = || programs::git_far(checkout, &["remote", "set-head", "origin", "--auto"], programs::ASK);
+    programs::must(PersonsUmask::of_this_start().lend(note), "git remote set-head origin --auto").map(drop)
+}
+
 pub fn run(computer: &Computer, command: Command) -> Result<()> {
     let here = Path::new(".");
     let gh = Gh::at(here);
     let after = |what: String| move |fault: Fault| fault.after(what);
     // Without GitHub's word on who is trusted, nothing is shown and nothing is done.
-    let policy = |session: Option<&Session>| Policy::here(computer, &gh, session);
+    let policy = |session: Option<&Session>| {
+        if session.is_none() {
+            note_default_branch(computer, here)?;
+        }
+        Policy::here(computer, &gh, session)
+    };
     match command {
         Command::Issue { number } => {
             let shown = policy(Session::here()?.as_ref()).and_then(|policy| reading::issue(&gh, &policy, number));

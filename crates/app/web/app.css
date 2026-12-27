@@ -28,7 +28,7 @@ nav.menu.open .later{display:block;flex-basis:100%;text-align:left;padding-inlin
 .cards>article,.rows>li,.box{display:grid;gap:10px;align-content:start;background:var(--bg);border-radius:20px;padding:16px}
 .box{margin-bottom:16px}
 .box:empty,.said:empty{display:none}
-article h3,.rows strong{overflow-wrap:anywhere}
+article h3,.rows>li,.warning{overflow-wrap:anywhere}
 .head{display:flex;gap:10px;align-items:center;justify-content:space-between}
 .head h3{flex:1}
 .head .sw{background:var(--dim)}

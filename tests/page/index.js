@@ -5,3 +5,4 @@ import('./page.test.mjs');
 import('./app.test.mjs');
 import('./app-screen.test.mjs');
 import('./app-look.test.mjs');
+import('./app-repositories.test.mjs');

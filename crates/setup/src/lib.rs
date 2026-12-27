@@ -10,6 +10,7 @@ pub mod answers;
 pub mod doctor;
 pub mod facts;
 pub mod files;
+pub mod find;
 pub mod gates;
 pub mod link;
 mod material;
