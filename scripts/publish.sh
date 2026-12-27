@@ -84,7 +84,7 @@ main() {
     done
     # An older `gh` has the command and not each option of the check before the seal, which would stop a release half way.
     help="$(gh attestation verify --help 2>/dev/null)" || stop "this gh has no \`gh attestation\`: install a newer gh"
-    for option in --signer-workflow --source-digest --source-ref; do
+    for option in --signer-workflow --source-digest --source-ref --deny-self-hosted-runners; do
         case "$help" in *"$option "*) ;; *) stop "this gh has no \`$option\` for \`gh attestation verify\`: install a newer gh" ;; esac
     done
     key="$(realpath -- "$2")" && [ -f "$key" ] || stop "there is no sealing key at $2"
@@ -94,6 +94,7 @@ main() {
     git clone -q "$from/$repo" "$work/pulsar" || stop "$repo did not come"
     cd "$work/pulsar"
     grep -qv -e '^#' -e '^[[:space:]]*$' release/keys || stop "release/keys has no key, so no computer would take a release"
+    ! grep -q '^ *keys=""$' release/installer.sh || stop "release/installer.sh has no key, so no first install would take a release"
 
     tag="v$version"
     if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
@@ -136,10 +137,11 @@ main() {
         pause "the files of $tag are not there yet"
     done
 
-    # Only what GitHub built from the tagged commit gets the seal.
+    # Only what a machine of GitHub built from the tagged commit gets the seal. A machine that somebody added to the
+    # repository could build other bytes from the same commit.
     for file in "$work"/built/pulsar-*-linux; do
         gh attestation verify "$file" --repo "$repo" --signer-workflow "$repo/.github/workflows/release.yml" \
-            --source-digest "$commit" --source-ref "refs/tags/$tag" >/dev/null ||
+            --source-digest "$commit" --source-ref "refs/tags/$tag" --deny-self-hosted-runners >/dev/null ||
             stop "GitHub does not attest ${file##*/} as built from $commit, so nothing is sealed"
     done
     { printf 'version %s\n' "$version" && (cd "$work/built" && sha256sum pulsar-aarch64-linux pulsar-x86_64-linux); } >"$work/release"
@@ -147,14 +149,16 @@ main() {
     [ -s "$work/signers" ] || stop "release/keys of $tag has no key, so no computer would take this release"
 
     git fetch -q origin main && git checkout -q --detach origin/main
-    if ! { cmp -s "$work/release" .claude-plugin/release && check .claude-plugin/release.sig; }; then
+    # The installer that checks the seal goes to its public address together with the seal, never before it.
+    if ! { cmp -s "$work/release" .claude-plugin/release && check .claude-plugin/release.sig && cmp -s release/installer.sh install.sh; }; then
         now="$(sed -n 's/^version //p' .claude-plugin/release 2>/dev/null || true)"
         [ -z "$now" ] || [ "$(printf '%s\n%s\n' "$now" "$version" | sort -V | tail -n 1)" = "$version" ] ||
             stop "main names the release $now already, which is newer"
-        # The branch of a start before counts when it is these two files on this `main`, with the owner's seal.
+        # The branch of a start before counts when it is these files on this `main`, with the owner's seal.
         if git fetch -q origin "release/$tag-sealed" 2>/dev/null &&
             [ "$(git rev-parse 'FETCH_HEAD^')" = "$(git rev-parse origin/main)" ] &&
-            git diff --quiet origin/main FETCH_HEAD -- . ':!.claude-plugin/release' ':!.claude-plugin/release.sig' &&
+            git diff --quiet origin/main FETCH_HEAD -- . ':!.claude-plugin/release' ':!.claude-plugin/release.sig' ':!install.sh' &&
+            git show FETCH_HEAD:install.sh 2>/dev/null | cmp -s - release/installer.sh &&
             git show FETCH_HEAD:.claude-plugin/release 2>/dev/null | cmp -s - "$work/release" &&
             git show FETCH_HEAD:.claude-plugin/release.sig >"$work/left.sig" 2>/dev/null && check "$work/left.sig"; then
             git checkout -q --detach FETCH_HEAD
@@ -163,7 +167,8 @@ main() {
             ssh-keygen -Y sign -q -f "$key" -n pulsar-release "$work/release" || stop "there is no seal"
             check "$work/release.sig" || stop "that key is not one of release/keys, so no computer would take its seal"
             cp "$work/release" "$work/release.sig" .claude-plugin/
-            git add .claude-plugin/release .claude-plugin/release.sig
+            cp release/installer.sh install.sh
+            git add .claude-plugin/release .claude-plugin/release.sig install.sh
             git commit -qm "release: $tag, sealed"
         fi
         land "release/$tag-sealed" "release: $tag, sealed"
