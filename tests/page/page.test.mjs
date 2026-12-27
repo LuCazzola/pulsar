@@ -717,7 +717,7 @@ describe('the control page', {concurrency: 6, timeout: 120e3}, () => {
     assert.deepEqual(await sent(page), {do: 'set', constellation: 'nightly', agent: 'builder', key: 'effort', value: 'low'});
   });
 
-  // Two copies, A and B, each with its own task. The pictures of them go to PULSAR_PICTURES, when a folder is named.
+  // Two copies, A and B, each with its own task.
   const copies = more => {
     const run = (number, task) => ({agent: 'builder', since: stamp(), does: `Works on #${number}: ${task}`, url: `https://github.com/me/app/issues/${number}`, restless_until: '2027-01-01T08:00:00Z',
       stops: '', branch: 'agents/pulsar/main', run: `2026-12-27T0${number}:00:00Z`, prefer: ''});

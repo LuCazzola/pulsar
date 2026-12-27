@@ -53,6 +53,11 @@ describe('the copies of a constellation', () => {
     assert.ok(words.includes('Turns off when your computer has it'), words);
   });
 
+  it('a copy that waits says so, with no name before it', () => {
+    const {rows} = screen(card({copies: [copy('b', 6, {agent: '', url: '', does: 'Waits: the usage limit of its account holds until 27 December, 03:00.'})]}));
+    assert.ok(rows[1].includes('Waits: the usage limit'), rows[1]);
+  });
+
   it('a copy whose original ended still shows under its letter', () => {
     const {rows, buttons} = screen(card({running: null, copies: [copy('b', 6)]}));
     assert.equal(rows.length, 1);

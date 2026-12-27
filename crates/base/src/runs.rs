@@ -78,7 +78,13 @@ pub enum Outcome {
 #[serde(tag = "mode", rename_all = "lowercase")]
 pub enum Way {
     /// One of the runs that follow one another at a start.
-    Start { run: u32, of: u32 },
+    Start {
+        run: u32,
+        of: u32,
+        /// The [`time`] when the first of these runs started. It names them all as one run, as with `Restless`.
+        #[serde(skip)]
+        since: String,
+    },
     /// One of a restless run, which goes on until this [`time`].
     Restless {
         run: u32,
@@ -294,6 +300,9 @@ pub struct Note {
     pub way: Way,
     /// The [`time`] when the run started.
     pub started: String,
+    /// Why no agent starts now, in the runner's words: the run waits.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub held: Option<String>,
     /// None before the first agent.
     #[serde(flatten)]
     pub at_work: Option<AtWork>,
@@ -305,9 +314,12 @@ fn note_path(computer: &Computer, id: &str) -> PathBuf {
 
 pub fn write_note(computer: &Computer, id: &str, note: &Note) -> Result<()> {
     let mut written = serde_json::to_value(note).unwrap_or_default();
-    if let (Way::Restless { since, prefer, .. }, Value::Object(written)) = (&note.way, &mut written) {
+    if let Value::Object(written) = &mut written {
+        let (Way::Start { since, .. } | Way::Restless { since, .. }) = &note.way;
         written.insert("since".into(), since.as_str().into());
-        written.insert("prefer".into(), prefer.clone().into());
+        if let Way::Restless { prefer, .. } = &note.way {
+            written.insert("prefer".into(), prefer.clone().into());
+        }
     }
     files::write_whole(&note_path(computer, id), &text::json(&written))
 }
@@ -328,7 +340,7 @@ fn read_note(path: &Path) -> Result<Option<Table>> {
     files::object(path)
 }
 
-/// When the run of this note began, in the form of the page's times: a restless one keeps that of its first pass.
+/// When the run of this note began, in the form of the page's times: it keeps that over all its passes and rounds.
 pub fn began(note: &Table) -> Option<String> {
     let since = Some(tables::text(note, "since")).filter(|since| !since.is_empty()).unwrap_or(tables::text(note, "started"));
     let zone = jiff::tz::TimeZone::system();

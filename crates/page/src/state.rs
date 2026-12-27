@@ -310,7 +310,9 @@ fn running(computer: &Computer, routine: &Routine, steps: &[Routine], tasks: &[T
     let step = steps.iter().find(|step| step.agent() == Some(agent)).or(steps.first());
     let lines = routine.lines();
     let mark = lines.iter().find(|line| line.agents.iter().any(|one| agent_in(one) == agent)).map_or("", |line| &line.mark);
+    let held = tables::text(&active, "held");
     let (does, url) = match tables::says(active.get("waits")) {
+        _ if !held.is_empty() => (format!("Waits: {held}."), String::new()),
         true => ("Waits for its turn: another constellation runs it now.".into(), String::new()),
         false => doing(step.map_or("", |step| step.text("can")), agent, tasks, mark, here),
     };

@@ -257,7 +257,8 @@ impl Run<'_> {
                 told = Some(until);
                 self.computer.tell(format!("{}: waiting until then", Over::Limited(until)));
                 let way = self.way(passes);
-                let note = Note { way, started: runs::time(&Zoned::now()), at_work: None };
+                let held = Some(Over::Limited(until).to_string());
+                let note = Note { way, started: runs::time(&Zoned::now()), held, at_work: None };
                 runs::write_note(self.computer, routine.id(), &note)?;
                 preflight::show_on_the_page(self.computer, routine.repo());
             }

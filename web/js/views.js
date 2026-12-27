@@ -279,7 +279,9 @@ function constellation(app, view, act, c, ci) {
 // What an agent does now, with its link.
 function job(r) {
   const task = /\/(\d+)$/.exec(r.url)?.[1];
-  return h('p', {class: 'job'}, h('b', null, cap(r.agent)), ' ', r.does ? r.does[0].toLowerCase() + r.does.slice(1).replace(/[^.!?]$/, '$&.') : 'is at work.', ' ', link(r.url, task && !r.does.includes(`#${task}`) ? `#${task}` : 'See it'), r.branch && h('small', {class: 'on'}, `Its work goes to ${r.branch}`));
+  // With no agent at work, such as in a wait for a usage limit, the sentence stands alone.
+  const does = r.does && (r.agent ? r.does[0].toLowerCase() + r.does.slice(1) : r.does).replace(/[^.!?]$/, '$&.');
+  return h('p', {class: 'job'}, r.agent && [h('b', null, cap(r.agent)), ' '], does || 'is at work.', ' ', link(r.url, task && !r.does.includes(`#${task}`) ? `#${task}` : 'See it'), r.branch && h('small', {class: 'on'}, `Its work goes to ${r.branch}`));
 }
 const FIRST = {'': 'your ranking', '*fast': 'small tasks first', '*even': 'even progress', '*any': 'no order'};
 // One of several copies: its letter, its end, what goes first, what it does, and its own stop.

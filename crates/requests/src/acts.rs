@@ -235,8 +235,10 @@ impl<'a> Actions<'a> {
         let words: Vec<&str> = words.iter().map(String::as_str).collect();
         // Its name says what the person saw: systemd refuses a second unit of this name, so two taps start one copy.
         let seen: String = after.chars().filter(char::is_ascii_digit).collect();
-        if routines::start_apart(computer, &format!("another-{}-{seen}", routine.id()), &words).is_err() {
-            return No::because(format!("A copy of {name} is starting already."));
+        if let Err(fault) = routines::start_apart(computer, &format!("another-{}-{seen}", routine.id()), &words) {
+            // What systemd says of a unit that is there, newer and older. Each other fault keeps its own words.
+            let there = ["was already loaded", "already exists"].iter().any(|said| fault.to_string().contains(said));
+            return if there { No::because(format!("A copy of {name} is starting already.")) } else { Err(fault.into()) };
         }
         Ok(format!("One more of {name} starts, until {}.", local(until)))
     }

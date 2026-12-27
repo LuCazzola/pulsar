@@ -584,3 +584,86 @@ fn the_page_starts_one_more_copy_and_refuses_each_start_that_must_not_be() {
     assert_eq!(starts_of_another(world).len(), 2);
     ends_well(world, first, "zoe");
 }
+
+#[test]
+fn a_start_that_fails_says_why_and_only_a_unit_that_is_there_says_that_one_starts() {
+    let mut world = team();
+    let page = world.with_page();
+    let world = page.world;
+    plays(world, &["zoe"]);
+    let first = started(world, &[], "zoe");
+    assert_eq!(page.publish().code, Some(0));
+    let run = squad_of(&page.state())["running"]["run"].as_str().expect("its start").to_string();
+    let said = |fault: &str| {
+        world.program("systemd-run", &format!("echo '{fault}' >&2; exit 1"));
+        let keys = json!({"constellation": "squad", "until": contract::page::hours(8.0), "prefer": null, "after": run});
+        let id = page.asks("another", keys);
+        page.look();
+        page.result(&id).expect("a result")
+    };
+    let (done, why) = said("Failed to connect to bus: No medium found");
+    assert!(!done && why.contains("Failed to connect to bus") && !why.contains("starting already"), "{why}");
+    for there in ["Unit pulsar-another.service already exists.", "Unit pulsar-another.service was already loaded or has a fragment file."] {
+        let (done, why) = said(&format!("Failed to start transient service unit: {there}"));
+        assert!(!done && why.contains("is starting already"), "{why}");
+    }
+    ends_well(world, first, "zoe");
+}
+
+#[test]
+fn a_timers_run_has_one_start_over_all_its_rounds() {
+    let mut world = team();
+    world.constellation("squad", "agents = [\"zoe\"]\nruns = 2\n");
+    world.sync();
+    let page = world.with_page();
+    let world = page.world;
+    world.plays("zoe", json!([held(world, "go-1"), held(world, "go-2")]));
+    let run = world.start(&["run", "demo-squad"]);
+    // The run shows itself on the page too, so a look of the case can find it busy: it looks until the page has the round.
+    let shown = |since: &Value| {
+        let running = || squad_of(&page.state())["running"].clone();
+        world.wait_for("the round on the page", || {
+            page.publish();
+            running()["agent"] == "zoe" && running()["since"] != *since
+        });
+        running()
+    };
+    let first = shown(&Value::Null);
+    // The times are in seconds, so the second round starts in a later one.
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    world.write("go-1", "");
+    let start = first["run"].clone();
+    assert_eq!(shown(&first["since"])["run"], start);
+    page.does("another", json!({"constellation": "squad", "until": contract::page::hours(8.0), "prefer": null, "after": start}));
+    page.does("copy-stop", json!({"constellation": "squad", "started": start, "undo": false}));
+    world.write("go-2", "");
+    assert_eq!(run.end().code, Some(0));
+}
+
+#[test]
+fn a_copy_that_waits_for_a_usage_limit_says_so() {
+    let mut world = team();
+    let page = world.with_page();
+    let world = page.world;
+    let said = world.command("date".as_ref()).args(["+%s"]).output().expect("date starts");
+    let now: i64 = String::from_utf8_lossy(&said.stdout).trim().parse().expect("seconds");
+    plays(world, &["zoe"]);
+    world.plays("zoe-b", json!([{"dies": format!("Claude AI usage limit reached|{}", now + 1800)}]));
+    let first = started(world, &[], "zoe");
+    let second = started(world, &["--another"], "zoe-b");
+    let running = || squad_of(&page.state())["copies"][0]["running"].clone();
+    world.wait_for("the wait on the page", || {
+        page.publish();
+        running()["does"].as_str().is_some_and(|does| does.starts_with("Waits"))
+    });
+    let running = running();
+    let does = running["does"].as_str().expect("what it does");
+    assert!(does.starts_with("Waits: the usage limit of its account holds until "), "{running:#}");
+    assert_eq!((&running["agent"], &running["url"]), (&json!(""), &json!("")));
+    // The limit is that of the account, so it holds the original too.
+    world.write("go-zoe", "");
+    for (name, run) in [("squad-b", second), ("squad", first)] {
+        assert_eq!(world.pulsar(&["stop", name]).code, Some(0));
+        assert_eq!(run.end().code, Some(0));
+    }
+}

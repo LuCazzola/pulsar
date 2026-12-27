@@ -185,6 +185,7 @@ fn budget(computer: &Computer, clone: &Clone) -> Result<Budget> {
 fn in_a_row(computer: &Computer, mut routine: Routine) -> Result<bool> {
     let count = |key: &str| routine.0.get(key).and_then(serde_json::Value::as_u64).and_then(|count| u32::try_from(count).ok());
     let of = count("runs").unwrap_or(1).max(1);
+    let since = runs::time(&Zoned::now());
     for run in 1..=of {
         if run > 1 {
             match fresh(computer, &routine)? {
@@ -194,7 +195,7 @@ fn in_a_row(computer: &Computer, mut routine: Routine) -> Result<bool> {
         }
         let label = if of > 1 { format!("run {run} of {of} ") } else { String::new() };
         let preference = Preference::of(&routine.names("prefer"));
-        let way = Way::Start { run, of };
+        let way = Way::Start { run, of, since: since.clone() };
         let passed = Pass { computer, routine: &routine, started: Zoned::now(), way, label, preference, deadline: None }.run()?;
         if passed.failed {
             return Ok(false);
@@ -496,7 +497,7 @@ impl Pass<'_> {
     fn note(&self, at_work: Option<(&Routine, bool)>) -> Result<()> {
         let at_work =
             at_work.map(|(step, waits)| AtWork { agent: step.agent().unwrap_or_default().into(), since: runs::time(&Zoned::now()), waits });
-        let note = Note { way: self.way.clone(), started: runs::time(&self.started), at_work };
+        let note = Note { way: self.way.clone(), started: runs::time(&self.started), held: None, at_work };
         runs::write_note(self.computer, self.routine.id(), &note)
     }
 
@@ -525,7 +526,7 @@ impl Pass<'_> {
     /// Which session this is, in words. It leads from a change on GitHub back to the run that made it.
     fn tag(&self, round: u64) -> String {
         let run = match &self.way {
-            Way::Start { run, of } => format!("run {run} of {of}"),
+            Way::Start { run, of, .. } => format!("run {run} of {of}"),
             Way::Restless { run, .. } => format!("restless run {run}"),
         };
         format!("{} {}, {run}, round {round}", self.routine.constellation().unwrap_or_default(), self.started.strftime("%Y-%m-%d %H:%M"))
@@ -625,7 +626,7 @@ mod tests {
 
         pause::put(&computer, "demo").expect("a pause");
         let runs = runs::of(&computer, ID).len();
-        assert_eq!(pass(&computer, &routine, Way::Start { run: 1, of: 2 }, None).over, Some(Over::Paused));
+        assert_eq!(pass(&computer, &routine, Way::Start { run: 1, of: 2, since: String::new() }, None).over, Some(Over::Paused));
         assert_eq!(runs::of(&computer, ID).len(), runs, "a timer that comes in a pause stops nothing");
         assert_eq!(pass(&computer, &routine, restless(), None).over, Some(Over::Paused));
         assert_eq!(last(), of("success", "the repository is paused"));

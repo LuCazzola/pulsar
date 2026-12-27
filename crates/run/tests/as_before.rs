@@ -185,7 +185,7 @@ fn the_record_of_a_run_has_the_form_of_the_version_before() {
         ended: Some(time(&started)),
         cost_usd: Some(0.126),
     };
-    let way = Way::Start { run: 1, of: 2 };
+    let way = Way::Start { run: 1, of: 2, since: String::new() };
     let lines = ["zoe: success (Did it.)".to_string()];
     let ended = Ended { started: &started, outcome: Outcome::Success, lines: &lines, way: Some(&way), sessions: &[session] };
     let ours = runs::write(&place.computer, ID, &ended).expect("it is written");
