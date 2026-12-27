@@ -24,7 +24,8 @@ const GITHUB: &str = "https://github.com/";
 const FETCH_TRY: u64 = 60;
 /// A fetch that failed is made again this often at most. With the usual waits, all tries take 187 seconds at most, and a
 /// session waits 240 for its answer.
-/// A new sign of a lock runs between the requests, under a limit of its own, so a request waits for that and its own fetch.
+/// A new sign of a lock runs between the requests, under a limit for its git calls (`RENEW` in `desk.rs`), so a request
+/// waits for that and its own fetch.
 const FETCH_AGAIN: usize = 2;
 /// The owner's other ways to GitHub. Nothing that acts as the app has them.
 const OWNERS_LOGIN: [&str; 5] = ["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "SSH_AUTH_SOCK", "SSH_ASKPASS"];

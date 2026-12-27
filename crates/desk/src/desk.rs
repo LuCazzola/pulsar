@@ -9,7 +9,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use base::text::{pattern, slug};
+use base::text::{cut, pattern, plain_line, slug};
 use base::{Fault, Result, fail, pause, routines, runs};
 use github::Asks;
 use github::asking::{ANSWERS, runner};
@@ -26,9 +26,12 @@ use crate::{Locks, Name, NotTaken};
 
 /// From one look for requests to the next.
 const PAUSE: Duration = Duration::from_millis(100);
-/// What all calls of one new sign of a lock may take together. A request can arrive while it runs, and waits for it first:
-/// with the 187 seconds of its own fetch, that stays below the 240 seconds that its session waits.
+/// What all git calls of one new sign of a lock may take together. A request can arrive while it runs, and waits for it first:
+/// with the 187 seconds of its own fetch, that stays below the 240 seconds that its session waits. The login before those
+/// calls asks GitHub's API twice, each for 30 seconds at most, which this does not count.
 const RENEW: Duration = Duration::from_secs(40);
+/// The most characters of one entry in the runner's log. It can quote a request, which may be long.
+const LOGGED: usize = 4000;
 
 /// The runner's side for one session.
 pub struct Desk<'a> {
@@ -202,8 +205,11 @@ impl<'a> Desk<'a> {
         said
     }
 
+    /// An entry of the runner's log. It can quote a session, so a terminal obeys no sign of it, and none of its further
+    /// lines begins like one of the runner.
     fn warn(&self, what: &str) {
-        self.project.computer.warn(format!("{}: {what}", self.project.routine.id()));
+        let lines: Vec<String> = what.lines().map(plain_line).collect();
+        self.project.computer.warn(format!("{}: {}", self.project.routine.id(), cut(&lines.join("\n    "), LOGGED)));
     }
 
     fn answer(&mut self, name: &str) -> Result<String> {

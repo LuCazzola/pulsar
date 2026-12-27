@@ -2521,6 +2521,13 @@ fn a_fault_reaches_the_session_without_the_words_of_this_computer() {
         for word in private.split(' ') {
             assert!(said.err.contains(word), "{word} is not in the log: {}", said.err);
         }
+        // What a session wrote makes no line of its own there, gives no sign to the terminal, and is cut.
+        assert!(said.err.contains("FORGED"), "{}", said.err);
+        for line in said.err.lines() {
+            assert!(!line.starts_with("demo-builder: FORGED"), "{line}");
+            assert!(line.len() < 5000, "{} signs", line.len());
+        }
+        assert!(!said.err.contains('\u{1b}'), "{}", said.err);
         return;
     }
     let stage = Stage::new();
@@ -2533,6 +2540,9 @@ fn a_fault_reaches_the_session_without_the_words_of_this_computer() {
     let home = stage.path("home").display().to_string();
     let private = [format!("{home}/deep/index"), node, "rack.example.org".to_string()];
     println!("PRIVATE {}", private.join(" "));
+    // A refusal quotes what the session asked for, and the whole text goes to the log when it holds a private word.
+    let forged = format!("x {home}\ndemo-builder: FORGED LINE OF THE RUNNER\u{1b}[2J{}", "A".repeat(200_000));
+    session.asks(&json!({ "do": forged }).to_string()).expect_err("no such act");
     git_that(&mut session, &format!("echo 'fatal: {} is gone' >&2; exit 128", private.join(" and ")));
     let said = session.asks(r#"{"do": "held"}"#).expect_err("the fetch fails");
     assert!(said.contains("git fetch failed: fatal: "), "{said}");
