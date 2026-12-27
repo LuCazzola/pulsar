@@ -6,14 +6,10 @@ function pulsarScreen(screen) {
   // The parts stay, so that a screen reader reads each change of what an act says. Only what is inside them is drawn anew.
   const said = region(), version = element("div"), update = element("div"), back = element("div"), health = element("div");
   const updated = region(), went = region(), checked = region(), found = element("div");
-  const part = (title, ...parts) => {
-    const made = element("section");
-    made.className = "part";
-    made.append(element("h3", title), ...parts);
-    return made;
-  };
-  screen.append(said, part("Version", version), part("Update", update, updated), part("Way back", back, went),
-    part("Health check", health, checked, found));
+  version.append(classed(element("p", "Reading the version. This takes a moment."), "state"));
+  const part = (title, ...parts) => box("section", "box", element("h3", title), ...parts);
+  screen.append(said, box("div", "cards", part("Version", version), part("Update", update, updated), part("Way back", back, went)),
+    box("section", "part", element("h3", "Health check"), health, checked, found));
   let drawn = "", buttons = [], timer;
   // The acts whose end the screen did not show yet, with the region that says it.
   const waits = new Map();
@@ -23,12 +19,7 @@ function pulsarScreen(screen) {
     buttons.push(made);
     return made;
   };
-  const row = (...parts) => {
-    const made = element("div");
-    made.className = "row";
-    made.append(...parts);
-    return made;
-  };
+  const acts = (...parts) => box("div", "act", ...parts);
   // What the last act said stands under the part that started it, and it stays until the next one.
   const lines = (where, work, titles) => {
     const made = !work || !titles.includes(work.title) ? [] : [element("h4", work.title), element("pre", work.lines.join("\n")),
@@ -41,10 +32,14 @@ function pulsarScreen(screen) {
   const versionPart = (data) => {
     const made = [element("p", "This app runs version " + data.running + ".")];
     if (data.installed && data.installed !== data.running) {
-      made.push(element("p", "Version " + data.installed + " is installed. " + (data.again
+      made.push(prose("p", "Version " + data.installed + " is installed. " + (data.again
         ? "It is older than this app, and may have no app of its own. To use this version again, run this in a terminal:"
         : "Close this tab, and run `pulsar open` to use it.")));
-      if (data.again) made.push(element("code", data.again));
+      if (data.again) {
+        const shown = command(data.again);
+        buttons.push(shown.children[1]); // its Copy button keeps the keyboard when the part is drawn again
+        made.push(shown);
+      }
     }
     version.replaceChildren(...made);
   };
@@ -52,13 +47,13 @@ function pulsarScreen(screen) {
     const made = [element("p", "An update takes the plugin of the account in " + data.account + ".")];
     const look = button("Look for an update", "Look for an update", () => ask("look-for-update"));
     look.disabled = busy;
-    made.push(row(look));
+    made.push(acts(look));
     const last = data.found;
     if (last && !last.newer) made.push(element("p", "There is no newer version than " + last.there + "."));
     if (last && last.newer) {
       const take = button("Update to " + last.newer, "Update to " + last.newer, () => ask("update"));
       take.disabled = busy;
-      made.push(element("p", "Version " + last.newer + " is new."), element("pre", last.news.join("\n")), row(take),
+      made.push(element("p", "Version " + last.newer + " is new."), element("pre", last.news.join("\n")), acts(take),
         element("p", "A run that goes on keeps its version."));
     }
     update.replaceChildren(...made);
@@ -68,7 +63,7 @@ function pulsarScreen(screen) {
     if (data.back) {
       const go = button("Go back to " + data.back, "Go back to version " + data.back, () => ask("go-back"));
       go.disabled = busy;
-      back.replaceChildren(row(go));
+      back.replaceChildren(acts(go));
     } else {
       back.replaceChildren(element("p", "There is no version before this one on this computer, so there is no way back."));
     }
@@ -79,16 +74,16 @@ function pulsarScreen(screen) {
     said.replaceChildren(element("p", "Repair in " + item.repo + " …"));
     const short = new Map(await json("/repositories")).get(item.repo);
     const end = await json(about("/repair", {repo: short, act: item.repair}), {method: "POST"});
-    said.replaceChildren(element("p", end.ok ? "Repaired: " + item.name + ". Run the health check again to see it." : end.text));
+    said.replaceChildren(prose("p", end.ok ? "Repaired: " + item.name + ". Run the health check again to see it." : end.text));
   };
   const item = (one) => {
     const made = element("li");
     const words = element("div");
     const word = {good: "Good", note: "Note", wrong: "Wrong"}[one.found];
-    words.append(element("strong", word + ": " + one.name), element("p", one.repo + (one.words ? ". " + one.words : "")));
+    words.append(element("strong", word + ": " + one.name), prose("p", one.repo + (one.words ? ". " + one.words : "")));
     made.append(words);
     if (one.repair) {
-      made.append(button("Repair", "Repair in " + one.repo + ": " + one.name, () => repair(one).catch(gone)));
+      made.append(acts(button("Repair", "Repair in " + one.repo + ": " + one.name, () => repair(one).catch(gone))));
     }
     return made;
   };
@@ -96,7 +91,7 @@ function pulsarScreen(screen) {
     const check = button("Run the health check", "Run the health check", () => ask("health"));
     const now = data.health;
     check.disabled = !!(now && now.running);
-    health.replaceChildren(row(check));
+    health.replaceChildren(acts(check));
     let count = "";
     found.replaceChildren();
     if (now) {
@@ -139,7 +134,7 @@ function pulsarScreen(screen) {
   };
   // The app stops after a time with no request, and an open tab does not see it: each request can find nobody there.
   const gone = () => {
-    said.replaceChildren(element("p", "The app does not answer. Open it with its icon, or run `pulsar open`."));
+    said.replaceChildren(prose("p", "The app does not answer. Open it with its icon, or run `pulsar open`."));
     if (nowhere()) said.focus();
   };
   const look = async () => {
@@ -152,7 +147,7 @@ function pulsarScreen(screen) {
   const ask = async (act) => {
     try {
       const answer = await window.send({act});
-      said.replaceChildren(...(answer.ok ? [] : [element("p", answer.lines.join(" "))]));
+      said.replaceChildren(...(answer.ok ? [] : [prose("p", answer.lines.join(" "))]));
       const region = act === "health" ? checked : act === "go-back" ? went : updated;
       if (answer.ok) waits.set(act === "health" ? "health" : "work", region);
       await look();

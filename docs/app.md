@@ -6,7 +6,7 @@ It runs in the background, and stops after 30 minutes without a request. A tab t
 
 ## Needs you
 
-The first screen shows what needs you now, in all linked repositories. Below it stand the news, which you close, and what works. A repair that pulsar can do alone is a button. What GitHub said last is there at once, and new answers follow. The look for repairs only asks: it syncs nothing and tries no right of a token. When the app has stopped, each screen says to open it again. Places says it at the next act there.
+The first screen shows what needs you now, in all linked repositories. All that is wrong with one repository is one row, and a question of an agent is a row of its own. Below it stand the news, which you close, and what works. A repair that pulsar can do alone is a button. What GitHub said last is there at once, and new answers follow. The look for repairs only asks: it syncs nothing and tries no right of a token. When the app has stopped, each screen says to open it again. Places says it at the next act there.
 
 ## Squads
 
@@ -16,7 +16,7 @@ The squads of a repository are the page of [the phone](control-page.md), with th
 
 The screen Places does what `pulsar place` does, with the same functions and the same words. It shows each computer and cluster with its kind, its test line by line, its limits and what is used of them, each repository's share, and its jobs. A file of a place with a fault stands there as not used, with the reason.
 
-There you add a place, test it, change its limits and shares, stop a job, and remove a place. A place with a job that runs is not removed, and the app names the job. A test runs beside the app, one at a time, and the screen shows its lines.
+There you add a place, test it, change its limits and shares, stop a job, and remove a place. The limits, the shares and "Remove" of a place are under "Change". "Remove" asks first. A test of a place with the network needs its nickname: "Test" leads you to that field. A place with a job that runs is not removed, and the app names the job. A test runs beside the app, one at a time, and the screen shows its lines.
 
 The app asks for no passphrase. A place that needs a login shows `pulsar place login <nickname>` to run in a terminal. The real test with a cut line (`pulsar place test <nickname> --real`) stays in the terminal too.
 
@@ -30,7 +30,7 @@ There you move a repository to another account that pulsar finds on this compute
 
 It shows what was spent today and in the last 7 days, with the budget of a day beside it. While an account waits for its usage limit, the screen shows until when, and who waits. A button ends the wait.
 
-Not tried for real: no real login and no real usage limit. No browser has shown the screen, so its look at 320 and at 1440 pixels is not checked.
+The CI shows the screen in a Chrome, with a stand-in for the program. It checks the widths of 320, 768 and 1440 pixels, by day and by night. Not tried for real: no person has looked at the screen, and there was no real login and no real usage limit.
 
 ## Pulsar
 
@@ -64,8 +64,8 @@ The file is in your home folder itself, because a browser in a snap reads no hid
 - **Link one.** Give the whole path of its folder. The link is the one of `pulsar setup`, with the same questions and the same steps. A command that asks for a password or a login is not run: the app shows it, and you run it in a terminal. Then link the folder again, and it goes on there. When the merge holds other settings than the plan, the link shows them and takes your yes.
 - **The wait for your merge** goes on while the app runs. "Stop waiting" ends it, and a second link goes on from there.
 - **Pause and resume**, as `pulsar pause` and `pulsar resume`. A pause of pulsar itself shows its reason before you end it. This screen does not end the wait for a usage limit: [Accounts](#accounts) does.
-- **Changed settings**, as `pulsar accept`. Open each change, then say yes. When something was merged since you looked, nothing is accepted and you look again.
-- **Take it off this computer**, as `pulsar setup remove`. You see what goes and what stays before the yes.
+- **Changed settings**, as `pulsar accept`. The button shows when a sync found settings or a new default branch that wait for your yes. So it can show some time after the merge. Open each change, then say yes. When something was merged since you looked, nothing is accepted and you look again.
+- **Take it off this computer**, under "More", as `pulsar setup remove`. You see what goes and what stays before the yes.
 
 The CI shows the screen in a Chrome, with a stand-in for the program. It checks the widths of 320 and 1440 pixels, by day and by night, and the keyboard. Not tried for real: no person has looked at the screen, and no repository on GitHub was linked from the app.
 
@@ -77,7 +77,7 @@ The screen does what `pulsar page`, `--devices` and `--lock-out` do ([the contro
 - **See each device.** The list has the nickname, the last day of the token and the last request of each phone or browser that signed in from this computer. A device from before the list shows "not known". The screen also lists the computers on the page, with their last sign of life.
 - **Lock a lost one out.** The app first says what follows. After your yes it makes a new secret and opens GitHub's tokens, where you delete `pulsar-page-<nickname>`.
 
-Not tried for real: the screen has not been looked at in a browser, and no phone has scanned a code of the app.
+The CI shows the screen in a Chrome, with a stand-in for the program. Not tried for real: no person has looked at the screen, and no phone has scanned a code of the app.
 
 ## Each command
 

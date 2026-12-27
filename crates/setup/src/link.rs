@@ -3,13 +3,12 @@
 //! answers and shows both.
 use std::path::Path;
 
-use base::computer::in_session_of_an_agent;
+use base::computer::{PersonsUmask, in_session_of_an_agent};
 use base::ordered::{Json, Ordered};
 use base::programs::{command, end_of};
 use base::text::plain_line;
-use base::{Computer, Result, claude_code, fail, files, trouble};
+use base::{Computer, Fault, Result, claude_code, fail, files, trouble};
 use page::connect;
-use rustix::fs::Mode;
 use session::agent;
 
 use crate::accept;
@@ -28,7 +27,7 @@ pub struct Start<'a> {
     /// Whether to offer the tools and the login first, without which there is no plan.
     pub prepare: bool,
     /// The rights that the person's own programs give a file.
-    pub umask: Mode,
+    pub umask: PersonsUmask,
     /// The pulsar program that runs, which the runner on this computer is compared with.
     pub myself: &'a Path,
 }
@@ -53,6 +52,10 @@ pub fn link(computer: &Computer, start: &Start, person: &dyn Person) -> Result<S
     }
     refuse_pulsars_own(computer, start.folder)?;
     computer.keep_private();
+    // Each is there, and closed to others, before a gate lends the person's umask to a part of this setup.
+    for folder in [&computer.state, &computer.config] {
+        std::fs::create_dir_all(folder).map_err(|error| Fault::at(folder, error))?;
+    }
     let person = Heard { computer, person };
     computer.listening(|| {
         let states = linked(computer, start, &person);
@@ -128,7 +131,7 @@ fn linked(computer: &Computer, start: &Start, person: &dyn Person) -> Result<Sta
         }
         None => {}
     }
-    if accept::first_commit(&project)? {
+    if start.umask.lend(|| accept::first_commit(&project))? {
         project = of()?;
     }
     project.refuse_what_it_cannot_hold()?;

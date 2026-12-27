@@ -12,15 +12,13 @@ use ::setup::gates::{self, Person, Question, Reply, Runs, Step};
 use ::setup::link::{self, Start};
 use ::setup::project::Project;
 use app::Repos;
-use base::computer::{Said as Line, in_session_of_an_agent};
+use base::computer::{PersonsUmask, Said as Line, in_session_of_an_agent};
 use base::consent::{self, Look};
 use base::door::secret;
 use base::text::{plain_line, sha256};
-use base::{Computer, Fault, Result, fail, pause, routines};
-use rustix::fs::Mode;
+use base::{Computer, Fault, Result, fail, pause, routines, trouble};
 use serde_json::{Value, json};
 
-use crate::setup::persons_umask;
 use crate::terminal;
 
 /// The program that runs, also after its file was replaced.
@@ -33,7 +31,6 @@ pub struct Repositories {
     /// The looks at changed settings that the screen got, by a number that nobody can guess.
     looks: Mutex<HashMap<String, Looked>>,
     link: Arc<Link>,
-    umask: Mode,
 }
 
 struct Looked {
@@ -71,7 +68,7 @@ fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl Repositories {
     pub fn new() -> Repositories {
-        Repositories { looks: Mutex::default(), link: Arc::default(), umask: persons_umask() }
+        Repositories { looks: Mutex::default(), link: Arc::default() }
     }
 
     /// Whether a link runs. The app does not stop by itself then, also with its tab closed.
@@ -199,8 +196,8 @@ impl Repositories {
         }
         *said = Said { running: true, folder: folder.display().to_string(), ..Said::default() };
         drop(said);
-        let (link, umask) = (self.link.clone(), self.umask);
-        let started = thread::Builder::new().spawn(move || run(&link, &folder, umask));
+        let link = self.link.clone();
+        let started = thread::Builder::new().spawn(move || run(&link, &folder));
         if let Err(error) = started {
             held(&self.link.said).running = false;
             return fail(format!("the link did not start: {error}"));
@@ -263,15 +260,17 @@ fn list(computer: &Computer) -> Result<Value> {
             Ok(one) => json!({"word": one.word, "folder": one.folder.display().to_string(), "logged_in": one.logged_in}),
             Err(fault) => json!({"fault": fault.to_string()}),
         };
-        json!({"repo": repo, "paused": paused, "reason": reason, "squads": squads, "account": account})
+        let waits = !trouble::under(computer, repo, "settings").is_empty();
+        json!({"repo": repo, "paused": paused, "reason": reason, "squads": squads, "account": account, "waits": waits})
     });
     Ok(json!({"repos": shown.collect::<Vec<_>>()}))
 }
 
 /// One link, on a thread of its own. It has a `Computer` of its own, so that no line of another act lands in its steps.
-fn run(link: &Arc<Link>, folder: &Path, umask: Mode) {
+fn run(link: &Arc<Link>, folder: &Path) {
     let done = Computer::here().and_then(|computer| {
-        let start = Start { folder, plan: None, may_propose: true, prepare: true, umask, myself: Path::new(MYSELF) };
+        let start =
+            Start { folder, plan: None, may_propose: true, prepare: true, umask: PersonsUmask::of_this_start(), myself: Path::new(MYSELF) };
         link::link(&computer, &start, &InApp { computer: &computer, folder, link })
     });
     let mut said = held(&link.said);

@@ -4,3 +4,4 @@ import('./media.test.mjs');
 import('./page.test.mjs');
 import('./app.test.mjs');
 import('./app-screen.test.mjs');
+import('./app-look.test.mjs');
