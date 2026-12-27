@@ -232,6 +232,13 @@ impl Now<'_> {
         Ok(found)
     }
 
+    /// Whether nobody works on an issue any more: it is closed, and no other agent has a pull request open for it.
+    pub fn is_over(&self, mine: &str, issue: u64) -> Result<bool> {
+        let found: Issue = self.hands.github().get(&format!("/issues/{issue}"))?;
+        let theirs = |pull: &Pull| whole_issue(&pull.head.branch) == Some(issue) && !pull.head.branch.starts_with(mine);
+        Ok(found.state == "closed" && !self.open_pulls()?.iter().any(theirs))
+    }
+
     /// Refuse an issue that another agent has under way. Its branch stays that agent's, which goes on with it.
     pub fn not_begun(&self, mine: &str, issue: u64) -> Result<()> {
         let opened = self.open_pulls()?;
@@ -239,12 +246,22 @@ impl Now<'_> {
         let theirs = opened.iter().filter(|pull| whole_issue(&pull.head.branch) == Some(issue) && !pull.head.branch.starts_with(mine));
         there.extend(theirs.map(|pull| (pull.head.branch.clone(), pull.head.sha.clone())));
         for (branch, sha) in there {
-            if opened.iter().any(|pull| pull.head.branch == branch) || !self.is_finished(&branch, &sha)? {
+            let open = opened.iter().any(|pull| pull.head.branch == branch);
+            if open || !self.is_finished(&branch, &sha)? {
                 let who = branch.split('/').nth(2).unwrap_or("other agent");
-                return fail(format!("#{issue} is under way: the {who} has work for it on `{branch}`. Take the next one"));
+                let until = if open { String::new() } else { self.held_until(&sha) };
+                return fail(format!("#{issue} is under way: the {who} has work for it on `{branch}`{until}. Take the next one"));
             }
         }
         Ok(())
+    }
+
+    /// Until when a branch without a pull request stops others, for a refusal. "" when git does not say.
+    fn held_until(&self, sha: &str) -> String {
+        let said = self.clone.git(&["log", "-1", "--format=%ct", sha]);
+        let when = said.text().parse().ok().filter(|_| said.ok);
+        let ends = when.and_then(|when: i64| jiff::Timestamp::from_second(when + BEGUN_SECONDS).ok());
+        ends.map_or_else(String::new, |ends| format!(", which holds until {} UTC without a new commit", ends.strftime("%Y-%m-%d %H:%M")))
     }
 
     /// Refuse a pull request that the reviewer does not decide.

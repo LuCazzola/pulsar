@@ -58,7 +58,7 @@ A change to the check commands or to `.skills/azimuth/RULES.md` goes alone, with
 - *A number*: both values and the difference, one machine; time and memory from several runs.
 - *No effect claimed*: the numbers that matter did not move.
 
-"Before" is your branch's starting commit (`git worktree add .pulsar-run/before <commit>`; remove it after). Claim no unmeasured effect, and say why.
+"Before" is your branch's starting commit (`git clone -q --shared --no-checkout . .pulsar-run/before && git -C .pulsar-run/before checkout -q --detach <commit>`; remove it after). Claim no unmeasured effect, and say why.
 
 With `docs/parallax/parallax.toml`, **docs** change in the same pull request.
 

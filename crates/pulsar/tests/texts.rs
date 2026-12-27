@@ -2,6 +2,7 @@
 //! and `skills/` name exists, each link leads somewhere, and nothing asks for the Python program.
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -256,4 +257,30 @@ fn each_part_of_the_protocol_that_is_named_is_there() {
     }
     // The pattern finds the names, so that the case cannot pass on nothing.
     assert!(seen.contains("Preferences") && seen.contains("Stuck"), "{seen:?}");
+}
+
+/// A session's sandbox holds `.git/worktrees` read-only. The command that the protocol names for the "before" copy works there.
+#[test]
+fn the_command_for_the_before_copy_works_where_worktrees_cannot_be_written() {
+    let protocol = fs::read_to_string(root().join("templates/pulsar/PROTOCOL.md")).expect("a text");
+    let line = protocol.lines().find(|line| line.starts_with("\"Before\" is")).expect("the line about the before copy");
+    let command = line.split('`').nth(1).expect("a command");
+    let folder = tempfile::tempdir().expect("a folder");
+    let work = folder.path();
+    let run = |command: &str| {
+        let who = [("GIT_AUTHOR_NAME", "x"), ("GIT_AUTHOR_EMAIL", "x@example.com")];
+        let as_committer = [("GIT_COMMITTER_NAME", "x"), ("GIT_COMMITTER_EMAIL", "x@example.com")];
+        let ran = Command::new("sh").args(["-c", command]).current_dir(work).envs(who).envs(as_committer).output().expect("a shell");
+        assert!(ran.status.success(), "{command}: {}", String::from_utf8_lossy(&ran.stderr));
+        String::from_utf8_lossy(&ran.stdout).trim().to_string()
+    };
+    run("git init -q && echo old > file && git add file && git commit -qm old");
+    let before = run("git rev-parse HEAD");
+    run("echo new > file && git commit -qam new && mkdir -p .git/worktrees .pulsar-run");
+    let worktrees = work.join(".git/worktrees");
+    let mode = |mode| fs::set_permissions(&worktrees, fs::Permissions::from_mode(mode)).expect("the rights");
+    mode(0o555);
+    run(&command.replace("<commit>", &before));
+    mode(0o755);
+    assert_eq!(fs::read_to_string(work.join(".pulsar-run/before/file")).expect("the file"), "old\n");
 }

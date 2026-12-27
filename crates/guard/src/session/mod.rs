@@ -32,6 +32,9 @@ pub struct Given<'a> {
     pub efforts: &'a [&'a str],
 }
 
+/// Before a number in [`Next::starts`]: the call takes files from that issue's branch, and moves to no branch.
+pub const FILES: &str = "files:";
+
 /// What a call that may run brings with it.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Next {
@@ -514,8 +517,8 @@ impl Session<'_> {
             let small = SMALL_COMMANDS.contains(&base(&words[0])) || base(&words[0]) == "pulsar";
             if grows || !small && !words.iter().any(|word| word.ends_with("set_state.py")) {
                 return refuse(format!(
-                    "{why}: free some first. Remove what you made and no longer need, such as a second working tree \
-                     (`git worktree remove --force <folder>`) or its environment (`rm -r <folder>`), then go on. Commit and push your work \
+                    "{why}: free some first. Remove what you made and no longer need, such as a second copy or \
+                     its environment (`rm -r <folder>`), then go on. Commit and push your work \
                      before that"
                 ));
             }
@@ -655,8 +658,8 @@ impl Session<'_> {
         if !given.unknown.is_empty() {
             let names = given.unknown.iter().take(5).map(|name| format!("`{}`", name.chars().take(40).collect::<String>()));
             return refuse(format!(
-                "start a subagent without {}: it works in this copy. For a second working tree, run `git worktree add` and name the folder \
-                 in the prompt",
+                "start a subagent without {}: it works in this copy. For a second copy, run `git clone -q --shared . .pulsar-run/<name>` \
+                 and name the folder in the prompt",
                 names.collect::<Vec<_>>().join(", ")
             ));
         }
@@ -1014,7 +1017,13 @@ mod checkouts {
 
     #[test]
     fn a_typed_number_is_claimed() {
-        for front in ["git checkout -q --detach", "git switch --detach", "git worktree add .pulsar-run/before", "git checkout -b $name"] {
+        for front in [
+            "git checkout -q --detach",
+            "git switch --detach",
+            "git worktree add .pulsar-run/before",
+            "git checkout -b $name",
+            "git clone -q --shared --no-checkout . .pulsar-run/before && git -C .pulsar-run/before checkout -q --detach",
+        ] {
             let command = format!("{front} {SHA} 2>/dev/null");
             let next = run("review", &command).expect(&command);
             assert_eq!(next.starts, [SHA], "{command}");
