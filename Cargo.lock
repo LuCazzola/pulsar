@@ -238,7 +238,15 @@ checksum = "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1"
 name = "generate"
 version = "0.4.0"
 dependencies = [
+ "base",
+ "contract",
+ "desk",
+ "github",
  "guard",
+ "jiff",
+ "jobs",
+ "page",
+ "requests",
  "serde_json",
  "tempfile",
 ]

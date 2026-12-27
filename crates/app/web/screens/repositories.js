@@ -273,7 +273,7 @@ function lookPart(panel, look, act, open) {
   if (look.branch) {
     head.push(element("p", "GitHub's default branch is " + look.branch + " now, and it was " + look.old_branch + ". Say yes only when you made this change."));
   }
-  panel.replaceChildren(...head, ...changes, yes, why);
+  panel.replaceChildren(box("div", "look", ...head, ...changes, box("div", "last", yes, why)));
 }
 
 // The word and the mark of each state of a step.
