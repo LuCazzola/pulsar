@@ -248,8 +248,12 @@ impl Attempt<'_> {
         let mut locks = Locks::of(computer, repo, routine.id())?;
         // Asked first: `cut_one` forgets a session that does not go on.
         let kept = Cut::kept(computer, routine.id()).ok().flatten();
-        let handover = kept.and_then(|cut| cut.left_behind(routine.text("harness"), &clone, &protected));
+        let handover = kept.and_then(|cut| cut.left_behind(routine.text("harness"), &clone, &protected).map(|left| (cut, left)));
         let (goes_on, why_not) = cut_one(computer, routine, &clone, &protected, &mut locks)?;
+        // A start can still be refused, and what was left is then for the next one: the note stays until a session with it ran.
+        if let Some((cut, _)) = &handover {
+            cut.keep(computer, routine.id())?;
+        }
         if goes_on.is_some() {
             computer.tell(format!("{}: the cut session goes on", routine.id()));
         }
@@ -258,8 +262,8 @@ impl Attempt<'_> {
             Some(goes_on) => Work::Again(goes_on),
             None => {
                 let copy = WorkingCopy::fresh(&clone, url, &commit, &self.folder.join("work"), &computer.fetch_retries)?;
-                if let Some(handover) = &handover {
-                    handover.put_into(&copy)?; // before the setup, so nothing has run in the copy
+                if let Some((_, left)) = &handover {
+                    left.put_into(&copy)?; // before the setup, so nothing has run in the copy
                 }
                 Work::new(copy)?
             }
