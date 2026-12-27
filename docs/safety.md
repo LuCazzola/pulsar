@@ -183,11 +183,13 @@ What is not covered:
 | One fixed refusal | Each request without a session. It does not name pulsar, and the start page does not either. |
 | Limits | Many requests or open connections. The oldest request that is not whole goes first, so your own gets in. |
 | The owner's command | An agent session that types `pulsar open`. |
+| No secret in an answer | A tab that is looked at later. The screen Phones gets no token, no secret of the page and no 12 characters. It gets the drawing of the code, which the browser's own 12 characters open. |
 | The guards and the sandbox of a session | A session that reads the file with the code or the app's folder, or that connects to the port. Its commands reach the hosts of `allowed_domains` only. |
 
 What it does not cover:
 
 - **A program that runs as you**, outside every box, can read the file with the code.
+- **The browser of this computer** holds the token that you paste, and makes the 12 characters. An extension that reads your pages reads both.
 - **A box that shares the network**, such as the setup of a repository or a job at a place with `network = true`, can connect. It gets what each stranger gets.
 - **A box that sends requests without end** can slow your tab. It cannot get a session.
 - **A project whose `[sandbox] deny_read` leaves your home folder open.** Its sessions can read the file with the code while it is there, for 60 seconds at most. The app's own folder stays hidden. A code gets a session only for one who reaches the port.

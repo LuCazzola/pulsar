@@ -18,11 +18,14 @@
   }
   const session = sessionStorage.getItem("session");
   if (!session) return;
-  const get = async (address) => {
-    const got = await fetch(address, {headers: {"X-Session": session}});
-    if (!got.ok) throw new Error(address);
+  const ask = async (method, address, headers) => {
+    // It stops by itself, and its tab stays open.
+    const got = await fetch(address, {method, headers: {...headers, "X-Session": session}})
+      .catch(() => { throw new Error("The app does not answer. Open it again with its icon."); });
+    if (!got.ok) throw new Error("The app does not know this tab. Open it again with its icon.");
     return got.text();
   };
+  const get = (address, headers) => ask("GET", address, headers);
   try {
     const [style, script] = await Promise.all([get("/app.css"), get("/app.js")]);
     for (const [tag, text] of [["style", style], ["script", script]]) {
@@ -30,6 +33,7 @@
       made.nonce = nonce;
       made.textContent = text;
       window.get = get;
+      window.post = (address, headers) => ask("POST", address, headers);
       document.head.append(made);
     }
   } catch {

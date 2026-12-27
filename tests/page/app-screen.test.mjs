@@ -1,0 +1,81 @@
+// The screen Phones of the local app in a headless Chrome, with a stand-in for the program: what it looks like, and the
+// keyboard. It needs Chrome, as page.test.mjs does: CHROME=<path> names one.
+import assert from 'node:assert/strict';
+import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {after, before, describe, it} from 'node:test';
+import {Browser, Page, serve} from './browser.mjs';
+
+const read = name => readFile(new URL(`../../crates/app/web/${name}`, import.meta.url), 'utf8');
+const SCREENS = ['needs', 'repositories', 'phones', 'places', 'accounts', 'pulsar'];
+const LONG = 'x'.repeat(28);
+const ANSWERS = {
+  '/state': {version: '9.9.9'},
+  '/phones': {
+    devices: [{name: LONG, ends: '2027-01-01', standing: 'signed-in', last: '2026-12-01 10:00 UTC'}],
+    unnamed: {ends: '2027-01-01', standing: 'again'},
+  },
+  '/phones/computers': {computers: [{name: 'W'.repeat(40), seen: '2026-12-01 10:00 UTC'}]},
+  '/phones/what-follows': {others: [LONG, 'laptop'], token: `pulsar-page-${LONG}`},
+  '/phones/form': {form: 'https://github.com/settings/personal-access-tokens/new', repository: `${'o'.repeat(39)}/${'r'.repeat(60)}`},
+  '/phones/add': {code: Array.from({length: 57}, (_, y) => Array.from({length: 57}, (_, x) => (x + y) % 2).join(''))},
+};
+const CONTROLS = `[...document.querySelectorAll('a[href], button, input')].filter(e => !e.disabled && e.getBoundingClientRect().width)`;
+
+describe('the screen Phones of the local app', () => {
+  let chrome, site, folder;
+  before(async () => {
+    folder = await mkdtemp(join(tmpdir(), 'pulsar-app-'));
+    const parts = await Promise.all(['app.js', ...SCREENS.map(name => `screens/${name}.js`)].map(read));
+    const stand = `window.get = window.post = async address => JSON.stringify(${JSON.stringify(ANSWERS)}[address]);\n`;
+    await writeFile(join(folder, 'app.js'), [stand, ...parts, 'start();\n'].join(''));
+    await writeFile(join(folder, 'index.html'), `<!DOCTYPE html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${await read('app.css')}</style><main id="app"></main><script src="app.js"></script>`);
+    site = await serve(folder);
+    chrome = new Browser();
+  });
+  after(async () => {
+    await chrome?.close();
+    site?.close();
+    if (folder) await rm(folder, {recursive: true, force: true});
+  });
+
+  it('reads at 320 and 1440 pixels, by day and by night, and by keyboard alone', async t => {
+    const page = await Page.open(chrome, `${site.address}/index.html`);
+    t.after(() => page.close());
+    const key = async (name, number, text) => {
+      for (const type of ['keyDown', 'keyUp']) await page.call('Input.dispatchKeyEvent', {type, key: name, code: name, windowsVirtualKeyCode: number, ...(type === 'keyDown' && text && {text})});
+    };
+    // Enter on the button or input that `find` gives, which has the focus first.
+    const enter = async find => { await page.wait(`!!(${find})`); await page.js(`(${find}).focus()`); await key('Enter', 13, '\r'); };
+    const button = text => `[...document.querySelectorAll('button')].find(e => e.textContent === ${JSON.stringify(text)})`;
+
+    await enter(button('Phones'));
+    await page.says('Computers on the page');
+    await enter(button(`Lock out ${LONG}`));
+    await page.says('Yes, lock out');
+    assert.equal(await page.js('document.activeElement.textContent'), `No, keep ${LONG}`, 'the focus is not on the safe answer');
+    await page.js(`{const [name, token] = document.querySelectorAll('input'); name.value = 'my-phone'; token.value = 'github_pat_abc';}`);
+    await enter(button('Make the token on GitHub'));
+    await page.says('Only select repositories');
+    await enter(button('Show the code'));
+    await page.says('Done, hide the code');
+
+    for (const width of [320, 1440]) {
+      for (const scheme of ['light', 'dark']) {
+        await page.call('Emulation.setDeviceMetricsOverride', {width, height: 900, deviceScaleFactor: 1, mobile: width < 700});
+        await page.call('Emulation.setEmulatedMedia', {features: [{name: 'prefers-color-scheme', value: scheme}]});
+        const wide = await page.js(`[...document.querySelectorAll('body *')].filter(e => { const r = e.getBoundingClientRect(); return r.width && (r.left < -0.5 || r.right > ${width}.5); }).map(e => e.outerHTML.slice(0, 120))`);
+        assert.deepEqual(wide, [], `wider than the screen at ${width}, ${scheme}`);
+        assert.ok(await page.js(`document.documentElement.scrollWidth <= ${width}`), `the page scrolls sideways at ${width}, ${scheme}`);
+      }
+    }
+
+    await page.js(`document.activeElement.blur(); window.focused = new Set(); document.addEventListener('focusin', e => window.focused.add(e.target))`);
+    const count = await page.js(`${CONTROLS}.length`);
+    for (let n = 0; n < 3 * count; n++) await key('Tab', 9);
+    const missed = await page.js(`${CONTROLS}.filter(e => !window.focused.has(e)).map(e => e.outerHTML.slice(0, 120))`);
+    assert.deepEqual(missed, [], 'the Tab key does not reach these');
+    assert.deepEqual(page.errors, []);
+  });
+});

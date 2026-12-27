@@ -46,6 +46,18 @@ impl Mark {
     }
 }
 
+/// The characters that open a sign-in. They are made where the person reads them: the program makes them for a terminal,
+/// and the local app makes them in its browser. It has no `Debug`, so no message or log can hold it by mistake.
+pub struct Code(String);
+
+impl Code {
+    /// The code in this text. None for a text that has not its form.
+    pub fn read(text: &str) -> Option<Code> {
+        let fits = text.len() == CODE_LENGTH && text.bytes().all(|letter| LETTERS.contains(&letter));
+        fits.then(|| Code(text.into()))
+    }
+}
+
 /// The two halves of a sign-in. Whoever has both has the token and the secret, so this has no `Debug` either.
 pub struct Link {
     /// The page's address, with the sealed token and secret behind the `#`. A browser sends that part to nobody.
@@ -57,17 +69,26 @@ pub struct Link {
 impl Link {
     /// A new one each time: no two have the same code or the same salt.
     pub fn new(page: &str, phone: &Phone, secret: &Secret) -> Result<Link> {
-        let random = SystemRandom::new();
-        let (mut code, mut salt, mut nonce) = ([0; CODE_LENGTH], [0; SALT], [0; NONCE_LEN]);
-        let none = |_| Fault::new("this computer gives no random numbers");
-        random.fill(&mut code).map_err(none)?;
-        random.fill(&mut salt).map_err(none)?;
-        random.fill(&mut nonce).map_err(none)?;
+        let mut code = [0; CODE_LENGTH];
+        SystemRandom::new().fill(&mut code).map_err(no_random)?;
         let code: String = code.iter().map(|byte| char::from(LETTERS[usize::from(byte % 32)])).collect(); // 256 is 8 times 32
-        let words = format!("{} {}", phone.words(), secret.code());
-        let address = format!("{}/#s={}", page.trim_end_matches('/'), seal(&words, &code, &salt, nonce)?);
-        Ok(Link { address, code })
+        Link::with_code(page, phone, secret, &Code(code))
     }
+
+    /// The same with characters that were made elsewhere.
+    pub fn with_code(page: &str, phone: &Phone, secret: &Secret, code: &Code) -> Result<Link> {
+        let random = SystemRandom::new();
+        let (mut salt, mut nonce) = ([0; SALT], [0; NONCE_LEN]);
+        random.fill(&mut salt).map_err(no_random)?;
+        random.fill(&mut nonce).map_err(no_random)?;
+        let words = format!("{} {}", phone.words(), secret.code());
+        let address = format!("{}/#s={}", page.trim_end_matches('/'), seal(&words, &code.0, &salt, nonce)?);
+        Ok(Link { address, code: code.0.clone() })
+    }
+}
+
+fn no_random(_: ring::error::Unspecified) -> Fault {
+    Fault::new("this computer gives no random numbers")
 }
 
 /// `text` sealed with AES-256-GCM, with a key that PBKDF2 makes of `code`: salt, nonce, then the sealed text.
@@ -135,6 +156,15 @@ mod tests {
         let (first, last) = (other(0), other(CODE_LENGTH - 1));
         let said = opened(&[(sealed, &link.code), (sealed, &first), (sealed, &last), (&broken, &link.code)]);
         assert_eq!(said, json!([{"token": token, "ends": "2027-03-22", "secret": secret.code()}, null, null, null]));
+
+        // Characters that the app's browser made open the seal too, and nothing else is taken for them.
+        let mine = Code::read("ABCDEFGH2345").expect("12 letters");
+        let Ok(theirs) = Link::with_code("https://example.org/page", &phone, &secret, &mine) else { panic!("random numbers") };
+        let sealed = theirs.address.split_once("#s=").expect("the seal").1;
+        assert_eq!(opened(&[(sealed, "ABCDEFGH2345")])[0]["token"], token.as_str());
+        for text in ["ABCDEFGH234", "ABCDEFGH23456", "abcdefgh2345", "ABCDEFGH234O", ""] {
+            assert!(Code::read(text).is_none(), "{text}");
+        }
 
         let Ok(again) = Link::new("https://example.org/page", &phone, &secret) else { panic!("there are random numbers") };
         assert!(again.address != link.address && again.code != link.code, "each one is new");

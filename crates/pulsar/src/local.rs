@@ -4,7 +4,7 @@ use std::time::Duration;
 use base::computer::variable;
 use base::{Computer, Result, fail};
 
-use crate::terminal;
+use crate::{phones, terminal};
 
 /// The words with which this program serves the app in the background.
 const SERVE: [&str; 2] = ["open", "--serve"];
@@ -28,5 +28,6 @@ pub fn open(computer: &Computer) -> Result<()> {
 /// The process behind `open`. A test can make its time shorter, never longer.
 pub fn serve(computer: &Computer) -> Result<()> {
     let shorter = variable("PULSAR_APP_IDLE_SECONDS").and_then(|seconds| seconds.parse().ok()).map(Duration::from_secs);
-    app::serve(computer, env!("CARGO_PKG_VERSION"), shorter.map_or(app::IDLE, |time| time.min(app::IDLE)))
+    let idle = shorter.map_or(app::IDLE, |time| time.min(app::IDLE));
+    app::serve(computer, env!("CARGO_PKG_VERSION"), idle, &|asked| phones::answer(computer, asked))
 }

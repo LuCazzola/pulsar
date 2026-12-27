@@ -19,8 +19,35 @@ use std::time::{Duration, Instant};
 use base::door::secret;
 use base::text::sha256;
 use base::{Computer, Fault, Result, fail, files};
+use serde_json::Value;
 
 pub use serve::serve;
+
+/// What the screen of the phones asks of this computer. It has no `Debug`: one of them holds a token.
+pub enum Phones<'a> {
+    /// The devices that signed in from here.
+    List,
+    /// The computers on the page. GitHub is asked for them.
+    Computers,
+    /// GitHub's form for the token of a new device.
+    Form { name: &'a str },
+    /// Sign a device in: the token that the person pasted, and the characters that the browser made.
+    Add { name: &'a str, token: &'a str, letters: &'a str },
+    /// What a lock-out of this device would end.
+    WhatFollows { name: &'a str },
+    /// Shut this device out. The person has said yes.
+    LockOut { name: &'a str },
+}
+
+impl Phones<'_> {
+    /// Whether the answer needs GitHub, which can be slow or silent.
+    fn waits_for_github(&self) -> bool {
+        matches!(self, Phones::Computers | Phones::Add { .. } | Phones::LockOut { .. })
+    }
+}
+
+/// The program's part behind that screen. What it returns goes to the browser, so it holds no token and no secret.
+pub type Answers<'a> = dyn Fn(Phones<'_>) -> Result<Value> + Sync + 'a;
 
 /// Without a request for this long, the app stops.
 pub const IDLE: Duration = Duration::from_secs(30 * 60);

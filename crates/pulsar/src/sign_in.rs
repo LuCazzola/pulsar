@@ -120,7 +120,7 @@ fn nickname(devices: &Devices) -> String {
 }
 
 /// GitHub's form, with all filled in that a link can fill. The choice of the repository is not in it.
-fn form(login: &str, name: &str, device: &str) -> String {
+pub(crate) fn form(login: &str, name: &str, device: &str) -> String {
     let about = format!("For pulsar's control page. Choose only the repository {name}.");
     let fields = [
         ("name", format!("pulsar-page-{device}")),

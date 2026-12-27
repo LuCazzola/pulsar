@@ -178,15 +178,7 @@ fn lock_out(computer: &Computer, name: &str) -> Result<()> {
     if !crate::at_terminal() {
         return fail("a device is locked out at a terminal only: run `pulsar page --lock-out` in one");
     }
-    let Devices { named, unnamed } = devices::list(computer)?;
-    if !named.iter().any(|one| one.name == name) {
-        let name = text::plain_line(name);
-        return fail(format!("no device `{name}` is in the list: `pulsar page --devices` shows them"));
-    }
-    let mut others: Vec<&str> = named.iter().filter(|one| one.name != name).map(|one| one.name.as_str()).collect();
-    if unnamed.is_some() {
-        others.push("the device without a name");
-    }
+    let others = others_than(&devices::list(computer)?, name)?;
     let others = if others.is_empty() { "none in this list".into() } else { others.join(", ") };
     computer.tell(format!(
         "\nTo lock out `{name}`:\n- The page gets a new secret. No old device and no old request does anything here any more.\n- \
@@ -202,6 +194,19 @@ fn lock_out(computer: &Computer, name: &str) -> Result<()> {
     computer.tell(format!("`{name}` is locked out. Now delete its token pulsar-page-{name} on GitHub. Pulsar cannot delete it:\n{TOKENS}"));
     open_here(TOKENS);
     Ok(())
+}
+
+/// The devices that must sign in again after a lock-out of `name`. Refused for a name that is not in the list.
+pub(crate) fn others_than(devices: &Devices, name: &str) -> Result<Vec<String>> {
+    if !devices.named.iter().any(|one| one.name == name) {
+        let name = text::plain_line(name);
+        return fail(format!("no device `{name}` is in the list: `pulsar page --devices` shows them"));
+    }
+    let mut others: Vec<String> = devices.named.iter().filter(|one| one.name != name).map(|one| one.name.clone()).collect();
+    if devices.unnamed.is_some() {
+        others.push("the device without a name".into());
+    }
+    Ok(others)
 }
 
 /// Sign a device in, and note that one is.
