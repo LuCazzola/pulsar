@@ -15,6 +15,7 @@ pub use last::TROUBLE;
 
 use base::computer::PersonsUmask;
 use base::ordered::Json;
+use base::programs::{command, end_of};
 use base::repository::{CONFIG, Clone};
 use base::sync::is_linked;
 use base::text::{plain_line, quoted};
@@ -357,8 +358,12 @@ impl<'a> Setup<'a> {
         Ok(is_linked(&self.merged_config()?))
     }
 
+    /// Git in the person's checkout. A command that reads writes nothing there: `git status` would else note in the index
+    /// what it saw, with the rights of a file of pulsar. A command that writes runs in `files::as_the_person`.
     fn git(&self, args: &[&str]) -> base::programs::Said {
-        base::programs::git(self.project.root(), args)
+        let mut git = command("git", args, Some(self.project.root()));
+        git.env("GIT_OPTIONAL_LOCKS", "0");
+        end_of(git, None)
     }
 
     /// The branch that the checkout is on, "" for none.

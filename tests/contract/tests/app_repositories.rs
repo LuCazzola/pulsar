@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use contract::world::BOB;
 use contract::{World, world};
 
-use crate::kept_setup::{assert_rights, checkout_and_own, login_with_scopes, with_umask};
+use crate::kept_setup::{as_cloned_with, assert_git_rights, assert_rights, checkout_and_own, login_with_scopes, touch, with_umask};
 use regex::Regex;
 use serde_json::Value;
 
@@ -367,11 +367,18 @@ fn a_command_that_widens_the_login_is_shown_and_never_run_by_the_app() {
 fn the_files_of_a_link_in_the_app_get_the_rights_that_the_persons_shell_gives() {
     for umask in [0o000, 0o022] {
         let mut world = world!().before_setup();
+        as_cloned_with(&world, umask);
         let before = checkout_and_own(&world);
         let app = opened_with_umask(&mut world, Some(umask));
         let folder = world.checkout().display().to_string();
         let (_, last) = app.link(&folder);
         assert!(steps(&last, "gate").any(|step| step["name"] == "merge" && step["state"] == "you"), "{last}");
         assert_rights(&world, &before, umask);
+        if umask == 0o022 {
+            // The app looks at the checkout again, and leaves git's files as they are for the others.
+            touch(&world);
+            app.link(&folder);
+            assert_git_rights(&world, umask);
+        }
     }
 }
