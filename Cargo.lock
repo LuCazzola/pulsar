@@ -725,6 +725,7 @@ name = "setup"
 version = "0.4.0"
 dependencies = [
  "base",
+ "contract",
  "desk",
  "github",
  "guard",
