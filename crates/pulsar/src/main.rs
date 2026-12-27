@@ -209,6 +209,9 @@ enum Command {
         /// The program of the plugin, which the installed one must be
         #[arg(long)]
         plugin: Option<PathBuf>,
+        /// Do each repair that needs no decision of yours: missing labels and milestone, the page's state and timer
+        #[arg(long)]
+        repair: bool,
     },
     /// Compare what a repository has of pulsar with this version. Changes nothing unless asked
     Compare(update::Compare),
@@ -418,7 +421,7 @@ fn run(computer: &Arc<Computer>, command: Command) -> Result<ExitCode> {
         Command::Setup { step: Some(Setup::Apply(asked)), path } => setup::apply(computer, &path, Some(&asked))?,
         Command::Setup { step: None, path } => setup::apply(computer, &path, None)?,
         Command::Verify { path, login, plan } => verify::verify(computer, &path, login, &plan)?.ends(),
-        Command::Doctor { path, plugin } => doctor::doctor(computer, &path, plugin.as_deref())?.ends(),
+        Command::Doctor { path, plugin, repair } => doctor::doctor(computer, &path, plugin.as_deref(), repair)?.ends(),
         Command::Sync { path } => sync::in_checkout(computer, &path)?.ends(),
         Command::Run { id } => passes::run(computer, &id)?.ends(),
         Command::Restless { constellation, hours, another, repo, goal, prefer, until, cycle } => {

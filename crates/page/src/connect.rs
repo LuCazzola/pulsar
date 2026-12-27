@@ -172,10 +172,15 @@ pub fn connect(computer: &Computer, wish: &Wish, person: &Person) -> Result<Conn
     })?;
     publish::publish_after_the_loop(computer, &setup, wish.repo)?;
     person.passed("the state is written", &format!("{}/state.json", place_of(computer, &url)?));
-    let env = [("PATH".to_string(), routines::unit_path(computer))];
-    computer.timer.install_each_minute(TIMER, &computer.installed(), &["page-look"], &env, LOOK_HOURS)?;
+    keep_looking(computer)?;
     person.passed("this computer looks for requests each minute", "");
     Ok(Connected { full, was_used: before.files.keys().any(|path| path.ends_with("/state.json")) })
+}
+
+/// The timer that looks for the page's requests, each minute.
+pub fn keep_looking(computer: &Computer) -> Result<()> {
+    let env = [("PATH".to_string(), routines::unit_path(computer))];
+    computer.timer.install_each_minute(TIMER, &computer.installed(), &["page-look"], &env, LOOK_HOURS)
 }
 
 fn checked_address(address: &str) -> Result<&str> {
