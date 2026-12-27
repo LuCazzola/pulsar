@@ -39,6 +39,8 @@ pub enum Name {
     /// A pull request under review.
     Pull(u64),
     PlanRound,
+    /// The repair of a red target branch: one agent does it, on all computers together.
+    Repair,
     /// No task: the computer whose id begins so looks whether GitHub takes locks.
     Trial(u32),
 }
@@ -50,6 +52,7 @@ impl fmt::Display for Name {
             Name::Issue(number) => write!(to, "issue-{number}"),
             Name::Pull(number) => write!(to, "pull-{number}"),
             Name::PlanRound => to.write_str("plan-round"),
+            Name::Repair => to.write_str("repair"),
             Name::Trial(computer) => write!(to, "doctor-{computer:08x}"),
         }
     }
@@ -62,7 +65,8 @@ impl FromStr for Name {
         let number = |kind: &str| text.strip_prefix(kind).and_then(|number| number.parse().ok());
         let name = number("issue-").map(Name::Issue).or_else(|| number("pull-").map(Name::Pull));
         let trial = || u32::from_str_radix(text.strip_prefix("doctor-")?, 16).ok().map(Name::Trial);
-        let name = name.or_else(trial).unwrap_or(Name::PlanRound);
+        let repair = || (text == "repair").then_some(Name::Repair);
+        let name = name.or_else(trial).or_else(repair).unwrap_or(Name::PlanRound);
         // `issue-05` is another reference than `issue-5`.
         if name.to_string() == text { Ok(name) } else { Err(Fault::new(format!("`{}` names no lock", shown(text)))) }
     }
@@ -74,6 +78,7 @@ impl Name {
         match self {
             Name::Issue(number) | Name::Pull(number) => format!("#{number}"),
             Name::PlanRound => "the planning round".into(),
+            Name::Repair => "the repair of the target branch".into(),
             Name::Trial(_) => "the trial of `pulsar doctor`".into(),
         }
     }

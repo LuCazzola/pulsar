@@ -1,4 +1,5 @@
 //! What the session guard and the login guard refuse, one test for each lock. Beside each refusal a harmless use passes.
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -15,11 +16,14 @@ const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
 struct Hub {
     answers: BTreeMap<String, Value>,
     changed: Vec<String>,
+    /// Each path that was asked, in order.
+    asked: RefCell<Vec<String>>,
 }
 
 impl GitHub for Hub {
     fn get(&self, path: &str) -> std::result::Result<Value, String> {
         let rest = path.strip_prefix("repos/{owner}/{repo}").ok_or("another repository")?;
+        self.asked.borrow_mut().push(rest.to_string());
         self.answers.get(rest).cloned().ok_or_else(|| format!("no answer to {path}"))
     }
 
@@ -74,6 +78,7 @@ impl Run {
         }
         hub.answers.insert("/pulls/9".into(), pull(9, owner(), 10));
         hub.answers.insert("/pulls/10".into(), pull(10, user("mallory", 666), 77));
+        hub.answers.insert(PULLS.into(), json!([])); // none is open
         let run = Run { _folder: folder, top, work, places, hub };
         run.session(more);
         run
@@ -927,4 +932,96 @@ fn a_comment_from_a_file_that_the_command_can_change_is_not_sent() {
         ],
     );
     run.passes(&["gh issue comment 5 --body-file note.md", "cp a b && gh issue comment 5 --body 'Done.'"]);
+}
+
+const PULLS: &str = "/pulls?per_page=100&page=1";
+const IN_REVIEW: [&str; 2] = ["gh issue edit 5 --add-label in-review", "gh api repos/acme/demo/issues/5/labels -f 'labels[]=in-review'"];
+
+fn app() -> Value {
+    json!({"login": "pulsar-acme-demo[bot]", "id": 7, "type": "Bot"})
+}
+
+fn statuses(sha: &str) -> String {
+    format!("/commits/{sha}/statuses?per_page=100&page=1")
+}
+
+fn status(state: &str, by: Value) -> Value {
+    json!({"context": "pulsar/review", "state": state, "creator": by})
+}
+
+/// A run with one open pull request, number 11, of the branch of issue 5.
+fn run_with_work() -> Run {
+    let mut run = Run::new(json!({}));
+    run.hub.answers.insert(PULLS.into(), json!([work(SHA, 10)]));
+    run.hub.answers.insert(statuses(SHA), json!([]));
+    run
+}
+
+fn work(sha: &str, from: u64) -> Value {
+    let mut pull = pull(11, app(), from);
+    pull["head"]["ref"] = json!("agents/pulsar/builder/issue-5");
+    pull["head"]["sha"] = json!(sha);
+    pull
+}
+
+#[test]
+fn work_that_was_sent_back_goes_to_review_only_with_a_new_commit() {
+    let mut run = run_with_work();
+    for state in ["failure", "error"] {
+        for by in [app(), owner()] {
+            // A check of another program on top is no decision.
+            let other = json!({"context": "ci", "state": "success", "creator": app()});
+            run.hub.answers.insert(statuses(SHA), json!([other, status(state, by)]));
+            run.refuses("#11 was sent back at 0123456789", &IN_REVIEW);
+            run.refuses("git commit --allow-empty", &IN_REVIEW);
+        }
+    }
+    // The other states of the task, and other labels, are as free as before.
+    run.passes(&["gh issue edit 5 --add-label in-progress", "gh issue edit 5 --add-label bug", "gh issue edit 7 --add-label in-review"]);
+
+    let next = "fedcba9876543210fedcba9876543210fedcba98";
+    run.hub.answers.insert(PULLS.into(), json!([work(next, 10)]));
+    run.hub.answers.insert(statuses(next), json!([]));
+    run.passes(&IN_REVIEW);
+}
+
+#[test]
+fn work_without_a_decision_of_somebody_trusted_goes_to_review() {
+    let mut run = run_with_work();
+    run.passes(&IN_REVIEW);
+    for statuses_now in [json!([status("success", app())]), json!([status("failure", user("mallory", 666))])] {
+        run.hub.answers.insert(statuses(SHA), statuses_now);
+        run.passes(&IN_REVIEW);
+    }
+    // A fork's branch can have any name.
+    run.hub.answers.insert(statuses(SHA), json!([status("failure", app())]));
+    run.hub.answers.insert(PULLS.into(), json!([work(SHA, 77)]));
+    run.passes(&IN_REVIEW);
+    run.hub.answers.insert(PULLS.into(), json!([]));
+    run.passes(&IN_REVIEW);
+}
+
+#[test]
+fn a_move_to_review_that_github_does_not_answer_is_refused() {
+    let mut run = run_with_work();
+    run.hub.answers.remove(&statuses(SHA));
+    run.refuses("could not be checked", &IN_REVIEW);
+    run.hub.answers.remove(PULLS);
+    run.refuses("could not be checked", &IN_REVIEW);
+}
+
+#[test]
+fn a_move_to_review_asks_github_for_the_open_pull_requests_and_one_commit() {
+    let run = run_with_work();
+    let asked = |command: &str| {
+        run.session(json!({}));
+        run.hub.asked.borrow_mut().clear();
+        run.passes(&[command]);
+        run.hub.asked.borrow().clone()
+    };
+    let other = asked("gh issue edit 5 --add-label bug");
+    let moved = asked(IN_REVIEW[0]);
+    let more: Vec<&String> = moved.iter().filter(|path| !other.contains(path)).collect();
+    assert_eq!(more, [PULLS, &statuses(SHA)], "{other:?}");
+    assert_eq!(moved.len(), other.len() + 2, "{moved:?}");
 }
