@@ -21,6 +21,7 @@
 //!   missing. GitHub's limit, a fault of its server and each other answer leave a doubt, and no token passes with one.
 pub mod chart;
 pub mod connect;
+pub mod devices;
 mod github_api;
 mod goal;
 pub mod item;
