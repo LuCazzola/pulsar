@@ -1,4 +1,5 @@
 //! `pulsar run`: the agents of a constellation in their order, one after the other, or one agent alone.
+use std::collections::BTreeSet;
 use std::fmt;
 use std::fs::File;
 use std::time::Duration;
@@ -13,9 +14,10 @@ use github::milestones::Preference;
 use jiff::{SignedDuration, Timestamp, Zoned};
 use session::agent;
 
+use crate::look::Wake;
 use crate::one::{self, Start};
 use crate::spend::{Budget, Ledger};
-use crate::{after, preflight, stop, waiting};
+use crate::{after, look, preflight, stop, waiting};
 
 /// Between two looks whether an agent is free.
 const TURN: Duration = Duration::from_secs(5);
@@ -195,7 +197,8 @@ fn in_a_row(computer: &Computer, mut routine: Routine) -> Result<bool> {
         let label = if of > 1 { format!("run {run} of {of} ") } else { String::new() };
         let preference = Preference::of(&routine.names("prefer"));
         let way = Way::Start { run, of };
-        let passed = Pass { computer, routine: &routine, started: Zoned::now(), way, label, preference, deadline: None }.run()?;
+        let started = Zoned::now();
+        let passed = Pass { computer, routine: &routine, started, way, label, preference, deadline: None, only: None }.run()?;
         if passed.failed {
             return Ok(false);
         }
@@ -247,6 +250,10 @@ pub(crate) struct Passed {
     pub failed: bool,
     /// The agents that could not work, each with its reason. Another try would not help them.
     pub blocked: Vec<String>,
+    /// The lines of which a coder or reviewer found its work taken. Nobody looked at that work.
+    pub unlooked: BTreeSet<String>,
+    /// An agent, also a planner, found its work taken.
+    pub taken: bool,
     /// Set when the run ends with this pass. The record of the pass has it.
     pub over: Option<Over>,
 }
@@ -278,6 +285,8 @@ pub(crate) struct Pass<'a> {
     pub label: String,
     pub preference: Preference,
     pub deadline: Option<&'a Zoned>,
+    /// For a waiting copy: the pass starts what its look found, and nothing else.
+    pub only: Option<&'a Wake>,
 }
 
 impl Pass<'_> {
@@ -287,9 +296,10 @@ impl Pass<'_> {
         let clone = Clone::open(computer, routine.repo(), routine.text("url"))?;
         let budget = budget(computer, &clone)?;
         let (mut log, mut after_the_first) = (Log::default(), false);
-        for part in self.parts()? {
+        for part in self.woken(self.parts()?) {
             if let Some(line) = &part.line
-                && !waiting::has_work(computer, &clone, routine, line)
+                && (self.only.is_some_and(|only| !only.lines.contains_key(&line.name))
+                    || self.only.is_none() && !waiting::has_work(computer, &clone, routine, line))
             {
                 log.lines.push(format!("{}: nothing waits", line.name));
                 self.tell(&line.name, "nothing waits, so none of its agents starts", "");
@@ -361,6 +371,30 @@ impl Pass<'_> {
         Ok(parts)
     }
 
+    /// Without what a waiting copy does not start. A copy also skips its planner when this computer planned a short time ago.
+    fn woken(&self, mut parts: Vec<Part>) -> Vec<Part> {
+        let lately = self.routine.copy().is_some() && look::planned_lately(self.computer, self.routine.repo());
+        let starts = |step: &Routine, line: Option<&Line>| {
+            if step.text("can") == "plan" {
+                return !lately && self.only.is_none_or(|only| only.planner);
+            }
+            self.only.is_none_or(|only| match line {
+                Some(line) => only.lines.contains_key(&line.name),
+                None => !only.lines.is_empty(),
+            })
+        };
+        // A line without work stays, so that the record says so.
+        for part in &mut parts {
+            let line = part.line.clone();
+            if line.as_ref().is_none_or(|line| self.only.is_none_or(|only| only.lines.contains_key(&line.name))) {
+                part.steps.retain(|step| starts(step, line.as_ref()));
+                part.again.retain(|step| starts(step, line.as_ref()));
+            }
+        }
+        parts.retain(|part| !part.steps.is_empty());
+        parts
+    }
+
     /// The rounds of one part. `border` is what ends before its first agent. Returns whether the pass goes on after it.
     fn rounds(&self, part: &Part, mut border: After, budget: &Budget, log: &mut Log) -> Result<bool> {
         let (computer, routine) = (self.computer, self.routine);
@@ -392,6 +426,10 @@ impl Pass<'_> {
                     self.end(over, log);
                     return Ok(false);
                 }
+                // Only a round that really ended has seen its news. After a failed one they wake a waiting copy again.
+                if step.text("can") == "plan" && matches!(session.how, How::Success | How::Blocked) {
+                    look::planned(computer, routine.repo(), self.only.map(|only| &only.news))?;
+                }
                 let line = first_line(&session.summary);
                 self.tell(agent, session.how, &line);
                 if session.how != How::Paused {
@@ -406,7 +444,14 @@ impl Pass<'_> {
                         self.end(Over::Paused, log);
                         return Ok(false);
                     }
-                    How::Busy => continue, // another start was faster, which is no fault
+                    // Another start was faster, which is no fault.
+                    How::Busy => {
+                        log.passed.taken = true;
+                        if step.text("can") != "plan" {
+                            log.passed.unlooked.insert(part.line.as_ref().map_or_else(String::new, |line| line.name.clone()));
+                        }
+                        continue;
+                    }
                     How::Success if line.to_lowercase().starts_with("nothing to do") => {}
                     How::Success => found = true,
                     How::Blocked => log.passed.blocked.push(format!("{agent}: {line}")),
@@ -496,7 +541,7 @@ impl Pass<'_> {
     fn note(&self, at_work: Option<(&Routine, bool)>) -> Result<()> {
         let at_work =
             at_work.map(|(step, waits)| AtWork { agent: step.agent().unwrap_or_default().into(), since: runs::time(&Zoned::now()), waits });
-        let note = Note { way: self.way.clone(), started: runs::time(&self.started), at_work };
+        let note = Note { way: self.way.clone(), started: runs::time(&self.started), at_work, waiting: None };
         runs::write_note(self.computer, self.routine.id(), &note)
     }
 
@@ -587,8 +632,16 @@ mod tests {
     }
 
     fn pass(computer: &Computer, routine: &Routine, way: Way, deadline: Option<&Zoned>) -> Passed {
-        let pass =
-            Pass { computer, routine, started: Zoned::now(), way, label: String::new(), preference: Preference::default(), deadline };
+        let pass = Pass {
+            computer,
+            routine,
+            started: Zoned::now(),
+            way,
+            label: String::new(),
+            preference: Preference::default(),
+            deadline,
+            only: None,
+        };
         pass.run().expect("a pass")
     }
 
@@ -663,7 +716,8 @@ mod tests {
         let parts = |routine: &Routine| {
             let started = Zoned::now();
             let preference = Preference::default();
-            Pass { computer: &computer, routine, started, way: restless(), label: String::new(), preference, deadline: None }.parts()
+            Pass { computer: &computer, routine, started, way: restless(), label: String::new(), preference, deadline: None, only: None }
+                .parts()
         };
         let named = |steps: &[Routine]| -> Vec<String> {
             steps.iter().map(|step| format!("{}:{}:{}", step.agent().unwrap_or(""), step.text("method"), step.text("mark"))).collect()

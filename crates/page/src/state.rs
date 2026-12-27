@@ -294,7 +294,11 @@ fn running(computer: &Computer, routine: &Routine, steps: &[Routine], tasks: &[T
     let step = steps.iter().find(|step| step.agent() == Some(agent)).or(steps.first());
     let lines = routine.lines();
     let mark = lines.iter().find(|line| line.agents.iter().any(|one| agent_in(one) == agent)).map_or("", |line| &line.mark);
+    let waits = tables::text(&active, "waiting_for");
     let (does, url) = match tables::says(active.get("waits")) {
+        _ if !waits.is_empty() => {
+            (format!("Waits since {} for {}.", tables::text(&active, "waiting_since"), cut(waits, 90)), String::new())
+        }
         true => ("Waits for its turn: another constellation runs it now.".into(), String::new()),
         false => doing(step.map_or("", |step| step.text("can")), tasks, mark, here),
     };
@@ -495,6 +499,21 @@ mod tests {
         assert_eq!(doing("code", &tasks, "", "Vega"), ("Works on #5: The list".into(), "u5".into()));
         assert_eq!(doing("review", &tasks, "", "Vega"), ("Looks for work to review.".into(), String::new()));
         assert_eq!(doing("code", &tasks, "x", "Vega").0, "Looks for its next task.");
+    }
+
+    #[test]
+    fn a_copy_that_waits_is_told_since_when_and_for_what() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let computer = computer(folder.path());
+        let squad =
+            Routine(json!({"id": "demo-squad-b", "repo": "demo", "constellation": "squad-b"}).as_object().cloned().expect("a table"));
+        let _runs = base::files::lock(&computer, "demo-squad-b.lock", false).expect("a lock").expect("free");
+        let waiting = runs::Waiting { since: "2026-12-26T10:00:00".into(), what: "#5 not free now".into() };
+        let way = runs::Way::Restless { run: 1, until: "2026-12-26T18:00:00".into(), goal: String::new() };
+        let note = runs::Note { way, started: "2026-12-26T09:00:00".into(), at_work: None, waiting: Some(waiting) };
+        runs::write_note(&computer, squad.id(), &note).expect("a note");
+        let shown = running(&computer, &squad, &[], &[], "").expect("an answer").expect("at work");
+        assert_eq!(shown["does"], "Waits since 2026-12-26T10:00:00 for #5 not free now.");
     }
 
     fn computer(folder: &std::path::Path) -> Computer {

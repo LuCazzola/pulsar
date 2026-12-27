@@ -1,0 +1,255 @@
+//! What a waiting copy looks at before it starts any session. The look is the program's own: it asks GitHub and needs no model.
+//!
+//! A copy waits when it was started beside a run, and the first run waits while a copy goes on. A session starts only for a
+//! task that nobody else holds, a pull request that waits, a red target branch that nobody repairs, or news for the planner.
+use std::collections::{BTreeMap, BTreeSet};
+
+use base::lines::{self, Line};
+use base::repository::Clone;
+use base::{Computer, Result, Routine, copies, files, routines};
+use desk::hands::Hands;
+use desk::locks::{Locks, Name};
+use github::data::{Issue, Pull};
+use github::lines::marks;
+use github::reviews::{Checks, review_of};
+use github::unblock::waits_for;
+use github::writers::comments_of;
+use github::{Gh, Policy};
+use serde_json::{Value, json};
+
+use crate::waiting::{self, AZIMUTH, Tasks};
+
+/// A planning round that ended less than this many seconds ago on this computer is recent enough: a waiting copy skips its own.
+const ROUND: i64 = 30 * 60;
+/// The states of a task that an agent moves on. `in-review` counts for a line with a mark, else its pull request does.
+const AGENTS: [&str; 3] = ["ready-for-agent", "changes-requested", "in-progress"];
+
+#[derive(Debug)]
+pub enum Sight {
+    /// GitHub has nothing open to wait for, so the pass runs as that of a single start.
+    AsToday,
+    Wake(Wake),
+    /// There is something to wait for, in words.
+    Wait(String),
+    /// Each open task is done or waits for the person.
+    Done,
+}
+
+/// What a pass of a waiting copy starts.
+#[derive(Debug, Default)]
+pub struct Wake {
+    /// The lines with work, by name, each with what the work is. "" is the one line of a constellation without lines.
+    pub lines: BTreeMap<String, String>,
+    pub planner: bool,
+    /// What the planner is woken for. It is noted once its session ran.
+    pub news: BTreeSet<String>,
+}
+
+/// Whether this run waits when there is nothing for it, and does not end.
+pub fn waits(computer: &Computer, routine: &Routine) -> bool {
+    routine.copy().is_some() || copies::running(computer, routine).len() > 1
+}
+
+fn note_path(computer: &Computer, repo: &str) -> std::path::PathBuf {
+    computer.state.join("planned").join(format!("{repo}.json"))
+}
+
+fn now() -> i64 {
+    jiff::Timestamp::now().as_second()
+}
+
+/// Whether a planner of this computer ended its round a short time ago.
+pub fn planned_lately(computer: &Computer, repo: &str) -> bool {
+    files::note(&note_path(computer, repo)).get("at").and_then(Value::as_i64).is_some_and(|at| now() - at < ROUND)
+}
+
+/// A planner's session ended. `news` is what it was woken for, and empty when a pass started it anyway.
+pub fn planned(computer: &Computer, repo: &str, news: Option<&BTreeSet<String>>) -> Result<()> {
+    let mut seen = seen(computer, repo);
+    if let Some(news) = news {
+        seen.clone_from(news);
+    }
+    files::write_whole(&note_path(computer, repo), &json!({"at": now(), "seen": seen}).to_string())
+}
+
+fn seen(computer: &Computer, repo: &str) -> BTreeSet<String> {
+    base::tables::get(&files::note(&note_path(computer, repo)), "seen")
+}
+
+/// One look. A fault says that GitHub did not answer: the caller then starts nothing and looks again.
+///
+/// `idle` has, by line, the work for which its agents found nothing to do: it wakes nobody a second time.
+pub fn look(computer: &Computer, clone: &Clone, routine: &Routine, idle: &BTreeMap<String, String>) -> Result<Sight> {
+    let gh = Gh::at(&clone.folder);
+    let policy = Policy::accepted(computer, &gh, clone)?;
+    let (repo, url) = (routine.repo(), routine.text("url"));
+    let labels = lines::labels(clone.text(AZIMUTH)?.as_deref());
+    let label = |state: &str| labels.get(state).cloned().unwrap_or_else(|| state.to_string());
+    let has = |issue: &Issue, state: &str| issue.label_names().contains(&label(state).as_str());
+    let known = marks(&routines::of(computer, repo));
+
+    let all: Vec<Issue> = gh.all("/issues?state=open")?;
+    let open: BTreeMap<u64, &Issue> = all.iter().filter(|issue| issue.pull_request.is_none()).map(|issue| (issue.number, issue)).collect();
+    let trusted: Vec<&Issue> = open.values().copied().filter(|issue| policy.trusts(issue.user.as_ref())).collect();
+
+    // Who holds what. A sibling's task and another computer's one wake nobody.
+    let hands = Hands::open(computer, repo, url)?;
+    let held = Locks::of(computer, repo, "")?.held(&hands)?;
+    let of_another = |agent: &str| routines::load(computer, agent).is_ok_and(|agent| agent.copy() != routine.copy());
+    let elsewhere = |name: Name| held.iter().any(|lock| lock.name == Some(name) && (!lock.here || of_another(&lock.agent)));
+
+    // The pull requests that wait for the reviewer or for their author.
+    let mut pulls = Vec::new();
+    let mut a_repair = false;
+    // An approved one whose checks still run: the runner merges it when they end.
+    let mut unchecked = false;
+    for pull in gh.all::<Pull>("/pulls?state=open")?.iter().filter(|pull| policy.is_reviewed(policy.whose(pull))) {
+        a_repair |= pull.head.branch.ends_with("/repair");
+        let (review, checks) = review_of(&gh, &pull.head.sha, &policy)?;
+        if review != "success" || checks == Checks::Failure {
+            let issue = pull.head.branch.rsplit_once("/issue-").and_then(|(_, number)| number.parse().ok());
+            let taken = elsewhere(Name::Pull(pull.number)) || issue.is_some_and(|issue| elsewhere(Name::Issue(issue)));
+            // With its checks: when they end, it is new work for a reviewer that found nothing to do.
+            pulls.push((taken, format!("#{} {} {review} {checks:?}", pull.number, pull.head.sha)));
+        } else {
+            unchecked |= checks == Checks::Pending;
+        }
+    }
+    let red = waiting::target_is_red(clone, routine, &gh, &policy)?;
+
+    let tasks = Tasks { computer, clone, repo, url, gh: &gh, policy: &policy };
+    let numbers = tasks.takeable(routine.copy(), |_| true)?;
+    let mut wake = Wake::default();
+    let mut lines = routine.lines();
+    if lines.is_empty() {
+        lines.push(Line { name: String::new(), mark: String::new(), agents: Vec::new() });
+    }
+    let whole = routine.lines().is_empty();
+    for line in &lines {
+        let mut work: Vec<String> = Vec::new();
+        for (mark, found) in &numbers {
+            if whole || *mark == line.mark {
+                work.extend(found.iter().map(|number| {
+                    let names = open.get(number).map(|issue| issue.label_names().join(",")).unwrap_or_default();
+                    format!("#{number} {names}")
+                }));
+            }
+        }
+        if line.mark.is_empty() {
+            // A red target branch: its repair is the only code work, and one copy does it.
+            if red {
+                work.clear();
+                if !a_repair && !elsewhere(Name::Repair) {
+                    work.push("a red target branch".into());
+                }
+            }
+            work.extend(pulls.iter().filter(|(taken, _)| !taken).map(|(_, said)| said.clone()));
+        }
+        let work = work.join("; ");
+        if !work.is_empty() && idle.get(&line.name) != Some(&work) {
+            wake.lines.insert(line.name.clone(), work);
+        }
+    }
+
+    // What an agent still moves on, and what only the person can.
+    let state_of = |issue: &Issue| {
+        let marked = issue.label_names().iter().any(|name| known.contains(*name));
+        AGENTS.iter().any(|state| has(issue, state)) || marked && has(issue, "in-review")
+    };
+    // A task that a person took waits for them, as a question does.
+    let theirs = |issue: &Issue| has(issue, "ready-for-human") || issue.is_assigned() && state_of(issue);
+    let mut on_person: BTreeSet<u64> = trusted.iter().filter(|issue| theirs(issue)).map(|issue| issue.number).collect();
+    let mut news = BTreeSet::new();
+    let mut blocked = Vec::new();
+    for issue in &trusted {
+        let number = issue.number;
+        let moving = ["blocked", "ready-for-human", "in-review"].iter().any(|state| has(issue, state)) || state_of(issue);
+        if !moving && policy.may_answer(issue.user.as_ref()) {
+            news.insert(format!("new #{number}"));
+        }
+        if has(issue, "ready-for-human")
+            && let Some(last) = comments_of(&gh, number)?.last()
+            && policy.may_answer(last.user.as_ref())
+        {
+            news.insert(format!("answer #{number} {}", last.node_id));
+        }
+        if has(issue, "blocked") {
+            let comments = comments_of(&gh, number)?;
+            let by = waits_for(&comments, &policy).ok().and_then(|(_, (by, _))| by);
+            if let Some(by) = &by
+                && !by.is_empty()
+                && by.iter().all(|by| !open.contains_key(by))
+            {
+                news.insert(format!("free #{number}"));
+            }
+            blocked.push((number, by));
+        }
+    }
+    news.extend(page::open_questions(computer, repo).iter().map(|number| format!("question #{number}")));
+    // A task that waits for one which waits for the person waits for the person too.
+    loop {
+        let more: Vec<u64> = blocked
+            .iter()
+            .filter(|(number, _)| !on_person.contains(number))
+            .filter(|(_, by)| by.as_ref().is_some_and(|by| by.iter().any(|by| on_person.contains(by))))
+            .map(|(number, _)| *number)
+            .collect();
+        if more.is_empty() {
+            break;
+        }
+        on_person.extend(more);
+    }
+
+    let plans = routines::members(computer, routine)?.iter().any(|step| step.text("can") == "plan");
+    let unseen = !news.is_subset(&seen(computer, repo));
+    // While another one has the round, its planner would only find it taken.
+    wake.planner = plans && unseen && !planned_lately(computer, repo) && !elsewhere(Name::PlanRound);
+    wake.news = news;
+    if !wake.lines.is_empty() || wake.planner {
+        return Ok(Sight::Wake(wake));
+    }
+
+    let moving: Vec<u64> = trusted.iter().filter(|issue| state_of(issue) && !issue.is_assigned()).map(|issue| issue.number).collect();
+    let waiting: Vec<u64> = blocked.iter().map(|(number, _)| *number).filter(|number| !on_person.contains(number)).collect::<Vec<_>>();
+    // A task in review with no pull request that waits is approved, and the person merges it.
+    let in_review = trusted.iter().any(|issue| has(issue, "in-review"));
+    let anything = !moving.is_empty() || !pulls.is_empty() || red || !blocked.is_empty() || !on_person.is_empty() || in_review || unchecked;
+    if !anything {
+        return Ok(Sight::AsToday);
+    }
+    if moving.is_empty() && waiting.is_empty() && pulls.is_empty() && !red && !unchecked && !(plans && unseen) {
+        return Ok(Sight::Done);
+    }
+    let said: BTreeSet<u64> = moving.into_iter().chain(waiting).collect();
+    let said: Vec<String> = said.iter().take(5).map(|number| format!("#{number}")).collect();
+    Ok(Sight::Wait(match (said.is_empty(), pulls.is_empty()) {
+        (false, _) => format!("a task that it can take: {} not free now", said.join(", ")),
+        (true, false) => "a pull request that another one has".into(),
+        (true, true) if red => "the repair of the target branch".into(),
+        (true, true) if unchecked => "the checks of an approved pull request".into(),
+        (true, true) => "the next planning round".into(),
+    }))
+}
+
+/// The priorities of a run, for the planner of another one.
+pub fn prefer(computer: &Computer, id: &str, words: Option<&str>) -> Result<()> {
+    let path = computer.state.join("prefers").join(format!("{id}.json"));
+    match words.filter(|words| !words.is_empty()) {
+        Some(words) => files::write_whole(&path, &json!({"words": words}).to_string()),
+        None => files::remove(&path),
+    }
+}
+
+/// What the other runs of this constellation prefer, "" when none says so.
+pub fn of_the_others(computer: &Computer, routine: &Routine) -> String {
+    let others = copies::running(computer, routine).into_iter().filter(|id| id != routine.id());
+    let words = |id: String| {
+        let note = files::note(&computer.state.join("prefers").join(format!("{id}.json")));
+        Some(base::tables::text(&note, "words").to_string()).filter(|words| !words.is_empty())
+    };
+    let said: Vec<String> = others.filter_map(words).collect();
+    if said.is_empty() {
+        return String::new();
+    }
+    format!("Other copies run beside this one, and their priorities hold for your tasks too: {}", said.join(" "))
+}
