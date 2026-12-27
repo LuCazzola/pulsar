@@ -131,6 +131,7 @@ In a terminal, in the repo's folder. `pulsar --help` lists the rest.
 | `pulsar set <name>.<key> <value>` | Changes a setting on this computer only, such as `builder.model opus` or `dev-squad.enabled off` |
 | `pulsar constellation add <name> <agent>…` | Makes a constellation on this computer only. `agents`, `remove` and `back` too. The page does the same |
 | `pulsar team save <file>`, `take <file>` | Puts your own agents, teams and methods in one file for a colleague; takes theirs, after you read it |
+| `pulsar account` | The account of the sessions; what they cost today and in 7 days, and until when a usage limit holds |
 | `pulsar run <id>`, `pulsar logs <id>` | Starts a constellation now; shows its last sessions |
 | `pulsar pause`, `pulsar resume` | Stops and restarts every agent of the repo |
 | `pulsar review <pr>` | Reviews one pull request now, also in your own pause. It then merges nothing |
