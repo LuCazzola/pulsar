@@ -175,7 +175,7 @@ The Rust program has the role guard in itself, as the command `role-guard`. `src
 
 `push`, `pull`, `verdict`, `merge` and `drop` of the Rust program are the session's side: they leave a request, and the runner that started the session answers it. `pull` with no branch checked out says so itself, where Python asks the runner.
 
-`crates/desk` has the runner's side of them, and the Rust `run` serves its sessions with it. `crates/desk/tests/desk.rs` tries each refusal of `attacks/desk.rs` there. What it does in another way than Python, on purpose:
+`crates/desk` has the runner's side of them, and the Rust `run` serves its sessions with it. `crates/desk/tests/desk.rs` tries each refusal of `attacks/desk.rs` there. It also holds that a refusal names no folder, user or computer (`a_fault_reaches_the_session_without_the_words_of_this_computer`), and that a stalled remote keeps no request waiting for the signs of the locks (`a_stalled_remote_keeps_no_request_waiting_and_each_lock_still_gets_its_sign`). What it does in another way than Python, on purpose:
 
 - It refuses a request with a word that it does not know, or with one word twice. Python takes no notice of the first, and takes the last of the second.
 - It refuses everything while GitHub's default branch is another one than here. Python does so for a verdict and a merge only.

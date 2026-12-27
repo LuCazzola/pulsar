@@ -8,6 +8,7 @@ use std::io::Write;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 use base::programs::{ASK, Said, answer_to_file, end_of};
 use base::repository::{Clone, far};
@@ -23,7 +24,7 @@ const GITHUB: &str = "https://github.com/";
 const FETCH_TRY: u64 = 60;
 /// A fetch that failed is made again this often at most. With the usual waits, all tries take 187 seconds at most, and a
 /// session waits 240 for its answer.
-/// This holds for one fetch: a request whose lock renewal and claim both stall can take longer than the session waits.
+/// A new sign of a lock runs between the requests, under a limit of its own, so a request waits for that and its own fetch.
 const FETCH_AGAIN: usize = 2;
 /// The owner's other ways to GitHub. Nothing that acts as the app has them.
 const OWNERS_LOGIN: [&str; 5] = ["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "SSH_AUTH_SOCK", "SSH_ASKPASS"];
@@ -69,6 +70,8 @@ pub struct Hands {
     env: Environment,
     /// The waits between the tries of a fetch, in seconds.
     waits: Vec<u64>,
+    /// When all calls to GitHub must have ended.
+    end: Option<Instant>,
     /// In the runner's state, which no session reads.
     private: PathBuf,
 }
@@ -84,7 +87,13 @@ impl Hands {
         DirBuilder::new().recursive(true).mode(0o700).create(&private).map_err(|error| Fault::at(&private, error))?;
         let github = Runner::new(&App::of(computer, repo)?, api, url)?;
         let waits = computer.fetch_retries.iter().copied().take(FETCH_AGAIN).collect();
-        Ok(Hands { address: format!("{GITHUB}{}.git", github.repository()), github, env, waits, private })
+        Ok(Hands { address: format!("{GITHUB}{}.git", github.repository()), github, env, waits, end: None, private })
+    }
+
+    /// The same with `time` for all its calls to GitHub together, and one try for each.
+    pub(crate) fn within(mut self, time: Duration) -> Hands {
+        (self.end, self.waits) = (Some(Instant::now() + time), Vec::new());
+        self
     }
 
     /// The repository on GitHub, besides its commits.
@@ -182,7 +191,8 @@ impl Tray<'_> {
             // The empty one takes away the person's own. The other answers for GitHub alone.
             git.args(["-c", "credential.helper=", "-c", &format!("credential.{GITHUB}.helper={}", helper(&login))]);
             git.args(args).args([&self.hands.address, spec]);
-            end_of(git, Some(seconds))
+            let left = self.hands.end.map(|end| end.saturating_duration_since(Instant::now()).as_secs_f64().ceil() as u64);
+            end_of(git, Some(left.map_or(seconds, |left| seconds.min(left))))
         });
         said.err = said.err.replace(secret, "(hidden)"); // git has no reason to say it
         Ok(said)

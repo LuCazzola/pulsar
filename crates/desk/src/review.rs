@@ -130,10 +130,10 @@ impl Desk<'_> {
                 return Ok(format!("#{number} is approved. Pulsar is paused, so nothing merges now"));
             }
             return Ok(match merge_one(now, number) {
-                Ok(Merging::Merged(line) | Merging::Waits(line)) => line,
+                Ok(Merging::Merged(line) | Merging::Waits(line)) => self.fit(&line),
                 Ok(Merging::Left) => format!("#{number} is approved, and waits for the human to merge it"),
                 // The approval is there, and the runner tries the merge again after the pass.
-                Err(fault) => format!("#{number} is approved, and did not merge now: {}", fault.first_line()),
+                Err(fault) => self.fit(&format!("#{number} is approved, and did not merge now: {}", fault.first_line())),
             });
         }
         if let Some(issue) = issue_of(&pull.head.branch)?.filter(|_| of_an_agent) {
@@ -174,7 +174,7 @@ impl Desk<'_> {
         }
         self.reviewed(now, number, "merging it")?;
         match merge_one(now, number)? {
-            Merging::Merged(line) => Ok(line),
+            Merging::Merged(line) => Ok(self.fit(&line)),
             Merging::Waits(line) => fail(line),
             Merging::Left => fail(format!(
                 "#{number} is not merged: its last commit has no approval of the reviewer (`pulsar verdict` gives it), or the human merges it"
