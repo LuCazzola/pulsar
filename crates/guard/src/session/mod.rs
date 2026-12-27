@@ -699,12 +699,54 @@ impl Session<'_> {
         Ok(notebook::entries(&comments, &self.policy()?))
     }
 
-    /// A result goes once to the one who tries to break it, and never without its experiment.
+    /// Whether the task may go to review.
     fn ready_for_review(&mut self, number: &str) -> Result {
-        if self.note.can != Role::Research {
-            return Ok(());
+        let number = number.trim_matches(['\'', '"', '#']);
+        match self.note.can {
+            Role::Research => self.has_a_result(number),
+            Role::Code => self.was_not_sent_back(number),
+            _ => Ok(()),
         }
-        let book = self.book(number.trim_matches(['\'', '"', '#']))?;
+    }
+
+    /// The reviewer takes only a commit without a decision. Work whose commit was sent back, and that goes to review as it
+    /// is, would wait for nobody.
+    fn was_not_sent_back(&mut self, number: &str) -> Result {
+        let Ok(issue) = number.parse::<u64>() else {
+            return refuse(format!("write the issue's number in the command itself, not `{number}`"));
+        };
+        let policy = self.policy()?;
+        let ours = |by: &Value| matches!(policy.standing(&Account::of(by)), Some(Standing::Agents | Standing::Owner));
+        for pull in each_page(self.given.github, "repos/{owner}/{repo}/pulls")? {
+            // Another session can have opened it: its branch names the issue, and no memory of this session does.
+            let branch = pull["head"]["ref"].as_str().unwrap_or("");
+            let found = pattern!(r"^agents/pulsar/[^/]+/issue-([0-9]+)$").captures(branch);
+            if found.is_none_or(|found| found[1].parse() != Ok(issue)) || policy.strange(&pull).is_some() {
+                continue;
+            }
+            let Some(sha) = pull["head"]["sha"].as_str() else {
+                return Err(Refused::unchecked("GitHub named no commit of a pull request"));
+            };
+            // The newest comes first. Everybody who can push can post one.
+            let statuses = each_page(self.given.github, &format!("repos/{{owner}}/{{repo}}/commits/{sha}/statuses"))?;
+            let last = statuses.iter().find(|status| status["context"] == "pulsar/review");
+            if last.is_some_and(|last| ["failure", "error"].iter().any(|state| last["state"] == *state) && ours(&last["creator"])) {
+                return refuse(format!(
+                    "pull request #{} was sent back at {}, and has no commit since. The reviewer takes only a new commit, so the task \
+                     would wait for nobody. Commit the fix, run `pulsar push`, and move the issue in the next command. When a point of \
+                     the review is wrong and no code changes, write why into the pull request's text (`pulsar pull --title \"<title>\" \
+                     --body <file>`), then run `git commit --allow-empty -m \"<why>\"` and `pulsar push`",
+                    pull["number"],
+                    sha.chars().take(10).collect::<String>()
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// A result goes once to the one who tries to break it, and never without its experiment.
+    fn has_a_result(&mut self, number: &str) -> Result {
+        let book = self.book(number)?;
         if !book.iter().any(|entry| matches!(entry, Entry::Try { .. } | Entry::Loop)) {
             return refuse("nothing in the notebook shows this result: `pulsar notebook <n> --try <file>` first");
         }
