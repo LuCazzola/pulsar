@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 
 use contract::world::BOB;
 use contract::{World, world};
+
+use crate::kept_setup::login_with_scopes;
 use regex::Regex;
 use serde_json::Value;
 
@@ -313,4 +315,18 @@ fn a_link_whose_merge_holds_other_settings_takes_the_yes_in_the_app() {
     let settings = steps(&last, "gate").find(|step| step["name"] == "settings").expect("the gate");
     assert_eq!(settings["state"], "pass", "{last}");
     assert_eq!(steps(&last, "can-go").count(), 1, "the link stops there: {last}");
+}
+
+/// A new right for the person's login asks for a code in the browser, so the app shows its command and runs nothing.
+#[test]
+fn a_command_that_widens_the_login_is_shown_and_never_run_by_the_app() {
+    let mut world = world!().before_setup();
+    login_with_scopes(&world, "'repo'");
+    let app = opened(&mut world);
+    let (asked, ended) = app.link(&world.checkout().display().to_string());
+    assert!(!asked.contains(&"command".to_string()), "{asked:?}");
+    let shown = steps(&ended, "command").any(|step| step["command"].as_str().is_some_and(|line| line.ends_with("-s workflow")));
+    assert!(shown, "the command is not shown: {ended}");
+    let scopes = fs::read_to_string(world.path("scopes")).expect("the scopes");
+    assert_eq!(scopes.trim(), "'repo'", "the command ran");
 }

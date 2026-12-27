@@ -35,7 +35,7 @@ The file is in your home folder itself, because a browser in a snap reads no hid
 - **Changed settings**, as `pulsar accept`. Open each change, then say yes. When something was merged since you looked, nothing is accepted and you look again.
 - **Take it off this computer**, as `pulsar setup remove`. You see what goes and what stays before the yes.
 
-Not tried for real: the screen has not been looked at in a browser, and no repository on GitHub was linked from the app.
+The CI shows the screen in a Chrome, with a stand-in for the program. It checks the widths of 320 and 1440 pixels, by day and by night, and the keyboard. Not tried for real: no person has looked at the screen, and no repository on GitHub was linked from the app.
 
 ## Phones
 
