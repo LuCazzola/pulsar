@@ -29,7 +29,7 @@ const ANSWERS = {
     health: {running: false, items: [{repo: `${'o'.repeat(39)}/${'r'.repeat(60)}`, name: 'n'.repeat(80), found: 'wrong', words: 'w'.repeat(120), repair: 'labels'}]},
   },
 };
-const CONTROLS = `[...document.querySelectorAll('a[href], button, input')].filter(e => !e.disabled && e.getBoundingClientRect().width)`;
+const CONTROLS = `[...document.querySelectorAll('a[href], button, input')].filter(e => !e.disabled && e.getBoundingClientRect().width && e.checkVisibility())`;
 
 // Nothing is wider than the screen, and the Tab key reaches each control.
 async function reads(page) {

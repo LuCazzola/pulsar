@@ -78,7 +78,7 @@ describe('the look of the local app', () => {
     folder = await mkdtemp(join(tmpdir(), 'pulsar-app-'));
     const parts = await Promise.all(['app.js', ...SCREENS.map(name => `screens/${name}.js`)].map(name => read(`crates/app/web/${name}`)));
     const stand = `window.get = window.post = async address => JSON.stringify(${JSON.stringify(ANSWERS)}[address]);
-window.call = async () => ({}); window.send = async () => ({ok: true, lines: []});\n`;
+window.call = async address => ({json: async () => JSON.parse(await window.get(address.split('?')[0]))}); window.send = async () => ({ok: true, lines: []});\n`;
     // As the program puts them together: the style of the page with no font, then the layout of the app.
     const page = (await read('web/page.css')).split('\n').filter(line => !line.startsWith('@font-face')).join('\n');
     const style = `${page}\n${await read('crates/app/web/app.css')}`;
