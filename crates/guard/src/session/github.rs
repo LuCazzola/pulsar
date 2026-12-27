@@ -995,7 +995,7 @@ impl Session<'_> {
 
     /// What the planner queues can be taken by a session that knows nothing else of it.
     fn ready(&mut self, number: &str) -> Result {
-        self.queued_text_holds(number)?;
+        self.queued_lists_its_attacks(number)?;
         if self.note.can != Role::Plan {
             return Ok(());
         }
@@ -1039,26 +1039,34 @@ impl Session<'_> {
         ))
     }
 
-    /// The same questions for a task that is on GitHub, with the text that it has there. The runner asks them of its queue
-    /// too, so a claim and the queue agree.
-    fn queued_text_holds(&mut self, number: &str) -> Result {
+    /// The same question for a task that is on GitHub, with the text that it has there.
+    fn queued_lists_its_attacks(&mut self, number: &str) -> Result {
         let number = number.trim_matches(['\'', '"', '#']);
         if !is_number(number) {
             return Ok(());
         }
         let found = self.get(&format!("/issues/{number}"))?;
         let milestone = self.issue_milestone(&found);
-        let body = found["body"].as_str().unwrap_or("");
-        self.lists_its_attacks(&format!("#{number}"), body, milestone.as_deref())?;
-        // A person says what they like. A task of the agents has a text, and proves a line of a closed finish line.
+        self.lists_its_attacks(&format!("#{number}"), found["body"].as_str().unwrap_or(""), milestone.as_deref())
+    }
+
+    /// What a claim asks more of a task of the agents: a text, and a line that it proves of a closed finish line. The runner
+    /// asks the same of its queue. A person says what they like.
+    fn claimed_text_holds(&mut self, number: &str) -> Result {
+        let number = number.trim_matches(['\'', '"', '#']);
+        if !is_number(number) {
+            return Ok(());
+        }
+        let found = self.get(&format!("/issues/{number}"))?;
         if self.policy()?.standing(&crate::trust::Account::of(&found["user"])) != Some(crate::trust::Standing::Agents) {
             return Ok(());
         }
+        let body = found["body"].as_str().unwrap_or("");
         if body.trim().is_empty() {
             return refuse(format!("#{number} has no text: whoever takes it knows nothing. Write it, then queue it"));
         }
         let chores = found["labels"].as_array().into_iter().flatten().filter_map(|one| one["name"].as_str()).any(|one| one == CHORES);
-        match milestone {
+        match self.issue_milestone(&found) {
             Some(named) if !chores => {
                 let goal = self.milestone(&named)?;
                 self.proves(&goal, body)
@@ -1144,7 +1152,8 @@ impl Session<'_> {
         // A claim. A task can be in the queue with a text that no call showed the guard: the runner takes it out after a pass,
         // and until then no session takes it.
         if queues && takes {
-            self.queued_text_holds(number)?;
+            self.queued_lists_its_attacks(number)?;
+            self.claimed_text_holds(number)?;
         }
         if takes {
             self.has_opened(number.trim_matches(['\'', '"', '#']))?;
@@ -1157,7 +1166,6 @@ impl Session<'_> {
     }
 }
 
-/// A text that calls a person by their name on GitHub is not sent.
 /// A milestone, as the rules of a task read it. `kind` and `login`: of its creator, "" when GitHub did not say.
 pub struct Goal<'a> {
     pub title: &'a str,
@@ -1182,6 +1190,7 @@ impl Goal<'_> {
     }
 }
 
+/// A text that calls a person by their name on GitHub is not sent.
 fn no_mention(text: &str) -> Result {
     writing::mention(text).map_or(Ok(()), refuse)
 }
