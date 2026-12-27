@@ -449,6 +449,10 @@ echo $n > task-$n.txt && git add task-$n.txt && git commit -q -m task && pulsar 
     for round in 1..=2 {
         runs = together(world, runs, &["go-1", "go-2"], || {
             let mut missing = without_session(world, &agents, round);
+            // No copy plays a session too many.
+            if world.sessions().len() > 3 * round {
+                missing.push(format!("only {} sessions: there are {}", 3 * round, world.sessions().len()));
+            }
             if claims() != 3 {
                 missing.push(format!("a task for each copy: {} of 3 are claimed", claims()));
             }

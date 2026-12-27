@@ -356,7 +356,9 @@ function branches(app, act, m) {
   // Only a branch of its own goes on to another one. The usual branch goes into the default one.
   const own = open && !!typed.branch && typed.branch !== w.usual, to = open && {...typed, next: own ? typed.next : ''};
   const set = (key, value) => { ui.way.to[key] = value; act.redo(); };
-  const branch = (key, label) => h('label', null, label, h('input', {id: `way-${key}`, maxlength: LONGEST_BRANCH, autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', placeholder: 'The usual one', value: typed[key], oninput: e => set(key, e.target.value.trim())}));
+  // No `maxlength`: a browser cuts a pasted name there and says nothing, and the program takes the cut one.
+  const long = open && [to.branch, to.next].some(name => name.length > LONGEST_BRANCH);
+  const branch = (key, label) => h('label', null, label, h('input', {id: `way-${key}`, autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', placeholder: 'The usual one', value: typed[key], oninput: e => set(key, e.target.value.trim())}));
   // A line that cannot be read is repaired by a save, also of the usual values.
   const changed = open && (w.fault || Object.keys(now).some(k => to[k] !== now[k]));
   return h('section', {class: 'way-of', key: 'branch'}, h('h3', null, 'Branch'),
@@ -367,8 +369,9 @@ function branches(app, act, m) {
       : h('div', {class: 'pan'},
         branch('branch', 'The work is collected on'), own && branch('next', 'Then it goes into'),
         h('label', null, 'Ask me to merge', select(Object.entries(WHEN), to.ask, v => set('ask', v), {'aria-label': 'Ask me to merge'})),
-        changed && h('p', {role: 'status'}, `New tasks will be collected on ${to.branch || 'the usual branch'}, and go into ${own ? to.next || 'the usual branch' : w.main}. You are asked ${WHEN[to.ask]}. Tasks at work keep their branch.`),
-        acts(press('Save', () => { ui.way = null; act.way(m, to); }, 'go', {disabled: !changed}), press('Cancel', () => { ui.way = null; act.redo(); }))));
+        long && h('p', {class: 'bad', role: 'alert'}, `A branch name has at most ${LONGEST_BRANCH} signs.`),
+        changed && !long && h('p', {role: 'status'}, `New tasks will be collected on ${to.branch || 'the usual branch'}, and go into ${own ? to.next || 'the usual branch' : w.main}. You are asked ${WHEN[to.ask]}. Tasks at work keep their branch.`),
+        acts(press('Save', () => { ui.way = null; act.way(m, to); }, 'go', {disabled: !changed || long}), press('Cancel', () => { ui.way = null; act.redo(); }))));
 }
 
 function milestone(app, view, act, m) {
