@@ -452,3 +452,18 @@ fn a_session_finds_the_jobs_of_one_name_and_none_of_another_project() {
         assert_eq!(named(name), "[]", "{name:?}");
     }
 }
+
+#[test]
+fn a_damaged_record_is_no_answer_that_there_is_no_job_of_a_name() {
+    let session = Session::new();
+    ended(&session, "j00000001", "demo");
+    let damaged = ended(&session, "j00000002", "other");
+    fs::write(damaged.folder(&session.computer).join("job.json"), "{").expect("a half record");
+    // A job that has the name is found all the same.
+    assert_eq!(session.look(false, "named", "theirs").expect("the ids"), r#"["j00000001"]"#);
+    let why = session.look(false, "named", "mine").expect_err("nobody knows").to_string();
+    for words in ["j00000002", "damaged", "The person looks what runs there", "removes the folder jobs/j00000002"] {
+        assert!(why.contains(words), "{words}: {why}");
+    }
+    assert!(!why.contains("other") && !why.contains(session.path("state").to_str().expect("a path")), "{why}");
+}

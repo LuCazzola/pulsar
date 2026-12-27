@@ -26,6 +26,21 @@ struct Memory {
     ends: Cell<Option<Ends>>,
     /// GitHub refuses each write that names a job.
     deaf: Cell<bool>,
+    /// What gets lost at each start of a job, and whether the runner then answers no question about a name.
+    lost: Cell<Option<Lost>>,
+    mute: Cell<bool>,
+}
+
+/// An answer to a start that does not say what came of it, or a request that never reached the runner.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Lost {
+    /// No answer that can be read, and the job is in the queue.
+    Answer,
+    /// No answer that can be read, and no job.
+    All,
+    /// The runner says that it failed, in words that do not say that the job is there.
+    Name,
+    NeverAsked,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -85,9 +100,14 @@ impl Book for Memory {
         Ok(())
     }
 
-    fn start_job(&self, form: &Form, sha: &str, tag: &str) -> Result<Started> {
+    fn start_job(&self, form: &Form, sha: &str, tag: &str) -> std::result::Result<Started, No> {
         if let Some(why) = self.refuses.borrow().clone() {
-            return fail(why);
+            return Err(No::Refused(why));
+        }
+        match self.lost.get() {
+            Some(Lost::All) => return Err(No::Unknown(Fault::new("no answer from the runner"))),
+            Some(Lost::NeverAsked) => return Err(No::NotAsked(Fault::new("the request was not written"))),
+            _ => {}
         }
         assert!(self.ends.get() != Some(Ends::BeforeTheJob), "the session is cut");
         let mut jobs = self.jobs.borrow_mut();
@@ -96,10 +116,17 @@ impl Book for Memory {
         jobs.push((id.clone(), ran));
         self.tags.borrow_mut().push(tag.into());
         assert!(self.ends.get() != Some(Ends::AfterTheJob), "the session is cut");
-        Ok(Started { id, waits: self.full.borrow().clone() })
+        match self.lost.get() {
+            Some(Lost::Answer) => Err(No::Unknown(Fault::new("no answer from the runner"))),
+            Some(Lost::Name) => Err(No::Refused("the job is in the queue, and its name was lost".into())),
+            _ => Ok(Started { id, waits: self.full.borrow().clone() }),
+        }
     }
 
     fn named(&self, tag: &str) -> Result<Vec<String>> {
+        if self.mute.get() {
+            return fail("a record of a job is damaged");
+        }
         let (jobs, tags) = (self.jobs.borrow(), self.tags.borrow());
         Ok(jobs.iter().zip(tags.iter()).filter(|(_, one)| *one == tag).map(|((id, _), _)| id.clone()).collect())
     }
@@ -145,6 +172,8 @@ impl Stage {
             cut: Cell::new(false),
             tags: RefCell::default(),
             ends: Cell::new(None),
+            lost: Cell::default(),
+            mute: Cell::default(),
             deaf: Cell::new(false),
         };
         let stage = Stage { folder, book };
@@ -1041,4 +1070,85 @@ fn a_job_of_another_commit_or_task_or_command_is_not_taken() {
         let last = stage.last_row();
         assert_eq!((stage.head(), last.outcome, last.number), (start, Outcome::Cut, None), "{wrong}");
     }
+}
+
+/// The three starts of a job: of the start of the loop, of a try, and of its repeat. Each gets a stage that stands before it.
+fn each_start(check: impl Fn(Stage, &dyn Fn(&Stage) -> Result<String>, u32)) {
+    check(job_stage("9 tries"), &Stage::start, 0);
+    let stage = Stage::job_started("9 tries");
+    stage.write("model.txt", "3\n");
+    check(stage, &|stage| stage.again("three"), 1);
+    let stage = Stage::job_started("9 tries");
+    stage.job_try("3");
+    stage.ends("done", "3");
+    check(stage, &Stage::judge, 1);
+}
+
+#[test]
+fn a_start_whose_answer_is_lost_keeps_the_row_and_the_next_judgement_finds_the_job() {
+    each_start(|stage, start, count| {
+        let jobs = stage.book.jobs.borrow().len();
+        stage.book.lost.set(Some(Lost::Answer));
+        let said = start(&stage).expect_err("lost").to_string();
+        assert!(said.contains("a job may run") && said.contains("--judge"), "{said}");
+        let row = stage.last_row();
+        assert_eq!((row.count, row.outcome), (count, Outcome::Running));
+        assert!(row.job.starts_with('~'), "{}", row.job);
+        assert!(count == 0 || stage.head() == row.commit, "the commit of the try stays");
+        stage.book.lost.set(None);
+        assert!(stage.judge().expect("found").contains("is running"));
+        assert_eq!((stage.last_row().job, stage.book.jobs.borrow().len()), (format!("j{:08}", jobs + 1), jobs + 1));
+        stage.ends("done", "3");
+        assert!(!stage.judge().expect("judged").contains("cut"));
+    });
+}
+
+#[test]
+fn a_job_that_is_queued_while_its_name_is_lost_counts_as_started() {
+    each_start(|stage, start, _| {
+        let jobs = stage.book.jobs.borrow().len();
+        stage.book.lost.set(Some(Lost::Name));
+        let said = start(&stage).expect("the job is found");
+        assert!(said.contains(&format!("job j{:08} runs it", jobs + 1)), "{said}");
+        assert_eq!(stage.last_row().job, format!("j{:08}", jobs + 1));
+    });
+}
+
+#[test]
+fn a_lost_start_with_no_job_ends_as_a_cut_try_and_the_loop_goes_on() {
+    let stage = Stage::job_started("9 tries");
+    let start = stage.head();
+    stage.book.lost.set(Some(Lost::All));
+    stage.write("model.txt", "3\n");
+    stage.refused(stage.again("three"), "a job may run");
+    stage.book.lost.set(None);
+    assert!(stage.judge().expect("judged").contains("before a job started"));
+    assert_eq!((stage.last_row().outcome, stage.head()), (Outcome::Cut, start));
+    stage.job_try("4");
+}
+
+#[test]
+fn a_start_that_was_refused_or_never_heard_of_is_no_try() {
+    let stage = Stage::job_started("9 tries");
+    let start = stage.head();
+    stage.book.lost.set(Some(Lost::NeverAsked));
+    stage.book.mute.set(true);
+    stage.write("model.txt", "3\n");
+    stage.refused(stage.again("three"), "was not written");
+    assert_eq!((stage.head(), stage.book.rows().len()), (start, 1));
+}
+
+#[test]
+fn a_judgement_that_cannot_ask_about_a_name_changes_nothing() {
+    each_start(|stage, start, _| {
+        let jobs = stage.book.jobs.borrow().len();
+        // A refusal in clear words, and nobody can say that no job has the name.
+        *stage.book.refuses.borrow_mut() = Some("no place takes this job".into());
+        stage.book.mute.set(true);
+        stage.refused(start(&stage), "a job may run");
+        *stage.book.refuses.borrow_mut() = None;
+        let (row, head) = (stage.last_row(), stage.head());
+        stage.refused(stage.judge(), "damaged");
+        assert_eq!((stage.last_row(), stage.head(), stage.book.jobs.borrow().len()), (row, head, jobs));
+    });
 }
