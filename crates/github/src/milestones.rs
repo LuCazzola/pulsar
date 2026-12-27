@@ -518,9 +518,12 @@ pub fn fill_the_bucket(gh: &Gh) -> Result<usize> {
     Ok(left.len())
 }
 
-/// A milestone as `pulsar milestone edit` reads it.
+/// A milestone as `pulsar milestone edit` reads it: the two lines that GitHub has in bold get their keys back.
 pub fn file_of(milestone: &data::Milestone) -> String {
-    let [title, text, due, _] = words_in(milestone);
+    let [title, mut text, due, _] = words_in(milestone);
+    for (shown, key) in [("**Short name:**", "Short:"), ("**In plain words:**", "Plain:")] {
+        text = text.replacen(shown, key, 1);
+    }
     format!("# {title}\n\nDue: {}\n\n{text}\n", if due.is_empty() { "none" } else { &due })
 }
 
