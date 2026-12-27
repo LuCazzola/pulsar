@@ -249,7 +249,9 @@ impl<'a> Desk<'a> {
         match request {
             Request::Push { .. } => self.push(&now, name, &request),
             Request::Pull { branch, title, body } => self.pull(&now, &branch, &title, &body),
-            Request::Verdict { number, sha, approve, body } => self.verdict(&now, number, sha.as_deref(), approve, &body),
+            Request::Verdict { number, sha, approve, reason, body } => {
+                self.verdict(&now, number, sha.as_deref(), approve, reason.as_deref(), &body)
+            }
             Request::Merge { number } => self.merge(&now, number),
             Request::Drop { branch } => self.drop_branch(&now, &branch),
             Request::Comment { number, body } => self.comment(&now, number, &body),

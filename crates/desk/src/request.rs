@@ -32,6 +32,8 @@ pub enum Request {
         /// The commit that the reviewer named.
         sha: Option<String>,
         approve: bool,
+        /// Why a send-back is no review round.
+        reason: Option<String>,
         body: String,
     },
     Merge {
