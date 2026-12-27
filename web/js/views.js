@@ -27,7 +27,7 @@ export function sky(app, view, act) {
     h('h1', null, title.split(/(\d+)/).map((t, i) => i % 2 ? h('b', null, t) : t), title === headline(0) && moon()),
     view.paused ? dim(stops(view) ? 'Nothing starts until you resume.' : 'The agents go on when your computer has your request.') : stops(view) && dim('Your computer pauses when it has your request.'),
     view.computers.filter(m => waitsUntil(m.waits_until)).map(m => h('p', {class: 'old', key: `limit ${m.at}`}, `${view.computers.length > 1 ? `${m.name} waits` : 'The agents wait'} until ${waitsUntil(m.waits_until)}: the usage limit is reached.`)),
-    app.trouble && h('p', {class: 'old'}, `${app.trouble === 'missing' ? 'The token cannot see this project now' : word(TITLES, app.trouble) ?? TITLES.github}. You see what was known ${ago(view.written)}.`),
+    app.trouble && h('p', {class: 'old'}, `${app.trouble === 'missing' ? 'The token cannot see this project now' : word(TITLES, app.trouble) ?? TITLES.github}. You see what was known ${ago(view.written)}.${app.trouble === 'app' ? ' Open it again with its icon.' : ''}`),
     old && !app.trouble && h('p', {class: 'old'}, `Last seen ${ago(view.written)}. ${view.computer ? `The computer ${view.computer}` : 'Your computer'} may be off.`),
     app.route.tab === 'now' && view.constellations.length > 0 && trace(view.constellations, app.width, act.star)));
 }
@@ -37,7 +37,7 @@ export const welcome = app => h('header', {class: 'hello', key: 'hello'}, h('div
 const stage = app => app.phase === 'trouble' ? app.trouble : app.phase;
 const PITCH = ['Your ', h('b', null, 'agents work 24/7'), ',', h('br'), h('b', null, h('u', null, 'You')), ' stay in ', h('b', null, 'control')];
 const TITLES = {sign: PITCH, lock: PITCH, code: 'Almost there', password: 'One last step', load: 'One moment', empty: 'No project yet', strangers: 'A new computer', offline: 'No connection', missing: `No ${STATE_REPO} yet`, limit: 'GitHub asks us to wait',
-  version: 'This page is out of step', plain: 'A computer needs an update', sealed: 'Something was changed', nosecret: 'Sign in once more', github: 'GitHub does not answer', framed: 'Open this page alone'};
+  version: 'This page is out of step', plain: 'A computer needs an update', sealed: 'Something was changed', nosecret: 'Sign in once more', github: 'GitHub does not answer', app: 'The app does not answer', framed: 'Open this page alone'};
 
 export const tabs = tab => h('nav', {'aria-label': 'Views'}, h('div', {class: 'in'},
   [['now', 'Now'], ['stars', 'Constellations'], ['report', 'Report'], ['work', 'Work']].map(([id, name]) => h('a', {href: `#${id}`, 'aria-current': id === tab && 'page'}, name))));
@@ -82,7 +82,7 @@ export function late(app, view) {
     late.map(m => h('p', {key: m.at}, `${m.name} has ${m.runner}. `, since(m.runner, '0.3.20') ? 'In a terminal on it, run: ' : 'Update the pulsar plugin of the coding agent there, then run: ',
       h('code', null, since(m.runner, '0.3.20') ? 'pulsar update' : 'pulsar install'))));  // before 0.3.20, no command does both
 }
-const NOT_SENT = {offline: 'Not sent: no connection. It goes out when the connection is back.', readonly: 'Not sent: the token may read but not write. Make a new one.', limit: 'Not sent: GitHub asks us to wait. It goes out after that.', github: 'Not sent: GitHub did not take it.', nosecret: 'Not sent: this sign-in cannot seal it. Run “pulsar page” on your computer, and scan the new code.'};
+const NOT_SENT = {offline: 'Not sent: no connection. It goes out when the connection is back.', readonly: 'Not sent: the token may read but not write. Make a new one.', limit: 'Not sent: GitHub asks us to wait. It goes out after that.', github: 'Not sent: GitHub did not take it.', app: 'Not sent: the app does not answer. Open it again with its icon.', nosecret: 'Not sent: this sign-in cannot seal it. Run “pulsar page” on your computer, and scan the new code.'};
 
 // --- Questions. A tap selects a choice, and Confirm sends it. A text is possible too.
 export function needs(view) {
@@ -583,6 +583,7 @@ const HELP = {
   missing: `Set up pulsar on your computer first. If you did, your sign-in is for another repository: run “pulsar page” again, for ${STATE_REPO}.`,
   version: 'Update this page, or update pulsar on your computer.',
   framed: 'Another page shows this one inside it. That is not safe.',
+  app: 'Open it again with its icon.',
   plain: 'On that computer, run “pulsar update”, then “pulsar page”.',
   sealed: 'What is there was changed or moved, or the secret of the page was changed. After “pulsar page --new-secret”, scan the new code. If that was not you, delete your tokens on GitHub.',
   nosecret: 'On your computer, run “pulsar page”, and scan the new code.',
@@ -597,11 +598,12 @@ export const wait = (app, act) => {
 const FOUR = 340;  // the narrowest page on which four actions stand in one row
 export function foot(app, act) {
   if (!app.demo && !app.client) return null;
-  const own = app.demo ? [h('a', {href: '?'}, 'Leave it')] : app.key ? [press('Lock', act.lock), press(app.sure ? 'Tap again to forget' : 'Forget this device', act.leave)] : [press('Sign out', act.leave)];
-  const away = [!app.demo && link(TOKENS, 'Your tokens', {class: 'btn'}), link(`https://github.com/${SOURCE}`, 'GitHub', {class: 'btn'})].filter(Boolean);
+  const local = app.client?.local;
+  const own = app.demo ? [h('a', {href: '?'}, 'Leave it')] : local ? [press('Start', act.start)] : app.key ? [press('Lock', act.lock), press(app.sure ? 'Tap again to forget' : 'Forget this device', act.leave)] : [press('Sign out', act.leave)];
+  const away = [!app.demo && !local && link(TOKENS, 'Your tokens', {class: 'btn'}), link(`https://github.com/${SOURCE}`, 'GitHub', {class: 'btn'})].filter(Boolean);
   const all = [...own, ...away], fits = all.length < 4 || app.width >= FOUR;
   return h('footer', {class: 'foot', key: 'foot'}, h('div', {class: 'in'},
-    h('p', null, app.demo ? 'An example with an invented project' : ['Signed in as ', h('b', null, app.client.me)]),
+    h('p', null, app.demo ? 'An example with an invented project' : local ? 'At this computer' : ['Signed in as ', h('b', null, app.client.me)]),
     h('div', {class: 'ways'}, fits ? all : [own, menu('More actions', away)])));
 }
 

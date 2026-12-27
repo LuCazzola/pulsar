@@ -164,7 +164,8 @@ function ask(what, keys, label, {quiet, now, back, hide, at = app.state.at, move
   const p = {body, label, quiet: !!quiet, repo: app.repo, at, hide, back, phase: 'held', since: Date.now(), ...(moves && {keys: moves, to, group, asked: Date.now()})};
   app.waiting.push(p); app.sent = [...app.sent, {id: body.id}].slice(-SENT);
   sums().then(save);
-  if (quiet || now) send(p); else p.timer = setTimeout(() => send(p), HOLD);
+  // At this computer a pause or a resume acts at once: it is undone with the same switch.
+  if (quiet || now || app.client?.local && (what === 'pause' || what === 'resume')) send(p); else p.timer = setTimeout(() => send(p), HOLD);
   save(); draw();
 }
 
@@ -175,14 +176,14 @@ function send(p, last) {
   if (p.phase === 'sending' || !app.client) return;
   p.phase = 'sending'; delete p.back;
   const {client} = app, go = async () => {
-    try { await client.send(p.at, p.body.id, p.file ?? await sealed(p), last); p.phase = 'sent'; p.since = Date.now(); next(1500); } catch (e) {
+    try { await client.send(p.at, p.body.id, p.file ?? await sealed(p), last); p.phase = 'sent'; p.since = Date.now(); next(client.local ? 0 : 1500); } catch (e) {
       if (e.kind === 'token' && client === app.client) return forget(OVER);
       p.phase = 'unsent'; p.text = e.kind ?? 'github';
     }
     save(); draw();
   };
   save(); draw();
-  return last ? go() : (line = line.then(go));
+  return last || client.local ? go() : (line = line.then(go));
 }
 const flush = () => Promise.all(app.waiting.filter(p => p.phase === 'held').map(p => send(p, true)));
 
@@ -226,7 +227,7 @@ function begin({client, ends}) {
   Object.assign(app, {client, ends, fresh: null, phase: 'load', said: ''}); used = Date.now();
   app.waiting.filter(p => p.phase === 'held' || p.phase === 'sending').forEach(p => { p.phase = 'held'; send(p); });
   draw(); poll();
-  if (!app.demo) release().then(v => { app.release = v; draw(); });
+  if (!app.demo && !client.local) release().then(v => { app.release = v; draw(); });
 }
 async function unlocked({key, secret}) {
   const mine = ++turn;
@@ -247,14 +248,14 @@ async function unlocked({key, secret}) {
   }
 }
 function lock() {
-  if (app.demo || !(app.client || app.key || app.fresh || retry)) return;
+  if (app.demo || app.client?.local || !(app.client || app.key || app.fresh || retry)) return;
   save(); flush(); refuse();
 }
 function forget(said = '') { vault.clear(); refuse(said); history.replaceState(null, '', location.pathname + location.search); }
 
 // Nobody touched the page for 15 minutes: it locks. A device that slept locks when it wakes up, before it shows anything.
 let used = Date.now();
-const idle = () => Date.now() - used > IDLE && !!(app.client || app.key || app.fresh || retry) && !app.demo && (lock(), true);
+const idle = () => Date.now() - used > IDLE && !!(app.client || app.key || app.fresh || retry) && !app.demo && !app.client?.local && (lock(), true);
 const touch = () => { if (!idle()) used = Date.now(); };
 ['pointerdown', 'keydown', 'scroll', 'touchmove'].forEach(name => addEventListener(name, touch, {capture: true, passive: true}));
 setInterval(idle, 5e3);
@@ -262,6 +263,7 @@ setInterval(idle, 5e3);
 // --- What the person can do.
 const act = app.act = {
   redo: to => draw(to),
+  start() { app.client.start(); },
   go(to) { location.hash = to; },
   retry() { app.looked = 0; app.phase = 'load'; draw(); if (app.client) poll(); else retry?.(); },
   // By hand: the address that `pulsar page` gives, or that the page copied for the app on the home screen. Never a bare token.
@@ -469,4 +471,5 @@ addEventListener('pageshow', idle);
 
 const came = pulsarSignIn();
 if (window.top !== window.self) { app.phase = 'framed'; draw(); } else if (app.demo) import('./demo.js').then(d => d.connect(params.get('demo'))).then(client => begin({client}));
+else if (window.pulsarLocal) { app.wanted = window.pulsarLocal.wanted; begin({client: window.pulsarLocal}); }
 else if (came) scanned(came); else { refuse(); counts().then(n => { app.counts = n; draw(); }); }

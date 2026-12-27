@@ -269,7 +269,9 @@ fn approved(stage: &Stage, count: u64) -> Vec<Pull> {
     let held: Vec<Pull> = (9..9 + count).map(|number| Pull { mergeable: false, ..stage.work(number) }).collect();
     let all: Vec<&Pull> = held.iter().collect();
     stage.pulls(&all);
-    stage.session("reviewer", reviews(stage, &all, does));
+    for pull in &all {
+        stage.session("reviewer", reviews(stage, &[*pull], does));
+    }
     for pull in &held {
         assert_eq!(stage.sent("POST", &format!("/statuses/{}", pull.sha)).len(), 1, "#{} has no approval", pull.number);
         assert!(stage.sent("PUT", &format!("/pulls/{}/merge", pull.number)).is_empty());

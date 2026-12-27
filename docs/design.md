@@ -67,7 +67,7 @@ The program reads and writes the files of 0.3, so an update keeps everything. It
 
 | Crate | For | May import |
 |---|---|---|
-| `crates/app` | the local app: the server on this computer, its codes and sessions, its page, and what each screen shows and does. What the screen Phones asks goes to the program through a type of this crate | `crates/base`, `crates/jobs` and `crates/setup` |
+| `crates/app` | the local app: the server on this computer, its codes and sessions, its page, and what each screen shows and does. Each screen but Places and Accounts reaches the rest of pulsar through one trait, which `crates/pulsar` fills | `crates/base`, `crates/jobs` and `crates/setup` |
 | `crates/base` | the files of this computer, settings, team, routines, timers, the cache clone, what this computer accepted, the small server on this computer | no other crate of ours |
 | `crates/desk` | what the runner does on GitHub with its own token: what a session asks for, the locks of several computers, and the watch over the default branch | `crates/base`, `crates/github`, `crates/guard` and `crates/jobs` |
 | `crates/github` | issues, pull requests, runs, records, notebooks and milestones, whose word counts, the pull request of the collected work, the loop on one number, and the app: how it is made, its checks and its tokens | `crates/base` and `crates/guard` |
@@ -277,7 +277,7 @@ One GitHub App for each repository, made by the owner with `pulsar app`. Without
 - A merge is checked for role, target, the reviewer's approval of that very commit, and every check.
 - A doubt does nothing, and says why.
 
-**A review round is counted by the program.** After three, the builder asks the owner. A send-back for a conflict (`--reason conflict`) or for the CI's own failure (`--reason ci`) is none, and GitHub has to show the same, or nothing is posted. The CI is the cause when a failed check was cancelled, ran out of time or never started, or fails in the newest finished run of the target too. After five such send-backs in a row the owner is asked all the same. `pulsar pulls` says the number.
+**A review round is counted by the program.** After three, the builder asks the owner. A send-back for a conflict (`--reason conflict`) or for the CI's own failure (`--reason ci`) is none, and GitHub has to show the same, or nothing is posted. The CI is the cause when a failed check was cancelled, ran out of time or never started, or fails on the target too. There it counts where it last passed or failed on one of the target's own commits. After five such send-backs in a row the owner is asked all the same. `pulsar pulls` says the number.
 
 **A decision needs the model.** The reviewer runs the code under review in its own sandbox, and that code can leave a request too. So the desk takes a `verdict` or a `merge` only when the session guard, outside the sandbox, saw the model type that very command. It counts once, for ten minutes, and ends with the next command.
 

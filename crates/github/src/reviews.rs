@@ -7,6 +7,7 @@ use base::{Computer, Fault, Result, Table, consent, fail, tables};
 use guard::role::touches;
 use guard::trust::{Account, Standing};
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::data::{self, CheckRun, Comment, Pull, Status};
@@ -23,6 +24,8 @@ const SPARED: &str = "<!-- pulsar-spared ";
 /// So many review rounds, or so many send-backs in a row that are none, and the owner is asked.
 const ROUNDS: usize = 3;
 const SPARED_IN_A_ROW: usize = 5;
+/// So many of the target's own commits are read for where a check last passed or failed.
+const TARGET_COMMITS: usize = 10;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Checks {
@@ -74,14 +77,19 @@ pub fn checks_for(github: &impl Asks, policy: &Policy, sha: &str) -> Result<Chec
 }
 
 fn checks(github: &impl Asks, policy: Option<&Policy>, sha: &str) -> Result<Checks> {
+    let (runs, now): (Vec<CheckRun>, _) = of_commit(github, policy, sha)?;
+    Ok(Checks::of(&runs, &now))
+}
+
+/// The check runs and the statuses of one commit, without the runs that a stranger started.
+fn of_commit<R: DeserializeOwned>(github: &impl Asks, policy: Option<&Policy>, sha: &str) -> Result<(Vec<R>, Vec<Status>)> {
     let now: Vec<Status> = github.all_under(&format!("/commits/{sha}/status"), "statuses")?;
     let found: Vec<Value> = github.all_under(&format!("/commits/{sha}/check-runs"), "check_runs")?;
     // A check names its suite, and a workflow run says who started the suite and from where.
     let suite = |check: &Value| check["check_suite"]["id"].as_u64();
     let strange = if found.iter().any(|check| suite(check).is_some()) { strange_suites(github, policy, sha)? } else { BTreeSet::new() };
     let ours = found.into_iter().filter(|check| suite(check).is_none_or(|id| !strange.contains(&id)));
-    let runs: Vec<CheckRun> = data::read(ours.collect::<Vec<_>>().into(), "/check-runs")?;
-    Ok(Checks::of(&runs, &now))
+    Ok((data::read(ours.collect::<Vec<_>>().into(), "/check-runs")?, now))
 }
 
 /// The check suites of the workflow runs that a pull request from a fork, or one of a stranger, started on this commit.
@@ -165,25 +173,14 @@ fn ends_of(github: &impl Asks, policy: &Policy, sha: &str) -> Result<Vec<(String
         status: String,
         conclusion: Option<String>,
     }
-    #[derive(Deserialize)]
-    struct Posted {
-        context: String,
-        state: String,
-    }
-    let posted: Vec<Posted> = github.all_under(&format!("/commits/{sha}/status"), "statuses")?;
-    let found: Vec<Value> = github.all_under(&format!("/commits/{sha}/check-runs"), "check_runs")?;
-    let suite = |check: &Value| check["check_suite"]["id"].as_u64();
-    let strange =
-        if found.iter().any(|check| suite(check).is_some()) { strange_suites(github, Some(policy), sha)? } else { BTreeSet::new() };
-    let ours = found.into_iter().filter(|check| suite(check).is_none_or(|id| !strange.contains(&id)));
-    let runs: Vec<Named> = data::read(ours.collect::<Vec<_>>().into(), "/check-runs")?;
+    let (runs, posted): (Vec<Named>, _) = of_commit(github, Some(policy), sha)?;
     let runs = runs.into_iter().map(|run| (run.name, (run.status == "completed").then(|| run.conclusion.unwrap_or_default())));
     let posted = posted.into_iter().filter(|one| one.context != REVIEW);
     Ok(runs.chain(posted.map(|one| (one.context, (one.state != "pending").then_some(one.state)))).collect())
 }
 
 /// Whether checks of `sha` failed, and each for the CI's own reasons: it was cancelled, ran out of time or never started, or
-/// the check of its name fails in the newest finished run of `target` too. While a check still runs, nobody knows.
+/// the check of its name fails on `target` too, where it last passed or failed. While a check still runs, nobody knows.
 pub fn failed_by_the_ci(github: &impl Asks, policy: &Policy, sha: &str, target: &str) -> Result<bool> {
     const PASSED: [&str; 3] = ["success", "neutral", "skipped"];
     let ends = ends_of(github, policy, sha)?;
@@ -196,24 +193,37 @@ pub fn failed_by_the_ci(github: &impl Asks, policy: &Policy, sha: &str, target: 
         return Ok(false);
     }
     let own = failed.filter(|(_, end)| !matches!(end.as_deref(), Some("cancelled" | "timed_out" | "startup_failure")));
-    let own: Vec<&String> = own.map(|(name, _)| name).collect();
-    if own.is_empty() {
+    let mut open: BTreeSet<&String> = own.map(|(name, _)| name).collect();
+    if open.is_empty() {
         return Ok(true);
+    }
+    #[derive(Deserialize)]
+    struct Parent {
+        sha: String,
     }
     #[derive(Deserialize)]
     struct Commit {
         sha: String,
+        #[serde(default)]
+        parents: Vec<Parent>,
     }
-    let newest: Vec<Commit> = github.get(&format!("/commits?sha={}&per_page=10", quoted(target)))?;
-    for commit in newest {
+    // The list also holds what came in with each merge. The target's own commits are those that first parents lead to.
+    let listed: Vec<Commit> = github.get(&format!("/commits?sha={}&per_page=50", quoted(target)))?;
+    let mut next = listed.first();
+    for _ in 0..TARGET_COMMITS {
+        let Some(commit) = next.filter(|_| !open.is_empty()) else { break };
         let there = ends_of(github, policy, &commit.sha)?;
-        let finished = there.iter().all(|(_, end)| end.is_some())
-            && there.iter().any(|(_, end)| matches!(end.as_deref(), Some("success" | "failure")));
-        if finished {
-            return Ok(own.iter().all(|name| there.iter().any(|(other, end)| other == *name && end.as_deref() == Some("failure"))));
+        // A check that runs, was cancelled or is not there says nothing: an older commit does.
+        let said = |name: &String, words: &[&str]| {
+            there.iter().any(|(other, end)| other == name && end.as_deref().is_some_and(|end| words.contains(&end)))
+        };
+        if open.iter().any(|name| !said(name, &["failure"]) && said(name, &PASSED[..2])) {
+            return Ok(false);
         }
+        open.retain(|name| !said(name, &["failure"]));
+        next = commit.parents.first().and_then(|parent| listed.iter().find(|one| one.sha == parent.sha));
     }
-    Ok(false)
+    Ok(open.is_empty())
 }
 
 /// The newest review status of a commit. Only this list says who posted a status.

@@ -169,9 +169,7 @@ impl Stage {
         let mut all = Vec::new();
         for pull in pulls {
             let (number, sha) = (pull.number, &pull.sha);
-            let one = json!({"number": number, "node_id": format!("P_{number}"), "title": "x", "user": pull.user, "state": "open", "draft": false,
-                             "labels": [], "html_url": format!("https://x/{number}"), "mergeable": pull.mergeable, "changed_files": 1, "merged": false,
-                             "head": {"ref": pull.branch, "sha": sha, "repo": {"id": pull.from}}, "base": {"ref": pull.base, "repo": {"id": 10}}});
+            let one = as_github_has_it(pull);
             self.answers(&format!("/pulls/{number}"), one.clone());
             self.answers(&format!("/commits/{sha}/pulls"), json!([one]));
             let runs = match pull.check {
@@ -854,6 +852,14 @@ fn a_decision_is_typed_by_the_reviewer_and_counts_once() {
     reviewer.refused(&verdict(&good, false), "nobody typed this decision");
 }
 
+/// An open pull request as GitHub has it.
+fn as_github_has_it(pull: &Work) -> Value {
+    let (number, sha) = (pull.number, &pull.sha);
+    json!({"number": number, "node_id": format!("P_{number}"), "title": "x", "user": pull.user, "state": "open", "draft": false,
+           "labels": [], "html_url": format!("https://x/{number}"), "mergeable": pull.mergeable, "changed_files": 1, "merged": false,
+           "head": {"ref": pull.branch, "sha": sha, "repo": {"id": pull.from}}, "base": {"ref": pull.base, "repo": {"id": 10}}})
+}
+
 /// A comment as GitHub has it, from long ago.
 fn comment_of(user: Value, body: &str) -> Value {
     json!({"node_id": "C", "user": user, "body": body, "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z",
@@ -925,7 +931,9 @@ impl<'s> SentBack<'s> {
         self.reviewer.types("verdict", 9, false, &[&self.work.sha]);
         let mut request = verdict(&self.work, false);
         request["reason"] = json!(reason);
-        request["body"] = json!("1. It fails.\n\n## General rule\n\nEach empty input is refused.");
+        // Only a review round names a general rule: a send-back with a reason asks for none, also after a round.
+        let rule = if reason.is_none() { "\n\n## General rule\n\nEach empty input is refused." } else { "" };
+        request["body"] = json!(format!("1. It fails.{rule}"));
         request
     }
 
@@ -981,6 +989,11 @@ fn a_conflict_uses_up_no_review_round() {
         pull.send(Some("conflict"));
     }
     assert_eq!(pull.rounds(), ", rounds: 1");
+    // A stranger's comment with the marker changes no count.
+    let named = "c".repeat(40);
+    stage.answers(&format!("/commits/{named}/statuses"), json!([{"context": "pulsar/review", "state": "failure", "creator": bot()}]));
+    pull.comments.push(comment_of(stranger(), &format!("<!-- pulsar-spared {named} -->")));
+    assert_eq!(pull.rounds(), ", rounds: 1");
     pull.send(Some("conflict"));
     assert_eq!(pull.rounds(), ", rounds: 1, ask the owner");
 }
@@ -996,6 +1009,11 @@ fn a_reason_that_github_does_not_show_is_refused() {
     refused(&pull, "conflict", "has no conflict");
     refused(&pull, "taste", "`conflict` or `ci`");
     refused(&pull, "ci", "a review round");
+    let unknown = pull.asks(Some("conflict"));
+    let mut one = as_github_has_it(&pull.work);
+    one["mergeable"] = Value::Null;
+    stage.answers("/pulls/9", one);
+    pull.reviewer.refused(&unknown, "try again");
     let mut approval = pull.asks(Some("conflict"));
     approval["approve"] = json!(true);
     pull.reviewer.types("verdict", 9, true, &[&pull.work.sha]);
@@ -1006,7 +1024,12 @@ fn a_reason_that_github_does_not_show_is_refused() {
         let all: Vec<Value> = all.iter().map(|(name, status, end)| json!({"name": name, "status": status, "conclusion": end})).collect();
         stage.answers(&format!("/commits/{sha}/check-runs"), json!({"check_runs": all}));
     };
-    stage.answers("/commits", json!([{"sha": "a".repeat(40)}, {"sha": "b".repeat(40)}]));
+    // The target's own commits, each with its parents. The list of GitHub also has what came in with a merge: here `m`.
+    let commit = |sha: &str, parents: &[&str]| {
+        let parents: Vec<Value> = parents.iter().map(|one| json!({"sha": one.repeat(40)})).collect();
+        json!({"sha": sha.repeat(40), "parents": parents})
+    };
+    stage.answers("/commits", json!([commit("a", &["b"]), commit("b", &[])]));
     runs(&"a".repeat(40), &[("linux", "in_progress", "")]);
     runs(&"b".repeat(40), &[("linux", "completed", "failure"), ("arm", "completed", "success")]);
     for own in [
@@ -1027,6 +1050,31 @@ fn a_reason_that_github_does_not_show_is_refused() {
         pull.work.sha = stage.on_github(&pull.work.branch, &format!("src/{}.py", theirs.len()));
     }
     assert_eq!(stage.sent("PATCH", "/issues/9").pop(), Some(json!({"labels": ["changes-requested"]})));
+
+    // A cancelled job says nothing about its check: an older run of the target does.
+    let failed = [("linux", "completed", "failure")];
+    runs(&"a".repeat(40), &[("linux", "completed", "cancelled"), ("arm", "completed", "success")]);
+    runs(&"b".repeat(40), &[("linux", "completed", "failure")]);
+    let request = pull.asks(Some("ci"));
+    runs(&pull.work.sha, &failed);
+    assert!(pull.reviewer.does(&request).contains("no review round"));
+
+    // A commit of another branch is no run of the target: it neither spares a round nor hides a red target.
+    stage.answers("/commits", json!([commit("d", &["e", "f"]), commit("f", &[]), commit("e", &[])]));
+    runs(&"d".repeat(40), &[("linux", "completed", "cancelled")]);
+    let on = |theirs: &str, merged: &str| {
+        runs(&"e".repeat(40), &[("linux", "completed", theirs)]);
+        runs(&"f".repeat(40), &[("linux", "completed", merged)]);
+    };
+    pull.work.sha = stage.on_github(&pull.work.branch, "src/green.py");
+    on("success", "failure");
+    let request = pull.asks(Some("ci"));
+    runs(&pull.work.sha, &failed);
+    pull.reviewer.refused(&request, "a review round");
+    on("failure", "success");
+    let request = pull.asks(Some("ci"));
+    runs(&pull.work.sha, &failed);
+    assert!(pull.reviewer.does(&request).contains("no review round"));
 }
 
 /// With listed security work, a send-back of a task with attack cases names the line that fails, or posts nothing.

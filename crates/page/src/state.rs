@@ -20,7 +20,7 @@ use crate::goal;
 use crate::jobs_view;
 use jobs::names::Leaving;
 
-use crate::known::{Known, Task};
+use crate::known::{self, Known, Task};
 use crate::plain::{LINE, capital};
 use crate::report::{self, run_line};
 use crate::store::{Kept, Store};
@@ -127,6 +127,19 @@ pub fn build(computer: &Computer, repo: &str, full: &str, known: &Known, depth: 
     // Only while it waits: the page hides it once the moment passed. A note that cannot be read is told by the run.
     if let Ok(Some(until)) = agent::named("").and_then(|agent| limit::until(computer, &agent.account(computer, repo)?)) {
         state["waits_until"] = until.to_string().into();
+    }
+    Ok(state)
+}
+
+/// The state of one repository for the person at this computer, from what GitHub said last. It asks GitHub nothing, and it
+/// needs no page for phones.
+pub fn here(computer: &Computer, repo: &str) -> Result<Value> {
+    let full = routines::full_name(&routines::address_of(computer, repo)?);
+    let mut state = build(computer, repo, &full, &known::last(computer, repo).0, Depth::Whole)?;
+    let now = trouble::time(Timestamp::now());
+    state["written"] = json!(now);
+    for one in state["computers"].as_array_mut().into_iter().flatten() {
+        one["seen"] = json!(now);
     }
     Ok(state)
 }
