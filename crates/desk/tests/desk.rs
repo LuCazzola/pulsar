@@ -734,6 +734,14 @@ fn a_pull_request_goes_into_the_target_with_its_issue_and_its_effect() {
     stage.git("run/work", &["commit", "-q", "-m", "both"]);
     stage.git("run/work", &["push", "-q", "origin", &format!("HEAD:refs/heads/{ci}")]);
     session.refused(&pull(&ci, BODY), "goes alone");
+    // So does an action of the repository, which a workflow runs.
+    let action = format!("{MINE}/action");
+    stage.commits(&action, ".github/actions/build/action.yml");
+    stage.write("src/a.py", "y\n");
+    stage.git("run/work", &["add", "src/a.py"]);
+    stage.git("run/work", &["commit", "-q", "-m", "both again"]);
+    stage.git("run/work", &["push", "-q", "origin", &format!("HEAD:refs/heads/{action}")]);
+    session.refused(&pull(&action, BODY), "goes alone");
 
     assert!(session.does(&pull(&mine, BODY)).contains("is open"));
     assert!(stage.sent("PATCH", "/pulls/8").is_empty(), "the stranger's text stays");
