@@ -183,7 +183,7 @@ impl Doing {
 /// After it, GitHub is asked again who wrote an issue: a stranger can change it later.
 const AUTHOR_SECONDS: f64 = 300.0;
 /// What a person runs, never an agent.
-const OWNER_COMMANDS: [&str; 19] = [
+const OWNER_COMMANDS: [&str; 20] = [
     "milestone",
     "approve",
     "app",
@@ -203,6 +203,7 @@ const OWNER_COMMANDS: [&str; 19] = [
     "publish",
     "accept",
     "place",
+    "open",
 ];
 /// What may stand in one command with a verdict: none of them starts a program of the working copy.
 const BESIDE_A_DECISION: [&str; 7] = ["cd", "cat", "echo", "printf", "mkdir", "head", "tail"];
@@ -904,6 +905,8 @@ mod owner_commands {
             "pulsar update --ba",
             "/home/a/.local/share/pulsar/bin/versions/0.4.0-0123456789ab/bin/pulsar update --back",
             "cd /tmp && env pulsar install",
+            "pulsar open",
+            "cd /tmp && /home/a/.local/share/pulsar/bin/pulsar open --serve",
         ] {
             let asked = Asked { call: Call::Command(command.into()), cwd: None, unasked: true };
             let refused = check(&asked, &given).expect_err(command);

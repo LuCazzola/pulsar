@@ -14,6 +14,7 @@ pub mod computer;
 pub mod consent;
 pub mod constellations;
 pub mod copies;
+pub mod door;
 pub mod fault;
 pub mod files;
 pub mod github;

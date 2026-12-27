@@ -32,6 +32,8 @@ mod state;
 mod stops;
 mod update;
 
+#[path = "../found/app.rs"]
+mod app;
 #[path = "../found/attack_install.rs"]
 mod attack_install;
 #[path = "../found/boxes.rs"]

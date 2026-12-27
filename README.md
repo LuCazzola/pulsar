@@ -126,6 +126,7 @@ In a terminal, in the repo's folder. `pulsar --help` lists the rest.
 
 | Command | Does |
 |---|---|
+| `pulsar open` | Opens the [local app](docs/app.md) in your browser |
 | `pulsar status`, `pulsar list` | The settings in use; every constellation with its next start |
 | `pulsar milestone way <number>` | Changes the branch of a goal, where it goes next, and when you are asked to merge |
 | `pulsar set <name>.<key> <value>` | Changes a setting on this computer only, such as `builder.model opus` or `dev-squad.enabled off` |

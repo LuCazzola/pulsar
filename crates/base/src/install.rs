@@ -57,7 +57,8 @@ pub fn install(computer: &Computer) -> Result<()> {
         put(computer, &program).map_err(|fault| Fault::new(format!("nothing is installed: {fault}")))?;
         computer.tell(format!("installed {}, version {}, from {}", installed.display(), Version::mine(), me.display()));
     }
-    link_for_terminal(computer)
+    link_for_terminal(computer)?;
+    menu_entry(computer)
 }
 
 /// `pulsar update`: the coding agent updates its plugin, and what that plugin brings becomes the installed program.
@@ -144,7 +145,8 @@ fn take(computer: &Computer, release: &Release, here: &Version, fetch: Fetch) ->
             }
         }
     }
-    link_for_terminal(computer)
+    link_for_terminal(computer)?;
+    menu_entry(computer)
 }
 
 /// The newest release that a plugin names. A file that cannot be read is a fault when it should be newer than `here`.
@@ -404,6 +406,47 @@ pub fn in_terminal(computer: &Computer) -> Option<PathBuf> {
     let link = folder_for_terminal(computer).join("pulsar");
     (link.is_symlink() && claude_code::same(&link, &computer.installed())).then_some(link)
 }
+
+/// The line by which an entry of the app menu is known as pulsar's own.
+const OURS: &str = "X-Pulsar=app";
+
+/// The icon in the app menu, which opens the local app. Each install writes the same two files again.
+fn menu_entry(computer: &Computer) -> Result<()> {
+    let data = variable("XDG_DATA_HOME").map(PathBuf::from).filter(|folder| folder.is_absolute());
+    let data = data.unwrap_or_else(|| computer.home.join(".local/share"));
+    let entry = data.join("applications/pulsar.desktop");
+    let there = fs::symlink_metadata(&entry).is_ok();
+    if there && !fs::read_to_string(&entry).is_ok_and(|text| text.lines().any(|line| line == OURS)) {
+        computer.tell(format!("{} is not of pulsar, so it stays: the app menu gets no icon", entry.display()));
+        return Ok(());
+    }
+    // A quoted word of `Exec` takes a `\` before these, and the file reads each `\` once more.
+    let mut program = String::new();
+    for sign in computer.installed().to_string_lossy().chars() {
+        match sign {
+            '"' | '`' | '$' => program.extend(["\\\\", &sign.to_string()]),
+            '\\' => program.push_str("\\\\\\\\"),
+            '%' => program.push_str("%%"),
+            _ => program.push(sign),
+        }
+    }
+    let text = format!(
+        "[Desktop Entry]\nType=Application\nName=Pulsar\nComment=Agents that work alone\nExec=\"{program}\" open\n\
+         Icon=pulsar\nTerminal=false\nCategories=Development;\n{OURS}\n"
+    );
+    for (file, text) in [(data.join("icons/hicolor/scalable/apps/pulsar.svg"), ICON), (entry, text.as_str())] {
+        let folder = file.parent().ok_or_else(|| Fault::at(&file, "is no file"))?;
+        fs::create_dir_all(folder).map_err(|error| Fault::at(folder, error))?;
+        files::write_whole(&file, text)?;
+    }
+    Ok(())
+}
+
+/// A star with its two beams.
+const ICON: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 64 64\">\
+    <rect width=\"64\" height=\"64\" rx=\"14\" fill=\"#171a2e\"/>\
+    <path d=\"M14 54 50 10\" stroke=\"#8f9cff\" stroke-width=\"4\" stroke-linecap=\"round\"/>\
+    <circle cx=\"32\" cy=\"32\" r=\"11\" fill=\"#fff\"/></svg>\n";
 
 /// Only a session of a coding agent has the plugin's folder on its PATH. A terminal finds the command through a link in a
 /// folder of the person's PATH.

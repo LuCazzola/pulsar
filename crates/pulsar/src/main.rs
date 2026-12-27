@@ -6,6 +6,7 @@ mod doctor;
 mod guards;
 mod hook;
 mod job;
+mod local;
 mod login_test;
 mod on_github;
 mod page;
@@ -91,6 +92,12 @@ enum Command {
         pr: u64,
         #[arg(default_value = "")]
         repo: String,
+    },
+    /// Open the local app in the browser of this computer
+    Open {
+        /// What `open` starts in the background
+        #[arg(long, hide = true)]
+        serve: bool,
     },
     /// Show the routines, their time and their last result
     List,
@@ -387,6 +394,11 @@ fn run(computer: &Arc<Computer>, command: Command) -> Result<ExitCode> {
         Command::Update { back: true, .. } => install::back(computer)?.ends(),
         Command::Update { after: true, .. } => update::after(computer)?.ends(),
         Command::Update { .. } => install::update(computer, &download::file, release::KEYS)?.ends(),
+        Command::Open { .. } if base::computer::in_session_of_an_agent() => {
+            return fail("`pulsar open` is the owner's; an agent session does not run it");
+        }
+        Command::Open { serve: true } => local::serve(computer)?.ends(),
+        Command::Open { serve: false } => local::open(computer)?.ends(),
         Command::Team { action: Team::Save { file, repo } } => team::save(computer, &file, &repo)?.ends(),
         Command::Team { action: Team::Take { file } } => team::take(computer, &file)?.ends(),
         Command::Compare(compare) => update::compare(computer, &compare)?.ends(),
