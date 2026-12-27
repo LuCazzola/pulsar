@@ -12,6 +12,7 @@ use github::labels::Labels;
 use github::trust::Whose;
 use github::unblock::{Waiting, release};
 use github::{Asks, Policy};
+use guard::session::{CHORES, Goal};
 use guard::strict::{self, Chosen};
 use guard::trust::Standing;
 use serde::Deserialize;
@@ -97,7 +98,10 @@ pub fn close_merged(project: &Project) -> Vec<String> {
         let mut closed: Vec<Pull> = now.hands.github().get("/pulls?state=closed&sort=updated&direction=desc&per_page=100")?;
         closed.retain(|pull| pull.merged_at.is_some());
         lines = close(&now, &closed, false)?;
-        lines.extend(unqueue_unjudged(&now)?);
+        // A fault here is told as its own: the merged tasks are closed by then.
+        if let Err(fault) = unqueue_unjudged(&now, &mut lines) {
+            lines.push(format!("the queue was not checked: {}", cut(fault.first_line(), 160)));
+        }
         Ok(())
     };
     if let Err(fault) = each() {
@@ -175,10 +179,10 @@ pub(crate) fn close(now: &Now, merged: &[Pull], just_now: bool) -> Result<Vec<St
 
 /// Take each ready task of the agents out of the queue whose text the guard would not have queued. The guard judges a call
 /// before it runs, and the same command can write the file of a new issue after that. So the text that GitHub has counts.
-fn unqueue_unjudged(now: &Now) -> Result<Vec<String>> {
-    let mut lines = Vec::new();
+/// `lines` hears of each one as it leaves.
+fn unqueue_unjudged(now: &Now, lines: &mut Vec<String>) -> Result<()> {
     if now.project.is_paused() {
-        return Ok(lines);
+        return Ok(());
     }
     let github = now.hands.github();
     let azimuth = now.clone.text(".skills/azimuth/azimuth.toml")?;
@@ -193,34 +197,53 @@ fn unqueue_unjudged(now: &Now) -> Result<Vec<String>> {
     let constellation: Chosen =
         STRICT.iter().filter_map(|(key, _)| Some((key.to_string(), now.project.routine.0.get(*key)?.as_str()?.to_string()))).collect();
     for issue in queued {
-        let Some(lacks) = lacks(issue, &constellation) else { continue };
+        let Some((why, way)) = lacks(issue, &constellation) else { continue };
         let number = issue.number;
-        let body = format!("This task left the queue, because {lacks}. Write that into its text, then queue it again.");
+        let body = format!("This task left the queue, because {why}. {way}, then queue it again.");
         // The comment comes first: a second try after a cut line finds it.
         let comments: Vec<Comment> = github.all(&format!("/issues/{number}/comments"))?;
         if comments.last().is_none_or(|last| last.text() != body) {
             github.post(&format!("/issues/{number}/comments"), &json!({"body": body}))?;
         }
         github.patch(&format!("/issues/{number}"), &json!({"labels": labels.moved(&issue.label_names(), "needs-triage")}))?;
-        lines.push(format!("#{number} left the queue: {lacks}"));
+        lines.push(format!("#{number} left the queue: {why}"));
     }
-    Ok(lines)
+    Ok(())
 }
 
-/// What the text of a queued task lacks, as far as the guard asks each new one. A milestone with a line that cannot be read
-/// sets nothing here.
-fn lacks(issue: &Issue, constellation: &Chosen) -> Option<&'static str> {
+/// What a queued task of the agents lacks, and what to do, by the rules that the guard has for a claim.
+fn lacks(issue: &Issue, constellation: &Chosen) -> Option<(String, &'static str)> {
     let body = issue.body.as_deref().unwrap_or("").replace("\r\n", "\n");
+    // GitHub does not tell a text that was emptied from one that was never there, and nobody can build either.
+    if body.trim().is_empty() {
+        return Some(("it has no text".into(), "Write its text"));
+    }
+    let goal = issue.milestone.as_ref().map(|one| {
+        let (kind, login) = one.creator.as_ref().map_or(("", ""), |by| (by.kind.as_str(), by.login.as_str()));
+        Goal { title: &one.title, kind, login, description: one.description.as_deref().unwrap_or("") }
+    });
+    let unread = |fault: String| (format!("the text of its milestone has a line that cannot be read: {fault}"), "Correct that line");
+    if let Some(goal) = goal.as_ref().filter(|_| !issue.label_names().contains(&CHORES)) {
+        match goal.takes(&body, constellation) {
+            Ok(true) => {}
+            Ok(false) => {
+                let why = "the finish line of its milestone is closed, and its text proves no \"Done when\" line of it";
+                return Some((why.into(), "Write a line `Proves: <the first words of that line>` into its text"));
+            }
+            Err(fault) => return Some(unread(fault)),
+        }
+    }
     if !strict::has_attacks(&body) || !strict::attack_numbers(&body).is_empty() {
         return None;
     }
-    let milestone = issue.milestone.as_ref().and_then(|one| {
-        let by = one.creator.as_ref();
-        let (kind, login) = by.map_or(("", ""), |by| (by.kind.as_str(), by.login.as_str()));
-        strict::set_by(kind, login, one.description.as_deref().unwrap_or("")).ok()
-    });
-    (strict::SECURITY.holds(&milestone.unwrap_or_default(), constellation).0 == "listed")
-        .then_some("it has attack cases, security work is listed here, and they are no numbered list (`1. ...`)")
+    let chosen = match goal.map(|goal| goal.chosen()).transpose() {
+        Ok(chosen) => chosen.unwrap_or_default(),
+        Err(fault) => return Some(unread(fault)),
+    };
+    (strict::SECURITY.holds(&chosen, constellation).0 == "listed").then(|| {
+        let why = "it has attack cases, security work is listed here, and they are no numbered list (`1. ...`)";
+        (why.into(), "Write that list into its text")
+    })
 }
 
 /// False when a person opened it again after the merge: it stays theirs.

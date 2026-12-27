@@ -176,6 +176,33 @@ fn a_queued_task_whose_text_no_call_showed_is_not_claimed() {
     session.check_commands(&[(Refused, claim), (Refused, by_api), (Passes, "gh issue edit 5 --add-label note")]);
     world.github.answer("GET /repos/acme/demo/issues/5", 200, issue("## Attack cases\n\n1. a write is refused\n"));
     session.check_commands(&[(Passes, claim), (Passes, by_api), (Refused, "gh api graphql -f query=x")]);
+
+    // A task of the agents has a text, and proves a line of a closed finish line.
+    let goal = json!({"number": 3, "title": "Rust", "state": "open", "description": "## Done when\n- the list is sorted fast\n",
+                      "creator": {"login": "acme", "id": 1, "type": "User"}});
+    world.github.answer("GET /repos/acme/demo/milestones/3", 200, goal);
+    let agents = |body: &str, label: &str| {
+        let mut one = issue(body);
+        one["labels"] = json!([{"name": "ready-for-agent"}, {"name": label}]);
+        one["user"] = json!({"login": format!("{}[bot]", contract::github::APP), "id": 4242, "type": "Bot"});
+        one["milestone"] = json!({"number": 3, "title": "Rust"});
+        one
+    };
+    for (body, label, expected) in [
+        ("Sort the list.", "bug", Refused),
+        ("Sort the list.\n\nProves: the list is sorted fast", "bug", Passes),
+        ("", "chores", Refused),
+        // The task that the runner makes of small ones proves no line.
+        ("Small tasks of this milestone.", "chores", Passes),
+    ] {
+        world.github.answer("GET /repos/acme/demo/issues/5", 200, agents(body, label));
+        session.check_commands(&[
+            (expected, claim),
+            (expected, by_api),
+            (Passes, "gh issue edit 5 --add-label note"),
+            (Refused, "gh api graphql -f query=x"),
+        ]);
+    }
 }
 
 /// The review of #210: a value in a word of its own, behind a long option, is not the program that runs.
