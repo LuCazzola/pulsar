@@ -326,7 +326,24 @@ fn note_path(computer: &Computer, id: &str) -> PathBuf {
     computer.state.join("active").join(format!("{id}.json"))
 }
 
+/// The record of a run that died and left its note. None for one that died after it wrote its own.
+fn record_the_end(computer: &Computer, id: &str, note: &Table) -> Result<()> {
+    let started = tables::text(note, "started");
+    if last(computer, id).ok().flatten().is_some_and(|record| record.text("started") == started) {
+        return Ok(());
+    }
+    write_stop(computer, id, &[ENDED_OUTSIDE.into()], Outcome::Error).map(drop)
+}
+
+/// The caller is the run, and holds the lock of its constellation. So a note of another process is that of a run that
+/// died: its record comes first, because this note takes its place.
 pub fn write_note(computer: &Computer, id: &str, note: &Note) -> Result<()> {
+    if let Some(left) = read_note(&note_path(computer, id)).ok().flatten() {
+        let process = serde_json::from_value::<Process>(Value::Object(left.clone()));
+        if process.is_ok_and(|process| !process.lives()) {
+            record_the_end(computer, id, &left)?;
+        }
+    }
     let mut written = serde_json::to_value(note).unwrap_or_default();
     if let Value::Object(written) = &mut written {
         let (Way::Start { since, .. } | Way::Restless { since, .. }) = &note.way;
@@ -425,8 +442,9 @@ pub fn active(computer: &Computer, routine: &Routine) -> Result<Option<Table>> {
         Err(_) => Ok(None),
         Ok(Some(_held)) => {
             // Nobody holds the constellation. When the note is gone, another reader was here first and told it.
+            let written = read_note(&note).ok().flatten().unwrap_or_default();
             if fs::remove_file(&note).is_ok() {
-                write_stop(computer, id, &[ENDED_OUTSIDE.into()], Outcome::Error)?;
+                record_the_end(computer, id, &written)?;
             }
             Ok(None)
         }
