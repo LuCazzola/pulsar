@@ -375,7 +375,7 @@ impl Attempt<'_> {
             questions: &questions,
             command_minutes,
             ends: &ends.map_err(|error| Fault::new(format!("this computer's clock: {error}")))?,
-            ranking: &if self.start.preference.instead { String::new() } else { goals.ranking() },
+            ranking: &if self.start.preference.order.is_some() { String::new() } else { goals.ranking() },
         };
         let fit = Fit::of(agent.as_ref())?;
         let _measuring = Measuring::of(around, limits, MEASURE)?;

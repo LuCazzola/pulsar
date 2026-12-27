@@ -947,11 +947,24 @@ fn looks(world: &World, count: usize) {
 
 /// A run whose builder holds its task until the file `go`, and a copy beside it that finds `issues` on GitHub.
 fn beside_a_run(issues: impl Fn(&Stage) -> Vec<Value>) -> (Stage, Running, Running) {
-    beside_a_run_of("first = [\"planner\"]\n[branches.build]\nagents = [\"builder\"]\n", &config(), "1", issues)
+    beside_a_run_of(PLANS_AND_BUILDS, &config(), "1", issues)
 }
+
+const PLANS_AND_BUILDS: &str = "first = [\"planner\"]\n[branches.build]\nagents = [\"builder\"]\n";
 
 /// The same with a constellation and settings of the case, and with `look` seconds between two looks of the copy.
 fn beside_a_run_of(table: &str, settings: &str, look: &str, issues: impl Fn(&Stage) -> Vec<Value>) -> (Stage, Running, Running) {
+    beside_a_preferring_run("Export the list", table, settings, look, issues)
+}
+
+/// The same, where the first run prefers `wish`.
+fn beside_a_preferring_run(
+    wish: &str,
+    table: &str,
+    settings: &str,
+    look: &str,
+    issues: impl Fn(&Stage) -> Vec<Value>,
+) -> (Stage, Running, Running) {
     let mut world = world!(settings);
     world.set("PULSAR_LOOK", look);
     world.set("PULSAR_BACKOFF", "1");
@@ -970,7 +983,7 @@ fn beside_a_run_of(table: &str, settings: &str, look: &str, issues: impl Fn(&Sta
     world.plays("builder-b", json!([idle()]));
     world.plays("reviewer", json!([idle()]));
     world.plays("reviewer-b", json!([idle()]));
-    let first = world.start(&["restless", "dev", "--hours", "1", "--prefer", "Export the list"]);
+    let first = world.start(&["restless", "dev", "--hours", "1", "--prefer", wish]);
     world.wait_for("the claim", || stage.locks().iter().any(|lock| lock.contains("/issue-5 ")));
     let found = issues(&stage);
     world.github.answer("GET /repos/acme/demo/issues", 200, json!(found));
@@ -1109,6 +1122,65 @@ fn a_waiting_planner_starts_for_an_answer_and_hears_the_priorities_of_the_others
     assert!(prompt.contains("Export the list"), "{prompt}");
     looks(world, 3);
     assert_eq!((sessions_of(world, "builder-b").len(), sessions_of(world, "planner-b").len()), (0, 1));
+    stops(world, first, second);
+}
+
+/// The prompt of the first planner of a waiting copy that hears of the owner's answer.
+fn planner_of_a_copy(stage: &Stage, agents: &[&str]) -> (String, String) {
+    let world = &stage.world;
+    let all = answered(stage);
+    world.github.answer("GET /repos/acme/demo/issues", 200, json!(all));
+    let first = || world.sessions().into_iter().find(|session| agents.iter().any(|agent| session["agent"] == *agent));
+    world.wait_for("the planner of a copy", || first().is_some());
+    let session = first().expect("its session");
+    let text = |key: &str| session[key].as_str().expect("a text").to_string();
+    (text("agent"), text("prompt"))
+}
+
+#[test]
+fn a_planner_reads_the_order_of_another_copy_as_a_wish_and_keeps_its_own_ranking() {
+    let (stage, first, second) = beside_a_preferring_run("*fast", PLANS_AND_BUILDS, &config(), "1", blocked_on_the_held_one);
+    let world = &stage.world;
+    let ranked = json!([{"number": 1, "title": "Export the list", "description": "Text.\n\nRank: 1", "state": "open"}]);
+    world.github.answer("GET /repos/acme/demo/milestones", 200, ranked);
+    waits_for(world, "dev-b", "#6");
+    let (_, prompt) = planner_of_a_copy(&stage, &["planner-b"]);
+    assert!(prompt.contains("The owner ranks the milestones"), "{prompt}");
+    assert!(prompt.contains("Copy `dev` wants the most merged work") && !prompt.contains("set no order"), "{prompt}");
+    stops(world, first, second);
+}
+
+#[test]
+fn a_planner_reads_the_wish_of_each_other_copy_and_which_copy_has_it() {
+    let (stage, first, second) = beside_a_run(blocked_on_the_held_one);
+    let world = &stage.world;
+    for agent in ["planner-c", "builder-c", "reviewer-c"] {
+        world.plays(agent, json!([idle()]));
+    }
+    waits_for(world, "dev-b", "#6");
+    let goal = ["--prefer", "A fast start", "--goal", "Ship the export."];
+    let third = world.start(&[&["restless", "dev", "--another", "--hours", "1"][..], &goal].concat());
+    waits_for(world, "dev-c", "#6");
+    let (agent, prompt) = planner_of_a_copy(&stage, &["planner-b", "planner-c"]);
+    assert!(prompt.contains("Copy `dev` wants progress on: Export the list."), "{prompt}");
+    let of_the_third = "Copy `dev-c` wants progress on: A fast start. Copy `dev-c` has the goal: Ship the export.";
+    // The second copy prefers nothing, so no sentence is about it.
+    assert!(!prompt.contains("Copy `dev-b`"), "{prompt}");
+    assert_eq!(prompt.contains(of_the_third), agent == "planner-b", "{agent}: {prompt}");
+    assert_eq!(world.pulsar(&["stop", "dev-c"]).code, Some(0));
+    assert_eq!(third.end().code, Some(0));
+    stops(world, first, second);
+}
+
+#[test]
+fn a_note_of_priorities_from_before_an_update_stops_nothing() {
+    let (stage, first, second) = beside_a_run(blocked_on_the_held_one);
+    let world = &stage.world;
+    waits_for(world, "dev-b", "#6");
+    world.write("state/prefers/demo-dev.json", r#"{"words": "In this run the ranks set no order."}"#);
+    let (_, prompt) = planner_of_a_copy(&stage, &["planner-b"]);
+    // Words that were written for another run are not passed on, and with no wish the prompt says nothing of copies.
+    assert!(!prompt.contains("set no order") && !prompt.contains("Other copies run beside"), "{prompt}");
     stops(world, first, second);
 }
 
