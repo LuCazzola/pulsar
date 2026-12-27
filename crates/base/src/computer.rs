@@ -31,6 +31,11 @@ impl PersonsUmask {
         }))
     }
 
+    /// The mask as a number, for a program that sets it for itself.
+    pub fn bits(self) -> u32 {
+        self.0.as_raw_mode()
+    }
+
     /// Do one thing with the person's umask, such as to write in their checkout or to start a program that needs it. It
     /// holds for each thread of this program meanwhile: the state and the settings stay closed by their folders.
     pub fn lend<T>(self, act: impl FnOnce() -> T) -> T {

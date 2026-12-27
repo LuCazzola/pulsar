@@ -3,6 +3,7 @@
 use std::fs;
 use std::io::{Read, Write};
 use std::net::TcpStream;
+use std::os::unix::fs::PermissionsExt;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -184,13 +185,17 @@ fn a_yes_to_another_plan_and_a_folder_that_is_no_project_are_refused() {
 
 /// A linked repository, with the app.
 fn linked() -> (World, App) {
+    linked_with_umask(None)
+}
+
+fn linked_with_umask(umask: Option<u32>) -> (World, App) {
     let mut world = world!().before_setup();
     let ran = world.at_terminal(&["setup"], "y\nn\n");
     assert_eq!(ran.code, Some(3), "{}", ran.out);
     world.merge_setup();
     let ran = world.pulsar(&["setup", "apply"]);
     assert_eq!(ran.code, Some(0), "{ran:?}");
-    let app = opened(&mut world);
+    let app = opened_with_umask(&mut world, umask);
     (world, app)
 }
 
@@ -294,10 +299,22 @@ fn pause_resume_and_taking_off_do_what_the_screen_showed() {
 fn an_act_of_these_screens_needs_a_session() {
     let mut world = world!();
     let app = opened(&mut world);
-    for address in ["/link/start", "/link/answer", "/repositories/accept", "/repositories/remove", "/repositories/pause"] {
+    const PICKS: [&str; 4] = ["/link/found", "/link/from-github", "/link/where", "/link/clone"];
+    for address in
+        ["/link/start", "/link/answer", "/repositories/accept", "/repositories/remove", "/repositories/pause"].into_iter().chain(PICKS)
+    {
         let answer = request(app.port, "POST", address, "X-Repo: demo\r\nX-Folder: %2Ftmp\r\n");
         assert!(answer.starts_with("HTTP/1.1 404 "), "{address}: {answer}");
     }
+    // Another site, with a session that it got by some way.
+    for address in PICKS {
+        let headers = format!("X-Session: {}\r\nOrigin: http://evil.example\r\nX-Repo: acme%2Fdemo\r\n", app.session);
+        let answer = request(app.port, "POST", address, &headers);
+        assert!(answer.starts_with("HTTP/1.1 404 "), "{address}: {answer}");
+    }
+    // An agent's session gets no app, so it has nothing to ask with.
+    world.set("PULSAR_CAN", "code");
+    assert_ne!(world.pulsar(&["open"]).code, Some(0));
 }
 
 #[test]
@@ -381,4 +398,192 @@ fn the_files_of_a_link_in_the_app_get_the_rights_that_the_persons_shell_gives() 
             assert_git_rights(&world, umask);
         }
     }
+}
+
+/// `gh` of a person who may administer these repositories. A clone waits while `hold` is there, and ends half while
+/// `cut` is there.
+fn github_lists(world: &World, repos: &[&str]) {
+    let stand_in = fs::read_link(world.path("bin/gh")).expect("the stand-in");
+    fs::create_dir(world.path("real")).expect("a folder");
+    std::os::unix::fs::symlink(stand_in, world.path("real/gh")).expect("a link"); // it finds the case above its own folder
+    let at = |name: &str| world.path(name).display().to_string();
+    let script = format!(
+        "case \"$*\" in \
+         'api -X GET --paginate user/repos?'*) while [ -e '{hold}' ]; do sleep 0.05; done; printf '%s\\n' {names};; \
+         'repo clone '*) while [ -e '{hold}' ]; do sleep 0.05; done; \
+           if [ -e '{cut}' ]; then mkdir -p \"$4\" && echo half >\"$4/half\"; echo 'the connection was cut' >&2; exit 1; fi; \
+           exec git clone -q \"https://github.com/$3.git\" \"$4\";; \
+         *) exec '{real}' \"$@\";; esac",
+        hold = at("hold"),
+        cut = at("cut"),
+        real = at("real/gh"),
+        names = repos.join(" "),
+    );
+    world.program("gh", &script);
+}
+
+/// A checkout in the home folder whose `origin` is this repository on GitHub.
+fn project(world: &World, folder: &str, repo: &str) -> String {
+    let folder = world.path("home").join(folder).display().to_string();
+    fs::create_dir_all(&folder).expect("a folder");
+    world.git(&["init", "-q", &folder], "");
+    world.git(&["-C", &folder, "remote", "add", "origin", &format!("https://github.com/{repo}.git")], "");
+    folder
+}
+
+fn words_of(list: &Value, key: &str) -> Vec<String> {
+    list.as_array()
+        .expect("a list")
+        .iter()
+        .map(|one| one[key].as_str().unwrap_or_else(|| one.as_str().expect("text")).to_string())
+        .collect()
+}
+
+#[test]
+fn the_search_shows_each_project_of_the_home_folder_and_starts_none_of_its_programs() {
+    let mut world = world!().before_setup();
+    github_lists(&world, &["ada/Tool", "acme/demo"]);
+    let one = project(&world, "one/tool", "ada/tool");
+    let two = project(&world, "two/<b>tool</b>\u{7}", "ada/tool");
+    project(&world, ".hidden/secret", "ada/secret");
+    project(&world, "one/tool/inner", "ada/inner");
+    // A link to a project at another place is not followed.
+    std::os::unix::fs::symlink(world.checkout(), world.path("home/shortcut")).expect("a link");
+    let marker = world.path("ran");
+    let run = format!("touch {}", marker.display());
+    for key in ["core.fsmonitor", "core.pager", "core.sshCommand", "pager.remote", "pager.config"] {
+        world.git(&["-C", &one, "config", key, &run], "");
+    }
+    let app = opened(&mut world);
+    let found = app.post("/link/found", &[]);
+    assert_eq!(words_of(&found["projects"], "folder"), [one.as_str(), two.as_str()], "{found}");
+    assert_eq!(words_of(&found["projects"], "repo"), ["ada/tool", "ada/tool"]);
+    assert!(!words_of(&found["projects"], "shown")[1].contains('\u{7}'), "{found}");
+    assert_eq!(found["stopped"], false);
+    assert!(!marker.exists(), "a program of the project ran");
+    // One that is found here is not offered from GitHub.
+    let listed = app.post("/link/from-github", &[]);
+    assert_eq!(words_of(&listed["repos"], "repo"), ["acme/demo"], "{listed}");
+}
+
+#[test]
+fn a_pick_from_github_is_cloned_into_the_home_folder_and_its_link_goes_on() {
+    let mut world = world!().before_setup();
+    github_lists(&world, &["acme/demo", "acme/site", "acme/.ssh"]);
+    let app = opened(&mut world);
+    let folder = world.path("home/demo");
+    let absent = |name: &str| assert!(fs::symlink_metadata(world.path(name)).is_err(), "{name} is there");
+    assert!(app.post("/link/clone", &[("repo", "acme/demo")])["fault"].is_string(), "before any list");
+    let listed = app.post("/link/from-github", &[]);
+    assert_eq!(words_of(&listed["repos"], "repo"), ["acme/demo", "acme/site"], "{listed}");
+    for repo in
+        ["acme/other", "acme/.ssh", "../demo", "acme/demo/..", "-u/demo", "https://github.com/acme/demo", "git@github.com:acme/demo"]
+    {
+        assert!(app.post("/link/clone", &[("repo", repo)])["fault"].is_string(), "{repo}");
+    }
+    absent("home/.ssh");
+
+    // What is there is never written to, and a link into pulsar's own files is refused.
+    let clone = |repo: &str| app.post("/link/clone", &[("repo", repo)]);
+    let at = |repo: &str| app.post("/link/where", &[("repo", repo)]);
+    std::os::unix::fs::symlink(world.path("state"), world.path("home/site")).expect("a link");
+    assert!(at("acme/site")["fault"].as_str().is_some_and(|fault| fault.contains("pulsar itself")));
+    assert!(clone("acme/site")["fault"].is_string());
+    fs::remove_file(world.path("home/site")).expect("the link goes");
+    world.write("home/site/kept", "mine");
+    assert_eq!((at("acme/site")["there"].clone(), at("acme/site")["same"].clone()), (true.into(), false.into()));
+    assert!(clone("acme/site")["fault"].as_str().is_some_and(|fault| fault.contains("there already")));
+    assert_eq!(fs::read_dir(world.path("home/site")).expect("the folder").count(), 1);
+
+    // A clone that is cut leaves no half folder, and what a killed one left goes with the next try.
+    let progress = || app.link_until(|now| !now["question"].is_null() || now["running"] == false);
+    world.write("cut", "");
+    assert_eq!(clone("acme/demo").get("fault"), None);
+    let ended = progress();
+    assert!(ended["fault"].as_str().is_some_and(|fault| fault.contains("clone of acme/demo failed")), "{ended}");
+    absent("home/demo");
+    absent("home/.pulsar-clone");
+    fs::remove_file(world.path("cut")).expect("the second try works");
+    world.write("home/.pulsar-clone/demo/half", "left by a killed one");
+
+    // The other screens answer while it clones.
+    world.write("hold", "");
+    assert_eq!((at("acme/demo")["there"].clone(), at("acme/demo")["shown"].clone()), (false.into(), folder.display().to_string().into()));
+    assert_eq!(clone("acme/demo").get("fault"), None);
+    assert_eq!(app.ask("GET", "/repositories/list", &[]).get("fault"), None);
+    let cloning =
+        |now: &Value| steps(now, "said").any(|step| step["words"].as_str().is_some_and(|words| words.starts_with("Cloning acme/demo")));
+    assert_eq!(app.link_until(cloning)["running"], true);
+    fs::remove_file(world.path("hold")).expect("it goes on");
+    let asked = progress();
+    assert_eq!(asked["question"]["kind"], "plan", "{asked}");
+    assert!(folder.join("README.md").is_file() && !folder.join("half").exists());
+    absent("home/.pulsar-clone");
+    app.post("/link/stop", &[]);
+    app.link_until(|now| now["running"] == false);
+    assert_eq!(at("acme/demo")["same"], true);
+}
+
+#[test]
+fn the_app_answers_while_github_is_slow_to_list() {
+    let mut world = world!().before_setup();
+    github_lists(&world, &["acme/demo"]);
+    let app = opened(&mut world);
+    world.write("hold", "");
+    std::thread::scope(|scope| {
+        let list = scope.spawn(|| app.post("/link/from-github", &[]));
+        sleep(Duration::from_millis(200));
+        assert_eq!(app.ask("GET", "/repositories/list", &[]).get("fault"), None);
+        assert!(!list.is_finished(), "the list did not wait");
+        fs::remove_file(world.path("hold")).expect("GitHub answers");
+        assert_eq!(list.join().expect("it ends")["repos"][0], "acme/demo");
+    });
+}
+
+#[test]
+fn a_clone_gets_the_rights_that_the_persons_shell_gives() {
+    for umask in [0o000, 0o022] {
+        let mut world = world!().before_setup();
+        github_lists(&world, &["acme/demo"]);
+        let app = opened_with_umask(&mut world, Some(umask));
+        app.post("/link/from-github", &[]);
+        assert_eq!(app.post("/link/clone", &[("repo", "acme/demo")]).get("fault"), None);
+        app.link_until(|now| !now["question"].is_null());
+        for (name, all) in [("", 0o777), ("README.md", 0o666), (".git/config", 0o666)] {
+            let mode = fs::metadata(world.path("home/demo").join(name)).expect("cloned").permissions().mode() & 0o777;
+            assert_eq!(mode, all & !umask, "{name} with {umask:o}");
+        }
+        app.post("/link/stop", &[]);
+    }
+}
+
+/// A clone can take hours, and the other screens answer meanwhile. What they write stays closed to others.
+#[test]
+fn what_another_screen_writes_during_a_clone_stays_closed_to_others() {
+    let (world, app) = linked_with_umask(Some(0o000));
+    github_lists(&world, &["acme/site"]);
+    app.post("/link/from-github", &[]);
+    world.write("hold", "");
+    assert_eq!(app.post("/link/clone", &[("repo", "acme/site")]).get("fault"), None);
+    app.link_until(|now| steps(now, "said").any(|step| step["words"].as_str().is_some_and(|words| words.starts_with("Cloning"))));
+    // The sync after the yes writes each unit again.
+    let units = || fs::read_dir(world.path("units")).expect("the units").map(|unit| unit.expect("a unit").path());
+    units().filter(|unit| unit.is_file()).for_each(|unit| fs::remove_file(unit).expect("it goes"));
+    merge_setup_command(&world, "echo ONE");
+    let look = app.post("/repositories/look", &[("repo", "demo")]);
+    let number = look["look"].as_str().unwrap_or_else(|| panic!("no look: {look}")).to_string();
+    for change in 0..look["changes"].as_array().expect("changes").len() {
+        app.post("/repositories/open", &[("look", &number), ("change", &change.to_string())]);
+    }
+    assert_eq!(app.post("/repositories/accept", &[("look", &number), ("branch", "")]).get("fault"), None);
+    assert_eq!(app.link_until(|_| true)["running"], true, "the clone ended before the units were written");
+    let written: Vec<_> = units().filter(|unit| unit.is_file()).collect();
+    assert!(!written.is_empty(), "no unit was written again");
+    for unit in written {
+        let mode = fs::metadata(&unit).expect("a unit").permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "{}", unit.display());
+    }
+    fs::remove_file(world.path("hold")).expect("it goes on");
+    app.link_until(|now| !now["question"].is_null() || now["running"] == false);
+    app.post("/link/stop", &[]);
 }
