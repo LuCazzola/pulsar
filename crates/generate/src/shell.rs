@@ -197,6 +197,8 @@ pub fn command(seeded: &mut Seeded) -> Made {
         let text = said.concat();
         if seeded.below(12) == 0 && before.is_empty() && !text.contains('\'') {
             let (start, end) = AGAIN[seeded.below(AGAIN.len())];
+            // Here a quote is part of the string, so a quoted word does not stand in it as one.
+            disguised |= text.contains('"');
             pieces.extend([start.to_string(), text, end.to_string()]);
             continue;
         }
