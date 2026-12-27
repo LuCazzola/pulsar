@@ -28,6 +28,10 @@ fn world() -> World {
         })
         .collect();
     world.github.answer("POST /graphql", 200, json!({"data": {"nodes": about}}));
+    // A claim reads the milestone of the task. This one asks no `Proves:` line.
+    let goal = json!({"number": 1, "title": "First", "state": "open", "description": "## How to work\n- Finish line: open.",
+                      "creator": {"login": "acme", "id": 1, "type": "User"}});
+    world.github.answer("GET /repos/acme/demo/milestones/1", 200, goal);
     world
 }
 

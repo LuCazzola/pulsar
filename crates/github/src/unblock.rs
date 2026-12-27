@@ -40,7 +40,7 @@ impl Frees for Gh {
 
 impl Frees for Runner {
     fn comments_to_believe(&self, policy: &Policy, number: u64) -> Result<Vec<Comment>> {
-        self.unchanged_comments(policy, number)
+        self.believed_comments(policy, number)
     }
 
     fn post(&self, path: &str, body: &Value) -> Result<Value> {

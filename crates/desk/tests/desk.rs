@@ -2252,7 +2252,7 @@ impl Tasks {
 fn issue_of(number: u64, user: Value, labels: &[&str], state: &str) -> Value {
     let labels: Vec<Value> = labels.iter().map(|name| json!({ "name": name })).collect();
     json!({"number": number, "node_id": format!("I_{number}"), "title": "x", "user": user, "state": state, "labels": labels,
-           "milestone": null, "assignees": [], "body": ""})
+           "milestone": null, "assignees": [], "body": "Sort the list."})
 }
 
 fn blocked(number: u64) -> Value {
@@ -2331,16 +2331,34 @@ fn a_strangers_task_stays_open_and_a_strangers_line_frees_nothing() {
     assert_eq!(tasks.pass(), ["#12 is ready: #9 closed"]);
 }
 
-/// GitHub names the author of a comment after somebody else changed it.
+/// GitHub names the author of a comment after somebody else changed it, so the runner asks who did.
 #[test]
-fn a_changed_comment_frees_nothing_by_itself() {
+fn a_changed_comment_frees_a_task_only_when_a_trusted_person_or_the_agents_changed_it() {
     let tasks = Tasks::new();
     tasks.ended(true);
     tasks.open(&[blocked(12)]);
-    let one = json!({"node_id": "C", "user": bot(), "body": "Blocked by #9.", "created_at": "2026-01-02T00:00:00Z",
-                     "updated_at": "2026-01-02T01:00:00Z"});
-    tasks.stage.answers("/issues/12/comments", json!([one]));
-    assert!(tasks.pass().is_empty() && tasks.untouched());
+    let one = |node: &str, text: &str, changed: &str| json!({"node_id": node, "user": bot(), "body": text, "created_at": "2026-01-02T00:00:00Z", "updated_at": changed});
+    let comments = [
+        one("C0", "Blocked by #9. Was: ready-for-agent.", "2026-01-02T00:00:00Z"),
+        one("C", "Blocked by #9. Was: ready-for-agent.", "2026-01-02T01:00:00Z"),
+    ];
+    tasks.stage.answers("/issues/12/comments", json!(comments));
+    let changed_by = |editor: Value| {
+        let node = json!({"id": "C", "lastEditedAt": "2026-01-02T01:00:00Z", "editor": editor});
+        let none = json!({"totalCount": 0, "filteredCount": 0, "nodes": []});
+        let issue = json!({"id": "I_12", "lastEditedAt": null, "editor": null, "userContentEdits": none, "timelineItems": none});
+        tasks.stage.github.answer("POST /graphql", 200, json!({"data": {"nodes": [node, issue]}}));
+        tasks.pass()
+    };
+    // A stranger, and nobody whom GitHub names. The older comment of the agents frees nothing either.
+    let stranger_in_graphql = json!({"login": "mallory", "__typename": "User", "databaseId": 66});
+    for editor in [stranger_in_graphql, Value::Null] {
+        assert!(changed_by(editor).is_empty() && tasks.untouched());
+    }
+    let owner_in_graphql = json!({"login": "acme", "__typename": "User", "databaseId": 1});
+    assert_eq!(changed_by(owner_in_graphql), ["#12 is ready: #9 closed"]);
+    let agents_in_graphql = json!({"login": bot()["login"].as_str().expect("a login").trim_end_matches("[bot]"), "__typename": "Bot"});
+    assert_eq!(changed_by(agents_in_graphql), ["#12 is ready: #9 closed"]);
 }
 
 #[test]
@@ -2386,6 +2404,79 @@ fn a_pause_closes_and_frees_nothing() {
     assert!(after::close_merged(&session.project()).is_empty() && tasks.untouched());
     pause::lift(&session.computer, "demo", true).expect("its end");
     assert_eq!(after::close_merged(&session.project()), FREED);
+}
+
+/// The guard reads the file of a new issue before the command runs, and the command can write it again. So the runner reads
+/// what is in the queue on GitHub.
+#[test]
+fn a_ready_task_of_the_agents_with_a_text_that_no_guard_judged_leaves_the_queue() {
+    let tasks = Tasks::new();
+    tasks.ended(true);
+    let task = |user: Value, body: &str, milestone: Value| {
+        let mut issue = issue_of(12, user, &["bug", "ready-for-agent"], "open");
+        (issue["body"], issue["milestone"]) = (json!(body), milestone);
+        issue
+    };
+    let titled = |title: &str, kind: &str, text: &str| {
+        json!({"number": 3, "title": title, "description": text, "state": "open", "creator": {"login": "acme", "id": 1, "type": kind},
+               "html_url": "", "open_issues": 1, "closed_issues": 0})
+    };
+    let milestone = |kind: &str, text: &str| titled("Rust", kind, text);
+    const UNLISTED: &str = "## Attack cases\n\nEach way in is refused.";
+    const PROVEN: &str = "Sort the list.\r\n\r\nProves: the list is sorted fast";
+    const CLOSED: &str = "## Done when\r\n- the list is sorted fast";
+    const OPEN: &str = "## How to work\n- Security: open.\n- Finish line: open.";
+    const UNREAD: &str = "## How to work\n- Finish line: ajar.";
+    // What a person wrote, a text with its list, security work that the person left open, and a finish line that takes the
+    // text: with its `Proves:` line, open, or that of `Issueless`.
+    let mut chores = task(bot(), "Small tasks of this milestone.", milestone("User", CLOSED));
+    chores["labels"] = json!([{"name": "chores"}, {"name": "ready-for-agent"}]);
+    for one in [
+        task(owner(), UNLISTED, Value::Null),
+        task(owner(), "", milestone("User", CLOSED)),
+        task(bot(), "## Attack cases\n\n1. A way in.", Value::Null),
+        task(bot(), "Sort the list.", Value::Null),
+        task(bot(), UNLISTED, milestone("User", OPEN)),
+        task(bot(), PROVEN, milestone("User", CLOSED)),
+        task(bot(), "Sort the list.", titled("Issueless", "User", "")),
+        chores,
+    ] {
+        tasks.open(&[one]);
+        assert!(tasks.pass().is_empty() && tasks.untouched());
+    }
+    // Only a person's milestone leaves security or the finish line open.
+    for (body, set, lacks) in [
+        (UNLISTED, Value::Null, "numbered list"),
+        (UNLISTED, titled("Issueless", "Bot", OPEN), "numbered list"),
+        ("Sort the list.", milestone("User", CLOSED), "proves no"),
+        ("Sort the list.", milestone("Bot", OPEN), "proves no"),
+        (PROVEN, milestone("User", UNREAD), "cannot be read"),
+        ("", Value::Null, "has no text"),
+    ] {
+        let (patches, comments) = (tasks.stage.sent("PATCH", "/issues/12").len(), tasks.comments(12).len());
+        tasks.open(&[task(bot(), body, set)]);
+        let said = tasks.pass();
+        assert!(said.len() == 1 && said[0].starts_with("#12 left the queue: ") && said[0].contains(lacks), "{said:?}");
+        assert_eq!(tasks.stage.sent("PATCH", "/issues/12")[patches..], [json!({"labels": ["bug", "needs-triage"]})]);
+        let comment = tasks.comments(12)[comments]["body"].as_str().expect("a text").to_string();
+        assert!(comment.contains(lacks), "{comment}");
+    }
+}
+
+/// The merged tasks are closed before the queue is read, so a fault there is no fault of theirs.
+#[test]
+fn a_fault_while_the_queue_is_read_is_told_as_its_own_and_keeps_what_was_done() {
+    let tasks = Tasks::new();
+    tasks.ended(true);
+    let mut unjudged = issue_of(13, bot(), &["ready-for-agent"], "open");
+    unjudged["body"] = json!("");
+    let mut second = unjudged.clone();
+    second["number"] = json!(12);
+    tasks.open(&[unjudged, second]);
+    tasks.stage.github.answer("GET /repos/acme/demo/issues/12/comments", 500, json!({"message": "down"}));
+    let said = tasks.pass();
+    assert_eq!(said.len(), 2, "{said:?}");
+    assert!(said[0].starts_with("#13 left the queue: ") && said[1].starts_with("the queue was not checked: "), "{said:?}");
 }
 
 /// An open issue whose milestone has this text.

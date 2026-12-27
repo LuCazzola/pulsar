@@ -21,6 +21,7 @@ mod kept_runner;
 mod kept_setup;
 mod kept_steady;
 mod kept_teams;
+mod killed;
 mod limits;
 mod loops;
 mod overview;
