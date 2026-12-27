@@ -5,6 +5,7 @@
 
 mod account;
 mod alarms;
+mod app_accounts;
 mod app_places;
 mod commands;
 mod copies;
