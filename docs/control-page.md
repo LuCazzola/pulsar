@@ -54,6 +54,7 @@ Any other static host works too: put the folder `web/` there, then run `pulsar p
 - Each request names its device by a mark: 16 signs of a hash of the device's token. It travels inside the seal. The computer takes GitHub's time of the push as the time of the request. A page sends the mark only to a computer whose state says that it takes it, so an older pulsar still gets its requests.
 - A nickname of a device that is signed in is refused, with a free one as the offer. A device that must sign in again, or has ended, takes its own name once more. GitHub takes each token name once, so delete the old token first.
 - `pulsar page --lock-out <nickname>` shuts a lost device out. It says what follows, and after your yes it makes a new secret. You delete the token `pulsar-page-<nickname>` on GitHub: pulsar cannot.
+- [The local app](app.md#phones) does the same three things on its screen Phones: add a phone, see the devices, and lock one out.
 - The page takes no bare token. Paste a token in the terminal only: there, the computer checks it first.
 
 **As an app.** On Android: the browser's menu, then "Add to Home screen". On an iPhone, the app has a storage of its own. Scan the code, add the page to the home screen, tap "Copy the sign-in", and paste it in the app. The copy is encrypted too.

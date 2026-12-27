@@ -18,11 +18,12 @@
   }
   const session = sessionStorage.getItem("session");
   if (!session) return;
-  const get = async (address) => {
-    const got = await fetch(address, {headers: {"X-Session": session}});
+  const ask = async (method, address, headers) => {
+    const got = await fetch(address, {method, headers: {...headers, "X-Session": session}});
     if (!got.ok) throw new Error(address);
     return got.text();
   };
+  const get = (address, headers) => ask("GET", address, headers);
   try {
     const [style, script] = await Promise.all([get("/app.css"), get("/app.js")]);
     for (const [tag, text] of [["style", style], ["script", script]]) {
@@ -30,6 +31,7 @@
       made.nonce = nonce;
       made.textContent = text;
       window.get = get;
+      window.post = (address, headers) => ask("POST", address, headers);
       document.head.append(made);
     }
   } catch {

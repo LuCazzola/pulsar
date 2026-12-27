@@ -7,6 +7,7 @@ use std::path::Path;
 use std::thread::sleep;
 use std::time::{Duration, Instant, SystemTime};
 
+use contract::page::{Phone, SECRET, STATE_REPOSITORY, opened};
 use contract::world::{ACME, CONFIG};
 use contract::{World, json_file, program, world, world_with_boxes};
 use serde_json::{Value, json};
@@ -495,4 +496,133 @@ fn the_setup_of_a_repository_gets_nothing_of_the_app() {
     assert!(ours.contains("404 Not Found") && !ours.contains("version") && !ours.to_lowercase().contains("pulsar"), "{ours}");
     assert_eq!(read("files.txt"), "", "the setup read a file of the app");
     assert!(!read("open.txt").contains("is open"), "{}", read("open.txt"));
+}
+
+// --- the screen of the phones --------------------------------------------------
+
+/// The characters that the browser of the app makes for the code.
+const LETTERS: &str = "ABCDEFGH2345";
+
+fn phone_token(sign: char) -> String {
+    format!("github_pat_{}", sign.to_string().repeat(40))
+}
+
+/// One request of the screen with its headers, and what it answered.
+fn phones(port: u16, session: &str, method: &str, address: &str, headers: &[(&str, &str)]) -> (String, Value) {
+    let headers: String = headers.iter().map(|(name, value)| format!("{name}: {value}\r\n")).collect();
+    let answer = ask(port, method, address, &format!("X-Session: {session}\r\n{headers}"));
+    let body = answer.split_once("\r\n\r\n").map(|(_, body)| body).unwrap_or_default();
+    let said = serde_json::from_str(body).unwrap_or_default();
+    (answer, said)
+}
+
+fn add(port: u16, session: &str, name: &str, token: &str) -> (String, Value) {
+    phones(port, session, "POST", "/phones/add", &[("X-Name", name), ("X-Token", token), ("X-Letters", LETTERS)])
+}
+
+fn fault(said: &Value) -> &str {
+    said["fault"].as_str().unwrap_or_else(|| panic!("it was not refused: {said}"))
+}
+
+/// Covers: open
+#[test]
+fn the_app_adds_a_phone_shows_it_and_locks_it_out() {
+    let mut world = world!();
+    with_screen(&mut world, "600");
+    world.with_work();
+    let page = world.with_page();
+    let world = page.world;
+    let token = phone_token('a');
+    let wide = phone_token('b');
+    let phone = |token: &str, also: Vec<Value>| Phone { token: token.into(), also, ..Phone::default() };
+    let secret_repository = json!({"full_name": "acme/secret", "private": true, "owner": {"login": "acme"}});
+    let stubs = vec![phone(&token, Vec::new()), phone(&wide, vec![secret_repository])];
+    world.github.hosted(|hosted| hosted.phones = stubs);
+    assert_eq!(page.publish().code, Some(0));
+    // A device from before the list: nothing of it is made up.
+    world.write("config/page.json", &json!({"state_repo": STATE_REPOSITORY, "repos": ["demo"], "sign_in_ends": "2099-01-01"}).to_string());
+
+    let tab = open(world);
+    let port = tab.port;
+    let mine = session(port, &tab.code).expect("the code");
+    let (_, listed) = phones(port, &mine, "GET", "/phones", &[]);
+    assert_eq!(listed["devices"], json!([]), "{listed}");
+    assert_eq!(listed["unnamed"], json!({"ends": "2099-01-01", "standing": "signed-in"}));
+
+    // A nickname with a path, a sign of control or a long text reaches neither GitHub nor the list.
+    let asked_before = world.github.requests().len();
+    let long = "x".repeat(29);
+    for name in ["../x", "a/b", "my\tphone", "my\u{1b}[2Jphone", "My-Phone", "<b>", "", long.as_str()] {
+        for address in ["/phones/form", "/phones/add"] {
+            let headers = [("X-Name", name), ("X-Token", token.as_str()), ("X-Letters", LETTERS)];
+            let (answer, said) = phones(port, &mine, "POST", address, &headers);
+            assert!(said["code"].is_null() && said["form"].is_null(), "{name:?}: {answer}");
+        }
+    }
+    // Characters that are no code, and a token that opens more than the state repository.
+    let (_, said) = phones(port, &mine, "POST", "/phones/add", &[("X-Name", "my-phone"), ("X-Token", &token), ("X-Letters", "short")]);
+    assert!(fault(&said).contains("12 characters"), "{said}");
+    assert_eq!(world.github.requests().len(), asked_before, "GitHub was asked about a request that is refused");
+    let (answer, said) = add(port, &mine, "my-phone", &wide);
+    assert!(fault(&said).contains("too wide") && !answer.contains(&wide), "{said}");
+    assert_eq!(phones(port, &mine, "GET", "/phones", &[]).1["devices"], json!([]));
+    // What changes something is never a plain look, and nobody without a session gets it.
+    for (method, address) in [("GET", "/phones/add"), ("GET", "/phones/lock-out"), ("GET", "/phones/form"), ("POST", "/phones")] {
+        assert!(is_refused(&phones(port, &mine, method, address, &[("X-Name", "my-phone")]).0), "{method} {address}");
+    }
+    for address in ["/phones", "/phones/computers"] {
+        assert!(is_refused(&ask(port, "GET", address, "")), "{address}");
+    }
+    assert!(is_refused(&ask(port, "POST", "/phones/lock-out", "X-Name: my-phone\r\n")));
+
+    let (_, form) = phones(port, &mine, "POST", "/phones/form", &[("X-Name", "my-phone")]);
+    let link = form["form"].as_str().expect("GitHub's form");
+    assert!(link.starts_with("https://github.com/") && link.contains("name=pulsar-page-my-phone&"), "{form}");
+    let (answer, said) = add(port, &mine, "my-phone", &token);
+    let rows = said["code"].as_array().unwrap_or_else(|| panic!("no code: {said}"));
+    assert!(rows.len() > 20 && rows.iter().all(|row| row.as_str().is_some_and(|row| row.len() == rows.len())), "{said}");
+    for hidden in [token.as_str(), SECRET, LETTERS] {
+        assert!(!answer.contains(hidden), "an answer holds {hidden}");
+    }
+    let (_, said) = add(port, &mine, "my-phone", &token);
+    assert!(fault(&said).contains("signed in already"), "{said}");
+    let (_, listed) = phones(port, &mine, "GET", "/phones", &[]);
+    let [device] = &listed["devices"].as_array().expect("the list")[..] else { panic!("one device: {listed}") };
+    assert_eq!(
+        (&device["name"], &device["standing"], &device["last"]),
+        (&json!("my-phone"), &json!("signed-in"), &json!("no request yet"))
+    );
+    assert!(device["ends"].as_str().is_some_and(|day| day.len() == 10), "{device}");
+    let (_, computers) = phones(port, &mine, "GET", "/phones/computers", &[]);
+    assert_eq!(computers["computers"][0]["name"], "Vega", "{computers}");
+    assert!(computers["computers"][0]["seen"].is_string(), "{computers}");
+
+    // The phone page orders no sign-in and no lock-out.
+    page.refuses("lock-out", json!({"name": "my-phone"}));
+    page.refuses("add-device", json!({"name": "other"}));
+    assert_eq!(phones(port, &mine, "GET", "/phones", &[]).1, listed);
+
+    let (_, follows) = phones(port, &mine, "GET", "/phones/what-follows", &[("X-Name", "my-phone")]);
+    assert_eq!(follows, json!({"others": ["the device without a name"], "token": "pulsar-page-my-phone"}));
+    let (_, said) = phones(port, &mine, "POST", "/phones/lock-out", &[("X-Name", "nobody")]);
+    assert!(fault(&said).contains("no device"), "{said}");
+    let key = || fs::read_to_string(world.path("config/page.key")).expect("the secret");
+    assert_eq!(key().trim(), SECRET, "a refusal changed the secret");
+    let (answer, done) = phones(port, &mine, "POST", "/phones/lock-out", &[("X-Name", "my-phone")]);
+    assert_eq!(done["token"], "pulsar-page-my-phone", "{done}");
+    assert!(key().trim() != SECRET && !answer.contains(key().trim()), "{answer}");
+    assert!(fs::read_to_string(world.path("browsed")).expect("the browser").ends_with("/settings/personal-access-tokens\n"));
+    assert_eq!(phones(port, &mine, "GET", "/phones", &[]).1["devices"], json!([]));
+
+    // The lost device has the old secret: its request does nothing, and it opens no new state.
+    page.asks("pause", json!({}));
+    page.look();
+    assert!(!world.path("state/paused/demo").exists(), "a request of the lost device was done");
+    assert_eq!(page.publish().code, Some(0));
+    let mut git = world.command(Path::new("git"));
+    git.arg("-C").arg(world.path("state.git")).args(["show", &format!("main:{}/state.json", page.place)]);
+    let state = git.output().expect("git starts").stdout;
+    assert!(state.starts_with(b"PSL1"), "the state is not sealed");
+    let read = std::panic::catch_unwind(|| opened(&page.place, &state));
+    assert!(read.is_err(), "the old secret opens the new state");
 }

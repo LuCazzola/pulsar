@@ -1,6 +1,6 @@
 # The local app
 
-`pulsar open` opens the app in the browser of this computer. After `pulsar install`, the app menu has its icon too. The app shows its version and one place for each later screen. Nothing in it changes anything yet.
+`pulsar open` opens the app in the browser of this computer. After `pulsar install`, the app menu has its icon too. The app shows its version, the screen [Phones](#phones), and one place for each later screen.
 
 It runs in the background, and stops after 30 minutes without a request from you. A second `pulsar open` opens one more tab, and the first tab goes on. With no screen, such as in a remote shell, the command says so and ends.
 
@@ -15,6 +15,16 @@ It runs in the background, and stops after 30 minutes without a request from you
 The file is in your home folder itself, because a browser in a snap reads no hidden folder. Not tried for real: no browser has opened the file, in a snap or not. Say in an issue when yours does not.
 
 [What the sign-in does not cover](safety.md#the-local-app).
+
+## Phones
+
+The screen does what `pulsar page`, `--devices` and `--lock-out` do ([the control page](control-page.md#sign-in)). The page itself is set up with `pulsar page` in a terminal first.
+
+- **Add a phone.** Give a nickname: 28 signs at most, small letters, digits and `-`. Make the token on GitHub's form, paste it, and scan the code. Then type the 12 characters on the phone. Your browser makes them, so no answer of the app holds them. The token is checked as `pulsar page` checks it. With many public repositories this takes minutes, and the app answers nothing else meanwhile.
+- **See each device.** The list has the nickname, the last day of the token and the last request of each phone or browser that signed in from this computer. A device from before the list shows "not known". The screen also lists the computers on the page, with their last sign of life.
+- **Lock a lost one out.** The app first says what follows. After your yes it makes a new secret and opens GitHub's tokens, where you delete `pulsar-page-<nickname>`.
+
+Not tried for real: the screen has not been looked at in a browser, and no phone has scanned a code of the app.
 
 ## Each command
 
@@ -46,7 +56,7 @@ A command for you is in the app, or stays in the terminal.
 | `pulsar doctor` | Not yet: the place Pulsar (#445). |
 | `pulsar compare` | Terminal only: the update skill reads it. |
 | `pulsar show` | Terminal only: for an agent session. |
-| `pulsar page` | Not yet: the place Phones (#441). |
+| `pulsar page` | Phones: add a phone, see the devices, lock one out. The first set-up of the page stays in the terminal. |
 | `pulsar publish` | Terminal only: pulsar runs it by itself. |
 | `pulsar setup` | Not yet: the place Repositories (#440). |
 | `pulsar constellation` | Not yet: the place Needs you (#439). |

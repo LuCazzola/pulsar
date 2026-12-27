@@ -11,7 +11,7 @@ use base::text::sha256;
 use base::{Computer, Fault, Result, files};
 use serde_json::{Value, json};
 
-use crate::{drop_code, folder, name, notes, redeem, young};
+use crate::{Answers, Phones, drop_code, folder, name, notes, redeem, young};
 
 /// The one page that each may see. It does not name pulsar, and holds no data.
 const START: &str = include_str!("../web/start.html");
@@ -31,7 +31,7 @@ const STYLE: &str = include_str!("../web/app.css");
 const SWEEP: Duration = Duration::from_secs(1);
 
 /// Serve the app until no request of the person came for `idle`. When another one serves already, end at once.
-pub fn serve(computer: &Computer, version: &str, idle: Duration) -> Result<()> {
+pub fn serve(computer: &Computer, version: &str, idle: Duration, phones: &Answers<'_>) -> Result<()> {
     let folder = folder(computer);
     let Some(_alone) = alone(&folder.join(name("lock")))? else { return Ok(()) };
     let port = folder.join(name("port"));
@@ -42,7 +42,7 @@ pub fn serve(computer: &Computer, version: &str, idle: Duration) -> Result<()> {
     }
     let door = Door::open().map_err(|error| Fault::new(format!("this computer opens no page: {error}")))?;
     files::write_private(&port, &door.port().to_string())?;
-    let mut app = App { computer, version, host: door.host(), sessions: HashSet::new() };
+    let mut app = App { computer, version, phones, host: door.host(), sessions: HashSet::new() };
     let (used, swept) = (std::cell::Cell::new(Instant::now()), std::cell::Cell::new(Instant::now()));
     door.serve(
         || {
@@ -81,6 +81,7 @@ fn alone(lock: &Path) -> Result<Option<File>> {
 struct App<'a> {
     computer: &'a Computer,
     version: &'a str,
+    phones: &'a Answers<'a>,
     /// The one name that a request may have in `Host`.
     host: String,
     /// The hashes of the sessions that are open.
@@ -113,6 +114,16 @@ impl App<'_> {
                 }
                 true
             }
+            (method, address) if here && address.starts_with("/phones") && self.has_session(asked) => {
+                match asked_of_phones(method, address, asked) {
+                    Some(what) => {
+                        let answer = (self.phones)(what).unwrap_or_else(|fault| json!({"fault": fault.to_string()}));
+                        send(stream, "application/json", &answer.to_string());
+                        true
+                    }
+                    None => refuse(stream),
+                }
+            }
             _ => refuse(stream),
         }
     }
@@ -134,6 +145,21 @@ impl App<'_> {
     fn state(&self) -> Value {
         json!({"version": self.version})
     }
+}
+
+/// What a request of the screen of the phones asks. None for any other method or address, or without one of its words.
+fn asked_of_phones<'a>(method: &str, address: &str, asked: &'a Request) -> Option<Phones<'a>> {
+    let name = || asked.header("x-name");
+    Some(match (method, address) {
+        ("GET", "/phones") => Phones::List,
+        ("GET", "/phones/computers") => Phones::Computers,
+        ("GET", "/phones/what-follows") => Phones::WhatFollows { name: name()? },
+        // What changes something, or takes a token, is never a plain look.
+        ("POST", "/phones/form") => Phones::Form { name: name()? },
+        ("POST", "/phones/add") => Phones::Add { name: name()?, token: asked.header("x-token")?, letters: asked.header("x-letters")? },
+        ("POST", "/phones/lock-out") => Phones::LockOut { name: name()? },
+        _ => return None,
+    })
 }
 
 /// What each answer says about who may use it: no other site, in no frame.

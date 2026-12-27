@@ -11,6 +11,7 @@ mod login_test;
 mod on_github;
 mod page;
 mod paint;
+mod phones;
 mod place;
 mod setup;
 mod show;
