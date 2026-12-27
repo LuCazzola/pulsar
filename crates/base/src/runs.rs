@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use jiff::Zoned;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{Computer, Fault, Result, Routine, Table, files, tables, text};
@@ -78,9 +78,26 @@ pub enum Outcome {
 #[serde(tag = "mode", rename_all = "lowercase")]
 pub enum Way {
     /// One of the runs that follow one another at a start.
-    Start { run: u32, of: u32 },
+    Start {
+        run: u32,
+        of: u32,
+        /// The [`time`] when the first of these runs started. It names them all as one run, as with `Restless`.
+        #[serde(skip)]
+        since: String,
+    },
     /// One of a restless run, which goes on until this [`time`].
-    Restless { run: u32, until: String, goal: String },
+    Restless {
+        run: u32,
+        until: String,
+        goal: String,
+        /// The [`time`] when the first of its passes started. It names this run among those under one name. Only the note
+        /// of a run that goes on has it and `prefer`: a record keeps its form.
+        #[serde(skip)]
+        since: String,
+        /// What the person asked it to do first. Empty: the ranking.
+        #[serde(skip)]
+        prefer: Vec<String>,
+    },
 }
 
 /// One session, as the record of its run tells it.
@@ -283,6 +300,9 @@ pub struct Note {
     pub way: Way,
     /// The [`time`] when the run started.
     pub started: String,
+    /// Why no agent starts now, in the runner's words: the run waits.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub held: Option<String>,
     /// None before the first agent.
     #[serde(flatten)]
     pub at_work: Option<AtWork>,
@@ -307,14 +327,19 @@ fn note_path(computer: &Computer, id: &str) -> PathBuf {
 }
 
 pub fn write_note(computer: &Computer, id: &str, note: &Note) -> Result<()> {
-    #[derive(Serialize)]
-    struct Kept<'a> {
-        #[serde(flatten)]
-        note: &'a Note,
-        /// The process of the run, which writes its own note.
-        pid: u32,
+    let mut written = serde_json::to_value(note).unwrap_or_default();
+    if let Value::Object(written) = &mut written {
+        let (Way::Start { since, .. } | Way::Restless { since, .. }) = &note.way;
+        written.insert("since".into(), since.as_str().into());
+        if let Way::Restless { prefer, .. } = &note.way {
+            written.insert("prefer".into(), prefer.clone().into());
+        }
+        // The run writes its own note, so this is its process.
+        if let Some(Ok(Value::Object(process))) = Process::this().map(serde_json::to_value) {
+            written.extend(process);
+        }
     }
-    files::write_whole(&note_path(computer, id), &text::json(&Kept { note, pid: std::process::id() }))
+    files::write_whole(&note_path(computer, id), &text::json(&written))
 }
 
 /// The run ended, so it does nothing any more.
@@ -333,35 +358,55 @@ fn read_note(path: &Path) -> Result<Option<Table>> {
     files::object(path)
 }
 
-/// Whether the process `pid` is the restless run of this constellation. It holds no lock while it takes up a new program,
-/// and it is the same process after. Another program can have the number of a dead run, so its words count too.
-fn is_the_run(pid: u64, constellation: &str, repo: &str) -> bool {
-    let read = || fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
-    let mut words = read();
-    // In the middle of `exec` the system shows no words for an instant.
-    for _ in 0..5 {
-        if !words.is_empty() {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-        words = read();
+/// Which process a run is, through each `exec` of it: its number, and when the system started it, in the system's ticks.
+/// A run holds no lock while it takes up a new program, and another program can have the number of a dead run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Process {
+    pid: u32,
+    born: u64,
+}
+
+impl Process {
+    /// None when the system does not tell when it started.
+    pub(crate) fn this() -> Option<Process> {
+        Process::at(std::process::id())
     }
-    let words: Vec<&[u8]> = words.split(|byte| *byte == 0).collect();
-    let run = ["restless", constellation, "--repo", repo].map(str::as_bytes);
-    words.windows(run.len()).any(|some| some == run)
+
+    /// The process that has the number `pid` now, unless it ended and only waits to be collected.
+    fn at(pid: u32) -> Option<Process> {
+        let stat = fs::read(format!("/proc/{pid}/stat")).ok()?;
+        // The name of the program is in brackets and can hold any byte, so the fields are read after the last one.
+        let after = stat.get(stat.iter().rposition(|byte| *byte == b')')? + 1..)?;
+        let mut fields = std::str::from_utf8(after).ok()?.split_whitespace();
+        let state = fields.next()?; // field 3 of `stat`
+        let born = fields.nth(18)?.parse().ok()?; // field 22
+        (!matches!(state, "Z" | "X")).then_some(Process { pid, born })
+    }
+
+    fn lives(self) -> bool {
+        Process::at(self.pid) == Some(self)
+    }
 }
 
 /// The lock of the run `id` when that run is over: nobody holds it, and its process is gone. No new run starts while the
-/// caller has it. `pid` is asked for the process only once the lock is taken.
-pub(crate) fn over(
-    computer: &Computer,
-    id: &str,
-    constellation: &str,
-    repo: &str,
-    pid: impl FnOnce() -> Option<u64>,
-) -> Result<Option<File>> {
+/// caller has it. `process` is asked for only once the lock is taken.
+pub(crate) fn over(computer: &Computer, id: &str, process: impl FnOnce() -> Option<Process>) -> Result<Option<File>> {
     let lock = files::lock(computer, &format!("{id}.lock"), false)?;
-    Ok(lock.filter(|_| !pid().is_some_and(|pid| is_the_run(pid, constellation, repo))))
+    Ok(lock.filter(|_| !process().is_some_and(Process::lives)))
+}
+
+/// When the run of this note began, in the form of the page's times: it keeps that over all its passes and rounds.
+pub fn began(note: &Table) -> Option<String> {
+    let since = Some(tables::text(note, "since")).filter(|since| !since.is_empty()).unwrap_or(tables::text(note, "started"));
+    let zone = jiff::tz::TimeZone::system();
+    let moment = since.parse::<jiff::civil::DateTime>().ok()?.to_zoned(zone).ok()?.timestamp();
+    Some(crate::trouble::time(moment))
+}
+
+/// What the note of this run says of its start, also between two processes of one run, when nobody holds its lock.
+pub fn noted_since(computer: &Computer, id: &str) -> Option<String> {
+    let note = files::object(&note_path(computer, id)).ok()??;
+    Some(tables::text(&note, "since").to_string()).filter(|since| !since.is_empty())
 }
 
 /// What a constellation is doing at this moment, or None. A run that died is told by its free lock and its gone process.
@@ -371,8 +416,11 @@ pub fn active(computer: &Computer, routine: &Routine) -> Result<Option<Table>> {
     if !note.exists() {
         return Ok(None);
     }
-    let pid = || read_note(&note).ok().flatten().and_then(|note| note.get("pid").and_then(Value::as_u64));
-    match over(computer, id, routine.constellation().unwrap_or_default(), routine.repo(), pid) {
+    let process = || {
+        let written = read_note(&note).ok().flatten()?;
+        serde_json::from_value(Value::Object(written)).ok()
+    };
+    match over(computer, id, process) {
         Ok(None) => read_note(&note),
         Err(_) => Ok(None),
         Ok(Some(_held)) => {
@@ -458,35 +506,26 @@ pub fn planned_end(computer: &Computer, id: &str, active: &Table) -> Result<Stri
 
 #[cfg(test)]
 mod tests {
-    use std::io::Read;
-    use std::process::{Command, Stdio};
+    use std::process::Command;
 
     use super::*;
 
-    /// A shell that waits for the end of its input, started with `words` after its script. It runs when this returns: what it
-    /// says comes from the shell itself, so its words are its own.
-    fn process(words: &[&str]) -> std::process::Child {
-        let mut shell = Command::new("sh");
-        shell.args(["-c", "echo; read line"]).args(words).stdin(Stdio::piped()).stdout(Stdio::piped());
-        let mut child = shell.spawn().expect("a shell starts");
-        child.stdout.as_mut().expect("a pipe").read_exact(&mut [0]).expect("the shell speaks");
-        child
-    }
-
     #[test]
-    fn only_the_process_of_this_restless_run_keeps_it_alive() {
-        let run = ["pulsar", "restless", "squad", "--repo", "demo"];
-        let other: [&[&str]; 3] =
-            [&["pulsar", "restless", "squad-b", "--repo", "demo"], &["pulsar", "restless", "squad", "--repo", "shop"], &["pulsar"]];
-        let mut alive = process(&run);
-        assert!(is_the_run(alive.id().into(), "squad", "demo"));
-        for words in other {
-            let mut reused = process(words);
-            assert!(!is_the_run(reused.id().into(), "squad", "demo"), "{words:?}");
-            reused.kill().and_then(|()| reused.wait()).expect("it ends");
+    fn a_process_is_the_run_only_with_its_own_start_and_until_it_ends() {
+        let mut child = Command::new("sleep").arg("60").spawn().expect("it starts");
+        let run = Process::at(child.id()).expect("it runs");
+        assert!(run.lives());
+        assert!(!Process { born: run.born + 1, ..run }.lives(), "another program that has its number now");
+        child.kill().expect("it is stopped");
+        // Its parent has not collected it yet: it is in the system's list, and has ended.
+        for _ in 0..500 {
+            if !run.lives() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
         }
-        let gone = alive.id().into();
-        alive.kill().and_then(|()| alive.wait()).expect("it ends");
-        assert!(!is_the_run(gone, "squad", "demo"));
+        assert!(!run.lives(), "a killed process that waits to be collected");
+        child.wait().expect("it ends");
+        assert!(!run.lives(), "a process that is gone");
     }
 }

@@ -619,6 +619,219 @@ fn a_copy_starts_no_session_for_the_task_that_another_holds() {
     assert_eq!(first.end().code, Some(0));
 }
 
+fn squad_of(state: &Value) -> Value {
+    state["constellations"].as_array().expect("a list").iter().find(|one| one["id"] == "squad").expect("the constellation").clone()
+}
+
+/// Each call of `systemd-run` that starts one more copy.
+fn starts_of_another(world: &World) -> Vec<String> {
+    world.systemctl().into_iter().filter(|told| told.contains("systemd-run") && told.contains("--another")).collect()
+}
+
+#[test]
+fn the_page_shows_each_copy_under_its_constellation_and_a_stop_hits_only_the_run_that_it_names() {
+    let mut world = team();
+    let page = world.with_page();
+    let world = page.world;
+    plays(world, &["zoe", "zoe-b"]);
+    let first = started(world, &[], "zoe");
+    let mut second = started(world, &["--another", "--prefer", "A fast start"], "zoe-b");
+    let shown = || {
+        assert_eq!(page.publish().code, Some(0));
+        page.state()
+    };
+    let state = shown();
+    let all = state["constellations"].as_array().expect("a list");
+    assert!(!all.iter().any(|one| one["id"] == "squad-b"), "a copy has no card of its own: {all:#?}");
+    let squad = all.iter().find(|one| one["id"] == "squad").expect("the constellation");
+    let copy = &squad["copies"][0];
+    assert!(!state["crew"].to_string().contains("zoe-b"), "an agent of a copy is none that a person picks: {}", state["crew"]);
+    assert_eq!((&squad["id"], &squad["most"], &copy["id"], &copy["letter"]), (&json!("squad"), &json!(4), &json!("squad-b"), &json!("b")));
+    assert_eq!((&squad["running"]["prefer"], &copy["running"]["prefer"]), (&json!(""), &json!("A fast start")));
+    let run = copy["running"]["run"].clone();
+    assert!(run.is_string() && squad["running"]["run"].is_string(), "{state:#}");
+
+    // A stop of an earlier run under this letter stops nothing.
+    let stop = |name: &str, started: &Value, undo: bool| json!({"constellation": name, "started": started, "undo": undo});
+    let id = page.asks("copy-stop", stop("squad-b", &json!("2020-01-01T00:00:00Z"), false));
+    page.look();
+    let said = page.result(&id).expect("a result");
+    assert!(!said.0 && said.1.contains("has ended"), "{said:?}");
+    assert_eq!(squad_of(&shown())["copies"][0]["running"]["stops"], "");
+
+    page.does("copy-stop", stop("squad-b", &run, false));
+    let state = shown();
+    let squad = squad_of(&state);
+    assert_eq!((&squad["copies"][0]["running"]["stops"], &squad["running"]["stops"]), (&json!("session"), &json!("")));
+    page.does("copy-stop", stop("squad-b", &run, true));
+    assert_eq!(squad_of(&shown())["copies"][0]["running"]["stops"], "");
+    page.does("copy-stop", stop("squad-b", &run, false));
+    world.write("go-zoe-b", "");
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while second.goes_on() && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(!second.goes_on(), "the copy did not end");
+
+    // It is gone from what runs, and its runs stay under its letter.
+    let state = shown();
+    assert_eq!(squad_of(&state)["copies"], json!([]));
+    assert!(state["runs"].as_array().expect("runs").iter().any(|run| run["constellation"] == "squad-b"), "{state:#}");
+    let id = page.asks("copy-stop", stop("squad-b", &run, false));
+    page.look();
+    let said = page.result(&id).expect("a result");
+    assert!(!said.0 && said.1.contains("has ended"), "{said:?}");
+    ends_well(world, first, "zoe");
+}
+
+#[test]
+fn the_page_starts_one_more_copy_and_refuses_each_start_that_must_not_be() {
+    let mut world = team();
+    let page = world.with_page();
+    let world = page.world;
+    plays(world, &["zoe"]);
+    let ask =
+        |until: f64, after: &str| json!({"constellation": "squad", "until": contract::page::hours(until), "prefer": null, "after": after});
+    let refused = |keys: Value, why: &str| {
+        let id = page.asks("another", keys);
+        page.look();
+        let said = page.result(&id).expect("a result");
+        assert!(!said.0 && said.1.contains(why), "{why}: {said:?}");
+    };
+    assert_eq!(page.publish().code, Some(0)); // the computer writes its repository first
+    refused(ask(8.0, "2020-01-01T00:00:00Z"), "does not run now");
+    let first = started(world, &[], "zoe");
+    assert_eq!(page.publish().code, Some(0));
+    let run = squad_of(&page.state())["running"]["run"].as_str().expect("its start").to_string();
+    refused(ask(8.0 * 24.0, &run), "within 7 days");
+    refused(ask(8.0, "2020-01-01T00:00:00Z"), "started meanwhile");
+    assert!(starts_of_another(world).is_empty());
+
+    // Two taps name one unit, and systemd starts no second one of a name.
+    page.does("another", ask(8.0, &run));
+    page.does("another", ask(8.0, &run));
+    let calls = starts_of_another(world);
+    let unit = |call: &String| call.split_whitespace().find(|word| word.contains("--unit=")).map(str::to_string);
+    assert!(calls.len() == 2 && unit(&calls[0]) == unit(&calls[1]), "{calls:#?}");
+    assert!(calls[0].contains("restless squad") && calls[0].ends_with("--another"), "{calls:#?}");
+
+    // At the limit, however often it is asked.
+    world.write("config/demo.toml", "copies = 1\n");
+    for _ in 0..3 {
+        refused(ask(8.0, &run), "1 of squad run at once at most");
+    }
+    assert_eq!(starts_of_another(world).len(), 2);
+    ends_well(world, first, "zoe");
+}
+
+#[test]
+fn a_start_that_fails_says_why_and_only_a_unit_that_is_there_says_that_one_starts() {
+    let mut world = team();
+    let page = world.with_page();
+    let world = page.world;
+    plays(world, &["zoe"]);
+    let first = started(world, &[], "zoe");
+    assert_eq!(page.publish().code, Some(0));
+    let run = squad_of(&page.state())["running"]["run"].as_str().expect("its start").to_string();
+    let said = |fault: &str| {
+        world.program("systemd-run", &format!("echo '{fault}' >&2; exit 1"));
+        let keys = json!({"constellation": "squad", "until": contract::page::hours(8.0), "prefer": null, "after": run});
+        let id = page.asks("another", keys);
+        page.look();
+        page.result(&id).expect("a result")
+    };
+    let (done, why) = said("Failed to connect to bus: No medium found");
+    assert!(!done && why.contains("Failed to connect to bus") && !why.contains("starting already"), "{why}");
+    for there in ["Unit pulsar-another.service already exists.", "Unit pulsar-another.service was already loaded or has a fragment file."] {
+        let (done, why) = said(&format!("Failed to start transient service unit: {there}"));
+        assert!(!done && why.contains("is starting already"), "{why}");
+    }
+    ends_well(world, first, "zoe");
+}
+
+#[test]
+fn a_timers_run_has_one_start_over_all_its_rounds() {
+    let mut world = team();
+    world.constellation("squad", "agents = [\"zoe\"]\nruns = 2\n");
+    world.sync();
+    let page = world.with_page();
+    let world = page.world;
+    world.plays("zoe", json!([held(world, "go-1"), held(world, "go-2")]));
+    let run = world.start(&["run", "demo-squad"]);
+    // The run shows itself on the page too, so a look of the case can find it busy: it looks until the page has the round.
+    let shown = |since: &Value| {
+        let running = || squad_of(&page.state())["running"].clone();
+        world.wait_for("the round on the page", || {
+            page.publish();
+            running()["agent"] == "zoe" && running()["since"] != *since
+        });
+        running()
+    };
+    let first = shown(&Value::Null);
+    // The times are in seconds, so the second round starts in a later one.
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    world.write("go-1", "");
+    let start = first["run"].clone();
+    assert_eq!(shown(&first["since"])["run"], start);
+    page.does("another", json!({"constellation": "squad", "until": contract::page::hours(8.0), "prefer": null, "after": start}));
+    page.does("copy-stop", json!({"constellation": "squad", "started": start, "undo": false}));
+    world.write("go-2", "");
+    assert_eq!(run.end().code, Some(0));
+}
+
+#[test]
+fn a_copy_that_waits_after_a_failed_pass_says_so() {
+    let mut world = team();
+    world.set("PULSAR_BACKOFF", "600");
+    let page = world.with_page();
+    let world = page.world;
+    plays(world, &["zoe"]);
+    world.plays("zoe-b", json!([{"error": true}]));
+    let first = started(world, &[], "zoe");
+    let second = started(world, &["--another"], "zoe-b");
+    let running = || squad_of(&page.state())["copies"][0]["running"].clone();
+    world.wait_for("the wait on the page", || {
+        page.publish();
+        running()["does"].as_str().is_some_and(|does| does.starts_with("Waits"))
+    });
+    let running = running();
+    let does = running["does"].as_str().expect("what it does");
+    assert!(does.starts_with("Waits: its last pass had only failures, and the next starts at "), "{running:#}");
+    assert_eq!((&running["agent"], &running["url"]), (&json!(""), &json!("")));
+    // Its stop ends the wait, not 10 minutes later. The original goes on meanwhile.
+    assert_eq!(world.pulsar(&["stop", "squad-b"]).code, Some(0));
+    assert_eq!(second.end().code, Some(0));
+    ends_well(world, first, "zoe");
+}
+
+#[test]
+fn a_copy_that_waits_for_a_usage_limit_says_so() {
+    let mut world = team();
+    let page = world.with_page();
+    let world = page.world;
+    let said = world.command("date".as_ref()).args(["+%s"]).output().expect("date starts");
+    let now: i64 = String::from_utf8_lossy(&said.stdout).trim().parse().expect("seconds");
+    plays(world, &["zoe"]);
+    world.plays("zoe-b", json!([{"dies": format!("Claude AI usage limit reached|{}", now + 1800)}]));
+    let first = started(world, &[], "zoe");
+    let second = started(world, &["--another"], "zoe-b");
+    let running = || squad_of(&page.state())["copies"][0]["running"].clone();
+    world.wait_for("the wait on the page", || {
+        page.publish();
+        running()["does"].as_str().is_some_and(|does| does.starts_with("Waits"))
+    });
+    let running = running();
+    let does = running["does"].as_str().expect("what it does");
+    assert!(does.starts_with("Waits: the usage limit of its account holds until "), "{running:#}");
+    assert_eq!((&running["agent"], &running["url"]), (&json!(""), &json!("")));
+    // The limit is that of the account, so it holds the original too.
+    world.write("go-zoe", "");
+    for (name, run) in [("squad-b", second), ("squad", first)] {
+        assert_eq!(world.pulsar(&["stop", name]).code, Some(0));
+        assert_eq!(run.end().code, Some(0));
+    }
+}
+
 /// Wait until the copy says that it waits, and for what.
 fn waits_for(world: &World, id: &str, what: &str) {
     let note = world.path(&format!("state/active/demo-{id}.json"));
@@ -744,6 +957,22 @@ fn a_waiting_copy_starts_no_session_for_what_is_not_its_own() {
     waits_for(world, "dev-b", "which did not come");
     assert_eq!(of_the_copy(world), 0);
     stops(world, first, second);
+}
+
+#[test]
+fn the_page_stops_a_copy_that_waits_for_a_ready_task() {
+    let (mut stage, first, second) = beside_a_run(blocked_on_the_held_one);
+    waits_for(&stage.world, "dev-b", "#6");
+    let page = stage.world.with_page();
+    assert_eq!(page.publish().code, Some(0));
+    let dev = page.state()["constellations"].as_array().expect("a list").iter().find(|one| one["id"] == "dev").cloned();
+    let copy = dev.expect("the constellation")["copies"][0]["running"].clone();
+    assert!(copy["does"].as_str().is_some_and(|does| does.starts_with("Waits since ") && does.contains("#6")), "{copy:#}");
+    page.does("copy-stop", json!({"constellation": "dev-b", "started": copy["run"], "undo": false}));
+    let ran = second.end();
+    assert!(ran.code == Some(0) && !ran.lines_with(&["restless stopped", "stopped by the person"]).is_empty(), "{ran:?}");
+    page.world.write("go", "");
+    assert_eq!(first.end().code, Some(0));
 }
 
 #[test]

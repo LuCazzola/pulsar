@@ -7,7 +7,7 @@ use base::{Fault, Result, fail, files};
 use github::writing::calls_nobody;
 use guard::note::Role;
 use guard::role::touches;
-use guard::session::{runner as memory, settle};
+use guard::session::{FILES, runner as memory, settle};
 use serde_json::{Value, json};
 
 use crate::commits::{Commits, is_whole, protected};
@@ -28,7 +28,12 @@ impl Desk<'_> {
     pub(crate) fn take(&mut self, now: &Now, what: &str) -> Result<String> {
         let number = |text: &str| text.parse().ok().filter(|_| text.len() < 10 && text.bytes().all(|sign| sign.is_ascii_digit()));
         if self.can != Role::Review {
+            let (files, what) = what.strip_prefix(FILES).map_or((false, what), |rest| (true, rest));
             let Some(issue) = number(what) else { return Ok(String::new()) };
+            // Its branch holds nobody's work any more: no lock, and no task of this session.
+            if files && now.is_over(&self.mine, issue)? {
+                return Ok(String::new());
+            }
             if self.can.writes() {
                 now.not_begun(&self.mine, issue)?;
             }

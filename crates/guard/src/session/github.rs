@@ -259,6 +259,13 @@ fn checked_out(words: &[String]) -> Option<&str> {
     found.get(before).copied()
 }
 
+/// Whether this is `git checkout <from> -- <files>`: it writes files, and moves to no branch. With nothing after `--`, git
+/// makes a branch all the same.
+fn takes_files(words: &[String]) -> bool {
+    let named = words.iter().position(|word| word == "--").is_some_and(|at| at + 1 < words.len());
+    git_verb(words) == "checkout" && named && checked_out(words).is_none()
+}
+
 /// Whether the word at `at` can be the program that runs. `names` follows each wrapper that it knows. The second rule knows no
 /// option, so it also covers one that `names` does not know: only assignments, options, numbers and words that start a program
 /// stand in front.
@@ -380,12 +387,19 @@ impl Session<'_> {
     /// What the session goes to work on when it checks this out.
     fn starts_on(&mut self, words: &[String]) -> Result {
         let reviews = self.note.can == Role::Review;
+        let files = takes_files(words);
         for word in &words[1..] {
             let issue = pattern!(r"/issue-([0-9]+)$").captures(word).map(|found| found[1].to_string());
             match issue {
                 Some(issue) if self.note.can.writes() || self.note.can == Role::Challenge => {
-                    self.has_opened(&issue)?;
-                    self.next.starts.push(issue);
+                    // The files of a closed issue start no task, so they wait for no pull request.
+                    if let Err(waits) = self.has_opened(&issue)
+                        && !(files && self.get(&format!("/issues/{issue}"))?["state"] == "closed")
+                    {
+                        return Err(waits);
+                    }
+                    let taken = if files { super::FILES } else { "" };
+                    self.next.starts.push(format!("{taken}{issue}"));
                 }
                 issue if issue.is_some() || reviews && is_commit(word) => {
                     self.next.starts.push(word.strip_prefix("origin/").unwrap_or(word).into());

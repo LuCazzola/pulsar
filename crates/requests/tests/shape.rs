@@ -317,3 +317,30 @@ fn a_way_of_a_goal_names_only_branches_that_can_collect_work() {
     assert!(!asked("ask", json!("goal done\nRank: 1")));
     assert!(!asked("zeta", json!(1)), "a key that the shape does not know");
 }
+
+/// The two requests about copies came after the program before this one, so no fixed answer has them.
+#[test]
+fn a_copy_is_started_and_stopped_by_a_name_that_is_a_name_and_the_limit_is_no_setting() {
+    let ask = |mut one: Value| {
+        for (key, value) in [("v", json!(1)), ("id", json!(ID)), ("made", json!(MADE))] {
+            one[key] = value;
+        }
+        rust(&[one.to_string()]).remove(0)
+    };
+    let another =
+        |name: &str| json!({"do": "another", "constellation": name, "until": "2026-12-25T09:00:00Z", "prefer": null, "after": NOW});
+    let stop = |name: &str, started: &str| json!({"do": "copy-stop", "constellation": name, "started": started, "undo": false});
+    assert_eq!((ask(another("squad")), ask(stop("squad-b", NOW))), (String::new(), String::new()));
+    let long = "a".repeat(200);
+    for name in ["../squad-b", "squad/b", "squad b", "Squad-B", "squad\n", "", long.as_str()] {
+        for one in [another(name), stop(name, NOW)] {
+            assert_eq!(ask(one), "The request's constellation is not valid.", "{name:?}");
+        }
+    }
+    assert_eq!(ask(stop("squad-b", "yesterday")), "The request's started is not valid.");
+    let limit = json!({"do": "set", "constellation": "squad", "agent": null, "key": "copies", "value": 9});
+    assert_eq!(ask(limit), "The request's key is not valid.");
+    let mut many = another("squad");
+    many["copies"] = json!(9);
+    assert_eq!(ask(many), "The request has the wrong keys: copies.");
+}
