@@ -54,8 +54,7 @@ fn costs(computer: &Computer, repo: &str, agent: &str, spending: &Spending) {
         return;
     };
     let words = |cost: &Cost| match cost {
-        Cost::Usd(usd) => format!("${usd:.2}"),
-        Cost::AtLeast(usd) => format!("${usd:.2} and more that is not known"),
+        Cost::Usd(usd) | Cost::Estimate { usd, .. } => format!("${usd:.2}"),
         Cost::Unknown => "not known".into(),
     };
     let budget = budget.map_or_else(String::new, |usd| format!(" of the budget of ${usd:.2} a day"));
@@ -63,6 +62,11 @@ fn costs(computer: &Computer, repo: &str, agent: &str, spending: &Spending) {
     let alone = spending.alone.iter().map(|sums| ("with no constellation (an agent alone, or an interview)".to_string(), sums));
     for (name, sums) in spending.constellations.iter().map(|(name, sums)| (plain_line(name), sums)).chain(alone) {
         computer.tell(format!("  {name}: {} today, {} in the last 7 days", words(&sums.today), words(&sums.week)));
+    }
+    // The repository's 7 days hold each session of every line above.
+    if let Cost::Estimate { sessions, .. } = all.week {
+        let (noun, each) = if sessions == 1 { ("session", "It") } else { ("sessions", "Each") };
+        computer.tell(format!("{sessions} {noun} of the last 7 days told no cost. {each} counts at the highest cost of an earlier one."));
     }
     computer.tell(format!(
         "The amounts are what {agent} reports. On a subscription, an amount is the price of the same use by the token, and no bill."

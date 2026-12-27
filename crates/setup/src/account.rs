@@ -52,8 +52,11 @@ pub struct Sums {
 #[derive(Debug, PartialEq)]
 pub enum Cost {
     Usd(f64),
-    /// And the cost of some session is not known.
-    AtLeast(f64),
+    /// Some of these sessions told no cost. Each counts at the highest cost of an earlier one.
+    Estimate {
+        usd: f64,
+        sessions: usize,
+    },
     Unknown,
 }
 
@@ -125,13 +128,12 @@ fn spending(computer: &Computer, repo: &str) -> Result<Spending> {
     let daily_budget = daily_budget(computer, repo, &here);
     let Some(lines) = lines else { return Ok(Spending { all: None, constellations: Vec::new(), alone: None, daily_budget }) };
     let cost = |since: &Zoned, by: Option<&str>| -> Result<Cost> {
-        let spent = ledger.spent(since, by).map_err(damaged)?;
-        Ok(match (spent.usd > 0.0, spent.unknown) {
-            (true, false) => Cost::Usd(cents(spent.usd)),
-            (true, true) => Cost::AtLeast(cents(spent.usd)),
-            // A session that still runs, with no earlier one to judge by, is not free either.
-            (false, unknown) if unknown || untold(&lines, since, by) => Cost::Unknown,
-            (false, _) => Cost::Usd(0.0),
+        let usd = cents(ledger.spent(since, by).map_err(damaged)?.usd);
+        Ok(match (usd > 0.0, untold(&lines, since, by)) {
+            (_, 0) => Cost::Usd(usd),
+            (true, sessions) => Cost::Estimate { usd, sessions },
+            // With no earlier one to judge by, such a session is not free either.
+            (false, _) => Cost::Unknown,
         })
     };
     let sums = |by: Option<&str>| -> Result<Sums> { Ok(Sums { today: cost(&midnight, by)?, week: cost(&week, by)? }) };
@@ -144,12 +146,13 @@ fn spending(computer: &Computer, repo: &str) -> Result<Spending> {
     Ok(Spending { all: Some(sums(None)?), constellations, alone: Some(sums(Some(""))?), daily_budget })
 }
 
-/// Whether a session since then has told no cost.
-fn untold(lines: &Table, since: &Zoned, by: Option<&str>) -> bool {
+/// How many sessions since then have told no cost.
+fn untold(lines: &Table, since: &Zoned, by: Option<&str>) -> usize {
     let since = time(since);
-    lines.values().any(|line| {
+    let counts = |line: &&Value| {
         line["at"].as_str().is_some_and(|at| at >= since.as_str()) && by.is_none_or(|by| line["by"] == by) && line["usd"] == Value::Null
-    })
+    };
+    lines.values().filter(counts).count()
 }
 
 fn daily_budget(computer: &Computer, repo: &str, here: &[Routine]) -> Result<Option<f64>> {

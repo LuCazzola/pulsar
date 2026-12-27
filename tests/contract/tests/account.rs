@@ -24,6 +24,14 @@ fn line(by: &str, usd: Value, ended: bool) -> Value {
     json!({"agent": "zoe", "by": by, "at": "2999-01-01T00:00:00", "usd": usd, "ended": ended})
 }
 
+/// A session of `by` that told `usd`, this many days ago.
+fn days_ago(world: &World, days: u32, by: &str, usd: Value) -> Value {
+    let ran = world.command("date".as_ref()).args(["-d", &format!("{days} days ago"), "+%Y-%m-%dT%H:%M:%S"]).output();
+    let mut line = line(by, usd, true);
+    line["at"] = json!(String::from_utf8_lossy(&ran.expect("date starts").stdout).trim());
+    line
+}
+
 fn said(world: &World) -> String {
     let ran = world.pulsar(ACCOUNT);
     assert_eq!(ran.code, Some(0), "{ran:?}");
@@ -47,6 +55,43 @@ fn account_shows_what_was_spent_today_and_in_7_days_beside_the_budget() {
 }
 
 #[test]
+fn account_keeps_today_the_last_7_days_and_what_is_older_apart() {
+    let world = squad(CONFIG);
+    let lines = json!({
+        "a": line("demo-squad", json!(1), true),
+        "b": days_ago(&world, 3, "demo-squad", json!(2)),
+        "c": days_ago(&world, 8, "demo-squad", json!(4)),
+    });
+    world.write(LEDGER, &lines.to_string());
+    let out = said(&world);
+    assert!(out.contains("spent on demo: $1.00 today, $3.00 in the last 7 days"), "{out}");
+    assert!(out.contains("\n  squad: $1.00 today, $3.00 in the last 7 days"), "{out}");
+    assert!(!out.contains("told no cost"), "{out}");
+}
+
+/// A cut session tells no cost, and neither does one that still runs.
+#[test]
+fn account_says_when_a_sum_holds_a_session_that_told_no_cost() {
+    let world = squad(CONFIG);
+    for ended in [true, false] {
+        let mut untold = line("demo-squad", Value::Null, ended);
+        untold["until"] = json!("2999-01-02T00:00:00");
+        world.write(LEDGER, &json!({"x": days_ago(&world, 12, "demo-squad", json!(20)), "y": untold}).to_string());
+        let out = said(&world);
+        assert!(out.contains("spent on demo: $20.00 today, $20.00 in the last 7 days"), "{ended}: {out}");
+        assert!(out.contains("1 session of the last 7 days told no cost. It counts at the highest cost of an earlier one."), "{out}");
+    }
+    let lines = json!({
+        "x": line("demo-squad", json!(2), true),
+        "y": line("demo-squad", Value::Null, true),
+        "z": line("", Value::Null, false),
+    });
+    world.write(LEDGER, &lines.to_string());
+    let out = said(&world);
+    assert!(out.contains("2 sessions of the last 7 days told no cost. Each counts at the highest cost of an earlier one."), "{out}");
+}
+
+#[test]
 fn account_says_not_known_for_a_cost_that_nobody_knows() {
     let world = squad(CONFIG);
     // It ended and told nothing, and then: it still runs, and no earlier one tells what it can cost.
@@ -57,7 +102,7 @@ fn account_says_not_known_for_a_cost_that_nobody_knows() {
         assert!(out.contains("\n  squad: not known today, not known in the last 7 days"), "{ended}: {out}");
         assert!(!out.contains("budget"), "{out}");
     }
-    // What is known stands beside what is not.
+    // A session of 0 dollars tells no cost that another could count at.
     let mut other = line("demo-squad", Value::Null, true);
     other["agent"] = json!("max");
     let free = line("", json!(0), true);
