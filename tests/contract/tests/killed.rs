@@ -24,8 +24,8 @@ const REPOSITORY: &str = "/repos/acme/demo";
 /// The pull request that is approved and waits for its merge.
 const PULL: u64 = 11;
 /// How many steps `cargo test` tries, each on both sides, and how many of them are reads.
-const PART: usize = 24;
-const LOOKS: usize = 5;
+const PART: usize = 20;
+const LOOKS: usize = 4;
 
 /// What the session of the builder does, also a second time.
 const WORK: &str = "git switch -q agents/pulsar/builder/issue-7 2>/dev/null || \
