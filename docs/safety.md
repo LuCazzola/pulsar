@@ -286,6 +286,19 @@ What it does not cover:
 - **A picture from an agent** can hold any text. It goes to your own private repository only, sealed.
 - **The reviewer is a model too.** A weakened check can get past it. The page's question about your merge names each deleted test file and a changed CI: look at those yourself. It does not see a test that only got weaker.
 
+## Two ways in for a request
+
+The same list of requests comes in two ways. Each is read by the same code, so neither can ask for more than the list has.
+
+| | From the phone page | At this computer |
+|---|---|---|
+| Who asks | The seal of your secret, and GitHub's record of who pushed | The program that you started, which runs as you |
+| An agent's session | Its login reads no state repository and has no secret | It is refused, and its sandbox does not let it write pulsar's state |
+| Done once | By its id, written down before it runs | The same notes, so also once between the two ways |
+| Repository | Only the folder of this computer and repository | Only a repository that is linked here |
+
+A file in the state repository cannot make itself local: the way in is decided by who calls, and not by what the request says.
+
 ## If somebody steals the page's token
 
 What the computers write and what your devices ask is [sealed](control-page.md#the-sealed-page) with a secret that GitHub never gets. So the thief reads no title, question, cost, answer or wish, and orders nothing: a computer does a request only when it has a good seal. The thief does see:

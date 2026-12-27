@@ -10,7 +10,7 @@ use crate::computer::in_session_of_an_agent;
 use crate::local::{self, AGENT_KEYS, CONSTELLATION_KEYS, MADE_KEYS};
 use crate::team::{self, CONSTELLATIONS, METHODS, ROLES};
 use crate::text::{first_sentence, one_spaced, pattern, slug};
-use crate::{Computer, Fault, Result, fail, files, routines, runs, sync};
+use crate::{Computer, Fault, Result, fail, files, routines, runs, set, sync};
 
 pub enum Action<'a> {
     Add {
@@ -34,7 +34,7 @@ pub fn change(computer: &Computer, repo: &str, name: &str, action: &Action) -> R
     if matches!(action, Action::Add { .. }) && !NAME.is_match(name) {
         return fail("a name has small letters, digits and `-`, 40 at most");
     }
-    let _alone = files::lock(computer, &format!("{repo}.settings.lock"), true)?; // one change at a time
+    let _alone = set::one_change(computer, repo)?;
     let here = routines::by_id(computer, repo)?;
     let given = local::read(computer, repo)?;
     let (table, id) = (format!("constellations.{name}"), format!("{repo}-{name}"));
