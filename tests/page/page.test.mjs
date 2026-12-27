@@ -704,7 +704,7 @@ function cardCases() {
       await tab(page, name);
       assert.deepEqual(await bare(), [], name);
     }
-    assert.deepEqual(await page.js(`[...document.querySelectorAll('main a.btn')].map(a => a.textContent)`), ['Open on GitHub']);
+    assert.deepEqual(await page.js(`[...document.querySelectorAll('main a.btn')].map(a => a.textContent)`), ['GitHub']);
     await tab(page, 'now');
     assert.equal(await page.js(`document.querySelectorAll('.pick a.btn').length`), 1);
   });
@@ -769,6 +769,11 @@ function cardCases() {
         return boxes.length && Math.max(...boxes.map(r => r.top)) >= Math.min(...boxes.map(r => r.bottom));
       }).map(e => e.outerHTML.slice(0, 160))`);
       assert.deepEqual(broken, [], `more than one row: ${where}`);
+      // A label of a button group is one line, and it fits its button. The count of copies keeps off the edge of its card.
+      const cut = await page.js(`[...document.querySelectorAll('.act > *')].filter(e => e.getBoundingClientRect().width && e.scrollWidth > e.clientWidth + 1).map(e => e.textContent)`);
+      assert.deepEqual(cut, [], `a label does not fit: ${where}`);
+      const tight = await page.js(`[...document.querySelectorAll('.count > *')].filter(e => { const r = e.getBoundingClientRect(), card = e.closest('.map').getBoundingClientRect(); return r.left - card.left < 12 || card.right - r.right < 12; }).map(e => e.textContent)`);
+      assert.deepEqual(tight, [], `at the edge of its card: ${where}`);
       assert.deepEqual(await ends(page, width), [], `the end of the page: ${where}`);
     });
   });
@@ -784,6 +789,11 @@ function cardCases() {
     });
     const page = await open(t, {path: '/?demo'});
     await page.wait(`!!document.querySelector('nav')`);
+    // A switch that is off is quiet: its track is dark, and that of one that is on is bright.
+    await tab(page, 'stars');
+    const bright = on => page.js(`(rgb => (rgb.match(/[0-9.]+/g).slice(0, 3).reduce((sum, v, i) => sum + v / 255 * [0.2126, 0.7152, 0.0722][i], 0)))(getComputedStyle(document.querySelector('.sw[aria-checked="${on}"]')).backgroundColor)`);
+    assert.ok(await bright(false) < 0.3, 'a switch that is off is bright');
+    assert.ok(await bright(true) > 0.6, 'a switch that is on is dim');
     const enter = async (selector) => {
       await page.js(`document.querySelector(${JSON.stringify(selector)}).focus()`);
       for (const type of ['keyDown', 'keyUp']) await page.call('Input.dispatchKeyEvent', {type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, ...(type === 'keyDown' && {text: '\r'})});

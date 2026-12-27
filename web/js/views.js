@@ -55,7 +55,7 @@ export const notes = (app, act) => [app.lost > 0 && h('div', {class: 'note', key
 // A computer that this device did not hear of yet. Until the person says yes, nothing of it is shown and nothing is sent to it.
 export const newcomers = (app, act) => app.newcomers.map(m => h('div', {class: 'note', key: `new ${m.at}`, role: 'alert'},
   h('p', null, h('b', null, m.name ? `A new computer, “${m.name}”, writes here.` : 'A new computer writes here.'), h('br'), 'Did you set this page up on it? If you did not, somebody else has your sign-in: say no, and delete ', link(TOKENS, 'your tokens'), '.'),
-  acts(press('Yes, it is mine', () => act.mine(m.at, true)), press('No', () => act.mine(m.at, false)))));
+  acts(press('Yes, mine', () => act.mine(m.at, true), null, {'aria-label': 'Yes, it is mine'}), press('No', () => act.mine(m.at, false)))));
 // A state that the page does not show, and what to do about it.
 const UNREAD = {
   plain: m => [h('b', null, `${m.computer || 'A computer'} needs an update.`), h('br'), 'What it writes is not sealed, so the page does not show it. On it, run ', h('code', null, 'pulsar update'), ', then ', h('code', null, 'pulsar page'), '.'],
@@ -222,7 +222,7 @@ function making(app, view, act, able) {
         h('div', {class: 'two'}, h('label', null, 'When', select(DAYS.some(d => d[0] === m.days) || ['hand', 'own'].includes(m.days) ? when : [...when, [m.days, dayname(m.days)]], m.days, days => set({days}))),
           !['hand', 'own'].includes(m.days) && h('label', null, 'Time', h('input', {type: 'time', value: m.time, onchange: e => { if (e.target.value) set({time: e.target.value}); }})))),
       acts(old ? press('OK', () => act.keep(old, m), 'go', {disabled: !picked.length}) : press('Add', () => act.make(m), 'go', {disabled: !id || taken || gone || !picked.length}),
-        old?.changed && press('Use the project’s own agents', () => act.reset(old))),
+        old?.changed && press('Own agents', () => act.reset(old), null, {'aria-label': 'Use the project’s own agents'})),
       dim(old ? 'It holds for this computer only, from the next pass. ' : 'It is on this computer only. ', 'For a new kind of agent, type /pulsar:agent in your coding agent.')))];
 }
 
@@ -276,7 +276,7 @@ function constellation(app, view, act, c, ci) {
     h('label', null, 'Until', h('input', {type: 'datetime-local', value: ui.until, min: local(Date.now()), max: local(Date.now() + WEEK), onchange: e => { ui.until = e.target.value; act.redo(); }})),
     h('label', null, 'What goes first', select([['', `Your ranking${view.milestones[0] ? `: ${view.milestones[0].short}` : ''}`], ['fast', 'Most merges: small tasks first'], ['even', 'Even progress on all milestones'], ['any', 'No order: the agents choose'],
       ...view.milestones.map(m => [String(m.number), `First: ${m.short}`])], ui.prefer, v => { ui.prefer = v; })),
-    acts(press('Start restless run', () => act.restless(c), 'hot', {disabled: !(Date.parse(ui.until) > Date.now() && Date.parse(ui.until) <= Date.now() + WEEK)}), press('Cancel', () => { ui.rest = null; act.redo(); })),
+    acts(press('Start', () => act.restless(c), 'hot', {'aria-label': 'Start restless run', disabled: !(Date.parse(ui.until) > Date.now() && Date.parse(ui.until) <= Date.now() + WEEK)}), press('Cancel', () => { ui.rest = null; act.redo(); })),
     h('small', null, 'It uses your plan until then, for 7 days at most. The checks and the review stay the same with each choice.'));
   return h('article', {class: all.length ? 'map now' : checked || c.by_hand ? 'map' : 'map off', key: c.key, id: `star-${ci}`},
     h('header', null, h('div', null, h('h3', {tabindex: -1}, name), h('small', null, c.does)),
@@ -394,7 +394,7 @@ export function work(app, view, act) {
         h('button', {type: 'button', 'aria-label': `${x.short}: ${word}`, disabled: group.length < 2 && !all[n + by], onclick: () => act.move(moved(groups, x, by))}, h('svg', {viewBox: '0 0 18 16', 'aria-hidden': 'true'}, h('path', {d}))))),
       bar(x.done, x.total)))),
     order && h('div', {class: 'save', key: 'save'}, sure ? [h('b', null, 'Use this order from now on?'), acts(press('Yes, use it', () => act.rank(numbers), 'hot'), press('Not yet', () => act.sure(false)))]
-      : acts(press('Save the order', () => act.sure(true), 'go', {disabled: same}), press('Cancel', act.stay))),
+      : acts(press('Save', () => act.sure(true), 'go', {disabled: same, 'aria-label': 'Save the order'}), press('Cancel', act.stay))),
     !view.milestones.length && h('p', {class: 'dim', key: 'no'}, 'No milestones yet. Make one with the planner.'),
     !order && jobs.entry(view, act),
     lists(app, view)];
@@ -451,12 +451,12 @@ function branches(app, act, m) {
 function milestone(app, view, act, m) {
   const open = view.talks.find(t => t.about === String(m.number) && t.status !== 'done'), closing = app.ui.closing === m.number;
   return h('div', {class: 'mile', key: `m${m.number}`}, h('div', {class: 'hd'}, back('work', 'Milestones'), head(m.short),
-    menu(`More about ${m.short}`, press(closing ? 'Tap again to close' : 'Close it', () => { if (closing) { app.ui.closing = null; act.close(m); } else { app.ui.closing = m.number; act.redo(); } }, 'halt'), {key: `close ${m.number}`})), h('p', null, m.plain),
+    menu(`More about ${m.short}`, [press(closing ? 'Tap again to close' : 'Close it', () => { if (closing) { app.ui.closing = null; act.close(m); } else { app.ui.closing = m.number; act.redo(); } }, 'halt'),
+      dim(m.done < m.total ? 'When you close it, its open tasks go to the general list.' : 'It stays open until you close it, because work can come back.')], {key: `close ${m.number}`})), h('p', null, m.plain),
     h('div', {class: 'far'}, bar(m.done, m.total), h('small', null, far(m))),
     m.done_when.length > 0 && [h('h3', null, 'Done when'), h('ul', null, m.done_when.map(x => h('li', null, x)))],
     branches(app, act, m),
-    acts(press(open ? 'Go on with the planner' : 'Change with the planner', () => act.go(open ? `work/talk/${open.id}` : `work/${m.number}/change`)), link(m.url, 'Open on GitHub', {class: 'btn'})),
-    dim(m.done < m.total ? 'When you close it, its open tasks go to the general list.' : 'It stays open until you close it, because work can come back.'));
+    acts(press(open ? 'Go on' : 'Change it', () => act.go(open ? `work/talk/${open.id}` : `work/${m.number}/change`), null, {'aria-label': open ? 'Go on with the planner' : 'Change with the planner'}), link(m.url, 'GitHub', {class: 'btn'})));
 }
 
 const line = (title, small, side, cls) => h('div', {class: 'row'}, h('div', null, h('b', null, title), small && h('small', null, small)), h('span', {class: cls}, side));

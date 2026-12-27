@@ -418,9 +418,9 @@ fn lately(computer: &Computer, routines: &[Routine], name: &str, report: &[Value
         let folders = runs::of(computer, routine.id());
         for folder in &folders[folders.len().saturating_sub(RUNS_SHOWN)..] {
             let Ok(Some(run)) = runs::record(folder) else { continue }; // a damaged one does not take the others away
-            if is_recent(run.text("started")) {
-                sessions += tables::get::<Vec<Table>>(run.table(), "sessions").len();
-            }
+            // Each session by its own time: a long run began before the day, and its last sessions are of it.
+            let of_today = |one: &&Table| ["started", "ended"].iter().any(|key| is_recent(tables::text(one, key)));
+            sessions += tables::get::<Vec<Table>>(run.table(), "sessions").iter().filter(of_today).count();
             let Some(ended) = iso(run.text("ended")) else { continue };
             if last.as_ref().is_none_or(|(before, _)| ended > *before) {
                 let (outcome, line) = (ended_as(run.text("outcome")), run_line(run.table(), LINE));
@@ -564,6 +564,29 @@ mod tests {
         assert_eq!(doing("code", "builder", &tasks, "", "Vega"), ("Works on #5: The list".into(), "u5".into()));
         assert_eq!(doing("review", "builder", &tasks, "", "Vega"), ("Looks for work to review.".into(), String::new()));
         assert_eq!(doing("code", "builder", &tasks, "x", "Vega").0, "Looks for its next task.");
+    }
+
+    #[test]
+    fn today_counts_each_session_by_its_own_time_those_of_a_copy_and_the_merged_changes() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let computer = computer(folder.path());
+        let routine = |value: Value| Routine(value.as_object().cloned().expect("a table"));
+        let squad = routine(json!({"id": "demo-squad", "repo": "demo", "constellation": "squad"}));
+        let copy = routine(json!({"id": "demo-squad-b", "repo": "demo", "constellation": "squad-b", "copy": "b"}));
+        let ago = |hours: i64| (Timestamp::now() - jiff::SignedDuration::from_hours(hours)).to_string();
+        let run = |id: &str, sessions: Value| {
+            let one = runs::folder(&computer, id).join("20260101T000000");
+            std::fs::create_dir_all(&one).expect("a folder");
+            let record = json!({"started": ago(48), "ended": ago(1), "outcome": "success", "sessions": sessions});
+            std::fs::write(one.join("meta.json"), record.to_string()).expect("a record");
+        };
+        let session = |started: i64, ended: i64| json!({"agent": "zoe", "started": ago(started), "ended": ago(ended)});
+        run("demo-squad", json!([session(47, 46), session(25, 23), session(3, 2)]));
+        run("demo-squad-b", json!([session(2, 1)]));
+        let report = [json!({"constellation": "squad-b", "items": [{"state": "merged"}, {"state": "in-review"}]})];
+        let (last, today) = lately(&computer, &[squad, copy], "squad", &report).expect("counted");
+        assert_eq!(today, json!({"sessions": 3, "merged": 1}));
+        assert_eq!(last["outcome"], "ok");
     }
 
     #[test]
