@@ -93,7 +93,7 @@ fn free(computer: &Computer, repo: &str) -> Result<(Vec<File>, Option<PageLock>)
     let talks = files::with_ending(&computer.state.join("page").join(repo).join("talks"), "json");
     if page.is_none() && talks.iter().any(|talk| tables::text(&files::note(talk), "status") == "thinking") {
         working.push(
-            "a talk on the control page works: wait for its next question, or end it with `systemctl --user stop pulsar-page.service`"
+            "a talk on the control page works: wait for its next question, or end it with `systemctl --user stop pulsar-page.service 'pulsar-look-*'`"
                 .into(),
         );
     }
