@@ -1,10 +1,15 @@
 //! `pulsar place test`: a small job that tries to get out of the box, and what pulsar reads from it. A place takes no other job
 //! before its box held here. The test is a job as each other one, so it tests the whole way too.
 use std::collections::BTreeSet;
+use std::time::Duration;
 
-use base::{Fault, Result};
+use base::text::plain_line;
+use base::{Computer, Fault, Result, fail};
 
-use crate::place::{Kind, Place, at_home};
+use crate::names::{is_open, words_of};
+use crate::place::{Kind, Person, Place, at_home};
+use crate::reach::Trouble;
+use crate::step;
 use crate::store::{self, Job, State};
 use crate::there::{Seen, There};
 
@@ -18,6 +23,103 @@ const MUST_FAIL: &[(&str, &str)] = &[
     ("system", "the system's files cannot be changed"),
     ("variables", "the variables of the login are out of sight"),
 ];
+
+/// Between two looks at the test, from the first to the longest. A cluster is asked once a minute.
+const LOOKS: [Duration; 2] = [Duration::from_millis(100), Duration::from_secs(2)];
+const CLUSTER_LOOK: Duration = Duration::from_secs(60);
+
+/// A job at a place with `network = true` can send away what it reads. So the person types the nickname again, once for
+/// each form of the file, before any job goes there.
+pub fn opens_network(computer: &Computer, person: &dyn Person, place: &Place) -> Result<()> {
+    let (name, there) = (place.name(), There::new(computer, place));
+    if !place.network() || there.facts().shared.as_deref() == Some(place.digest()) {
+        return Ok(());
+    }
+    person.tell(format!(
+        "{name} gives its jobs the network. A job can then send away its code, its results and each data folder of the file, \
+         and reach other computers in the network of the place."
+    ));
+    if person.ask(&format!("Type {name} to allow that: ")).as_deref() != Some(name.as_str()) {
+        return fail(format!("{name} takes no job: its network is not allowed. Set `network = false`, or run `pulsar place test {name}`"));
+    }
+    there.note(|facts| facts.shared = Some(place.digest().into()))
+}
+
+/// Look at the place. The person reads here what ssh itself said.
+pub fn look(there: &There) -> Result<Seen> {
+    let name = there.place().name();
+    there.look().map_err(|trouble| match trouble {
+        Trouble::Away(away) => {
+            let next = if away.login { format!(". Run `pulsar place login {name}`") } else { String::new() };
+            let said: String = away.said.trim().lines().map(|line| format!("\n{}", plain_line(line))).collect();
+            Fault::new(format!("{name}: {}{next}{said}", away.why))
+        }
+        trouble => Fault::new(format!("{name}: {trouble}")),
+    })
+}
+
+/// The image that was named, or the first one of the file. "" for a place with none.
+pub fn image_of<'a>(place: &'a Place, image: &'a str) -> Result<&'a str> {
+    let images: Vec<&str> = place.images().keys().map(String::as_str).collect();
+    if !image.is_empty() && !images.contains(&image) {
+        let known = if images.is_empty() { "none".into() } else { images.join(", ") };
+        return fail(format!("no image `{image}` in the file: {known}"));
+    }
+    Ok(if image.is_empty() { images.first().copied().unwrap_or("") } else { image })
+}
+
+/// Run the test job, and say what the box holds back.
+pub fn run(computer: &Computer, person: &dyn Person, place: &Place, gpus: usize, image: &str) -> Result<()> {
+    let (name, there) = (place.name(), There::new(computer, place));
+    opens_network(computer, person, place)?;
+    if place.kind() != Kind::Here && !person.sign_in(there.way())? {
+        return fail(format!(
+            "ssh did not sign in to {name}. The file stays: run `pulsar place login {name}`, then `pulsar place test {name}`"
+        ));
+    }
+    let seen = look(&there)?;
+    if let Some(why) = there.unfit(&seen)? {
+        return fail(format!("{name}: {why}"));
+    }
+    let top = there.top();
+    let whole = top.strip_prefix('~').map_or_else(|| top.clone(), |rest| format!("{}{rest}", seen.home));
+    if !seen.user.is_empty() && whole.contains(&seen.user) {
+        person.tell(
+            "the path of the folder for its jobs holds the name of the user there, and a job can read that path. \
+             A folder that does not name them is set with `--folder`"
+                .into(),
+        );
+    }
+    let open: Vec<String> = words_of(computer, place, Some(&seen), &[]).into_iter().filter(|word| is_open(word)).collect();
+    if !open.is_empty() {
+        person.tell(format!("these private words are too short or too usual to hide: {}", open.join(", ")));
+    }
+    let image = image_of(place, image)?;
+    let mut job = begin(&there, &seen, gpus, image)?;
+    let waits = ". It waits in the queue of the cluster: Ctrl-C leaves it to the timer, and `pulsar place list` shows the result";
+    person.tell(format!("the test {} is on its way{}", job.id, if place.kind() == Kind::Slurm { waits } else { "" }));
+    let [mut pause, longest] = LOOKS;
+    while job.state.is_active() {
+        let now = step::pass_over(computer, &job.id)?;
+        if now.note != job.note && now.state.is_active() {
+            let note = if now.note.is_empty() { String::new() } else { format!(": {}", now.note) };
+            person.tell(format!("  {}{note}", now.state.name()));
+        }
+        job = now;
+        if job.state.is_active() {
+            std::thread::sleep(if place.kind() == Kind::Slurm { CLUSTER_LOOK } else { pause });
+            pause = (pause * 2).min(longest);
+        }
+    }
+    for (held, what) in there.facts().verdict {
+        person.tell(format!("{}  {what}", if held { "pass" } else { "FAIL" }));
+    }
+    if job.state != State::Done || !there.is_ready() {
+        return fail(format!("{name} takes no job. The log: `pulsar job log {}`", job.id));
+    }
+    person.tell(format!("{name} is ready"));
+    Ok(())
+}
 
 /// Put a test of this place in the queue.
 pub fn begin(there: &There, seen: &Seen, gpus: usize, image: &str) -> Result<Job> {
