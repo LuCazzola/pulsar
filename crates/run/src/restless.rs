@@ -392,8 +392,8 @@ impl Run<'_> {
     /// the program there takes the place of this process, with the same deadline. It does so after a pass, so also a link that
     /// always leads elsewhere holds up no work.
     ///
-    /// Until the new one has the lock, nobody holds it. The note of the run stays there: when the new one does not get so far,
-    /// the next look at the constellation records that its run died.
+    /// Until the new one has the lock, nobody holds it. The note of the run stays there, and names this process, which the new
+    /// one is too. When the process ends before that, the next look at the constellation records that its run died.
     fn go_on_as_the_new_program(&self, routine: &Routine, passes: u32) {
         let installed = self.computer.installed();
         let is_installed = self.computer.program().is_ok_and(|program| program == installed);

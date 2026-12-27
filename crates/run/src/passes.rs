@@ -193,7 +193,7 @@ fn in_a_row(computer: &Computer, mut routine: Routine) -> Result<bool> {
     let since = runs::time(&Zoned::now());
     for run in 1..=of {
         if run > 1 {
-            between(computer, &routine, Way::Start { run, of, since: since.clone() })?;
+            between(computer, &routine, run, of, &since)?;
             match fresh(computer, &routine)? {
                 Some(now) => routine = now,
                 None => break,
@@ -232,9 +232,9 @@ fn stopped_after(computer: &Computer, routine: &Routine, run: u32, of: u32) -> R
 }
 
 /// Show that the run waits for its next one, `way`: the constellation stays at work, so that a person can stop it.
-fn between(computer: &Computer, routine: &Routine, way: Way) -> Result<()> {
-    let Way::Start { run, of, .. } = &way else { return Ok(()) };
+fn between(computer: &Computer, routine: &Routine, run: u32, of: u32, since: &str) -> Result<()> {
     let held = Some(format!("run {run} of {of} starts in a moment"));
+    let way = Way::Start { run, of, since: since.into() };
     let note = Note { started: runs::time(&Zoned::now()), way, held, at_work: None, waiting: None };
     runs::write_note(computer, routine.id(), &note)?;
     preflight::show_on_the_page(computer, routine.repo());

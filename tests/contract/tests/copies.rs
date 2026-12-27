@@ -1,5 +1,6 @@
 //! Copies of a constellation side by side: `restless --another`.
 use contract::github::{bot, owner, stranger};
+use contract::page::Page;
 use contract::stage::{Act, TARGET, config, does};
 use contract::world::Running;
 use contract::{Stage, World, json_file, world};
@@ -49,7 +50,8 @@ fn started(world: &World, more: &[&str], agent: &str) -> Running {
 }
 
 /// Wait until `lacks` names nothing, which these runs bring about together. No run says which copy it carries, so a failure
-/// shows what each of them said. `go` are the files that let their held sessions end.
+/// shows what each of them said, and before that where `status` saw each one stand. `go` are the files that let their held
+/// sessions end.
 fn together(world: &World, mut runs: Vec<Running>, go: &[&str], lacks: impl Fn() -> Vec<String>) -> Vec<Running> {
     // As long as `World::wait_for` waits.
     let patience = std::env::var("CONTRACT_PATIENCE").ok().map_or(50, |seconds| seconds.parse().expect("seconds"));
@@ -62,13 +64,15 @@ fn together(world: &World, mut runs: Vec<Running>, go: &[&str], lacks: impl Fn()
             return runs;
         }
         if !all_go_on || Instant::now() >= end {
+            let stood = world.pulsar(&["status"]).out; // before anything lets a run go on
+            world.github.answer("GET /repos/acme/demo/issues", 200, json!([])); // so that a copy that waits ends too
             for file in go {
                 world.write(file, "");
             }
             let said: Vec<_> = runs.into_iter().map(Running::end).collect();
             // A copy that was only slow has come by now, so name those that never did.
             let never = Some(lacks()).filter(|never| !never.is_empty()).unwrap_or(missing);
-            panic!("still not: {}. The runs said {said:#?}", never.join(", "));
+            panic!("still not: {}. Status then said:\n{stood}\nThe runs said {said:#?}", never.join(", "));
         }
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -297,6 +301,89 @@ fn a_killed_copy_leaves_a_record_and_the_next_with_its_letter_goes_on() {
     ends_well(&world, first, "zoe");
 }
 
+/// Put a program in the place of the installed one that starts a restless run only once the file `up` is there. Until then the
+/// run that took it up is a process without its lock.
+fn replace_installed_with_a_slow_one(world: &World) {
+    let (part, up) = (world.path("state/bin/.new"), world.path("up"));
+    let script = format!(
+        "#!/bin/sh\nif [ \"$1\" = restless ]; then echo $$ > '{}'; while [ ! -e '{}' ]; do sleep 0.05; done; fi\nexec '{}' \"$@\"\n",
+        world.path("between").display(),
+        up.display(),
+        contract::program::under_test().display()
+    );
+    contract::world::write_program(&part, script);
+    std::fs::set_permissions(&part, std::os::unix::fs::PermissionsExt::from_mode(0o755)).expect("a program can start");
+    std::fs::rename(&part, world.path("state/bin/pulsar")).expect("an installed program");
+}
+
+/// A team with a page, whose restless run takes up a new program after its first pass and is now between the two.
+fn between_two_programs(world: &mut World) -> (Page<'_>, Running) {
+    let page = world.with_page();
+    let world = page.world;
+    world.agent("zoe", "code");
+    world.constellation("squad", "agents = [\"zoe\"]\n");
+    world.sync();
+    world.plays("zoe", json!([held(world, "go-zoe"), idle()]));
+    let installed = world.pulsar(&["install"]);
+    assert_eq!(installed.code, Some(0), "{installed:?}");
+    let mut run = world.start_installed(&["restless", "squad", "--hours", "1"]);
+    run.until("the session of zoe", || (!sessions_of(world, "zoe").is_empty()).then_some(()));
+    (page, run)
+}
+
+/// Each look at a run that is between two programs: of the person, of the page and of a sibling.
+#[test]
+fn a_restless_run_between_two_programs_is_not_taken_for_a_dead_one() {
+    let mut world = world!();
+    let (page, first) = between_two_programs(&mut world);
+    let world = page.world;
+    world.plays("zoe-b", json!([held(world, "go-zoe-b"), held(world, "go-zoe-c"), idle()]));
+    let second = started(world, &["--another"], "zoe-b");
+    replace_installed_with_a_slow_one(world);
+    world.write("go-zoe", "");
+    world.wait_for("the new program", || world.path("between").is_file());
+
+    let note = world.path("state/active/demo-squad.json");
+    let alive = |look: &str| {
+        assert!(note.is_file(), "{look} took the note away");
+        let told = summaries(world, "demo-squad");
+        assert!(!told.contains("ended"), "{look} recorded an end: {told}");
+    };
+    let status = world.pulsar(&["status"]);
+    assert!(status.code == Some(0) && status.out.contains("at work"), "{status:?}");
+    alive("pulsar status");
+    let published = page.publish();
+    assert_eq!(published.code, Some(0), "{published:?}");
+    let state = page.state();
+    let squad = state["constellations"].as_array().and_then(|all| all.iter().find(|one| one["id"] == "squad"));
+    assert!(squad.is_some_and(|squad| !squad["running"].is_null()), "the page says it does not run: {state:#}");
+    alive("the page");
+    world.write("go-zoe-b", "");
+    world.wait_for("the next session of the copy", || sessions_of(world, "zoe-b").len() == 2);
+    alive("its sibling");
+
+    world.write("up", "");
+    let ran = first.end();
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    ends_well(world, second, "zoe-c");
+}
+
+#[test]
+fn a_run_that_died_between_two_programs_gets_its_end() {
+    let mut world = world!();
+    let (page, first) = between_two_programs(&mut world);
+    let world = page.world;
+    replace_installed_with_a_slow_one(world);
+    world.write("go-zoe", "");
+    world.wait_for("the new program", || world.path("between").is_file());
+    drop(first); // it is killed
+    world.write("up", "");
+    let status = world.pulsar(&["status"]);
+    assert!(status.code == Some(0) && !status.out.contains("at work"), "{status:?}");
+    let told = summaries(world, "demo-squad");
+    assert!(told.contains("the run ended in the middle"), "{told}");
+}
+
 #[test]
 fn a_copy_stays_itself_after_an_update_of_the_program() {
     let world = team();
@@ -409,7 +496,9 @@ fn a_task_branch_is_made_in_one_step_while_gits_settings_are_locked() {
 
 #[test]
 fn three_copies_take_six_tasks_and_each_is_done_once() {
-    let stage = Stage::new(world!(&config()));
+    let mut world = world!(&config());
+    world.set("PULSAR_LOOK", "1"); // else a copy that found nothing to take looks again only after minutes
+    let stage = Stage::new(world);
     let world = &stage.world;
     world.constellation("dev", "agents = [\"builder\"]\n");
     world.sync();
@@ -441,9 +530,9 @@ echo $n > task-$n.txt && git add task-$n.txt && git commit -q -m task && pulsar 
     let words = |more: &[&'static str]| [&["restless", "dev", "--hours", "1"], more].concat();
     let mut runs = Vec::new();
     for (at, agent) in agents.into_iter().enumerate() {
-        let mut run = world.start(&words(if at == 0 { &[] } else { &["--another"] }));
-        run.until(&format!("the session of {agent}"), || (!sessions_of(world, agent).is_empty()).then_some(()));
-        runs.push(run);
+        runs.push(world.start(&words(if at == 0 { &[] } else { &["--another"] })));
+        // Its session, before the next copy starts.
+        runs = together(world, runs, &["go-1", "go-2"], || without_session(world, &[agent], 1));
     }
     let claims = || stage.locks().iter().filter(|lock| lock.contains("/issue-")).count();
     for round in 1..=2 {
@@ -801,6 +890,8 @@ fn a_copy_that_waits_after_a_failed_pass_says_so() {
     let does = running["does"].as_str().expect("what it does");
     assert!(does.starts_with("Waits: its last pass had only failures, and the next starts at "), "{running:#}");
     assert_eq!((&running["agent"], &running["url"]), (&json!(""), &json!("")));
+    let status = world.pulsar(&["status"]);
+    assert!(!status.lines_with(&["no session starts: its last pass had only failures, and the next starts at "]).is_empty(), "{status:?}");
     // Its stop ends the wait, not 10 minutes later. The original goes on meanwhile.
     assert_eq!(world.pulsar(&["stop", "squad-b"]).code, Some(0));
     assert_eq!(second.end().code, Some(0));

@@ -1,13 +1,13 @@
 //! What ran, and what runs now: the records under `runs/`, the note of the agent at work, and a planned end. This file alone
 //! knows where they are and what form they have.
 use std::fmt;
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use jiff::Zoned;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{Computer, Fault, Result, Routine, Table, files, tables, text};
@@ -334,6 +334,10 @@ pub fn write_note(computer: &Computer, id: &str, note: &Note) -> Result<()> {
         if let Way::Restless { prefer, .. } = &note.way {
             written.insert("prefer".into(), prefer.clone().into());
         }
+        // The run writes its own note, so this is its process.
+        if let Some(Ok(Value::Object(process))) = Process::this().map(serde_json::to_value) {
+            written.extend(process);
+        }
     }
     files::write_whole(&note_path(computer, id), &text::json(&written))
 }
@@ -354,6 +358,43 @@ fn read_note(path: &Path) -> Result<Option<Table>> {
     files::object(path)
 }
 
+/// Which process a run is, through each `exec` of it: its number, and when the system started it, in the system's ticks.
+/// A run holds no lock while it takes up a new program, and another program can have the number of a dead run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Process {
+    pid: u32,
+    born: u64,
+}
+
+impl Process {
+    /// None when the system does not tell when it started.
+    pub(crate) fn this() -> Option<Process> {
+        Process::at(std::process::id())
+    }
+
+    /// The process that has the number `pid` now, unless it ended and only waits to be collected.
+    fn at(pid: u32) -> Option<Process> {
+        let stat = fs::read(format!("/proc/{pid}/stat")).ok()?;
+        // The name of the program is in brackets and can hold any byte, so the fields are read after the last one.
+        let after = stat.get(stat.iter().rposition(|byte| *byte == b')')? + 1..)?;
+        let mut fields = std::str::from_utf8(after).ok()?.split_whitespace();
+        let state = fields.next()?; // field 3 of `stat`
+        let born = fields.nth(18)?.parse().ok()?; // field 22
+        (!matches!(state, "Z" | "X")).then_some(Process { pid, born })
+    }
+
+    fn lives(self) -> bool {
+        Process::at(self.pid) == Some(self)
+    }
+}
+
+/// The lock of the run `id` when that run is over: nobody holds it, and its process is gone. No new run starts while the
+/// caller has it. `process` is asked for only once the lock is taken.
+pub(crate) fn over(computer: &Computer, id: &str, process: impl FnOnce() -> Option<Process>) -> Result<Option<File>> {
+    let lock = files::lock(computer, &format!("{id}.lock"), false)?;
+    Ok(lock.filter(|_| !process().is_some_and(Process::lives)))
+}
+
 /// When the run of this note began, in the form of the page's times: it keeps that over all its passes and rounds.
 pub fn began(note: &Table) -> Option<String> {
     let since = Some(tables::text(note, "since")).filter(|since| !since.is_empty()).unwrap_or(tables::text(note, "started"));
@@ -368,19 +409,21 @@ pub fn noted_since(computer: &Computer, id: &str) -> Option<String> {
     Some(tables::text(&note, "since").to_string()).filter(|since| !since.is_empty())
 }
 
-/// What a constellation is doing at this moment, or None. The note of a run that died is told by its free lock.
+/// What a constellation is doing at this moment, or None. A run that died is told by its free lock and its gone process.
 pub fn active(computer: &Computer, routine: &Routine) -> Result<Option<Table>> {
     let id = routine.id();
     let note = note_path(computer, id);
     if !note.exists() {
         return Ok(None);
     }
-    let lock = computer.state.join("locks").join(format!("{id}.lock"));
-    let Ok(file) = OpenOptions::new().append(true).create(true).open(&lock) else { return Ok(None) };
-    match file.try_lock() {
-        Err(fs::TryLockError::WouldBlock) => read_note(&note),
-        Err(fs::TryLockError::Error(_)) => Ok(None),
-        Ok(()) => {
+    let process = || {
+        let written = read_note(&note).ok().flatten()?;
+        serde_json::from_value(Value::Object(written)).ok()
+    };
+    match over(computer, id, process) {
+        Ok(None) => read_note(&note),
+        Err(_) => Ok(None),
+        Ok(Some(_held)) => {
             // Nobody holds the constellation. When the note is gone, another reader was here first and told it.
             if fs::remove_file(&note).is_ok() {
                 write_stop(computer, id, &[ENDED_OUTSIDE.into()], Outcome::Error)?;
@@ -459,4 +502,30 @@ pub fn planned_end(computer: &Computer, id: &str, active: &Table) -> Result<Stri
         Some(Plan::After(After::Round)) => "ends after this round".into(),
         None => String::new(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::process::Command;
+
+    use super::*;
+
+    #[test]
+    fn a_process_is_the_run_only_with_its_own_start_and_until_it_ends() {
+        let mut child = Command::new("sleep").arg("60").spawn().expect("it starts");
+        let run = Process::at(child.id()).expect("it runs");
+        assert!(run.lives());
+        assert!(!Process { born: run.born + 1, ..run }.lives(), "another program that has its number now");
+        child.kill().expect("it is stopped");
+        // Its parent has not collected it yet: it is in the system's list, and has ended.
+        for _ in 0..500 {
+            if !run.lives() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!run.lives(), "a killed process that waits to be collected");
+        child.wait().expect("it ends");
+        assert!(!run.lives(), "a process that is gone");
+    }
 }
