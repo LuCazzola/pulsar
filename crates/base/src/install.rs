@@ -64,7 +64,8 @@ pub fn install(computer: &Computer) -> Result<()> {
 /// `pulsar update`: the coding agent updates its plugin, and what that plugin brings becomes the installed program.
 pub fn update(computer: &Computer, fetch: Fetch, keys: &str) -> Result<()> {
     let found = look(computer, keys, None)?;
-    take(computer, &found, fetch, keys)
+    // In one go nothing lies between the two halves, so the release is not read a second time.
+    install_found(computer, &found, fetch)
 }
 
 /// What [`look`] found, for [`take`].
@@ -102,9 +103,8 @@ pub fn look(computer: &Computer, keys: &str, mut said: Option<&mut dyn FnMut(&st
         };
         return fail(format!("{} did not update the plugin ({why}), so the program stays {mine}", claude_code::NAME));
     }
-    let installed = installed_version(computer);
-    let there = installed.clone().unwrap_or_else(|| mine.clone());
-    let here = installed.map_or(mine.clone(), |installed| installed.max(mine));
+    let there = installed_version(computer).unwrap_or(mine);
+    let here = present(computer);
     tell_of_copies(computer, &here);
     let (release, folder) = newest_release(computer, &here, keys)?.unzip();
     let newer = release.as_ref().map(|release| release.version.clone()).filter(|version| *version > there);
@@ -112,12 +112,10 @@ pub fn look(computer: &Computer, keys: &str, mut said: Option<&mut dyn FnMut(&st
     Ok(Look { there, newer, news, release })
 }
 
-/// The second half: install exactly the release that [`look`] found, tell what is new in it, and let the installed program
-/// finish. The news comes before that last step, so a fault of it stays the last thing that a person reads.
+/// The second half, some time after [`look`]: install exactly the release that it found. Another one in the plugin's
+/// folder by now is refused.
 pub fn take(computer: &Computer, found: &Look, fetch: Fetch, keys: &str) -> Result<()> {
-    // The plugin's own program can run this, beside an installed one that is newer.
-    let mine = Version::mine();
-    let here = installed_version(computer).map_or(mine.clone(), |installed| installed.max(mine));
+    let here = present(computer);
     let now = newest_release(computer, &here, keys)?.map(|(release, _)| release);
     if now != found.release {
         return fail(format!(
@@ -125,6 +123,19 @@ pub fn take(computer: &Computer, found: &Look, fetch: Fetch, keys: &str) -> Resu
              look again, or run `pulsar update`"
         ));
     }
+    install_found(computer, found, fetch)
+}
+
+/// The version that no release may go under. The plugin's own program can run this, beside an installed one that is newer.
+fn present(computer: &Computer) -> Version {
+    let mine = Version::mine();
+    installed_version(computer).map_or(mine.clone(), |installed| installed.max(mine))
+}
+
+/// Install what was found, tell what is new in it, and let the installed program finish. The news comes before that last
+/// step, so a fault of it stays the last thing that a person reads.
+fn install_found(computer: &Computer, found: &Look, fetch: Fetch) -> Result<()> {
+    let here = present(computer);
     match &found.release {
         Some(release) => {
             let installed = install_release(computer, release, &here, fetch).map_err(|fault| {
