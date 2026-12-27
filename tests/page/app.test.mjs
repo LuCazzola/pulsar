@@ -178,3 +178,51 @@ test('the answer to an act stays while a test runs', async () => {
   assert.match(page.shown(), /Not done `jobs` needs a number above 0/);
   assert.match(page.shown(), /on its way/);
 });
+
+// The screen with a test on its way, and a document that knows where the keyboard is.
+async function typing(send = async () => ({ok: false, lines: ['no']})) {
+  const screen = element('section'), timers = [], body = element('body');
+  const context = vm.createContext({setTimeout: act => timers.push(act), clearTimeout: () => {}});
+  const running = {title: 'Test gpu-1', lines: ['on its way'], ok: null};
+  const program = {get: answer(running), send};
+  context.window = program;
+  const document = {body, activeElement: body,
+    createElement: tag => Object.assign(element(tag), {focus() { document.activeElement = this; }, isConnected: true})};
+  context.document = document;
+  vm.runInContext(read('app.js') + read('screens/places.js') + 'screens[0].show', context)(screen);
+  await later();
+  const named = name => all(screen).find(one => (one.attributes['aria-label'] ?? '').startsWith(name));
+  return {screen, document, named,
+    press: async name => { named(name).click(); await later(); },
+    ends: async () => { program.get = answer({...running, ok: true}); timers.shift()(); await later(); }};
+}
+
+test('the end of a test keeps what the person typed, and leaves them in their field', async () => {
+  for (const field of ['Nickname', 'Jobs at the same time of acme/demo']) {
+    const page = await typing();
+    page.named('hours (').value = '12';
+    page.named(field).value = 'half';
+    page.named(field).focus();
+    await page.ends();
+    assert.equal(page.named('hours (').value, '12');
+    assert.equal(page.named(field).value, 'half');
+    assert.equal(page.document.activeElement, page.named(field), `the keyboard left ${field}`);
+  }
+});
+
+test('the end of a test takes the keyboard only from nowhere', async () => {
+  const page = await typing();
+  await page.ends();
+  assert.match(words(page.document.activeElement), /Test gpu-1 on its way Done\./);
+});
+
+test('a refused act keeps what was typed, and a taken one shows what is saved', async () => {
+  let ok = false;
+  const page = await typing(async () => ({ok, lines: ['said']}));
+  for (const [taken, shown] of [[false, '-3'], [true, '1']]) {
+    ok = taken;
+    page.named('jobs (').value = '-3';
+    await page.press('Save limits gpu-1');
+    assert.equal(page.named('jobs (').value, shown);
+  }
+});

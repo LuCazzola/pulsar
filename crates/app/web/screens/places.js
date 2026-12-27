@@ -18,12 +18,25 @@ function placesScreen(screen) {
     where.focus();
   };
   const read = async () => JSON.parse(await window.get("/places"));
+  // A look can come at any moment, so what the person typed and did not save stays, and the keyboard stays where it is.
   const draw = (places) => {
+    const old = under(list), at = document.activeElement;
+    const typed = new Map(old.filter((one) => one.was !== undefined && one.value !== one.was).map((one) => [one.key, one]));
+    const held = old.includes(at) ? at : undefined;
     list.replaceChildren();
     for (const damaged of places.damaged) list.append(warning(damaged));
     for (const fault of places.faults) list.append(warning(fault.name + " is not used: " + fault.why));
     for (const place of places.list) list.append(card(place, act));
     if (!places.list.length) list.append(element("p", "No place yet."));
+    for (const one of under(list)) {
+      // A value that was saved meanwhile is shown, not an older one that was typed over it.
+      const before = typed.get(one.key);
+      if (before && before.was === one.was) one.value = before.value;
+      if (held && one.key === held.key) {
+        one.focus();
+        if (held.selectionStart != null) one.setSelectionRange(held.selectionStart, held.selectionEnd);
+      }
+    }
   };
   // While a long act runs, only its lines change: what the person types elsewhere stays. The places are drawn when the
   // screen opens and when the act ends.
@@ -44,16 +57,20 @@ function placesScreen(screen) {
     if (last) tell(work, last.title, last.lines, running ? "It runs. You can leave this screen." : last.ok ? "Done." : "It did not work.");
     if (opened || !running) draw(places);
     if (running && work.isConnected) timer = setTimeout(watch, 500);
-    else if (!opened && !running) work.focus();
+    // The end of a long act comes at no click: it takes the keyboard from nowhere else.
+    else if (!opened && !running && (!document.activeElement || document.activeElement === document.body)) work.focus();
   };
-  const act = async (request) => {
+  const act = async (request, inputs = []) => {
     answered.replaceChildren();
+    const sent = inputs.map((input) => [input, input.value]);
     let answer;
     try {
       answer = await window.send(request);
     } catch {
       return silent(answered, "No answer", [], "It is not known whether it was done.");
     }
+    // What was sent and taken is no longer unsaved.
+    if (answer.ok) for (const [input, value] of sent) input.was = value;
     if (answer.started) return watch();
     tell(answered, answer.ok ? "Done" : "Not done", answer.lines);
     try {
@@ -82,13 +99,18 @@ const warning = (text) => {
   return made;
 };
 
-// One input with its name. `of` says which place it belongs to, so that each control has a name of its own.
-function field(label, value, of, type) {
-  const wrap = element("label", label), input = element("input");
+const under = (node) => [node, ...[...node.children].flatMap(under)];
+
+// One input with its name. `of` says which place it belongs to, so that each control has a name of its own. A `note`
+// can change from one look to the next, so the input is found again without it.
+function field(label, value, of, type, note = "") {
+  const wrap = element("label", label + note), input = element("input");
   input.type = type || "text";
   if (input.type === "checkbox") input.checked = Boolean(value);
   else input.value = value;
-  if (of) input.setAttribute("aria-label", label + " of " + of);
+  input.key = label + " of " + of;
+  input.was = input.value;
+  if (of) input.setAttribute("aria-label", label + note + " of " + of);
   wrap.append(input);
   return {wrap, input};
 }
@@ -96,6 +118,7 @@ function field(label, value, of, type) {
 function button(text, of, click) {
   const made = element("button", text);
   made.type = "button";
+  made.key = text + " " + of;
   if (of) made.setAttribute("aria-label", text + " " + of);
   made.addEventListener("click", click);
   return made;
@@ -131,7 +154,8 @@ function testPart(place, act) {
   const typed = field("To allow the network, type the nickname", "", name);
   const line = row(gpus.wrap);
   if (place.network) line.append(typed.wrap);
-  line.append(button("Test", name, () => act({act: "test", name, gpus: gpus.input.value, typed: typed.input.value})));
+  line.append(button("Test", name, () =>
+    act({act: "test", name, gpus: gpus.input.value, typed: typed.input.value}, [gpus.input, typed.input])));
   made.append(line);
   return made;
 }
@@ -154,14 +178,15 @@ function limitsPart(place, act) {
   const made = element("section"), name = place.name, inputs = [];
   made.append(element("h4", "Limits"), element("p", "GPU hours used in the last 7 days: " + place.used.toFixed(1)));
   for (const limit of place.limits) {
-    const one = field(limit.name + " (" + limit.meaning + ")" + (limit.missing ? " · missing" : ""), limit.value ?? "", name);
+    const one = field(limit.name + " (" + limit.meaning + ")", limit.value ?? "", name, "text", limit.missing ? " · missing" : "");
     one.input.inputMode = "decimal";
     inputs.push([limit, one.input]);
     made.append(one.wrap);
   }
   // Only what the person changed goes: an unchanged one needs no rewrite of the file.
   made.append(row(button("Save limits", name, () => act({act: "limit", name,
-    limits: inputs.filter(([limit, input]) => input.value !== String(limit.value ?? "")).map(([limit, input]) => limit.name + "=" + input.value.trim())}))));
+    limits: inputs.filter(([limit, input]) => input.value !== String(limit.value ?? "")).map(([limit, input]) => limit.name + "=" + input.value.trim())},
+    inputs.map(([, input]) => input)))));
   return made;
 }
 
@@ -172,10 +197,11 @@ function sharesPart(place, act) {
     const of = (project || "a new repository") + " at " + name;
     const which = field("Repository as owner/name", project, of);
     const many = field("Jobs at the same time", jobs, of);
-    const gpu = field("GPU hours in 7 days" + (used === undefined ? "" : " (" + used.toFixed(1) + " used)"), hours, of);
+    const gpu = field("GPU hours in 7 days", hours, of, "text", used === undefined ? "" : " (" + used.toFixed(1) + " used)");
     which.input.readOnly = Boolean(project);
     made.append(row(which.wrap, many.wrap, gpu.wrap, button(project ? "Save share" : "Add repository", of, () =>
-      act({act: "share", name, project: which.input.value, jobs: many.input.value, gpu_hours_week: gpu.input.value}))));
+      act({act: "share", name, project: which.input.value, jobs: many.input.value, gpu_hours_week: gpu.input.value},
+        [which.input, many.input, gpu.input]))));
   };
   for (const one of place.shares) share(one.project, one.jobs, one.gpu_hours_week, one.used);
   const limit = (wanted) => place.limits.find((one) => one.name === wanted).value ?? "";
