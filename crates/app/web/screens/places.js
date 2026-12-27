@@ -84,15 +84,6 @@ function placesScreen(screen) {
   watch(true);
 }
 
-// A part that says what happened. A screen reader reads each change.
-const region = () => {
-  const made = element("div");
-  made.className = "said";
-  made.tabIndex = -1;
-  made.setAttribute("aria-live", "polite");
-  return made;
-};
-
 const warning = (text) => {
   const made = element("p", text);
   made.className = "warning";

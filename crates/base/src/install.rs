@@ -84,6 +84,22 @@ pub struct Look {
     release: Option<Release>,
 }
 
+/// Why an account of the coding agent has nothing to update from, with the command that adds it there. For a screen: the
+/// person did not choose the account, so the words name it.
+pub fn plugin_missing(computer: &Computer) -> Option<String> {
+    if !claude_code::plugin_folders(computer).is_empty() {
+        return None;
+    }
+    let account = claude_code::session_account(computer);
+    let with = claude_code::account_env(computer, &account).map_or_else(String::new, |(name, folder)| format!("{name}='{folder}' "));
+    Some(format!(
+        "the account of {} in {} has no plugin of pulsar, so there is nothing to update from. To add it there, run in a \
+         terminal:\n{with}claude plugin marketplace add LuCazzola/skills && {with}claude plugin install pulsar@lucazzola",
+        claude_code::NAME,
+        account.display()
+    ))
+}
+
 /// The first half of an update: the coding agent updates its plugin, and no program is installed. With `said`, each line
 /// that the commands of the coding agent write goes there, as it is; without it they write to the terminal themselves.
 pub fn look(computer: &Computer, keys: &str, mut said: Option<&mut dyn FnMut(&str)>) -> Result<Look> {
@@ -417,6 +433,11 @@ pub fn version_before(computer: &Computer) -> Option<String> {
     let now = installed_folder(computer)?;
     let before = before_folder(computer).filter(|before| *before != now)?;
     Some(version_of(&before))
+}
+
+/// The file of the program that [`back`] would return to.
+pub fn program_before(computer: &Computer) -> Option<PathBuf> {
+    before_folder(computer).map(|folder| versions(computer).join(folder).join("bin/pulsar"))
 }
 
 /// `pulsar update --back`: the version that was installed before takes its place again, once it has started.

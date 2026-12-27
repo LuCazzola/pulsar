@@ -3,6 +3,7 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::Scope;
 
+use base::computer::Hear;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -96,15 +97,16 @@ impl Screen {
             *held(&self.work) = Some(Work { act, lines: Vec::new(), ok: None });
             let slot = self.work.clone();
             scope.spawn(move || {
-                let mut hear = |line| {
-                    if let Some(work) = held(&slot).as_mut() {
-                        work.lines.push(line);
+                let lines = slot.clone();
+                let hear: Hear = Arc::new(move |line| {
+                    if let Some(work) = held(&lines).as_mut() {
+                        work.lines.push(line.to_string());
                     }
-                };
-                let done = pulsar.change_version(act, &mut hear);
+                });
+                let done = pulsar.change_version(act, &hear);
                 let ok = done.is_ok();
                 if let Err(fault) = done {
-                    hear(fault.to_string());
+                    hear(&fault.to_string());
                 }
                 if let Some(work) = held(&slot).as_mut() {
                     work.ok = Some(ok);

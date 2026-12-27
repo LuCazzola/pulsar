@@ -39,10 +39,10 @@ The screen Pulsar does what `pulsar update`, `pulsar update --back` and `pulsar 
 - **Look for an update.** It updates the plugin and installs no program. Then it shows the new version with what is new, or says that there is none. It looks only when you ask.
 - **Update.** It installs exactly the release that the look found, and shows each line. After a fault, the program that was there stays. One act on the version runs at a time.
 - **Go back.** The button names the version before. With none, a line says why there is no button.
-- **After either one,** the installed version opens its app in a new tab. Close the old tab. When it does not open, the screen says to run `pulsar open`.
+- **After either one,** the installed version opens its app in a new tab. Close the old tab. When it does not open, the screen says to run `pulsar open`. A version that is older than the one before can have no app. The screen then names the command that takes the newer version again.
 - **Health check.** It checks each linked repository, and shows each item as soon as it is known. What is wrong stands first. A repair that pulsar can do alone is a button. Else the item has the command.
 
-An update takes the plugin of the account of the terminal that started the app. The screen names its folder. An app that you start with its icon uses the usual account.
+An update takes the plugin of the account of the terminal that started the app. The screen names its folder. An app that you start with its icon uses the usual account. When that account has no plugin of pulsar, the screen names the command that adds it.
 
 Not tried for real: no sealed release was installed from the app, and no browser has shown the screen on this computer.
 

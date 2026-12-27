@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, Scope};
 use std::time::{Duration, Instant};
 
+use base::computer::Hear;
 use base::door::{self, Door, Request, secret};
 use base::text::sha256;
 use base::{Computer, Fault, Result, files};
@@ -66,7 +67,7 @@ pub trait Pulsar: Sync {
     /// The versions of the program, and what the last look for an update found. It asks nobody.
     fn versions(&self) -> Value;
     /// Look for an update, install it, or go back. It can take minutes. Each line goes to `hear` as soon as it is known.
-    fn change_version(&self, act: Act, hear: &mut dyn FnMut(String)) -> Result<()>;
+    fn change_version(&self, act: Act, hear: &Hear) -> Result<()>;
     /// The health check of each linked repository. Each item goes to `hear` as soon as it is known.
     fn health(&self, hear: &mut dyn FnMut(Item));
 }
@@ -114,11 +115,7 @@ pub fn serve(computer: &Computer, pulsar: &dyn Pulsar, version: &str, idle: Dura
                     }
                 }
                 // What waits for GitHub, a test that runs, a link and an act on pulsar are not cut off by the end of the app.
-                used.get().elapsed() >= idle
-                    && working.load(Ordering::SeqCst) == 0
-                    && !busy(&work)
-                    && !own.busy()
-                    && !pulsar.linking()
+                used.get().elapsed() >= idle && working.load(Ordering::SeqCst) == 0 && !busy(&work) && !own.busy() && !pulsar.linking()
             },
             |asked, stream| {
                 if app.answer(scope, asked, stream) {

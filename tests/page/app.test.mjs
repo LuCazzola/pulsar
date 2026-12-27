@@ -476,3 +476,56 @@ test('with no version before, there is no button to go back, and a line says why
   assert.match(page.shown(), /there is no way back/);
   assert.match(page.shown(), /This app runs version 1\.0\.0\. Version 1\.1\.0 is installed\./);
 });
+
+// The screen Pulsar with a document that knows where the keyboard is: a removed or a disabled control does not have it.
+async function acting(after) {
+  const body = element('body'), document = {body, activeElement: body}, timers = [];
+  const make = tag => {
+    const made = Object.assign(element(tag), {isConnected: true});
+    made.getAttribute = name => made.attributes[name];
+    made.focus = () => { if (!made.disabled) document.activeElement = made; };
+    made.replaceChildren = (...more) => {
+      if (made.children.some(one => one.contains(document.activeElement))) document.activeElement = body;
+      made.children = more;
+    };
+    return made;
+  };
+  document.createElement = make;
+  let shown = {...VERSIONS, work: null, health: null};
+  const context = vm.createContext({setTimeout: act => timers.push(act), clearTimeout: () => {}, document});
+  context.window = {get: async () => JSON.stringify(shown), send: async () => { shown = {...shown, ...after}; return {ok: true, started: true}; }};
+  const screen = make('section');
+  vm.runInContext(read('app.js') + read('screens/pulsar.js') + 'screens[0].show', context)(screen);
+  await later();
+  const named = label => all(screen).find(one => one.tag === 'button' && one.attributes['aria-label'] === label);
+  return {
+    document, named,
+    press: async label => { named(label).focus(); named(label).click(); await later(); },
+    ends: async done => { shown = {...shown, ...done}; timers.shift()(); await later(); },
+    region: () => all(screen).find(one => one === document.activeElement && one.attributes['aria-live'] === 'polite'),
+  };
+}
+const RUNS = {work: {title: 'Look for an update', lines: ['on its way'], ok: null}};
+const DONE = {work: {...RUNS.work, ok: true}};
+
+test('the end of an act of the screen Pulsar takes the keyboard from nowhere to what the act said', async () => {
+  const page = await acting(RUNS);
+  await page.press('Look for an update');
+  await page.ends(DONE);
+  assert.match(words(page.region()), /Look for an update on its way Done\./);
+});
+
+test('the end of an act of the screen Pulsar leaves the keyboard where the person put it', async () => {
+  const page = await acting(RUNS);
+  await page.press('Look for an update');
+  page.named('Run the health check').focus();
+  await page.ends(DONE);
+  assert.equal(page.document.activeElement, page.named('Run the health check'));
+});
+
+test('the end of the health check takes the keyboard from nowhere to its count', async () => {
+  const page = await acting({health: {running: true, items: []}});
+  await page.press('Run the health check');
+  await page.ends({health: {running: false, items: []}});
+  assert.match(words(page.region()), /No repository is linked/);
+});

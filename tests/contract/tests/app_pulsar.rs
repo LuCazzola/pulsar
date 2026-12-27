@@ -94,6 +94,42 @@ fn the_app_goes_back_to_the_version_that_it_names_and_opens_its_app() {
 
 /// Covers: open
 #[test]
+fn after_a_way_back_to_a_version_with_no_app_the_named_command_takes_the_newer_one_again() {
+    let (world, app) = installed();
+    let newer = program(&world);
+    let old = "state/bin/versions/0.1.0-0123456789ab";
+    world.write(&format!("{old}/pulsar_core/__init__.py"), "");
+    // It knows `--help`, and no `open`.
+    world.write(&format!("{old}/bin/pulsar"), "#!/bin/sh\n[ \"$1\" = --help ]\n");
+    let file = world.path(&format!("{old}/bin/pulsar"));
+    fs::set_permissions(&file, std::os::unix::fs::PermissionsExt::from_mode(0o700)).expect("a program");
+    world.write("state/bin/before", "0.1.0-0123456789ab\n");
+
+    let (ok, said) = ended(&app, "go-back");
+    assert!(ok && said.contains("did not open: that version may have no app"), "{said}");
+    let shown = view(&app);
+    let again = shown["again"].as_str().expect("the command that takes the newer version again");
+    assert!(said.contains(&format!("run `{again}` in a terminal")), "{said}");
+    let path = again.strip_suffix(" update --back").expect("the way back");
+    assert_eq!(std::path::Path::new(path).canonicalize().expect("a program"), newer);
+    let done = world.command(path.as_ref()).args(["update", "--back"]).output().expect("the command");
+    assert!(done.status.success(), "{done:?}");
+    assert_eq!(program(&world), newer);
+    assert_eq!(view(&app)["again"], Value::Null);
+}
+
+/// Covers: open
+#[test]
+fn the_app_names_the_account_with_no_plugin_and_the_command_that_adds_it() {
+    let (world, app) = installed();
+    let (ok, said) = ended(&app, "look-for-update");
+    let account = world.path("home/.claude").display().to_string();
+    assert!(!ok && said.contains(&format!("in {account} has no plugin of pulsar")), "{said}");
+    assert!(said.contains("claude plugin marketplace add LuCazzola/skills && claude plugin install pulsar@lucazzola"), "{said}");
+}
+
+/// Covers: open
+#[test]
 fn the_app_refuses_a_release_without_the_owners_seal() {
     let (world, app) = installed();
     let (before, release) = (program(&world), plugin(&world));
@@ -127,12 +163,16 @@ fn the_app_looks_for_an_update_and_runs_one_act_at_a_time() {
     assert!(ok && said.contains("No program was installed"), "{said}");
     assert_eq!(view(&app)["found"]["newer"], Value::Null);
 
-    let go = world.path("go");
-    world.program("claude", &format!("echo 'a line of the coding agent'\nwhile [ ! -e '{}' ]; do sleep 0.05; done", go.display()));
+    let (speak, go) = (world.path("speak"), world.path("go"));
+    let wait = |file: &std::path::Path| format!("while [ ! -e '{}' ]; do sleep 0.05; done", file.display());
+    world.program("claude", &format!("{}\necho 'a line of the coding agent'\n{}", wait(&speak), wait(&go)));
     let (_, body) = app.send(&json!({"act": "look-for-update"}));
     assert!(body.contains("started"), "{body}");
-    // Each line is there while the act runs.
-    until(&app, |shown| shown["work"]["ok"].is_null() && shown["work"]["lines"].to_string().contains("a line of the coding agent"));
+    // Each line is there while the act runs: that of pulsar while the command is still silent, then the command's own.
+    let runs_with = |line: &str| until(&app, |shown| shown["work"]["ok"].is_null() && shown["work"]["lines"].to_string().contains(line));
+    runs_with("$ claude plugin marketplace update lucazzola");
+    world.write("speak", "");
+    runs_with("a line of the coding agent");
     for act in ["update", "go-back", "look-for-update"] {
         let (ok, said) = app.act(&json!({"act": act}));
         assert!(!ok && said.contains("wait for its end"), "{act}: {said}");

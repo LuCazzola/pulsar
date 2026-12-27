@@ -21,6 +21,15 @@ const control = (text, label, act) => {
   return made;
 };
 
+// A part that says what happened. A screen reader reads each change.
+const region = () => {
+  const made = element("div");
+  made.className = "said";
+  made.tabIndex = -1;
+  made.setAttribute("aria-live", "polite");
+  return made;
+};
+
 // The squads of a repository are the phone page itself. It takes the whole window, with its own style.
 function squads(repo) {
   sessionStorage.setItem("squads", repo);

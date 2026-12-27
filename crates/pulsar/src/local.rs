@@ -2,10 +2,10 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::process::{Command as Process, Stdio};
-use std::sync::{Mutex, PoisonError, TryLockError};
+use std::sync::{Arc, Mutex, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
 
-use base::computer::{in_session_of_an_agent, variable};
+use base::computer::{Hear, in_session_of_an_agent, variable};
 use base::text::plain_line;
 use base::version::Version;
 use base::{Computer, Result, claude_code, fail, install, release, routines};
@@ -92,17 +92,18 @@ impl Here<'_> {
         self.update.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Change the version, with the words of this act on a computer of its own, which listens.
-    fn changed(&self, own: &Computer, act: app::Act, hear: &mut dyn FnMut(String)) -> Result<()> {
-        // What this computer told so far, then the line of a started program: the order in which they came.
-        let mut said = |line: &str| {
-            own.heard().into_iter().for_each(|one| hear(plain_line(&one.line)));
-            hear(plain_line(line));
-        };
+    /// Change the version. `own` tells its lines to `hear`, and so does a program that it starts.
+    fn changed(&self, own: &Computer, act: app::Act, hear: &Hear) -> Result<()> {
+        let mut said = |line: &str| hear(&plain_line(line));
         let before = install::installed_version(own);
+        // The file of the program that is installed before this act: it can take its own version back.
+        let was = own.installed().canonicalize().ok();
         let done = match act {
             app::Act::LookForUpdate {} => {
                 *self.update() = None;
+                if let Some(missing) = install::plugin_missing(own) {
+                    return fail(missing);
+                }
                 install::look(own, release::KEYS, Some(&mut said)).map(|found| {
                     own.tell("the plugin is up to date now. No program was installed");
                     *self.update() = Some(found);
@@ -125,17 +126,19 @@ impl Here<'_> {
             }
             app::Act::Health {} => Ok(()),
         };
-        own.heard().into_iter().for_each(|one| hear(plain_line(&one.line)));
         // Also after a fault: the program can be in its place, and only what follows it failed.
         let now = install::installed_version(own);
         if now != before {
-            self.open_installed(now, hear);
+            self.open_installed(before.zip(was), now, hear);
         }
         done
     }
 
-    /// The app of the program that is installed now, in a new tab. This app goes on with the old program.
-    fn open_installed(&self, now: Option<Version>, hear: &mut dyn FnMut(String)) {
+    /// The app of the program that is installed now, in a new tab. This app goes on with the old program. `was` is the
+    /// version before the act, with the file of its program.
+    fn open_installed(&self, was: Option<(Version, PathBuf)>, now: Option<Version>, hear: &Hear) {
+        // A version that is older than the one before can have no app, and no `open`.
+        let back = was.filter(|(was, _)| now.as_ref().is_some_and(|now| now < was));
         let now = now.map_or_else(|| "that is installed".to_string(), |now| now.to_string());
         let mut command = Process::new(self.computer.installed());
         command.arg("open").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
@@ -145,10 +148,14 @@ impl Here<'_> {
             let _ = child.kill(); // one that ended needs none
             child.wait().is_ok_and(|status| status.success())
         });
-        hear(if opened {
-            format!("the app of version {now} opens in a new tab. Close this tab")
-        } else {
-            format!("the app of version {now} did not open. Close this tab, and run `pulsar open`")
+        hear(&match back {
+            _ if opened => format!("the app of version {now} opens in a new tab. Close this tab"),
+            Some((was, program)) => format!(
+                "the app of version {now} did not open: that version may have no app. Close this tab. To take version {was} \
+                 again, run `{} update --back` in a terminal, and then `pulsar open`",
+                program.display()
+            ),
+            None => format!("the app of version {now} did not open. Close this tab, and run `pulsar open` in a terminal"),
         });
     }
 
@@ -268,21 +275,31 @@ impl app::Pulsar for Here<'_> {
         let found = self.update().as_ref().map(
             |found| json!({"there": found.there.to_string(), "newer": found.newer.as_ref().map(ToString::to_string), "news": found.news}),
         );
+        let installed = install::installed_version(self.computer);
+        // With an older version installed, the command that takes the newer one again.
+        let again = installed
+            .as_ref()
+            .filter(|installed| **installed < Version::mine())
+            .and_then(|_| install::program_before(self.computer))
+            .map(|program| format!("{} update --back", program.display()));
         json!({
             "running": env!("CARGO_PKG_VERSION"),
-            "installed": install::installed_version(self.computer).map(|version| version.to_string()),
+            "installed": installed.map(|version| version.to_string()),
+            "again": again,
             "back": install::version_before(self.computer),
             "account": claude_code::session_account(self.computer).display().to_string(),
             "found": found,
         })
     }
 
-    fn change_version(&self, act: app::Act, hear: &mut dyn FnMut(String)) -> Result<()> {
+    fn change_version(&self, act: app::Act, hear: &Hear) -> Result<()> {
         if in_session_of_an_agent() {
             return fail("an update is the owner's; an agent's session does not run it");
         }
-        let own = self.computer.apart();
-        own.listening(|| self.changed(&own, act, hear))
+        let mut own = self.computer.apart();
+        let told = hear.clone();
+        own.tell_to(Arc::new(move |line| told(&plain_line(line))));
+        self.changed(&own, act, hear)
     }
 
     fn health(&self, hear: &mut dyn FnMut(app::Item)) {
