@@ -2,11 +2,15 @@
 //! `tests/page/together.mjs` plays the person at the page. It reads the state from the state repository, and leaves each
 //! request in a folder. This case pushes it there as the owner, and the program looks. It needs no Python.
 //!
-//! It also runs the page's own suite, `tests/page/`, and fails when a case of it is skipped.
+//! It also runs the page's own suite, each `*.test.mjs` of `tests/page/`, and fails when a case of it is skipped or a file
+//! runs none.
 //! `node tests/page/suite.mjs` starts both, on each computer that has Chrome.
 use std::collections::BTreeSet;
 use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use contract::github::owner;
@@ -33,31 +37,95 @@ fn show(text: &[u8]) {
     let _ = std::io::stdout().write_all(text);
 }
 
-fn the_suite_of_the_page() {
-    let began = Instant::now();
+/// How many cases of this file passed, and what is wrong with it: a case that did not pass, or no case at all.
+fn outcome(file: &Path) -> (u32, Option<String>) {
     let mut node = Command::new("node");
-    node.args(["--test", "tests/page/"]).current_dir(program::repository()).stdin(Stdio::null());
+    node.args(["--test-reporter=tap"]).arg(file).current_dir(program::repository()).stdin(Stdio::null());
     let done = node.output().expect("node starts");
     let said = String::from_utf8_lossy(&done.stdout);
     let count = |word: &str| {
-        let line = said.lines().find_map(|line| line.trim_start_matches(|c: char| !c.is_alphanumeric()).strip_prefix(word));
+        let line = said.lines().find_map(|line| line.strip_prefix("# ")?.strip_prefix(word));
         line.and_then(|rest| rest.trim().parse::<u32>().ok())
     };
-    show(said.lines().filter(|line| line.trim_start().starts_with("# ")).collect::<Vec<_>>().join("\n").as_bytes());
-    show(format!("\nnode --test tests/page/ took {:.1} s\n", began.elapsed().as_secs_f64()).as_bytes());
-    if !done.status.success() {
-        show(&done.stdout);
-        show(&done.stderr);
+    let passed = count("pass ").unwrap_or(0);
+    if done.status.success() && passed > 0 && [count("fail "), count("skipped "), count("todo ")] == [Some(0); 3] {
+        return (passed, None);
     }
     // The CI shows a session only the end of its log, so the failed cases go into the message: the start of each, with its
     // error. A case of a suite is indented, and stands before the suite's own line, which says only a count.
     let lines: Vec<&str> = said.lines().collect();
-    let is_failed = |line: &str| line.contains('✖') || line.trim_start().starts_with("not ok");
+    let is_failed = |line: &str| line.trim_start().starts_with("not ok");
     let start = |at: usize| lines[at..lines.len().min(at + 24)].iter().copied();
     let failed: Vec<&str> = (0..lines.len()).filter(|at| is_failed(lines[*at])).flat_map(start).take(90).collect();
-    assert!(done.status.success(), "a case of tests/page/ failed:\n{}", failed.join("\n"));
-    assert!(count("pass ").is_some_and(|passed| passed >= 37), "too few cases ran: {said}");
-    assert_eq!([count("fail "), count("skipped "), count("todo ")], [Some(0); 3], "a case was skipped: {said}");
+    let counts = ["pass ", "fail ", "skipped ", "todo "].map(|word| format!("{word}{:?}", count(word))).join(", ");
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
+    let why = if failed.is_empty() { String::from_utf8_lossy(&done.stderr).into_owned() } else { failed.join("\n") };
+    (passed, Some(format!("{name}: not each of its cases ran and passed ({counts}, {})\n{why}", done.status)))
+}
+
+/// Run each `*.test.mjs` of this folder, each in a `node` of its own, so that the same files run on each version of Node.
+/// Gives how many files there are, how many cases passed, and the files with a case that did not.
+fn suite_in(folder: &Path) -> (usize, u32, Vec<String>) {
+    let entries = std::fs::read_dir(folder).expect("the folder of the page's suite");
+    let mut files: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+    files.retain(|path| path.to_string_lossy().ends_with(".test.mjs"));
+    files.sort();
+    // As many at once as `node --test` takes: a Chrome for each core is too many.
+    let workers = std::thread::available_parallelism().map_or(1, |cores| cores.get().saturating_sub(1).max(1));
+    let next = AtomicUsize::new(0);
+    let done = Mutex::new(Vec::new());
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                while let Some(file) = files.get(next.fetch_add(1, Ordering::SeqCst)) {
+                    let outcome = outcome(file);
+                    done.lock().expect("no panic held it").push((file, outcome));
+                }
+            });
+        }
+    });
+    let mut done = done.into_inner().expect("no panic held it");
+    done.sort_by_key(|(file, _)| *file);
+    let passed = done.iter().map(|(_, (passed, _))| passed).sum();
+    (files.len(), passed, done.into_iter().filter_map(|(_, (_, fault))| fault).collect())
+}
+
+fn the_suite_of_the_page() {
+    let began = Instant::now();
+    let (files, passed, faults) = suite_in(&program::repository().join("tests/page"));
+    let version = Command::new("node").arg("--version").output().expect("node starts");
+    let version = String::from_utf8_lossy(&version.stdout);
+    let time = began.elapsed().as_secs_f64();
+    let said = format!("\ntests/page/: {passed} cases of {files} files passed on Node {} in {time:.1} s\n", version.trim());
+    show(said.as_bytes());
+    assert!(faults.is_empty(), "these files of tests/page/ failed:\n{}", faults.join("\n"));
+    assert!(passed >= 37, "too few cases ran: {said}");
+}
+
+/// A file of the suite that does not run fails the suite, whatever the reason, and is named. It needs Node alone.
+#[test]
+fn a_file_of_the_page_whose_cases_do_not_run_fails_and_is_named() {
+    if Command::new("node").arg("--version").output().is_err() {
+        assert!(std::env::var_os("GITHUB_ACTIONS").is_none(), "Node is missing");
+        let _ = writeln!(std::io::stderr(), "NOT RUN page_live: no Node starts on this computer");
+        return;
+    }
+    let folder = tempfile::tempdir().expect("a folder");
+    let test = "import {test} from 'node:test';\n";
+    for (name, text) in [
+        ("good", format!("{test}test('one', () => {{}});\n")),
+        ("empty", "// no case\n".into()),
+        ("skipped", format!("{test}test('one', {{skip: true}}, () => {{}});\n")),
+        ("ends-early", format!("{test}process.exit(0);\ntest('one', () => {{}});\n")),
+        ("does-not-load", "import './nothing.mjs';\n".into()),
+        ("failing", format!("{test}test('one', () => {{ throw new Error('made up'); }});\n")),
+    ] {
+        std::fs::write(folder.path().join(format!("{name}.test.mjs")), text).expect("a file");
+    }
+    let (files, passed, faults) = suite_in(folder.path());
+    assert_eq!((files, passed), (6, 1), "{faults:?}");
+    let named: Vec<&str> = faults.iter().filter_map(|fault| fault.split_once(".test.mjs:").map(|(name, _)| name)).collect();
+    assert_eq!(named, ["does-not-load", "empty", "ends-early", "failing", "skipped"], "{faults:#?}");
 }
 
 #[test]
