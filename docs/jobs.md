@@ -53,7 +53,7 @@ pulsar place limit gpu-1 hours=12 gpus=2
 
 With no value it shows each limit, what it means, and each one that is missing. With `name=value` words it changes these in one step, and shows each one before and after. One wrong word changes nothing. The other settings of the file stay, and the place needs no new test. It writes the file anew, so of your comments only those at its head stay.
 
-A job that runs goes on. The next job gets the new limit. While a job is at the place, a lower `hours`, `disk_gb` or `result_gb` that would end it or drop its results is refused: wait for its end, or stop it. A limit below the share of a repository is allowed, and the command names that repository.
+A job keeps the time and the disk that its place allowed when it began. A job that runs goes on, and the next job gets the new limit. While a job is at the place, a lower `result_gb` is refused, because it would drop the job's results: wait for its end, or stop it. A lower `hours` or `disk_gb` is refused too while a job from before pulsar kept these numbers is there. A limit below the share of a repository is allowed, and the command names that repository.
 
 A repository takes nothing from a place before it has a **share**. `--project` of `place add` gives the named repository the whole of the place. For another repository, or for a place from an older version:
 
@@ -135,7 +135,7 @@ A research loop (`pulsar loop`, [design.md](design.md)) can run each try as a jo
 
 ## The file of a place
 
-It is `~/.config/pulsar/places/<nickname>.toml`, and only you can read it. Change its limits with `pulsar place limit`. Change the rest by hand, then run `pulsar place test <nickname>`. A limit that you lower by hand can end a job that runs. No repository can name a place or change one. With a fault in the file, the place is not used, and `pulsar place list` says why.
+It is `~/.config/pulsar/places/<nickname>.toml`, and only you can read it. Change its limits with `pulsar place limit`. Change the rest by hand, then run `pulsar place test <nickname>`. A job that runs keeps the time and the disk it began with. A `result_gb` that you lower by hand can drop its results. No repository can name a place or change one. With a fault in the file, the place is not used, and `pulsar place list` says why.
 
 ```toml
 kind = "ssh"                    # here, ssh, slurm

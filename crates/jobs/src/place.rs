@@ -783,8 +783,8 @@ fn limits_in(words: &[String]) -> Result<Vec<(&'static str, f64)>> {
     Ok(found)
 }
 
-/// A job that is at the place when a limit gets lower: the watcher reads the file at each look, so a lower time or disk ends
-/// the job, and less room for results drops them. Such a change waits until the job is over.
+/// A job that is at the place when a limit gets lower. Less room for results drops them. A job from before has no note of
+/// its time and disk, so lower ones end it too. Such a change waits until the job is over.
 fn spares_the_jobs(there: &There, changes: &[(&'static str, f64)], found: &Table) -> Result<()> {
     let name = there.place().name();
     let before = |limit: &str| found.get(limit).and_then(Value::as_f64).filter(|value| *value > 0.0);
@@ -797,9 +797,11 @@ fn spares_the_jobs(there: &There, changes: &[(&'static str, f64)], found: &Table
             }
             _ => false,
         };
-        let cut = store::active_at(there.computer(), name.as_str())
-            .into_iter()
-            .find(|job| lower || limit == "hours" && value * 3600.0 < there.allowed_seconds(job) as f64);
+        let cut = store::active_at(there.computer(), name.as_str()).into_iter().find(|job| match limit {
+            "disk_gb" => lower && job.granted_disk_gb.is_none(),
+            "hours" => job.granted_seconds.is_none() && value * 3600.0 < there.allowed_seconds(job) as f64,
+            _ => lower,
+        });
         if let Some(job) = cut {
             return fail(format!(
                 "job {0} is at {name}, and this `{limit}` is lower than what it has: nothing changed. Wait for its end, or run `pulsar job stop {0}`",
