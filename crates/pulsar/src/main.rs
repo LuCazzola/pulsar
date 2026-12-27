@@ -294,6 +294,11 @@ enum Setup {
     Status,
     /// Open a pull request that takes the files of an older pulsar out of the repository
     Clean,
+    /// Take one repository off this computer: its timers, its page entry and what you accepted, after your yes
+    Remove {
+        /// Its name here; without one, the repository of the checkout
+        name: Option<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -397,6 +402,7 @@ fn run(computer: &Arc<Computer>, command: Command) -> Result<ExitCode> {
         Command::Publish { repo } => page::publish(computer, &routines::named_or_here(computer, &repo)?).ends(),
         Command::Setup { step: Some(Setup::Clean), path } => update::clean(computer, &path)?.ends(),
         Command::Setup { step: Some(Setup::Status), path } => setup::status(computer, &path)?,
+        Command::Setup { step: Some(Setup::Remove { name }), path } => setup::remove(computer, name.as_deref(), &path)?,
         Command::Setup { step: Some(Setup::Apply(asked)), path } => setup::apply(computer, &path, Some(&asked))?,
         Command::Setup { step: None, path } => setup::apply(computer, &path, None)?,
         Command::Verify { path, login, plan } => verify::verify(computer, &path, login, &plan)?.ends(),

@@ -25,6 +25,7 @@ mod passes;
 mod places;
 mod plans;
 mod refusals;
+mod remove;
 mod repository;
 mod runs;
 mod setup;

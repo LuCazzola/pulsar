@@ -15,4 +15,5 @@ pub mod plan;
 pub mod project;
 pub mod protection;
 pub mod record;
+pub mod remove;
 pub mod yes;
