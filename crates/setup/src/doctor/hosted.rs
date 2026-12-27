@@ -385,10 +385,10 @@ fn who_push(all: &[Value]) -> usize {
     all.iter().filter(|one| one["permissions"]["push"] == true && one["type"] != "Bot").count()
 }
 
-/// A workflow without its comments.
+/// A workflow without its comments. As in YAML, a `#` begins one only at the start of a line or after a space.
 fn without_remarks(text: &str) -> Cow<'_, str> {
-    static REMARK: LazyLock<Regex> = LazyLock::new(|| pattern("(?m)#.*$"));
-    REMARK.replace_all(text, "")
+    static REMARK: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?m)(^|[ \t])#.*$"));
+    REMARK.replace_all(text, "${1}")
 }
 
 /// Whether a workflow asks for a login that writes code, statuses or pull requests.
@@ -400,8 +400,9 @@ fn asks_to_write(text: &str) -> bool {
 
 /// Whether a workflow uses a secret other than the token that GitHub gives each run.
 fn uses_a_secret(text: &str) -> bool {
-    static SECRET: LazyLock<Regex> =
-        LazyLock::new(|| pattern(r"(?i)\bsecrets\s*(?:\.\s*([a-z_][a-z0-9_-]*)|\[\s*'([^']*)'|\[)|\bsecrets\s*:\s*inherit\b"));
+    static SECRET: LazyLock<Regex> = LazyLock::new(|| {
+        pattern(r"(?i)\bsecrets\s*(?:\.\s*([a-z_][a-z0-9_-]*)|\[\s*'([^']*)'|\[)|\bsecrets\s*:\s*inherit\b|\btojson\s*\(\s*secrets\s*\)")
+    });
     let text = without_remarks(text);
     SECRET.captures_iter(&text).any(|found| {
         let name = found.get(1).or_else(|| found.get(2));
@@ -411,17 +412,32 @@ fn uses_a_secret(text: &str) -> bool {
 
 /// Whether GitHub can start this workflow for a branch of the agents or their pull request. It reads the `on:` block by
 /// its indents, and in doubt says yes: only a list of branches that names none of theirs, or of tags alone, says no.
+/// A list that does not close on its line is not read, so it is a doubt.
 /// For a pull request that list names where it goes, and the collection pull request takes the agents' code into
 /// `default`.
 fn starts_on_agents(text: &str, default: &str) -> bool {
     static ON: LazyLock<Regex> = LazyLock::new(|| pattern(r#"^["']?on["']?\s*:(.*)$"#));
     static WORD: LazyLock<Regex> = LazyLock::new(|| pattern("[A-Za-z_]+"));
-    const OF_A_BRANCH: [&str; 6] = ["push", "pull_request", "pull_request_target", "create", "delete", "workflow_run"];
+    // GitHub runs both reviews of a pull request and a merge queue on the merged code, as it does `pull_request`.
+    const OF_A_BRANCH: [&str; 9] = [
+        "push",
+        "pull_request",
+        "pull_request_target",
+        "pull_request_review",
+        "pull_request_review_comment",
+        "merge_group",
+        "create",
+        "delete",
+        "workflow_run",
+    ];
     let text = without_remarks(text);
     let mut lines = text.lines().filter(|line| !line.trim().is_empty());
     let Some(first) = lines.by_ref().find_map(|line| ON.captures(line)) else { return false };
     let inline = first.get(1).map_or("", |found| found.as_str());
     if !inline.trim().is_empty() {
+        if goes_on(inline) {
+            return true;
+        }
         return WORD.find_iter(inline).any(|word| OF_A_BRANCH.contains(&word.as_str()));
     }
     // Each trigger with the lines under it.
@@ -430,6 +446,9 @@ fn starts_on_agents(text: &str, default: &str) -> bool {
     for line in lines.take_while(|line| line.starts_with([' ', '-'])) {
         let indent = line.len() - line.trim_start().len();
         if indent <= *depth.get_or_insert(indent) {
+            if goes_on(line.trim_start()) {
+                return true;
+            }
             triggers.push((WORD.find(line).map_or("", |found| found.as_str()), Vec::new()));
         } else if let Some((_, under)) = triggers.last_mut() {
             under.push(line);
@@ -439,6 +458,13 @@ fn starts_on_agents(text: &str, default: &str) -> bool {
         let into = trigger.starts_with("pull_request").then_some(default);
         OF_A_BRANCH.contains(trigger) && reaches_agents(under, into)
     })
+}
+
+/// Whether a list or a map begins here and does not close on this line.
+fn goes_on(value: &str) -> bool {
+    let value = value.trim();
+    let open = |value: &str| value.starts_with('[') && !value.ends_with(']') || value.starts_with('{') && !value.ends_with('}');
+    open(value) || value.split_once(':').is_some_and(|(_, after)| open(after.trim_start()))
 }
 
 /// Whether the filters of one trigger let a branch of the agents through, or the branch `into` which their code goes.
@@ -455,6 +481,9 @@ fn reaches_agents(under: &[&str], into: Option<&str>) -> bool {
             }
             tags |= key == "tags";
             listing = key == "branches";
+            if listing && goes_on(rest) {
+                return true;
+            }
             if listing {
                 branches.get_or_insert_default().extend(NAME.find_iter(rest).map(|one| one.as_str()));
             }
@@ -465,6 +494,8 @@ fn reaches_agents(under: &[&str], into: Option<&str>) -> bool {
         }
     }
     match branches {
+        // No name was read, such as from a list on the next line.
+        Some(names) if names.is_empty() => true,
         Some(names) => names.iter().any(|name| may_name(name, "agents/") || into.is_some_and(|into| may_name(name, into))),
         None => !tags,
     }
@@ -537,18 +568,41 @@ mod tests {
             // The collection pull request carries the agents' code into the default branch.
             "on:\n  pull_request:\n    branches: [main]\n",
             "on:\n  pull_request_target:\n    branches:\n      - 'ma*'\n",
+            // A review of a pull request and a merge queue run the agents' code too.
+            "on: pull_request_review",
+            "on: [issue_comment, pull_request_review_comment]",
+            "on:\n  issue_comment:\n  pull_request_review:\n    types: [submitted]\n",
+            "on: merge_group",
+            "on: {push:\n  null}",
+            "on:\n  push: {\n    branches: [main]}\n",
+            // A list over several lines is not read, so it counts.
+            "on: [\n  push,\n  pull_request\n]",
+            "on:\n  [workflow_dispatch,\n   push]",
+            "on:\n  push:\n    branches: [\n      main,\n      'agents/**'\n    ]\n",
+            "on:\n  push:\n    branches: ['v[0-9]',\n      'agents/**']\n",
+            "on:\n  push:\n    branches:\n      [main, 'agents/**']\n",
         ] {
             assert!(starts_on_agents(&format!("{on}\njobs: {{}}\n"), "main"), "{on}");
         }
         for on in [
             "on: workflow_dispatch",
+            // A long list that names no trigger and no branch.
+            "on:\n  workflow_dispatch:\n    inputs:\n      to:\n        options: [\n          a, b]\n",
             "on:\n  schedule:\n    - cron: '0 3 * * *'\n",
             "on:\n  push:\n    tags: ['v*']\n",
             "on:\n  push:\n    branches: [main]\n  pull_request:\n    branches:\n      - 'release/*'\n",
         ] {
             assert!(!starts_on_agents(&format!("{on}\njobs: {{}}\n"), "main"), "{on}");
         }
-        for used in ["${{ secrets.DEPLOY }}", "${{ secrets['NPM'] }}", "secrets: inherit", "${{ secrets[matrix.name] }}"] {
+        for used in [
+            "${{ secrets.DEPLOY }}",
+            "${{ secrets['NPM'] }}",
+            "secrets: inherit",
+            "${{ secrets[matrix.name] }}",
+            "${{ toJSON(secrets) }}",
+            // In YAML a comment needs a space before its `#`.
+            "run: notify --to channel=#dev ${{ secrets.HOOK }}",
+        ] {
             assert!(uses_a_secret(used), "{used}");
         }
         for none in ["${{ secrets.GITHUB_TOKEN }}", "${{ secrets['github_token'] }}", "# secrets.DEPLOY", "no secrets here"] {
