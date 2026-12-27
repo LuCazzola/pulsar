@@ -14,7 +14,7 @@ const SSH: &str = r#"
 for last; do case $last in -G | -N) exit 0 ;; -O) exit 1 ;; esac; done
 cd AT/far && HOME=AT/far sh -c "$last""#;
 /// A container program that makes no box. To the test of a place it answers as a closed box does, and it runs each other job.
-const ENGINE: &str = r#"
+pub(crate) const ENGINE: &str = r#"
 [ "$1" = kill ] && exit 0
 for word; do case $word in
   type=bind,source=*,target=/work) work=${word#type=bind,source=}; work=${work%,target=/work} ;;

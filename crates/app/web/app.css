@@ -6,3 +6,16 @@ small { opacity: .7; }
 nav { display: flex; flex-wrap: wrap; gap: .25rem; margin: 1rem 0; border-bottom: 1px solid var(--line); }
 nav button { border: 0; border-bottom: 3px solid transparent; background: none; color: inherit; font: inherit; padding: .5rem .75rem; cursor: pointer; }
 nav button[aria-current="true"] { border-bottom-color: var(--accent); }
+h3, h4 { margin: 1rem 0 .25rem; }
+article { border: 1px solid var(--line); border-radius: .5rem; padding: 0 1rem 1rem; margin-bottom: 1rem; }
+p, li, code, h3 { overflow-wrap: anywhere; }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+ul { padding-left: 1.2rem; }
+label { display: block; flex: 1 1 14rem; margin: .5rem 0; }
+input { display: block; box-sizing: border-box; width: 100%; font: inherit; padding: .35rem .5rem; }
+input[type="checkbox"] { display: inline; width: auto; margin-left: .5rem; }
+.row { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem; }
+.row button, li button { font: inherit; padding: .35rem .75rem; margin: .5rem 0; }
+li button { margin-left: .5rem; }
+summary { cursor: pointer; font-weight: 600; }
+.warning { border-left: 3px solid #d08700; padding-left: .75rem; }

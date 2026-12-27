@@ -1,6 +1,5 @@
 //! `pulsar place`: what the person does once for each place, in a terminal. No agent session gets past [`mine`].
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
 use std::io::Read;
 use std::time::Duration;
 
@@ -167,15 +166,6 @@ fn read(computer: &Computer, name: &str) -> Result<Place> {
     Place::read(computer, &Nickname::new(name)?)
 }
 
-/// `<short name>=<value>` of each use of an option.
-fn pairs(given: Vec<String>, option: &str) -> Result<BTreeMap<String, String>> {
-    let pair = |one: String| match one.split_once('=') {
-        Some((name, value)) if !name.is_empty() && !value.is_empty() => Ok((name.to_string(), value.to_string())),
-        _ => fail(format!("`{option} {one}`: write {option} <short name>=<value>")),
-    };
-    given.into_iter().map(pair).collect()
-}
-
 fn add(computer: &Computer, new: Add) -> Result<()> {
     let engine = new.engine.map(|engine| match engine {
         Engine::Bwrap => place::Engine::Bwrap,
@@ -191,8 +181,8 @@ fn add(computer: &Computer, new: Add) -> Result<()> {
         engine,
         network: new.network,
         programs: new.programs,
-        images: pairs(new.image, "--image")?,
-        data: pairs(new.data, "--data")?,
+        images: place::pairs(new.image, "--image")?,
+        data: place::pairs(new.data, "--data")?,
         about: new.about,
         jobs: new.jobs,
         hours: new.hours,

@@ -54,8 +54,8 @@ test('a code opens the app, with its version and a place for each screen', async
   assert.equal(page.title(), 'Pulsar');
   assert.equal(words(top), 'Pulsar version <b>9.9.9</b>', 'what the computer says is text');
   assert.deepEqual(menu.children.map(one => one.textContent), ['Needs you', 'Repositories', 'Phones', 'Places', 'Accounts', 'Pulsar']);
-  menu.children[3].click();
-  assert.match(words(place), /^Places This screen comes later\. .*`pulsar place`/);
+  menu.children[4].click();
+  assert.match(words(place), /^Accounts This screen comes later\. .*`pulsar account/);
 });
 
 test('a tab that is loaded again keeps its session, and one with none asks nothing', async () => {

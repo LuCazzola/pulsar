@@ -1,8 +1,18 @@
 # The local app
 
-`pulsar open` opens the app in the browser of this computer. After `pulsar install`, the app menu has its icon too. The app shows its version and one place for each later screen. Nothing in it changes anything yet.
+`pulsar open` opens the app in the browser of this computer. After `pulsar install`, the app menu has its icon too. The app shows your [places for jobs](#places), and one place for each later screen.
 
 It runs in the background, and stops after 30 minutes without a request from you. A second `pulsar open` opens one more tab, and the first tab goes on. With no screen, such as in a remote shell, the command says so and ends.
+
+## Places
+
+The screen Places does what `pulsar place` does, with the same functions and the same words. It shows each computer and cluster with its kind, its test line by line, its limits and what is used of them, each repository's share, and its jobs. A file of a place with a fault stands there as not used, with the reason.
+
+There you add a place, test it, change its limits and shares, stop a job, and remove a place. A place with a job that runs is not removed, and the app names the job. A test runs beside the app, one at a time, and the screen shows its lines.
+
+The app asks for no passphrase. A place that needs a login shows `pulsar place login <nickname>` to run in a terminal. The real test with a cut line (`pulsar place test <nickname> --real`) stays in the terminal too.
+
+Not tried for real: no real computer over SSH and no cluster was added from the app. The cases use stand-ins.
 
 ## How you get in
 
@@ -50,11 +60,11 @@ A command for you is in the app, or stays in the terminal.
 | `pulsar publish` | Terminal only: pulsar runs it by itself. |
 | `pulsar setup` | Not yet: the place Repositories (#440). |
 | `pulsar constellation` | Not yet: the place Needs you (#439). |
-| `pulsar place` | Not yet: the place Places (#442). |
+| `pulsar place` | The place Places. `login`, and the real test of `test --real`, stay in the terminal. |
 | `pulsar take-in` | Terminal only: for an agent session. |
 | `pulsar switch` | Terminal only: for an agent session. |
 | `pulsar places` | Terminal only: for an agent session. |
-| `pulsar job` | Terminal only: your jobs are listed and stopped with it, and an agent starts them. |
+| `pulsar job` | The place Places lists and stops your jobs. An agent starts them, and the terminal shows their logs. |
 | `pulsar issue` | Terminal only: GitHub shows the same in your browser. |
 | `pulsar issues` | Terminal only: GitHub shows the same in your browser. |
 | `pulsar pulls` | Terminal only: GitHub shows the same in your browser. |
