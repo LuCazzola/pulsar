@@ -246,23 +246,29 @@ fn ready_tasks(computer: &Computer, repo: &str, url: &str, clone: &Clone) {
 
 fn constellation(computer: &Computer, routine: &Routine, name: &str) -> Result<()> {
     let number = |routine: &Routine, key: &str| tables::get::<Option<i64>>(&routine.0, key).unwrap_or(1);
-    let last = last(computer, routine)?;
+    // A run that left no record is the last one. So nothing may be said of an older run as the last.
+    let unrecorded = no_record(computer, routine)?;
+    let last = match &unrecorded {
+        Some(_) => String::new(),
+        None => match last(computer, routine)? {
+            never if never == "never ran" => format!(", {never}"),
+            ran => format!(", last {ran}"),
+        },
+    };
     computer.tell(format!(
-        "\n{name}: {}, {}, {} run(s), {} round(s), {}",
+        "\n{name}: {}, {}, {} run(s), {} round(s){last}",
         if routine.enabled() { "on" } else { "off" },
         or(routine.text("schedule"), "started by hand"),
         number(routine, "runs"),
-        number(routine, "max_rounds"),
-        if last == "never ran" { last } else { format!("last {last}") }
+        number(routine, "max_rounds")
     ));
-    if let Some(folder) = no_record(computer, routine)? {
+    if let Some(folder) = unrecorded {
         computer.tell(format!(
             "  its last run left no record: see that the disk of {} has free space, then `pulsar run {}`",
             folder.display(),
             routine.id()
         ));
-    }
-    if let Some(why) = why_not_started(computer, routine)? {
+    } else if let Some(why) = why_not_started(computer, routine)? {
         computer.tell(format!("  its last run did not start: {why}. When that is repaired: `pulsar run {}`", routine.id()));
     }
     let lines = routine.lines();

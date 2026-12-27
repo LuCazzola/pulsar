@@ -257,3 +257,26 @@ fn a_disk_that_is_full_when_a_task_is_taken_leaves_it_to_the_next_start() {
     stage.session("builder", vec![does(claim)]);
     assert!(!stage.tip(branch).is_empty() && stage.locks().is_empty(), "{:?}", stage.locks());
 }
+
+/// A run that did not start, and after it a run whose record could not be written. `status` speaks of the later one alone.
+///
+/// Covers: run
+#[test]
+fn a_run_that_left_no_record_is_the_one_that_status_speaks_of() {
+    let mut world = world!();
+    world.agent("zoe", "code");
+    world.constellation("squad", "agents = [\"zoe\"]\n");
+    world.sync();
+    // Nothing listens at the port of a listener that is gone, so the connection is refused.
+    let gone = TcpListener::bind("127.0.0.1:0").and_then(|port| port.local_addr()).expect("a port of this computer");
+    let real = world.github.url();
+    world.set("PULSAR_GITHUB_API", &format!("http://{gone}"));
+    let ran = world.pulsar(&["run", "demo-squad"]);
+    assert!(ran.code != Some(0) && world.sessions().is_empty(), "{ran:?}");
+    world.set("PULSAR_GITHUB_API", &real);
+    let ran = run_that_cannot_write(&world, "zoe", "demo-squad", &[]);
+    assert_eq!(world.worked(), ["zoe"], "it started: {ran:?}");
+    let status = world.pulsar(&["status"]);
+    assert_eq!(status.lines_with(&["left no record"]).len(), 1, "{status:?}");
+    assert!(!status.out.contains("did not start") && !status.out.contains("preflight-failed"), "{status:?}");
+}
