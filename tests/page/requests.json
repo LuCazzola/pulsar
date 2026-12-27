@@ -3,8 +3,13 @@
   "another": ["after", "constellation", "prefer", "until"],
   "copy-stop": ["constellation", "started", "undo"],
   "job-stop": ["job"],
+  "milestone-close": ["number"],
+  "milestone-due": ["due", "number"],
   "milestone-way": ["ask", "branch", "next", "number"],
   "news-close": ["news", "since"],
   "pause": [],
-  "set": ["agent", "constellation", "key", "value"]
+  "restless": ["constellation", "prefer", "until"],
+  "run-once": ["constellation"],
+  "set": ["agent", "constellation", "key", "value"],
+  "stop": ["constellation"]
 }

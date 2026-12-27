@@ -44,6 +44,7 @@ fn contract() -> Value {
             "next": time, "rounds": "whole", "loop": ["text"], "first?": ["text"], "lines?": [{"id": "text", "mark": "text", "agents": ["text"]}],
             "agents": [{"id": "text", "harness": "text", "model": "text", "effort": "text", "method": "text", "methods": ["text"], "max_minutes": "whole", "max_tasks": "whole"}],
             "running": {"any of": ["null", {"agent": "text", "since": "time", "does": "text", "url": "text", "restless_until": time, "stopping": "yes or no", "stops": "text", "branch": "text", "run": "time", "prefer": "text"}]},
+            "last": {"any of": ["null", {"ended": "time", "outcome": "text", "line": "text"}]}, "today": {"sessions": "whole", "merged": "whole"},
             "most": "whole", "copies": [{"id": "text", "letter": "text", "running": {"agent": "text", "since": "time", "does": "text", "url": "text", "restless_until": time,
                 "stopping": "yes or no", "stops": "text", "branch": "text", "run": "time", "prefer": "text"}}],
         }],
@@ -167,6 +168,8 @@ fn the_state_has_the_keys_of_the_contract() {
         (&json!("*-*-* 01:00:00"), &json!("Europe/Rome"), &Value::Null)
     );
     assert_eq!(entry(&state["runs"], "constellation", "nightly")["outcome"], "ok");
+    // What the card says of it: how that run ended. It is older than a day, or it ran no session today.
+    assert_eq!(nightly["last"]["outcome"], "ok");
     assert_eq!(entry(&state["merged"], "number", 30)["title"], "feat: the list is short");
     assert_eq!(entry(&state["asks"], "id", "issue-5")["title"], "May I add a package?");
     let merge = entry(&state["asks"], "id", "merge-20");

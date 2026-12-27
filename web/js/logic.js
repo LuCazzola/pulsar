@@ -74,7 +74,10 @@ export function read(raw, repo) {
     asks: rows(raw.asks, ask).filter(a => a.id),
     constellations: rows(raw.constellations, c => {
       return {id: str(c.id), own: c.own === true, changed: c.changed === true, does: str(c.does), on: c.on === true, by_hand: c.by_hand === true, schedule: str(c.schedule), timezone: str(c.timezone),
-        next: str(c.next), loop: strs(c.loop), first: strs(c.first), lines: rows(c.lines, l => ({id: str(l.id, 40), mark: str(l.mark, 40), agents: strs(l.agents)})).filter(l => l.id && l.agents.length),
+        next: str(c.next), loop: strs(c.loop),
+        // A computer from before 0.4.1 says neither, and the card leaves those rows out.
+        last: some(c.last) ? {ended: str(c.last.ended, 40), outcome: str(c.last.outcome, 10), line: str(c.last.line, 300)} : null,
+        today: some(c.today) ? {sessions: num(c.today.sessions), merged: num(c.today.merged)} : null, first: strs(c.first), lines: rows(c.lines, l => ({id: str(l.id, 40), mark: str(l.mark, 40), agents: strs(l.agents)})).filter(l => l.id && l.agents.length),
         agents: rows(c.agents, a => ({id: str(a.id), harness: str(a.harness), model: str(a.model), effort: str(a.effort), method: str(a.method),
           methods: strs(a.methods), max_minutes: num(a.max_minutes), max_tasks: num(a.max_tasks)})),
         running: work(c.running, at),
@@ -213,8 +216,7 @@ export function ahead(state, waiting) {
     });
     if (b.do === 'set' && c) {
       const to = b.agent ? c.agents.find(a => a.id === b.agent) : c;
-      if (to && b.key === 'on') to.to = b.value === c.on ? null : b.value;  // a switch tells what is true, and what it waits for
-      else if (to) to[b.key] = b.value;
+      if (to && b.key !== 'on') to[b.key] = b.value;  // a switch tells what is true: `pendingSwitch` says what it waits for
       if (to && b.key === 'schedule') to.by_hand = !b.value;
       if (to && b.key === 'harness') {
         const h = here?.agents.find(x => x.id === b.value);
@@ -274,6 +276,28 @@ export const copiesOf = c => [c.running && {id: c.id, letter: 'A', running: c.ru
 
 // What a person calls a constellation, as the name that the computer gives it.
 export const named = text => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-/, '').slice(0, 40).replace(/-$/, '');
+
+// --- A switch of a card. A request that moves one carries its `keys`, and `to`: where it goes.
+export const switchKey = (kind, c) => `${kind} ${c.key}`;
+// What is on its way for a switch: where it goes, since when, and its requests. Nothing once the computer has them, or refused one.
+export function pendingSwitch(waiting, key) {
+  const mine = waiting.filter(p => p.keys?.includes(key) && p.phase !== 'failed');
+  return mine.length ? {to: mine.at(-1).to, since: Math.min(...mine.map(p => p.asked)), requests: mine} : null;
+}
+// The request that takes back one that is on its way.
+export function opposite(b) {
+  const stop = {do: 'stop', constellation: b.constellation};
+  if (b.do === 'set') return {do: 'set', constellation: b.constellation, agent: null, key: b.key, value: !b.value};
+  if (b.do === 'run-once' || b.do === 'restless' || b.do === 'stop-undo') return stop;
+  if (b.do === 'copy-stop') return {do: 'copy-stop', constellation: b.constellation, started: b.started, undo: !b.undo};
+  return {do: 'stop-undo', constellation: b.constellation};
+}
+// What the request for a new run takes for what goes first, from what a run says: `fast`, `even`, `any`, a milestone's number, or null for the ranking.
+export function preferred(prefer, milestones) {
+  if (!prefer) return null;
+  if (prefer.startsWith('*')) return prefer.slice(1);
+  return milestones.find(m => m.title === prefer)?.number ?? null;
+}
 
 // --- Times.
 export const DAYS = [['', 'Every day'], ['Mon..Fri', 'Weekdays'], ['Sun', 'Sundays']];

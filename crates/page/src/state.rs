@@ -24,7 +24,7 @@ use crate::known::{Known, Task};
 use crate::plain::{LINE, capital};
 use crate::report::{self, run_line};
 use crate::store::{Kept, Store};
-use crate::times::{iso, iso_or_empty};
+use crate::times::{is_recent, iso, iso_or_empty};
 
 const RUNS_SHOWN: usize = 20;
 const TROUBLE: usize = 400;
@@ -87,12 +87,19 @@ pub fn build(computer: &Computer, repo: &str, full: &str, known: &Known, depth: 
         }
         Depth::Bare => Vec::new(),
     };
+    let report = report::build(computer, &history, &known.work, &media)?;
     let results = files::text(&page.join("results.json"))?.and_then(|text| serde_json::from_str::<Vec<Value>>(&text).ok());
     let said = |job: &str| about_jobs.get(job).cloned().unwrap_or_default();
     let fit = |mut value: Value| {
         cleaned(&leaving, &mut value);
         value
     };
+    for one in &mut constellations {
+        let name = one["id"].as_str().unwrap_or_default().to_string();
+        let (last, today) = lately(computer, &history, &name, &report)?;
+        one["last"] = fit(last);
+        one["today"] = today;
+    }
     // The job's own words were cleaned with its place. What was said about it was not.
     let mut jobs = jobs_view::jobs(computer, repo, said)?;
     for job in &mut jobs {
@@ -111,7 +118,7 @@ pub fn build(computer: &Computer, repo: &str, full: &str, known: &Known, depth: 
         "removed": removed,
         "milestones": known.milestones, "tasks": known.tasks, "merged": known.merged,
         "runs": fit(json!(runs_of(computer, &history)?)),
-        "report": fit(json!(report::build(computer, &history, &known.work, &media)?)),
+        "report": fit(json!(report)),
         "talks": fit(json!(talks)),
         "results": fit(json!(results.unwrap_or_default())),
         "jobs": jobs, "places": jobs_view::places(computer, full)?,
@@ -370,11 +377,7 @@ fn runs_of(computer: &Computer, routines: &[Routine]) -> Result<Vec<Value>> {
         let folders = runs::of(computer, routine.id());
         for folder in &folders[folders.len().saturating_sub(RUNS_SHOWN)..] {
             let Ok(Some(run)) = runs::record(folder) else { continue }; // a damaged one does not take the others away
-            let outcome = match run.text("outcome") {
-                "success" => "ok",
-                "blocked" | "budget" | "paused" => "blocked",
-                _ => "failed",
-            };
+            let outcome = ended_as(run.text("outcome"));
             let session = |one: &Table| {
                 let line = line_of(tables::text(one, "line"), LINE);
                 let line = if line.is_empty() { tables::text(one, "outcome").into() } else { line };
@@ -390,6 +393,44 @@ fn runs_of(computer: &Computer, routines: &[Routine]) -> Result<Vec<Value>> {
     }
     found.sort_by(|one, other| (other.0, &other.1).cmp(&(one.0, &one.1)));
     Ok(found.into_iter().take(RUNS_SHOWN).map(|(_, _, one)| one).collect())
+}
+
+/// How a run ended, in the three words of the page.
+fn ended_as(outcome: &str) -> &'static str {
+    match outcome {
+        "success" => "ok",
+        "blocked" | "budget" | "paused" => "blocked",
+        _ => "failed",
+    }
+}
+
+/// What the card of the constellation `name` says beside its times: how its last run ended, and what it did in the last
+/// 24 hours. Its copies count as it.
+fn lately(computer: &Computer, routines: &[Routine], name: &str, report: &[Value]) -> Result<(Value, Value)> {
+    let is_it = |routine: &&Routine| {
+        let Some(own) = routine.constellation().map(slug) else { return false };
+        let original = routine.copy().and_then(|letter| own.strip_suffix(&format!("-{letter}")));
+        original.unwrap_or(&own) == name
+    };
+    let (mut last, mut sessions, mut names): (Option<(String, Value)>, usize, Vec<String>) = (None, 0, vec![name.into()]);
+    for routine in routines.iter().filter(is_it) {
+        names.extend(routine.constellation().map(slug));
+        let folders = runs::of(computer, routine.id());
+        for folder in &folders[folders.len().saturating_sub(RUNS_SHOWN)..] {
+            let Ok(Some(run)) = runs::record(folder) else { continue }; // a damaged one does not take the others away
+            // Each session by its own time: a long run began before the day, and its last sessions are of it.
+            let of_today = |one: &&Table| ["started", "ended"].iter().any(|key| is_recent(tables::text(one, key)));
+            sessions += tables::get::<Vec<Table>>(run.table(), "sessions").iter().filter(of_today).count();
+            let Some(ended) = iso(run.text("ended")) else { continue };
+            if last.as_ref().is_none_or(|(before, _)| ended > *before) {
+                let (outcome, line) = (ended_as(run.text("outcome")), run_line(run.table(), LINE));
+                last = Some((ended.clone(), json!({"ended": ended, "outcome": outcome, "line": line})));
+            }
+        }
+    }
+    let items = report.iter().filter(|part| names.iter().any(|one| part["constellation"] == one.as_str()));
+    let merged = items.filter_map(|part| part["items"].as_array()).flatten().filter(|item| item["state"] == "merged").count();
+    Ok((last.map_or(Value::Null, |(_, one)| one), json!({"sessions": sessions, "merged": merged})))
 }
 
 /// An agent that a new constellation can have. The text of an agent starts with what it is for: "You keep …".
@@ -523,6 +564,29 @@ mod tests {
         assert_eq!(doing("code", "builder", &tasks, "", "Vega"), ("Works on #5: The list".into(), "u5".into()));
         assert_eq!(doing("review", "builder", &tasks, "", "Vega"), ("Looks for work to review.".into(), String::new()));
         assert_eq!(doing("code", "builder", &tasks, "x", "Vega").0, "Looks for its next task.");
+    }
+
+    #[test]
+    fn today_counts_each_session_by_its_own_time_those_of_a_copy_and_the_merged_changes() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let computer = computer(folder.path());
+        let routine = |value: Value| Routine(value.as_object().cloned().expect("a table"));
+        let squad = routine(json!({"id": "demo-squad", "repo": "demo", "constellation": "squad"}));
+        let copy = routine(json!({"id": "demo-squad-b", "repo": "demo", "constellation": "squad-b", "copy": "b"}));
+        let ago = |hours: i64| (Timestamp::now() - jiff::SignedDuration::from_hours(hours)).to_string();
+        let run = |id: &str, sessions: Value| {
+            let one = runs::folder(&computer, id).join("20260101T000000");
+            std::fs::create_dir_all(&one).expect("a folder");
+            let record = json!({"started": ago(48), "ended": ago(1), "outcome": "success", "sessions": sessions});
+            std::fs::write(one.join("meta.json"), record.to_string()).expect("a record");
+        };
+        let session = |started: i64, ended: i64| json!({"agent": "zoe", "started": ago(started), "ended": ago(ended)});
+        run("demo-squad", json!([session(47, 46), session(25, 23), session(3, 2)]));
+        run("demo-squad-b", json!([session(2, 1)]));
+        let report = [json!({"constellation": "squad-b", "items": [{"state": "merged"}, {"state": "in-review"}]})];
+        let (last, today) = lately(&computer, &[squad, copy], "squad", &report).expect("counted");
+        assert_eq!(today, json!({"sessions": 3, "merged": 1}));
+        assert_eq!(last["outcome"], "ok");
     }
 
     #[test]
