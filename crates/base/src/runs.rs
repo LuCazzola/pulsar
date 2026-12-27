@@ -458,15 +458,19 @@ pub fn planned_end(computer: &Computer, id: &str, active: &Table) -> Result<Stri
 
 #[cfg(test)]
 mod tests {
+    use std::io::Read;
     use std::process::{Command, Stdio};
 
     use super::*;
 
-    /// A shell that waits for the end of its input, started with `words` after its script.
+    /// A shell that waits for the end of its input, started with `words` after its script. It runs when this returns: what it
+    /// says comes from the shell itself, so its words are its own.
     fn process(words: &[&str]) -> std::process::Child {
         let mut shell = Command::new("sh");
-        shell.args(["-c", "read line"]).args(words).stdin(Stdio::piped());
-        shell.spawn().expect("a shell starts")
+        shell.args(["-c", "echo; read line"]).args(words).stdin(Stdio::piped()).stdout(Stdio::piped());
+        let mut child = shell.spawn().expect("a shell starts");
+        child.stdout.as_mut().expect("a pipe").read_exact(&mut [0]).expect("the shell speaks");
+        child
     }
 
     #[test]
