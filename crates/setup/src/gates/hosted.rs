@@ -7,7 +7,6 @@ use ::github::app_checks;
 use ::github::gh::Gh;
 use ::github::milestones::{BUCKET, ISSUELESS, is_bucket};
 use base::computer::variable;
-use base::programs::{FETCH, git_far};
 use base::repository::COLLECT;
 use base::text::{last_line, mark_of, plain_line};
 use base::{Fault, github, tables};
@@ -118,7 +117,7 @@ pub fn make_identity(setup: &mut Setup, person: &dyn Person) -> Result<(), Stop>
 
 /// The commit of a branch on GitHub, "" without one.
 fn remote_commit(setup: &Setup, branch: &str) -> Result<String, Stop> {
-    let said = git_far(setup.project.root(), &["ls-remote", "origin", &format!("refs/heads/{branch}")], FETCH);
+    let said = setup.git_far(&["ls-remote", "origin", &format!("refs/heads/{branch}")]);
     if !said.ok {
         return Err(Stop::from(Fault::new(format!("git could not ask for `{branch}`: {}", last_line(&said.err)))));
     }
@@ -169,8 +168,7 @@ pub fn open_pull_request(setup: &mut Setup, _: &dyn Person) -> Result<(), Stop> 
     }
     if !pushed(setup)? {
         let spec = format!("refs/heads/{BRANCH}:refs/heads/{BRANCH}");
-        // The push notes the branch in the checkout, so it writes there as the person.
-        let done = files::as_the_person(setup, |setup| git_far(setup.project.root(), &["push", "-q", "origin", &spec], FETCH));
+        let done = setup.git_far(&["push", "-q", "origin", &spec]);
         if !done.ok {
             return Err(Stop::missing(format!("git could not send `{BRANCH}`: {}", last_line(&done.err))));
         }

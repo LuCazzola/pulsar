@@ -5,7 +5,7 @@ use std::process::Stdio;
 use ::github::api::Api;
 use ::github::app::{self, App};
 use base::consent;
-use base::programs::{FETCH, command, git_far, must};
+use base::programs::{command, must};
 use base::repository::{CONFIG, Clone};
 use base::sync::is_linked;
 use base::text::{last_line, mark_of};
@@ -63,7 +63,7 @@ pub fn branch(setup: &mut Setup) -> Gate {
 }
 
 /// Write in the person's checkout, with the rights that their own programs give a file there.
-pub(super) fn as_the_person<T>(setup: &mut Setup, write: impl FnOnce(&mut Setup) -> T) -> T {
+fn as_the_person<T>(setup: &mut Setup, write: impl FnOnce(&mut Setup) -> T) -> T {
     setup.umask.lend(|| write(setup))
 }
 
@@ -84,7 +84,7 @@ fn on_the_branch(setup: &mut Setup) -> Result<(), Stop> {
         let default = setup.project.default.clone();
         let there = format!("refs/remotes/origin/{default}");
         let spec = format!("+refs/heads/{default}:{there}");
-        let got = git_far(setup.project.root(), &["fetch", "-q", "origin", &spec], FETCH);
+        let got = setup.git_far(&["fetch", "-q", "origin", &spec]);
         if !got.ok {
             return Err(Stop::missing(format!("git could not fetch {default}: {}", last_line(&got.err))));
         }
@@ -186,10 +186,7 @@ pub fn commit(setup: &mut Setup) -> Result<(), Stop> {
     if base::files::text(&setup.project.root().join(shared))?.unwrap_or_default() != own_files::shared(&before) {
         return Err(Stop::yours(format!("{shared} has a change that is not pulsar's. Commit that change on your own branch first")));
     }
-    // Git's objects of this commit are files of the person's checkout too.
-    let done = as_the_person(setup, |setup| {
-        must(setup.git(&[&["add", "-A", "--"][..], &paths].concat()), "git add")?;
-        Ok::<_, Fault>(setup.git(&[&["commit", "-q", "-m", "Set up pulsar", "--"][..], &paths].concat()))
-    })?;
+    must(setup.git(&[&["add", "-A", "--"][..], &paths].concat()), "git add")?;
+    let done = setup.git(&[&["commit", "-q", "-m", "Set up pulsar", "--"][..], &paths].concat());
     if done.ok { Ok(()) } else { Err(Stop::missing(format!("git could not commit: {}", last_line(&done.err)))) }
 }

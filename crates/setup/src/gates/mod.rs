@@ -15,6 +15,7 @@ pub use last::TROUBLE;
 
 use base::computer::PersonsUmask;
 use base::ordered::Json;
+use base::programs::{FETCH, Said, command, end_of, git_far};
 use base::repository::{CONFIG, Clone};
 use base::sync::is_linked;
 use base::text::{plain_line, quoted};
@@ -357,8 +358,17 @@ impl<'a> Setup<'a> {
         Ok(is_linked(&self.merged_config()?))
     }
 
-    fn git(&self, args: &[&str]) -> base::programs::Said {
-        base::programs::git(self.project.root(), args)
+    /// Git in the person's checkout. What it writes there gets the rights of their shell, and a command that only reads
+    /// does not write the index to note what it saw.
+    fn git(&self, args: &[&str]) -> Said {
+        let mut git = command("git", args, Some(self.project.root()));
+        git.env("GIT_OPTIONAL_LOCKS", "0");
+        self.umask.lend(|| end_of(git, None))
+    }
+
+    /// The same for a call that asks GitHub.
+    fn git_far(&self, args: &[&str]) -> Said {
+        self.umask.lend(|| git_far(self.project.root(), args, FETCH))
     }
 
     /// The branch that the checkout is on, "" for none.
