@@ -12,6 +12,9 @@ struct Owners;
 
 impl GitHub for Owners {
     fn get(&self, path: &str) -> Result<Value, String> {
+        if path.contains("/pulls?") {
+            return Ok(json!([])); // none is open
+        }
         let owner = json!({"login": "acme", "id": 1, "type": "User"});
         let Some((_, number)) = path.split_once("/issues/") else { return Ok(json!({"owner": owner})) };
         if number.contains("/comments") {

@@ -332,6 +332,125 @@ fn a_cut_session_waits_while_it_cannot_start() {
     assert!(prompt.starts_with("This session was cut off before it finished") && prompt.contains("This session is stopped at"), "{prompt}");
 }
 
+/// Work that the cut session committed and did not push. The session that hears of it has it in its hand-over.
+const COMMITS: &str = "echo done > done.txt && git add done.txt && git commit -qm 'work of the cut one'";
+
+/// A world in which `zoe` has a cut session with the commands `script`, and then those sessions of it that follow.
+fn cut_world(script: &str, mut next: Vec<Value>) -> World {
+    let world = squad(CONFIG);
+    world.write("cut.sh", script);
+    let command = format!("sh '{}'", world.path("cut.sh").display());
+    next.insert(0, json!({"error": true, "calls": [{"tool": "Bash", "input": {"command": command}}]}));
+    world.plays("zoe", json!(next));
+    assert_ne!(world.pulsar(&["run", "demo-zoe"]).code, Some(0), "a failed session is a failure");
+    assert_eq!(world.sessions()[0]["calls"][0]["result"]["ok"], true, "{:#?}", world.sessions());
+    world
+}
+
+/// Run `what` once, when the next session of the case gets its copy: after the runner has looked at the cut one.
+fn at_the_next_clone(world: &World, what: &str) {
+    let git = std::fs::read_to_string(world.path("bin/git")).expect("git of the case");
+    let once = world.path("once").display().to_string();
+    let first = format!("case \"$*\" in 'clone '*/runs/*) [ -e '{once}' ] || {{ : > '{once}'; {what}; }};; esac");
+    world.program("git", &format!("{first}\n{}", git.trim_start_matches("#!/bin/sh\n")));
+}
+
+fn handed(session: &Value) -> bool {
+    let commits = std::fs::read_to_string(folder(session).join(".pulsar-run/cut/commits.mbox")).unwrap_or_default();
+    let told = session["prompt"].as_str().is_some_and(|said| said.contains("you start anew because"));
+    assert_eq!(told, commits.contains("work of the cut one"), "the prompt and the copy do not say the same: {session:#}");
+    told
+}
+
+/// Covers: `run`
+#[test]
+fn a_refused_start_keeps_what_a_cut_session_left_for_the_next() {
+    let limits = |world: &World| world.path("state/limits");
+    for why in ["the setup fails", "a pause", "a usage limit"] {
+        let world = cut_world(COMMITS, vec![json!({}), json!({})]);
+        world.merge(ACME, &[(SETTINGS, &one_more_host())]);
+        let note = json_file(&world.path(CUT));
+        // The note of a wait for a usage limit, which the case puts in place during the start.
+        let wait = world.path("wait");
+        match why {
+            "the setup fails" => {
+                world.merge(ACME, &[(SETTINGS, &format!("{}[environment]\nsetup = \"false\"\n", one_more_host()))]);
+            }
+            "a pause" => {
+                let paused = world.path("state/paused");
+                at_the_next_clone(&world, &format!("mkdir -p '{0}' && : > '{0}/demo'", paused.display()));
+            }
+            _ => {
+                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).expect("after 1970");
+                let said = format!("Claude AI usage limit reached|{}", now.as_secs() + 3600);
+                world.plays("max", json!([{"dies": said}]));
+                world.pulsar(&["run", "demo-max"]);
+                let noted = std::fs::read_dir(limits(&world)).expect("the notes").flatten().next().expect("a note").path();
+                std::fs::rename(&noted, &wait).expect("the note is put aside");
+                at_the_next_clone(&world, &format!("cp '{}' '{}'", wait.display(), noted.display()));
+            }
+        }
+        let sessions = world.sessions().len();
+        for _ in 0..2 {
+            world.pulsar(&["run", "demo-zoe"]);
+            assert_eq!(world.sessions().len(), sessions, "{why}: a session started: {}", last(&world, "demo-zoe"));
+            assert_eq!(json_file(&world.path(CUT)), note, "{why}: the note of the cut session changed");
+        }
+        match why {
+            "the setup fails" => {
+                world.merge(ACME, &[(SETTINGS, &one_more_host())]);
+            }
+            "a pause" => assert_eq!(world.pulsar(&["resume", "demo"]).code, Some(0)),
+            _ => assert_eq!(world.at_terminal(&["resume", "demo"], "").code, Some(0)),
+        }
+        let ran = world.pulsar(&["run", "demo-zoe"]);
+        assert!(handed(world.sessions().last().expect("a session")), "{why}: the work is lost: {ran:?}");
+        // It ran to its end, so it is over.
+        assert!(!world.path(CUT).exists(), "{why}: {ran:?}");
+        world.pulsar(&["run", "demo-zoe"]);
+        assert!(!handed(world.sessions().last().expect("a session")), "{why}: handed over twice");
+    }
+}
+
+/// Covers: `run`
+#[test]
+fn a_session_with_the_hand_over_that_is_cut_goes_on_itself() {
+    let world = cut_world(COMMITS, vec![json!({"error": true}), json!({})]);
+    world.merge(ACME, &[(SETTINGS, &one_more_host())]);
+    world.pulsar(&["run", "demo-zoe"]);
+    world.pulsar(&["run", "demo-zoe"]);
+    let sessions = world.sessions();
+    let [old, new, next] = &sessions[..] else { panic!("three sessions, not {}", sessions.len()) };
+    assert!(new["resumed"] == false && new["work"] != old["work"] && handed(new), "{new:#}");
+    assert_eq!((&next["resumed"], &next["work"], &next["id"]), (&json!(true), &new["work"], &new["id"]));
+    assert!(!world.path(CUT).exists());
+}
+
+/// Covers: `run`
+#[test]
+fn a_refused_start_hands_over_no_copy_that_is_unsafe_or_gone() {
+    // The cut session changed a protected file itself: nothing of its copy is read, at this try or a later one.
+    let world = cut_world(&format!("{COMMITS}\necho '# mine' >> {SETTINGS}"), vec![json!({})]);
+    world.merge(ACME, &[(SETTINGS, &format!("{}[environment]\nsetup = \"false\"\n", one_more_host()))]);
+    world.pulsar(&["run", "demo-zoe"]);
+    assert!(!world.path(CUT).exists() && world.sessions().len() == 1, "{}", last(&world, "demo-zoe"));
+    world.merge(ACME, &[(SETTINGS, &one_more_host())]);
+    world.pulsar(&["run", "demo-zoe"]);
+    assert!(!handed(world.sessions().last().expect("a session")));
+
+    // The copy that waits for the next start is gone by then.
+    let world = cut_world(COMMITS, vec![json!({})]);
+    world.merge(ACME, &[(SETTINGS, &format!("{}[environment]\nsetup = \"false\"\n", one_more_host()))]);
+    world.pulsar(&["run", "demo-zoe"]);
+    assert!(world.path(CUT).exists() && world.sessions().len() == 1, "{}", last(&world, "demo-zoe"));
+    std::fs::remove_dir_all(folder(&world.sessions()[0])).expect("its working copy");
+    world.merge(ACME, &[(SETTINGS, &one_more_host())]);
+    world.pulsar(&["run", "demo-zoe"]);
+    let record = last(&world, "demo-zoe");
+    assert_eq!((world.sessions().len(), &record["not_resumed"]), (2, &json!("its working copy is gone")), "{record}");
+    assert!(!handed(&world.sessions()[1]) && !world.path(CUT).exists());
+}
+
 #[test]
 fn a_cut_session_starts_new_when_another_computer_has_its_issue() {
     let (world, cut, next) = cut_and_next("true", |world| {
