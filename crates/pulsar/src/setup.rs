@@ -13,13 +13,11 @@ use ::setup::link::{self, Start};
 use ::setup::plan::{self, Number};
 use ::setup::project::Project;
 use ::setup::yes;
-use base::computer::{in_session_of_an_agent, variable};
+use base::computer::{PersonsUmask, in_session_of_an_agent, variable};
 use base::ordered::{Json, Ordered};
 use base::text::{pattern, quoted};
 use base::{Computer, Fault, Result, fail};
 use regex::Regex;
-use rustix::fs::Mode;
-use rustix::process::umask;
 use serde_json::{Value, json};
 
 use crate::terminal::{self, says_yes};
@@ -166,7 +164,9 @@ fn look_where_installers_put() -> Result<()> {
     let longer = std::env::join_paths(std::env::split_paths(&path).chain([folder]))
         .map_err(|error| Fault::new(format!("`~/.local/bin` cannot stand on the PATH: {error}")))?;
     let this = std::env::current_exe().map_err(|error| Fault::new(format!("this program has no path: {error}")))?;
-    let fault = std::process::Command::new(&this).args(std::env::args_os().skip(1)).env("PATH", longer).exec();
+    // The second start reads the person's umask for its own, so it gets that one.
+    let mut again = std::process::Command::new(&this);
+    let fault = PersonsUmask::of_this_start().lend(|| again.args(std::env::args_os().skip(1)).env("PATH", longer).exec());
     Err(Fault::at(&this, fault))
 }
 
@@ -291,26 +291,18 @@ fn exit(states: &[(&str, State)]) -> ExitCode {
     if states.iter().any(|(_, state)| *state == State::Fail) { ExitCode::FAILURE } else { ExitCode::from(3) }
 }
 
-/// The rights that the person's shell gives a new file, taken before the program closes them for its own.
-pub fn persons_umask() -> Mode {
-    let persons = umask(Mode::from_raw_mode(0o077));
-    umask(persons);
-    persons
-}
-
 /// `pulsar setup status`: it looks, and changes nothing.
 pub fn status(computer: &Computer, folder: &Path) -> Result<ExitCode> {
     if in_session_of_an_agent() {
         return fail(OWNERS);
     }
-    let persons = persons_umask();
     computer.keep_private();
     let project = Project::of(computer, folder)?;
     if !accept::started(computer, &project.repo)? {
         return fail("no setup was started here: run `pulsar setup plan`");
     }
     let person = AtTerminal { computer, folder, word: "", changes: false, declined: RefCell::default() };
-    let states = gates::walk(&mut Setup::new(project, persons)?, &person, false);
+    let states = gates::walk(&mut Setup::new(project, PersonsUmask::of_this_start())?, &person, false);
     person.tell(&link::end(&states));
     Ok(exit(&states))
 }
@@ -323,7 +315,6 @@ pub fn apply(computer: &Computer, folder: &Path, asked: Option<&Apply>) -> Resul
     if crate::at_terminal() {
         look_where_installers_put()?;
     }
-    let persons = persons_umask();
     let word = asked.map_or("", |asked| asked.yes.as_str());
     let person = AtTerminal { computer, folder, word, changes: true, declined: RefCell::default() };
     let start = Start {
@@ -331,7 +322,7 @@ pub fn apply(computer: &Computer, folder: &Path, asked: Option<&Apply>) -> Resul
         plan: asked.map(|asked| asked.plan.as_str()).filter(|plan| !plan.is_empty()),
         may_propose: asked.is_none() && variable("CLAUDECODE").is_none() && crate::at_terminal(),
         prepare: asked.is_none(),
-        umask: persons,
+        umask: PersonsUmask::of_this_start(),
         myself: Path::new(MYSELF),
     };
     Ok(exit(&link::link(computer, &start, &person)?))
