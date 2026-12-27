@@ -875,6 +875,34 @@ fn a_command_that_looks_at_the_checkout_leaves_gits_index_and_its_rights() {
 
 /// Covers: setup
 #[test]
+fn the_default_branch_that_a_read_notes_in_a_checkout_has_gits_rights() {
+    let world = world!().before_setup();
+    let head = world.checkout().join(".git/refs/remotes/origin/HEAD");
+    for args in [&["issues"][..], &["pulls"], &["issue", "1"]] {
+        let _ = fs::remove_file(&head); // as `git init` and `git remote add` leave a checkout
+        as_cloned_with(&world, 0o022);
+        with_umask(&world, 0o022).args(args).output().expect("the program starts");
+        assert!(head.is_file(), "{args:?}");
+        assert_git_rights(&world, 0o022);
+        let rights = fs::metadata(&head).expect("it is there").permissions().mode();
+        assert_eq!(rights & 0o777, 0o644, "{args:?}");
+    }
+}
+
+/// Covers: setup
+#[test]
+fn a_read_of_a_linked_repository_notes_no_default_branch_in_the_checkout() {
+    let world = world!();
+    let clone = world.path("state/repos/demo/base").display().to_string(); // as a run leaves it
+    world.git(&["clone", "-q", "--no-tags", "https://github.com/acme/demo.git", &clone], "");
+    let head = world.checkout().join(".git/refs/remotes/origin/HEAD");
+    let _ = fs::remove_file(&head);
+    with_umask(&world, 0o022).arg("issues").output().expect("the program starts");
+    assert!(!head.exists());
+}
+
+/// Covers: setup
+#[test]
 fn a_shared_repository_keeps_the_rights_that_its_setting_asks_for() {
     let world = world!().before_setup();
     world.git(&["config", "core.sharedRepository", "group"], "");
