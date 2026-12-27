@@ -8,14 +8,14 @@ use base::{Fault, Result, Table, consent, github as asked, routines, tables};
 use desk::{Hands, locks};
 use github::api::Api;
 use github::app::{About, App};
-use github::milestones::{BUCKET, is_bucket};
+use github::milestones::BUCKET;
 use github::reviews::REVIEW;
 use regex::Regex;
 use serde_json::{Value, json};
 
 use super::project::AZIMUTH;
-use super::{Found, Install, Report, not_known};
-use crate::project::wanted_labels;
+use super::{Act, Found, Install, Repair, Report, not_known};
+use crate::gates::hosted::{bucket, missing_labels};
 use crate::protection::{EVENT, OWNERS};
 
 const WORKFLOWS: &str = ".github/workflows/";
@@ -66,8 +66,8 @@ fn trial(install: &Install, report: &mut Report) {
     let hands = || Hands::open(install.computer, install.repo, install.url);
     let found = match locks::trial(install.computer, install.repo, hands) {
         Ok(true) => Found::Good("GitHub keeps a lock for each task".into()),
-        Ok(false) => Found::Wrong("GitHub takes no locks here, so let one computer alone work on this repository".into()),
-        Err(why) => Found::Wrong(format!("a lock could not be taken: {}", not_known(&Fault::new(why.to_string())))),
+        Ok(false) => Found::Wrong(Repair::Person("GitHub takes no locks here, so let one computer alone work on this repository".into())),
+        Err(why) => Found::Wrong(Repair::Person(format!("a lock could not be taken: {}", not_known(&Fault::new(why.to_string()))))),
     };
     report.say("two computers never take one task", found);
 }
@@ -207,11 +207,11 @@ impl Hub<'_> {
             // The owner's workflow, `pulsar approve` and the reviewer post it here: three sources.
             let found = match review_source(protection) {
                 None => Found::Good(String::new()),
-                Some(source) => Found::Wrong(format!(
+                Some(source) => Found::Wrong(Repair::Person(format!(
                     "it takes it from app {source} only, so GitHub refuses the merge when the owner's workflow, `pulsar approve` or the \
                      reviewer posted it. Run: {}",
                     self.source_fix(main, protection, ANY_SOURCE)
-                )),
+                ))),
             };
             report.say(format!("{main} takes {REVIEW} from any source"), found);
         }
@@ -303,26 +303,28 @@ impl Hub<'_> {
     fn plan(&self, report: &mut Report) {
         // Azimuth makes those of the states itself, with the names that the repository gave them.
         let azimuth = self.clone.has(&format!("{}:{AZIMUTH}", self.clone.main()));
-        let found = match asked::all(&self.clone.folder, "repos/{owner}/{repo}/labels") {
-            Err(fault) => Found::Wrong(not_known(&fault)),
+        report.mended("labels", || match asked::all(&self.clone.folder, "repos/{owner}/{repo}/labels") {
+            Err(fault) => Found::Wrong(Repair::Person(not_known(&fault))),
             Ok(there) => {
-                let mut missing = wanted_labels(azimuth);
-                missing.retain(|name| !there.iter().any(|label| label["name"] == *name));
+                let mut missing = missing_labels(&there, azimuth);
                 missing.sort_unstable();
                 if missing.is_empty() {
                     Found::Good(String::new())
                 } else {
-                    Found::Wrong(format!("missing: {}. `pulsar setup` makes them", missing.join(", ")))
+                    let words = format!("missing: {}. `pulsar setup` makes them", missing.join(", "));
+                    Found::Wrong(Repair::Pulsar(Act::Labels, words))
                 }
             }
-        };
-        report.say("labels", found);
-        let found = match asked::all(&self.clone.folder, "repos/{owner}/{repo}/milestones?state=open") {
-            Err(fault) => Found::Wrong(not_known(&fault)),
-            Ok(all) if all.iter().any(|one| one["title"].as_str().is_some_and(is_bucket)) => Found::Good(String::new()),
-            Ok(_) => Found::Wrong("missing: `pulsar setup` makes it".into()),
-        };
-        report.say(format!("the milestone {BUCKET}"), found);
+        });
+        report.mended(format!("the milestone {BUCKET}"), || {
+            match asked::all(&self.clone.folder, "repos/{owner}/{repo}/milestones?state=open") {
+                Err(fault) => Found::Wrong(Repair::Person(not_known(&fault))),
+                Ok(all) => match bucket(all) {
+                    Some(_) => Found::Good(String::new()),
+                    None => Found::Wrong(Repair::Pulsar(Act::Milestone, "missing: `pulsar setup` makes it".into())),
+                },
+            }
+        });
     }
 }
 

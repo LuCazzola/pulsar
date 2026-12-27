@@ -7,16 +7,15 @@
 //!
 //! Who came through a remote shell has the browser on another computer. For them the form is an address to paste there, and
 //! what comes back is an address to paste here.
-use std::io::{ErrorKind, Read, Write};
-use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::net::TcpStream;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use base::text::{plain_line, sha256, slug};
+use base::door::{self, Door, Request, same, secret};
+use base::text::{plain_line, slug};
 use base::{Computer, Fault, Result, fail, files, routines};
-use ring::rand::{SecureRandom, SystemRandom};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use ureq::http::Method;
@@ -27,10 +26,7 @@ use crate::app::{App, base64url, files_of, key_in, permissions};
 const GITHUB: &str = "https://github.com";
 /// GitHub's limit for the name of an app.
 const NAME_LENGTH: usize = 34;
-/// How long the page waits for a whole request, and how long one can be.
-const REQUEST_TIME: Duration = Duration::from_secs(5);
-const REQUEST_BYTES: usize = 16_384;
-/// More at one moment get no answer.
+/// More answers at one moment get none.
 const REQUESTS: usize = 16;
 const PAUSE: Duration = Duration::from_millis(50);
 
@@ -71,18 +67,19 @@ pub fn make(
 ) -> Result<Option<String>> {
     let end = Instant::now() + time;
     let no_page = |error| Fault::new(format!("this computer opens no page for the answer of GitHub: {error}"));
-    let door = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(no_page)?;
-    door.set_nonblocking(true).map_err(no_page)?;
-    let host = door.local_addr().map_err(no_page)?;
+    let door = Door::open().map_err(no_page)?;
+    let host = door.host();
     let (secret_path, state) = (secret()?, secret()?);
     let form = form(wanted, &manifest(wanted, &format!("http://{host}/made")), &state);
     let (answers, came) = channel();
-    let page = Page { host: host.to_string(), secret_path, form, answers };
+    let page = Page { host: host.clone(), secret_path, form, answers };
     let over = AtomicBool::new(false);
     thread::scope(|scope| {
         // Both end the page also when `show` or `tell` panics: it closes, and no answer waits for this loop.
         let (_over, came) = (Over(&over), came);
-        scope.spawn(|| page.serve(door, &over));
+        // The scope closes the door when the loop is over.
+        let (serving, over_there) = (&page, &over);
+        scope.spawn(move || serving.serve(&door, over_there));
         show(&Addresses {
             here: format!("http://{host}/{}", page.secret_path),
             elsewhere: format!("data:text/html;base64,{}", base64(page.form.as_bytes())),
@@ -142,51 +139,40 @@ struct Page {
 }
 
 impl Page {
-    fn serve(&self, door: TcpListener, over: &AtomicBool) {
+    fn serve(&self, door: &Door, over: &AtomicBool) {
         let busy = AtomicUsize::new(0);
         thread::scope(|scope| {
-            while !over.load(Ordering::Relaxed) {
-                match door.accept() {
-                    Ok((stream, _)) if busy.load(Ordering::Relaxed) < REQUESTS => {
-                        busy.fetch_add(1, Ordering::Relaxed);
-                        scope.spawn(|| {
-                            // A browser that went away needs no answer.
-                            let _ = self.answer(stream);
-                            busy.fetch_sub(1, Ordering::Relaxed);
-                        });
+            door.serve(
+                || over.load(Ordering::Relaxed),
+                |asked, stream| {
+                    if busy.load(Ordering::Relaxed) >= REQUESTS {
+                        return;
                     }
-                    Ok(_) => {}
-                    Err(_) => thread::sleep(PAUSE),
-                }
-            }
-            drop(door);
+                    busy.fetch_add(1, Ordering::Relaxed);
+                    let busy = &busy;
+                    // A request can wait for GitHub, so each has a thread of its own.
+                    scope.spawn(move || {
+                        // A browser that went away needs no answer.
+                        let _ = self.answer(&asked, stream);
+                        busy.fetch_sub(1, Ordering::Relaxed);
+                    });
+                },
+            );
         });
     }
 
-    fn answer(&self, mut stream: TcpStream) -> std::io::Result<()> {
-        stream.set_nonblocking(false)?;
-        stream.set_write_timeout(Some(REQUEST_TIME))?;
-        let asked = request(&mut stream)?;
-        let (code, more, body) = match self.reply(&asked) {
+    fn answer(&self, asked: &Request, stream: TcpStream) -> std::io::Result<()> {
+        let (code, more, body) = match self.reply(asked) {
             Reply::Form => ("200 OK", String::new(), self.form.clone()),
             Reply::ToInstall(app) => ("302 Found", format!("Location: {}\r\n", install_page(&app)), String::new()),
             Reply::No(why) => ("400 Bad Request", String::new(), why),
         };
-        write!(
-            stream,
-            "HTTP/1.1 {code}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\n\
-             Referrer-Policy: no-referrer\r\nConnection: close\r\n{more}\r\n{body}",
-            body.len()
-        )
+        door::answer(stream, code, &format!("Content-Type: text/html; charset=utf-8\r\n{more}"), body.as_bytes())
     }
 
-    fn reply(&self, asked: &str) -> Reply {
-        let mut lines = asked.split("\r\n");
-        let mut first = lines.next().unwrap_or_default().split(' ');
-        let (method, address) = (first.next().unwrap_or_default(), first.next().unwrap_or_default());
-        let mut hosts = lines.filter_map(|line| line.split_once(':')).filter(|(name, _)| name.eq_ignore_ascii_case("host"));
-        // A page of the web can point its own name at this computer. The browser then names that one.
-        if !hosts.next().is_some_and(|(_, host)| host.trim() == self.host) || hosts.next().is_some() || method != "GET" {
+    fn reply(&self, asked: &Request) -> Reply {
+        let (method, address) = asked.asks();
+        if asked.header("host") != Some(&self.host) || method != "GET" {
             return Reply::No("Not here.".into());
         }
         let path = address.split('?').next().unwrap_or_default().trim_start_matches('/');
@@ -251,23 +237,6 @@ enum Reply {
     Form,
     ToInstall(String),
     No(String),
-}
-
-/// The head of a request. The time counts for the whole of it, so one that sends a byte now and then ends too.
-fn request(stream: &mut TcpStream) -> std::io::Result<String> {
-    let (end, mut held, mut part) = (Instant::now() + REQUEST_TIME, Vec::new(), [0; 2048]);
-    while !held.windows(4).any(|four| four == b"\r\n\r\n") {
-        let left = end.saturating_duration_since(Instant::now());
-        if left.is_zero() || held.len() > REQUEST_BYTES {
-            return Err(ErrorKind::TimedOut.into());
-        }
-        stream.set_read_timeout(Some(left))?;
-        match stream.read(&mut part)? {
-            0 => return Err(ErrorKind::UnexpectedEof.into()),
-            read => held.extend_from_slice(&part[..read]),
-        }
-    }
-    Ok(String::from_utf8_lossy(&held).split("\r\n\r\n").next().unwrap_or_default().to_string())
 }
 
 /// Keep the app's client ID and its key, in two files that only this person reads. What is no such thing is not written.
@@ -337,17 +306,6 @@ fn form(wanted: &Wanted, manifest: &Value, state: &str) -> String {
 
 fn escaped(text: &str) -> String {
     text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&#x27;")
-}
-
-fn secret() -> Result<String> {
-    let mut bytes = [0; 24];
-    SystemRandom::new().fill(&mut bytes).map_err(|_| Fault::new("this computer gives no random number"))?;
-    Ok(base64url(&bytes))
-}
-
-/// Whether two texts are the same. How long it takes says nothing about where they differ.
-fn same(given: &str, secret: &str) -> bool {
-    sha256(given.as_bytes()) == sha256(secret.as_bytes())
 }
 
 /// Base64 as a `data:` address has it.
