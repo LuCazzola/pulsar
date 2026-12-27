@@ -1955,4 +1955,12 @@ fn the_week_of_a_goal_counts_each_merge_of_the_agents_and_no_other_in_a_bounded_
     let asked = calls.iter().filter(|call| call.method == "GET" && call.path.ends_with("/comments")).count();
     assert!(asked <= 30, "{asked} lists of comments");
     assert!(calls.len() < 100, "{} calls for one look", calls.len());
+    // The next look asks for the newer comments only, and counts no question twice.
+    let before = world.github.requests().len();
+    assert_eq!(page.publish().code, Some(0));
+    let calls = world.github.requests().split_off(before);
+    let asked = calls.iter().find(|call| call.path.ends_with("/issues/comments")).expect("the comments");
+    let newest = world.github.requests().iter().find(|call| call.path.ends_with("/issues/comments")).expect("the first look").query.clone();
+    assert_ne!(asked.query, newest, "it reads on from the newest comment");
+    assert_eq!(entry(&page.state()["week"]["goals"], "number", 3)["questions"], 2);
 }

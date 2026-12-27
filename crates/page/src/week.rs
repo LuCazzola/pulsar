@@ -22,6 +22,8 @@ use crate::times::moment;
 const DAYS: i64 = 7;
 /// A list of GitHub is read so far: 1000 entries. Past it, the numbers are told as too low.
 const PAGES: usize = 10;
+/// The comments are many more. The first look reads so far, and each later one only what is new.
+const COMMENT_PAGES: usize = 30;
 /// One look asks how often so many merged changes were sent back. The others wait for the next look: each costs calls.
 const COUNTED: usize = 20;
 /// So many numbers of merged changes are told for a goal.
@@ -41,6 +43,22 @@ pub struct Week {
     of_task: BTreeMap<u64, u64>,
     /// How often each merged change of the week was sent back. A merged one stays so, and is not asked again.
     rounds: BTreeMap<u64, usize>,
+    /// The questions that were read in the comments, so that a later look reads the newer ones only.
+    #[serde(default)]
+    questions: Questions,
+}
+
+/// The times of GitHub, as it wrote them.
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+struct Questions {
+    /// The newest change of a comment that was read, "" before the first look.
+    read_to: String,
+    /// The list was longer than what is read: the comments before this time are not in it. "" when whole.
+    cut_at: String,
+    /// By task: when a question was asked that no answer was read for.
+    asked: BTreeMap<u64, String>,
+    /// The task, the question's time and the answer's.
+    answered: Vec<(u64, String, String)>,
 }
 
 /// One goal.
@@ -54,9 +72,9 @@ struct Of {
 }
 
 /// Every page of a list, until one ends with an entry that is `old`. True when the list is longer than what was read.
-fn pages<T: DeserializeOwned>(gh: &impl Asks, path: &str, old: impl Fn(&T) -> bool) -> Result<(Vec<T>, bool)> {
+fn pages<T: DeserializeOwned>(gh: &impl Asks, path: &str, most: usize, old: impl Fn(&T) -> bool) -> Result<(Vec<T>, bool)> {
     let mut all = Vec::new();
-    for page in 1..=PAGES {
+    for page in 1..=most {
         let further = if page == 1 { String::new() } else { format!("&page={page}") };
         let found: Vec<T> = gh.get(&format!("{path}{further}"))?;
         let ends = found.len() < 100 || found.last().is_some_and(&old);
@@ -75,7 +93,7 @@ fn ago(days: i64) -> Timestamp {
 /// The closed pull requests that changed in the last week, and whether there were more. Each one that merged in it is there.
 pub(crate) fn closed(gh: &impl Asks) -> Result<(Vec<Pull>, bool)> {
     let since = ago(DAYS);
-    pages(gh, "/pulls?state=closed&sort=updated&direction=desc&per_page=100", |pull: &Pull| {
+    pages(gh, "/pulls?state=closed&sort=updated&direction=desc&per_page=100", PAGES, |pull: &Pull| {
         pull.updated_at.as_deref().and_then(moment).is_some_and(|updated| updated < since)
     })
 }
@@ -107,9 +125,8 @@ pub(crate) fn read(gh: &impl Asks, seen: Seen, before: Option<&Week>) -> Result<
     // Twice the week: a question that was answered in it can be older.
     let longer = ago(2 * DAYS).strftime("%Y-%m-%dT%H:%M:%SZ");
     let path = format!("/issues?state=closed&since={longer}&per_page=100");
-    let (done, more_issues): (Vec<Issue>, _) = pages(gh, &path, |_| false)?;
-    let path = format!("/issues/comments?since={longer}&sort=created&direction=desc&per_page=100");
-    let (posted, more_comments): (Vec<Posted>, _) = pages(gh, &path, |_| false)?;
+    let (done, more_issues): (Vec<Issue>, _) = pages(gh, &path, PAGES, |_| false)?;
+    let questions = questions(gh, seen.policy, before.map(|before| &before.questions), &longer.to_string())?;
     let goal_of = |issue: &Issue| Some((issue.number, issue.milestone.as_ref()?.number));
     let of_task: BTreeMap<u64, u64> = seen.open.iter().chain(&done).filter(|one| one.pull_request.is_none()).filter_map(goal_of).collect();
 
@@ -133,7 +150,7 @@ pub(crate) fn read(gh: &impl Asks, seen: Seen, before: Option<&Week>) -> Result<
         }
     }
 
-    let waits = waits(seen.policy, posted, seen.asks);
+    let waits = waits(&questions, seen.asks);
     let mut goals = Vec::new();
     for milestone in seen.milestones {
         let Some(number) = milestone["number"].as_u64() else { continue };
@@ -160,7 +177,8 @@ pub(crate) fn read(gh: &impl Asks, seen: Seen, before: Option<&Week>) -> Result<
             milestone["ends"] = ends(open.len() - asked, asked, tasks.len(), days);
         }
     }
-    Ok(Week { partial: seen.cut_short || more_issues || more_comments, goals, of_task, rounds })
+    let cut = moment(&questions.cut_at).is_some_and(|cut| cut > since);
+    Ok(Week { partial: seen.cut_short || more_issues || cut, goals, of_task, rounds, questions })
 }
 
 /// When the question of this task was asked, if it waits now.
@@ -169,29 +187,52 @@ fn asked_of(asks: &[Table], task: u64) -> Option<Timestamp> {
     moment(tables::text(asks.iter().find(|ask| tables::text(ask, "id") == id)?, "asked"))
 }
 
-/// Each time that a task waited for a person: from the question to the answer, or to now.
-fn waits(policy: &Policy, mut posted: Vec<Posted>, asks: &[Table]) -> Vec<(u64, Timestamp, Timestamp)> {
+/// Read the comments that are new since the last look, or since `longer` ago, and go on with what was known.
+fn questions(gh: &impl Asks, policy: &Policy, before: Option<&Questions>, longer: &str) -> Result<Questions> {
+    let mut out = before.cloned().unwrap_or_default();
+    let first = moment(&out.read_to) < moment(longer);
+    let since = if first { longer.to_string() } else { out.read_to.clone() };
+    let path = format!("/issues/comments?since={since}&sort=created&direction=desc&per_page=100");
+    let (mut posted, more): (Vec<Posted>, _) = pages(gh, &path, COMMENT_PAGES, |_| false)?;
     posted.sort_by(|one, other| one.comment.when().cmp(other.comment.when()));
-    let mut open: BTreeMap<u64, Timestamp> = BTreeMap::new();
-    let mut waits = Vec::new();
+    if more {
+        out.cut_at = posted.first().map(|one| one.comment.when().to_string()).unwrap_or_default();
+    } else if first {
+        out.cut_at.clear();
+    }
     for Posted { issue_url, comment } in &posted {
+        let changed = comment.updated_at.as_deref().unwrap_or(comment.when());
+        if moment(changed) > moment(&out.read_to) {
+            out.read_to = changed.into();
+        }
         let number = issue_url.rsplit('/').next().and_then(|number| number.parse::<u64>().ok());
-        let Some((task, when)) = number.zip(moment(comment.when())) else { continue };
+        let Some(task) = number else { continue };
+        let when = comment.when().to_string();
         if policy.is_record(comment) {
-            if blocks::read::<Value>(blocks::ASK, comment.text()).is_some() {
-                open.entry(task).or_insert(when);
+            // The newest comment of a look comes again in the next one: an answered question is not asked again.
+            let known = out.answered.iter().any(|(one, asked, _)| *one == task && *asked == when);
+            if !known && blocks::read::<Value>(blocks::ASK, comment.text()).is_some() {
+                out.asked.entry(task).or_insert(when);
             }
         } else if policy.may_answer(comment.user.as_ref())
             && !is_persons_question(comment, policy)
-            && let Some(asked) = open.remove(&task)
+            && let Some(asked) = out.asked.remove(&task)
         {
-            waits.push((task, asked, when));
+            out.answered.push((task, asked, when));
         }
     }
+    let longer = moment(longer);
+    out.answered.retain(|(.., answered)| moment(answered) >= longer);
+    out.asked.retain(|_, asked| moment(asked) >= longer);
+    Ok(out)
+}
+
+/// Each time that a task waited for a person: from the question to the answer, or to now.
+fn waits(questions: &Questions, asks: &[Table]) -> Vec<(u64, Timestamp, Timestamp)> {
+    let answered = questions.answered.iter().filter_map(|(task, asked, answered)| Some((*task, moment(asked)?, moment(answered)?)));
     let now = Timestamp::now();
     let waiting = asks.iter().filter_map(|ask| tables::text(ask, "id").strip_prefix("issue-")?.parse::<u64>().ok());
-    waits.extend(waiting.filter_map(|task| Some((task, asked_of(asks, task)?, now))));
-    waits
+    answered.chain(waiting.filter_map(|task| Some((task, asked_of(asks, task)?, now)))).collect()
 }
 
 /// About when the open tasks of a goal end. `work` is what the squads can do, `asked` what waits for the person, `done`
@@ -287,7 +328,7 @@ mod tests {
     fn a_list_is_read_over_its_pages_and_no_further_than_needed() {
         let read = |count: usize, old: usize| {
             let list = List(count, RefCell::default());
-            let (found, more) = pages(&list, "/x?a=1", |number: &usize| *number >= old).expect("a list");
+            let (found, more) = pages(&list, "/x?a=1", PAGES, |number: &usize| *number >= old).expect("a list");
             (found.len(), more, list.1.into_inner().len())
         };
         assert_eq!(read(150, 9999), (150, false, 2), "a week with more than 100 merges");
