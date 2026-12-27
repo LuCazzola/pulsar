@@ -51,10 +51,19 @@ function repositoriesScreen(screen) {
     }
   };
 
+  // What an act shows before its yes.
+  const open = async (address, words, show) => {
+    try {
+      show(await repoAsk("POST", address, words));
+    } catch (fault) {
+      tell("Not done", fault.message);
+    }
+  };
+
   const draw = async () => {
     const {repos, fault} = await repoAsk("GET", "/repositories");
     if (fault) throw new Error(fault);
-    list.replaceChildren(...repos.map((repo) => repoCard(repo, act, tell)));
+    list.replaceChildren(...repos.map((repo) => repoCard(repo, act, open)));
     if (!repos.length) list.append(element("p", "No repository is linked on this computer yet."));
   };
 
@@ -65,7 +74,7 @@ function repositoriesScreen(screen) {
     // Drawn only when it changed, so that a question keeps the place of the keyboard.
     if (text !== seen) {
       seen = text;
-      linkPart(link, now, act);
+      linkPart(link, now, act, open);
       if (!now.running && now.steps.length) await draw();
     }
     if (now.running && !polling && whole.isConnected !== false) {
@@ -90,7 +99,7 @@ function repositoriesScreen(screen) {
   draw().then(follow).catch((fault) => tell("No answer", fault.message));
 }
 
-function repoCard(one, act, tell) {
+function repoCard(one, act, open) {
   const made = element("article"), panel = element("div");
   made.append(element("h3", one.repo));
   const state = !one.paused ? "Active" : one.reason ? "Stopped by pulsar: " + one.reason : "Paused by you";
@@ -98,13 +107,6 @@ function repoCard(one, act, tell) {
   made.append(element("p", one.squads.length ? "Squads: " + one.squads.join(", ") : "No squad runs here."));
   const account = one.account;
   made.append(element("p", account.fault || account.word + ": " + account.folder + (account.logged_in ? "" : " (not logged in)")));
-  const open = async (address, words, show) => {
-    try {
-      show(await repoAsk("POST", address, words));
-    } catch (fault) {
-      tell("Not done", fault.message);
-    }
-  };
   const row = element("div");
   row.className = "row";
   row.append(
@@ -169,7 +171,7 @@ function lookPart(panel, look, act, open) {
 const LINK_STATES = {pass: "Done", todo: "To do", you: "Your turn", FAIL: "Failed", wait: "Waits"};
 
 // The steps of a link, and the question that waits.
-function linkPart(place, now, act) {
+function linkPart(place, now, act, open) {
   if (!now.running && !now.steps.length && !now.fault) {
     place.replaceChildren();
     return;
@@ -192,11 +194,20 @@ function linkPart(place, now, act) {
   const made = [element("h3", "Link of " + now.folder), steps];
   const question = now.question;
   if (question) {
-    const titles = {plan: "Start with this plan?", command: "Run this command now?", "control-page": "Set up the control page?"};
+    const titles = {plan: "Start with this plan?", command: "Run this command now?", settings: "Settings wait for your yes", "control-page": "Set up the control page?"};
     made.push(element("h4", titles[question.kind]));
     if (question.kind === "control-page") {
       made.push(element("p", "It shows what the agents do, and takes your answers, on your phone too. What it shows is in a private repository: " + question.text + "."));
     } else made.push(element("pre", question.text));
+    if (question.kind === "settings") {
+      const panel = element("div");
+      made.push(
+        element("p", "What was merged is not what you said yes to. Read it here and say yes. Then press Yes below, and the link goes on."),
+        repoButton("Show the settings", question.repo, () =>
+          open("/repositories/look", {repo: question.repo}, (look) => lookPart(panel, look, act, open))),
+        panel,
+      );
+    }
     if (question.command) made.push(element("pre", question.command));
     const answer = (yes) => act("/link/answer", {question: question.number, yes});
     made.push(repoButton("Yes", "the link", () => answer("yes")), repoButton("No", "the link", () => answer("no")));

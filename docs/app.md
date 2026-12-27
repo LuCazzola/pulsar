@@ -29,7 +29,7 @@ The file is in your home folder itself, because a browser in a snap reads no hid
 ## Repositories
 
 - **Each linked repository** stands with its state, its squads and its account.
-- **Link one.** Give the whole path of its folder. The link is the one of `pulsar setup`, with the same questions and the same steps. A command that asks for a password or a login is not run: the app shows it, and you run it in a terminal. Then link the folder again, and it goes on there.
+- **Link one.** Give the whole path of its folder. The link is the one of `pulsar setup`, with the same questions and the same steps. A command that asks for a password or a login is not run: the app shows it, and you run it in a terminal. Then link the folder again, and it goes on there. When the merge holds other settings than the plan, the link shows them and takes your yes.
 - **The wait for your merge** goes on while the app runs. "Stop waiting" ends it, and a second link goes on from there.
 - **Pause and resume**, as `pulsar pause` and `pulsar resume`. A pause of pulsar itself shows its reason before you end it. The app does not end the wait for a usage limit.
 - **Changed settings**, as `pulsar accept`. Open each change, then say yes. When something was merged since you looked, nothing is accepted and you look again.

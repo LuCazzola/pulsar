@@ -280,3 +280,37 @@ fn a_run_that_goes_on_is_named_and_nothing_is_taken_off() {
     assert!(refused["fault"].as_str().is_some_and(|fault| fault.contains("at work") && fault.contains("dream-team")), "{refused}");
     assert!(world.path("units/pulsar-demo-dream-team.timer").is_file());
 }
+
+/// The merge can hold other settings than the plan. Then the link asks for them, and the app takes that yes itself.
+#[test]
+fn a_link_whose_merge_holds_other_settings_takes_the_yes_in_the_app() {
+    let mut world = world!().before_setup();
+    let app = opened(&mut world);
+    let folder = world.checkout().display().to_string();
+    app.link(&folder);
+    world.merge_setup();
+    merge_setup_command(&world, ": other");
+
+    assert_eq!(app.post("/link/start", &[("folder", &folder)]).get("fault"), None);
+    let now = app.link_until(|now| !now["question"].is_null() || now["running"] == false);
+    assert_eq!(now["question"]["kind"], "settings", "{now}");
+    let look = app.post("/repositories/look", &[("repo", "demo")]);
+    let number = look["look"].as_str().unwrap_or_else(|| panic!("no look: {look}")).to_string();
+    let changes = look["changes"].as_array().expect("changes").len();
+    for change in 0..changes {
+        app.post("/repositories/open", &[("look", &number), ("change", &change.to_string())]);
+    }
+    assert_eq!(app.post("/repositories/accept", &[("look", &number), ("branch", "")]).get("fault"), None);
+    let question = now["question"]["number"].as_str().expect("its number");
+    app.post("/link/answer", &[("question", question), ("yes", "yes")]);
+    let last = loop {
+        let now = app.link_until(|now| now["running"] == false || !now["question"].is_null());
+        match now["question"]["number"].as_str() {
+            Some(number) => app.post("/link/answer", &[("question", number), ("yes", "no")]),
+            None => break now,
+        };
+    };
+    let settings = steps(&last, "gate").find(|step| step["name"] == "settings").expect("the gate");
+    assert_eq!(settings["state"], "pass", "{last}");
+    assert_eq!(steps(&last, "can-go").count(), 1, "the link stops there: {last}");
+}

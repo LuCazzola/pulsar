@@ -64,7 +64,7 @@ pub fn tools(setup: &mut Setup) -> Gate {
     }
     let tools = needed(agent.as_ref());
     if !here(agent.program()) {
-        return Err(Stop::yours(format!("{} is not installed", agent.name())).run(agent.install_command()));
+        return Err(Stop::yours(format!("{} is not installed", agent.name())).run_here(agent.install_command()));
     }
     if !setup.installed()? {
         let computer = setup.computer;

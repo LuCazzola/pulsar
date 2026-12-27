@@ -8,11 +8,11 @@ use std::thread;
 use std::time::Duration;
 
 use ::setup::account;
-use ::setup::gates::{self, Person, Question, Reply, Step};
+use ::setup::gates::{self, Person, Question, Reply, Runs, Step};
 use ::setup::link::{self, Start};
 use ::setup::project::Project;
 use app::Repos;
-use base::computer::in_session_of_an_agent;
+use base::computer::{Said as Line, in_session_of_an_agent};
 use base::consent::{self, Look};
 use base::door::secret;
 use base::text::{plain_line, sha256};
@@ -61,6 +61,8 @@ struct Said {
     number: String,
     reply: Option<bool>,
     fault: Option<String>,
+    /// The repository whose settings the link asks about, "" before it does. It has no timers yet.
+    settings: String,
 }
 
 fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -96,7 +98,10 @@ impl Repositories {
                 pause::lift(computer, &repo, true)?;
                 Ok(json!({"done": format!("{repo}: resumed")}))
             }
-            Repos::Look { repo } => self.look(computer, &pause::known(computer, &repo)?),
+            Repos::Look { repo } => {
+                let asked = held(&self.link.said).settings == repo && !repo.is_empty();
+                self.look(computer, &if asked { repo } else { pause::known(computer, &repo)? })
+            }
             Repos::Open { look, change } => self.open(&look, change),
             Repos::Accept { look, branch } => self.accept(computer, &look, &branch),
             Repos::WhatGoes { repo } => {
@@ -307,9 +312,22 @@ impl InApp<'_> {
     }
 }
 
-/// Whether the app can run this command for the person. One that asks for a password or a login needs a terminal.
-fn needs_no_terminal(command: &[String]) -> bool {
-    command.len() > 1 && !command.iter().any(|word| word.contains("sudo") || word == "login")
+/// Do `work`, and give each line that it has for the person to `tell` while it runs: some wait for the person's hand.
+fn relay<T: Send>(computer: &Computer, work: impl FnOnce() -> T + Send, tell: &dyn Fn(Line)) -> Result<T> {
+    computer.listening(|| {
+        thread::scope(|scope| {
+            let running = scope.spawn(work);
+            loop {
+                let ended = running.is_finished();
+                computer.heard().into_iter().for_each(tell);
+                if ended {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(50));
+            }
+            running.join().map_err(|_| Fault::new("it ended with a panic: link the folder again"))
+        })
+    })
 }
 
 impl Person for InApp<'_> {
@@ -320,28 +338,43 @@ impl Person for InApp<'_> {
                 let words = json!({"kind": "plan", "number": number, "text": plan.text});
                 self.yes(number, words)
             }
-            Question::Command { why, command } => {
+            Question::Command { why, command, runs } => {
                 let shown = gates::shown(command);
-                if !needs_no_terminal(command) {
-                    self.step(json!({"kind": "command", "words": why, "command": shown}));
-                    return Ok(Reply::Unasked);
-                }
                 let number = secret()?;
-                let reply = self.yes(number.clone(), json!({"kind": "command", "number": number, "text": why, "command": shown}));
-                if reply == Reply::Yes
-                    && let Some((program, words)) = command.split_first()
-                {
-                    // The gate is measured again, so how it ends does not matter here.
-                    let _ = Command::new(program).args(words).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
+                match runs {
+                    Runs::Terminal => {
+                        self.step(json!({"kind": "command", "words": why, "command": shown}));
+                        Reply::Unasked
+                    }
+                    // The screen shows the settings and takes the yes. This answer only says to look again.
+                    Runs::Settings { repo } => {
+                        held(&self.link.said).settings = repo.clone();
+                        self.yes(number.clone(), json!({"kind": "settings", "number": number, "text": why, "repo": repo}))
+                    }
+                    Runs::Here => {
+                        let asked = json!({"kind": "command", "number": number, "text": why, "command": shown});
+                        let reply = self.yes(number, asked);
+                        if reply == Reply::Yes
+                            && let Some((program, words)) = command.split_first()
+                        {
+                            // The gate is measured again, so how it ends does not matter here.
+                            let mut run = Command::new(program);
+                            let _ = run.args(words).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
+                        }
+                        reply
+                    }
                 }
-                reply
             }
             Question::App { repo } => {
                 if terminal::browser().is_none() {
                     return Ok(Reply::Unasked);
                 }
                 self.step(json!({"kind": "said", "words": "Your browser opens GitHub. Press the two buttons there."}));
-                crate::app::app(self.computer, repo, None)?;
+                // What it says while it waits for the buttons goes to the screen: the advice on which repositories, and each fault.
+                let computer = self.computer;
+                relay(computer, || crate::app::app(computer, repo, None), &|said| {
+                    self.step(json!({"kind": "said", "words": gates::plain(&said.line), "fault": said.fault}));
+                })??;
                 Reply::Yes
             }
             Question::Page { address } => {
@@ -381,14 +414,28 @@ impl Person for InApp<'_> {
 
 #[cfg(test)]
 mod tests {
+    use base::systemd::Systemd;
+
     use super::*;
 
     #[test]
-    fn a_command_that_asks_for_a_password_or_a_login_is_left_to_the_terminal() {
-        let words = |line: &str| line.split(' ').map(str::to_string).collect::<Vec<_>>();
-        for line in ["sudo apt-get install socat", "bash -c 'sudo true'", "az login", "claude"] {
-            assert!(!needs_no_terminal(&words(line)), "{line}");
-        }
-        assert!(needs_no_terminal(&words("systemctl --user daemon-reload")));
+    fn a_line_reaches_the_screen_while_the_work_still_waits_for_the_person() {
+        let made = tempfile::tempdir().expect("a folder");
+        let at = |name: &str| made.path().join(name);
+        let computer = Computer::at(&at("home"), at("state"), at("config"), Systemd { units: at("units"), live: false }, Vec::new());
+        let (heard, seen) = std::sync::mpsc::channel();
+        let told = &computer;
+        let work = move || {
+            told.tell("Choose \"Only select repositories\"");
+            // The work goes on only after the screen had the line.
+            seen.recv_timeout(Duration::from_secs(10))
+        };
+        let lines = Mutex::new(Vec::new());
+        let ended = relay(&computer, work, &|said| {
+            held(&lines).push(said.line);
+            let _ = heard.send(());
+        });
+        assert!(matches!(ended, Ok(Ok(()))), "the line came only after the work");
+        assert_eq!(*held(&lines), ["Choose \"Only select repositories\""]);
     }
 }
