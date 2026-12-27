@@ -23,8 +23,9 @@ use serde_json::{Value, json};
 const REPOSITORY: &str = "/repos/acme/demo";
 /// The pull request that is approved and waits for its merge.
 const PULL: u64 = 11;
-/// How many steps `cargo test` tries, each on both sides.
+/// How many steps `cargo test` tries, each on both sides, and how many of them are reads.
 const PART: usize = 24;
+const LOOKS: usize = 5;
 
 /// What the session of the builder does, also a second time.
 const WORK: &str = "git switch -q agents/pulsar/builder/issue-7 2>/dev/null || \
@@ -404,6 +405,36 @@ fn tried(kill: &Kill) -> Vec<String> {
     vec!["the runner was not killed: the step did not come".to_string()]
 }
 
+/// The steps that `cargo test` tries: each push and each change on GitHub, so the merge, the close, the freed task and
+/// the pushed branch. A spread of the other writes comes after, and a few reads: a kill around a read leaves what the
+/// kill around the write before it left.
+fn part(all: Vec<(usize, String)>) -> Vec<(usize, String)> {
+    let changes = |step: &str| {
+        let change = |method| step.starts_with(&format!("request {method} {REPOSITORY}/"));
+        step.starts_with("git push ") || ["PUT", "PATCH", "POST", "DELETE"].into_iter().any(change)
+    };
+    let reads = |step: &str| step.starts_with("request GET ") || step.starts_with("gh ");
+    let (mut part, others): (Vec<_>, Vec<_>) = all.into_iter().partition(|(_, step)| changes(step));
+    let (looks, writes): (Vec<_>, Vec<_>) = others.into_iter().partition(|(_, step)| reads(step));
+    let spread = |from: Vec<(usize, String)>, most: usize| {
+        let every = from.len().div_ceil(most.max(1)).max(1);
+        from.into_iter().step_by(every)
+    };
+    let left = PART.saturating_sub(part.len() + LOOKS);
+    part.extend(spread(writes, left).chain(spread(looks, LOOKS)));
+    for kind in [
+        format!("request PUT {REPOSITORY}/pulls/{PULL}/merge"),
+        format!("request PATCH {REPOSITORY}/issues/5"),
+        format!("request PATCH {REPOSITORY}/issues/6"),
+        format!("request POST {REPOSITORY}/issues/5/comments"),
+        "git push ".to_string(),
+        "file put ".to_string(),
+    ] {
+        assert!(part.iter().any(|(_, step)| step.starts_with(&kind)), "the part has no step `{kind}`: {part:#?}");
+    }
+    part
+}
+
 /// Covers: run
 #[test]
 fn a_runner_that_is_killed_at_any_step_loses_nothing_and_does_nothing_twice() {
@@ -431,15 +462,9 @@ fn a_runner_that_is_killed_at_any_step_loses_nothing_and_does_nothing_twice() {
             (*nth, step)
         })
         .collect();
-    // What writes comes first in the part: a kill around a read leaves what the kill around the write before it left.
-    let reads = |step: &str| step.starts_with("request GET ") || step.starts_with("gh ");
-    let (writes, looks): (Vec<_>, Vec<_>) = all.iter().cloned().partition(|(_, step)| !reads(step));
     let steps = match asked.as_str() {
         "all" => all,
-        _ => {
-            let every = writes.len().div_ceil(PART - 5).max(1);
-            writes.into_iter().step_by(every).chain(looks.iter().step_by(looks.len().div_ceil(5).max(1)).cloned()).collect()
-        }
+        _ => part(all),
     };
     let kills: Vec<Kill> = match one {
         Some(one) => vec![one],
