@@ -62,7 +62,7 @@ impl Running<'_> {
         Running { computer, id: id.into(), _lock: lock }
     }
 
-    /// The end of a run that no pass recorded, with its reason. The page shows it once the constellation is free, so that it
+    /// The end of a run, with its reason when no pass recorded one. The page shows it once the constellation is free, so that it
     /// does not show it at work.
     pub(crate) fn end(self, repo: &str, stop: Option<(String, Outcome)>) -> Result<()> {
         let computer = self.computer;
@@ -115,7 +115,10 @@ pub fn run(computer: &Computer, id: &str) -> Result<bool> {
     }
     let repo = routine.repo().to_string();
     let well = match in_a_row(computer, routine) {
-        Ok(well) => well,
+        Ok(well) => {
+            running.end(&repo, None)?;
+            well
+        }
         Err(fault) => {
             running.end(&repo, Some((fault.first_line().to_string(), Outcome::Error)))?;
             computer.warn(format!("stopped: {fault}"));
@@ -183,16 +186,21 @@ fn budget(computer: &Computer, clone: &Clone) -> Result<Budget> {
 }
 
 /// `runs` in the constellation's file: that many runs follow one another at each start. One that fails, or finds nothing to do,
-/// ends the row.
+/// ends the row. The note of the run stays over all of them: the caller takes it away, and shows the end on the page.
 fn in_a_row(computer: &Computer, mut routine: Routine) -> Result<bool> {
     let count = |key: &str| routine.0.get(key).and_then(serde_json::Value::as_u64).and_then(|count| u32::try_from(count).ok());
     let of = count("runs").unwrap_or(1).max(1);
     let since = runs::time(&Zoned::now());
     for run in 1..=of {
         if run > 1 {
+            between(computer, &routine, Way::Start { run, of, since: since.clone() })?;
             match fresh(computer, &routine)? {
                 Some(now) => routine = now,
                 None => break,
+            }
+            // A stop can come while the sync runs.
+            if stopped_after(computer, &routine, run - 1, of)? {
+                break;
             }
         }
         let label = if of > 1 { format!("run {run} of {of} ") } else { String::new() };
@@ -206,13 +214,31 @@ fn in_a_row(computer: &Computer, mut routine: Routine) -> Result<bool> {
         if !passed.worked || passed.over.is_some() || run == of {
             break;
         }
-        if stop::ends(computer, routine.id(), After::Round)? {
-            let why = format!("{} after run {run} of {of}", Over::Stopped);
-            preflight::stopped(computer, &routine, &[why], Outcome::Success)?;
+        if stopped_after(computer, &routine, run, of)? {
             break;
         }
     }
     Ok(true)
+}
+
+/// Whether a person's stop ends the row here, after `run`. It is recorded.
+fn stopped_after(computer: &Computer, routine: &Routine, run: u32, of: u32) -> Result<bool> {
+    let ends = stop::ends(computer, routine.id(), After::Round)?;
+    if ends {
+        let why = format!("{} after run {run} of {of}", Over::Stopped);
+        runs::write_stop(computer, routine.id(), &[why], Outcome::Success)?;
+    }
+    Ok(ends)
+}
+
+/// Show that the run waits for its next one, `way`: the constellation stays at work, so that a person can stop it.
+fn between(computer: &Computer, routine: &Routine, way: Way) -> Result<()> {
+    let Way::Start { run, of, .. } = &way else { return Ok(()) };
+    let held = Some(format!("run {run} of {of} starts in a moment"));
+    let note = Note { started: runs::time(&Zoned::now()), way, held, at_work: None, waiting: None };
+    runs::write_note(computer, routine.id(), &note)?;
+    preflight::show_on_the_page(computer, routine.repo());
+    Ok(())
 }
 
 /// Why no further session of a run may start, though nothing failed.
@@ -531,10 +557,10 @@ impl Pass<'_> {
         };
         let ended = Ended { started: &self.started, outcome, lines: &log.lines, way: Some(&self.way), sessions: &log.sessions };
         runs::write(self.computer, self.routine.id(), &ended)?;
-        if matches!(self.way, Way::Start { .. }) {
-            runs::remove_note(self.computer, self.routine.id())?; // a restless run stays at work between its passes
+        // A timer's run shows on the page between its runs and at its end: `in_a_row` and its caller see to that.
+        if matches!(self.way, Way::Restless { .. }) {
+            preflight::show_on_the_page(self.computer, self.routine.repo());
         }
-        preflight::show_on_the_page(self.computer, self.routine.repo());
         Ok(())
     }
 
