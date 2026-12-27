@@ -60,6 +60,29 @@ pub enum Cost {
     Unknown,
 }
 
+impl Cost {
+    /// The amount as a person reads it. An unknown one is never 0.
+    pub fn words(&self) -> String {
+        match self {
+            Cost::Usd(usd) | Cost::Estimate { usd, .. } => format!("${usd:.2}"),
+            Cost::Unknown => "not known".into(),
+        }
+    }
+}
+
+/// What an amount means, for who pays no bill by the token.
+pub fn meaning_of_amounts(agent: &str) -> String {
+    format!("The amounts are what {agent} reports. On a subscription, an amount is the price of the same use by the token, and no bill.")
+}
+
+/// The repositories that have a routine on this computer.
+pub fn linked(computer: &Computer) -> Vec<String> {
+    let mut repos: Vec<String> = routines::all(computer).iter().map(|routine| routine.repo().to_string()).collect();
+    repos.sort();
+    repos.dedup();
+    repos
+}
+
 pub struct Wait {
     pub until: Timestamp,
     /// The repositories here whose sessions use this account.
@@ -106,9 +129,18 @@ pub fn change(computer: &Computer, folder: &Path, repo: &str, harness: &str) -> 
     routines::of(computer, &repo).iter().try_for_each(|routine| routines::save(computer, routine))
 }
 
+/// End the wait of the account that the sessions of `repo` use, such as when the person bought more. The owner alone does
+/// this. False when nothing held it.
+pub fn end_wait(computer: &Computer, repo: &str, harness: &str) -> Result<bool> {
+    if base::computer::in_session_of_an_agent() {
+        return fail("the wait for a usage limit is the owner's to end; an agent session ends none");
+    }
+    limit::lift(computer, &agent::named(harness)?.account(computer, repo)?)
+}
+
 fn wait(computer: &Computer, agent: &dyn CodingAgent, repo: &str, folder: &Path) -> Result<Option<Wait>> {
     let Some(until) = limit::until(computer, folder)? else { return Ok(None) };
-    let mut repos: Vec<String> = routines::all(computer).iter().map(|routine| routine.repo().to_string()).collect();
+    let mut repos = linked(computer);
     repos.push(repo.to_string());
     repos.sort();
     repos.dedup();

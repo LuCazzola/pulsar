@@ -173,7 +173,7 @@ impl Hub<'_> {
             }
         }
         // Said only when there is one. It stops nothing: the person decides what the secret is for.
-        match self.workflows_where(|text| starts_on_agents(text) && uses_a_secret(text)) {
+        match self.workflows_where(|text| starts_on_agents(text, &self.clone.default) && uses_a_secret(text)) {
             Ok(found) if found.is_empty() => {}
             found => report.note(
                 "workflows on the agents' branches that use a secret",
@@ -411,7 +411,9 @@ fn uses_a_secret(text: &str) -> bool {
 
 /// Whether GitHub can start this workflow for a branch of the agents or their pull request. It reads the `on:` block by
 /// its indents, and in doubt says yes: only a list of branches that names none of theirs, or of tags alone, says no.
-fn starts_on_agents(text: &str) -> bool {
+/// For a pull request that list names where it goes, and the collection pull request takes the agents' code into
+/// `default`.
+fn starts_on_agents(text: &str, default: &str) -> bool {
     static ON: LazyLock<Regex> = LazyLock::new(|| pattern(r#"^["']?on["']?\s*:(.*)$"#));
     static WORD: LazyLock<Regex> = LazyLock::new(|| pattern("[A-Za-z_]+"));
     const OF_A_BRANCH: [&str; 6] = ["push", "pull_request", "pull_request_target", "create", "delete", "workflow_run"];
@@ -433,11 +435,14 @@ fn starts_on_agents(text: &str) -> bool {
             under.push(line);
         }
     }
-    triggers.iter().any(|(trigger, under)| OF_A_BRANCH.contains(trigger) && reaches_agents(under))
+    triggers.iter().any(|(trigger, under)| {
+        let into = trigger.starts_with("pull_request").then_some(default);
+        OF_A_BRANCH.contains(trigger) && reaches_agents(under, into)
+    })
 }
 
-/// Whether the filters of one trigger let a branch of the agents through.
-fn reaches_agents(under: &[&str]) -> bool {
+/// Whether the filters of one trigger let a branch of the agents through, or the branch `into` which their code goes.
+fn reaches_agents(under: &[&str], into: Option<&str>) -> bool {
     static FILTER: LazyLock<Regex> = LazyLock::new(|| pattern(r"\b(branches-ignore|branches|tags)\s*:(.*)$"));
     static NAME: LazyLock<Regex> = LazyLock::new(|| pattern(r#"[^\s,\[\]"']+"#));
     let (mut branches, mut tags, mut listing) = (None::<Vec<&str>>, false, false);
@@ -460,8 +465,17 @@ fn reaches_agents(under: &[&str]) -> bool {
         }
     }
     match branches {
-        Some(names) => names.iter().any(|name| name.starts_with("agents") || name.starts_with(['*', '?', '['])),
+        Some(names) => names.iter().any(|name| may_name(name, "agents/") || into.is_some_and(|into| may_name(name, into))),
         None => !tags,
+    }
+}
+
+/// Whether a name of a branch filter can stand for `branch`, or for a branch that begins with it where it ends in `/`.
+/// A pattern counts by what stands before its first special sign.
+fn may_name(name: &str, branch: &str) -> bool {
+    match name.split_once(['*', '?', '[', '+']) {
+        Some((lead, _)) => branch.starts_with(lead) || lead.starts_with(branch),
+        None => name == branch || (branch.ends_with('/') && name.starts_with(branch)),
     }
 }
 
@@ -519,8 +533,12 @@ mod tests {
             "'on':\n  push:\n    branches: [main, 'agents/pulsar/*']\n",
             "on:\n  push:\n    branches:\n      - main\n      - '**'\n",
             "on:\n  push:\n    branches-ignore: [gh-pages]\n",
+            "on:\n  push:\n    branches: ['ag*/**']\n",
+            // The collection pull request carries the agents' code into the default branch.
+            "on:\n  pull_request:\n    branches: [main]\n",
+            "on:\n  pull_request_target:\n    branches:\n      - 'ma*'\n",
         ] {
-            assert!(starts_on_agents(&format!("{on}\njobs: {{}}\n")), "{on}");
+            assert!(starts_on_agents(&format!("{on}\njobs: {{}}\n"), "main"), "{on}");
         }
         for on in [
             "on: workflow_dispatch",
@@ -528,7 +546,7 @@ mod tests {
             "on:\n  push:\n    tags: ['v*']\n",
             "on:\n  push:\n    branches: [main]\n  pull_request:\n    branches:\n      - 'release/*'\n",
         ] {
-            assert!(!starts_on_agents(&format!("{on}\njobs: {{}}\n")), "{on}");
+            assert!(!starts_on_agents(&format!("{on}\njobs: {{}}\n"), "main"), "{on}");
         }
         for used in ["${{ secrets.DEPLOY }}", "${{ secrets['NPM'] }}", "secrets: inherit", "${{ secrets[matrix.name] }}"] {
             assert!(uses_a_secret(used), "{used}");

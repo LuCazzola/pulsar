@@ -183,6 +183,30 @@ fn a_task_that_was_blocked_before_this_change_is_freed_as_ever() {
     assert_eq!(freed, [(7, "ready-for-agent".to_string())]);
 }
 
+/// A stranger closes their own issue whenever they like.
+#[test]
+fn a_task_is_not_freed_by_a_stranger_who_closes_their_issue() {
+    for (opened, closed_by, freed_is) in [
+        ("mallory", Some("mallory"), false),
+        ("mallory", None, false),
+        ("mallory", Some("acme"), true),
+        ("mallory", Some(APP), true),
+        ("acme", None, true),
+    ] {
+        let mut blocker = issue(3, opened, &[]);
+        blocker["state"] = json!("closed");
+        blocker["closed_by"] = closed_by.map_or(Value::Null, user);
+        let mut hub = Hub::of(vec![blocker, issue(7, APP, &["blocked"])]);
+        hub.comments.push((7, json!({"node_id": "C", "body": "Blocked by #3. Was: ready-for-agent.", "user": user(APP)})));
+        let policy = Policy::by_settings(&hub, &Table::new(), APP, 0).expect("a policy");
+        let mut freed = Vec::new();
+        let labels = Labels::noted(&Default::default());
+        let unread = release(&hub, &policy, &labels, &Waiting::All, |number, _, _| freed.push(number)).expect("it looked");
+        assert_eq!(freed == [7], freed_is, "{opened} {closed_by:?}");
+        assert_eq!(unread == [(7, Unread::Stranger)], !freed_is, "{opened} {closed_by:?}");
+    }
+}
+
 #[test]
 fn a_release_answers_with_each_blocked_issue_whose_blocker_it_cannot_read() {
     let mut closed = issue(3, APP, &[]);
