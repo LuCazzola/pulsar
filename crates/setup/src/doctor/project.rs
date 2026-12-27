@@ -55,7 +55,7 @@ fn verified(install: &Install, clone: &Clone, config: &Table) -> Found {
     let proof = tables::table(&setup, "proof");
     if proof.is_empty() {
         let Some(date) = tables::table(config, "sandbox").get("verified").filter(|_| is_verified(config)) else {
-            return Found::Wrong("no session tested the checks in its sandbox on this computer yet: run `pulsar setup`".into());
+            return Found::person("no session tested the checks in its sandbox on this computer yet: run `pulsar setup`");
         };
         let date = plain_line(date.as_str().unwrap_or("a date"));
         return Found::Note(format!("{date}, by the repository's word. This computer ran no test of it: `pulsar verify` does"));
@@ -64,7 +64,7 @@ fn verified(install: &Install, clone: &Clone, config: &Table) -> Found {
     if tables::text(proof, "of") == proof_of(config, clone.has(&format!("{}:{AZIMUTH}", clone.main()))) {
         return Found::Good(format!("{on}, on this computer"));
     }
-    Found::Wrong(format!(
+    Found::person(format!(
         "the checks, the setup or the sandbox changed since this computer tested them on {on}. Run in a terminal: pulsar setup apply"
     ))
 }
@@ -89,7 +89,7 @@ fn sandbox(install: &Install, config: &Table, report: &mut Report) {
     let network = if missing.is_empty() {
         Found::Good(plain_line(&domains.join(", ")))
     } else {
-        Found::Wrong(format!("add {} to `[sandbox] allowed_domains` in {CONFIG}", missing.join(" and ")))
+        Found::person(format!("add {} to `[sandbox] allowed_domains` in {CONFIG}", missing.join(" and ")))
     };
     report.say("network allows GitHub", network);
 

@@ -5,20 +5,23 @@
 //! - [`project`] is what the files on the default branch say.
 //! - [`hosted`] is what GitHub holds: the locks on the branches, the workflows, the labels.
 //! - [`page`] is the control page: its private repository, and who keeps it going.
+//! - [`repair()`] does one of the repairs that need no decision. It is the only part that changes anything more.
 //!
 //! An item is good only when something said so. What gave no answer is a [`Found::Wrong`] or a [`Found::Note`].
 mod computer;
 mod hosted;
 mod page;
 mod project;
+mod repair;
 
 use std::path::Path;
 
 pub(crate) use computer::{pushes_as_the_app, pushes_workflows};
 pub(crate) use project::proof_of;
+pub use repair::{Act, repair};
 
 use base::repository::Clone;
-use base::text::cut;
+use base::text::as_written;
 use base::{Computer, Fault, Result, fail, programs, routines, tables};
 use github::api::Api;
 use github::app_checks::{self, End};
@@ -33,17 +36,63 @@ pub enum Found {
     /// With what was found, or nothing.
     Good(String),
     /// With the repair.
-    Wrong(String),
+    Wrong(Repair),
+    /// It was wrong, and pulsar repaired it.
+    Repaired,
     /// Something to know, which holds nothing back. Or something that nobody could say.
     Note(String),
 }
 
-/// Who hears each item as soon as it is known.
-struct Report<'a>(&'a mut dyn FnMut(Line));
+impl Found {
+    /// Wrong, with a repair that is the person's.
+    fn person(words: impl Into<String>) -> Found {
+        Found::Wrong(Repair::Person(words.into()))
+    }
+}
+
+/// How a wrong item is repaired. Each has the words for the person.
+pub enum Repair {
+    /// Pulsar can do it alone.
+    Pulsar(Act, String),
+    Person(String),
+}
+
+impl Repair {
+    pub fn words(&self) -> &str {
+        match self {
+            Repair::Pulsar(_, words) | Repair::Person(words) => words,
+        }
+    }
+}
+
+/// Does one act of the list.
+type Mend<'a> = &'a dyn Fn(Act) -> Result<()>;
+
+/// Who hears each item as soon as it is known, and who repairs, when a repair was asked for.
+struct Report<'a> {
+    hear: &'a mut dyn FnMut(Line),
+    mend: Option<Mend<'a>>,
+}
 
 impl Report<'_> {
     fn say(&mut self, item: impl Into<String>, found: Found) {
-        (self.0)(Line { item: item.into(), found });
+        (self.hear)(Line { item: item.into(), found });
+    }
+
+    /// Say what `look` finds. When pulsar can repair it and may, it does, and looks again.
+    fn mended(&mut self, item: impl Into<String>, look: impl Fn() -> Found) {
+        let found = match (look(), self.mend) {
+            (Found::Wrong(Repair::Pulsar(act, words)), Some(mend)) => match mend(act) {
+                Ok(()) => match look() {
+                    Found::Good(_) => Found::Repaired,
+                    Found::Wrong(still) => Found::person(format!("{}. The repair ran, and the item is still wrong", still.words())),
+                    still => still,
+                },
+                Err(fault) => Found::person(format!("{words}. The repair failed: {}", as_written(fault.first_line(), 200))),
+            },
+            (found, _) => found,
+        };
+        self.say(item, found);
     }
 
     fn good(&mut self, item: impl Into<String>, found: impl Into<String>) {
@@ -51,7 +100,7 @@ impl Report<'_> {
     }
 
     fn wrong(&mut self, item: impl Into<String>, repair: impl Into<String>) {
-        self.say(item, Found::Wrong(repair.into()));
+        self.say(item, Found::Wrong(Repair::Person(repair.into())));
     }
 
     fn note(&mut self, item: impl Into<String>, text: impl Into<String>) {
@@ -60,18 +109,21 @@ impl Report<'_> {
 
     /// Good, or wrong with this repair.
     fn check(&mut self, item: impl Into<String>, good: bool, repair: impl Into<String>) {
-        self.say(item, if good { Found::Good(String::new()) } else { Found::Wrong(repair.into()) });
+        self.say(item, if good { Found::Good(String::new()) } else { Found::Wrong(Repair::Person(repair.into())) });
     }
 
     /// Good, or wrong with the fault, which names the repair.
     fn done(&mut self, item: impl Into<String>, done: Result<()>) {
-        self.say(item, done.map_or_else(|fault| Found::Wrong(fault.to_string()), |()| Found::Good(String::new())));
+        match done {
+            Ok(()) => self.good(item, ""),
+            Err(fault) => self.wrong(item, fault.to_string()),
+        }
     }
 }
 
 /// The words for a question that got no answer.
 fn not_known(fault: &Fault) -> String {
-    format!("not known: {}. When GitHub answers again, run `pulsar doctor` once more", cut(fault.first_line(), 200))
+    format!("not known: {}. When GitHub answers again, run `pulsar doctor` once more", as_written(fault.first_line(), 200))
 }
 
 /// What all items are about.
@@ -83,19 +135,26 @@ struct Install<'a> {
     full_name: String,
 }
 
-/// Look at the install of the repository that `checkout` belongs to. `plugin` is the program that the installed one must be.
-pub fn look(computer: &Computer, checkout: &Path, plugin: Option<&Path>, hear: &mut dyn FnMut(Line)) -> Result<()> {
+/// The address of the repository that `checkout` belongs to.
+fn address(checkout: &Path) -> Result<String> {
     // As the person wrote it when that names GitHub: an `insteadOf` of their git settings may send it to a mirror. Else as
     // git reads it, because an `insteadOf` may also make a short address whole.
     let written = programs::git(checkout, &["config", "--get", "remote.origin.url"]).text();
     let url = if routines::github_name(&written).is_some() { Some(written) } else { routines::address_in(checkout) };
-    let url = url.ok_or_else(|| Fault::at(checkout, "is no git repository with an origin"))?;
+    url.ok_or_else(|| Fault::at(checkout, "is no git repository with an origin"))
+}
+
+/// Look at the install of the repository that `checkout` belongs to. `plugin` is the program that the installed one must be.
+/// `mend`: do each repair that pulsar can do alone, and say what it repaired.
+pub fn look(computer: &Computer, checkout: &Path, plugin: Option<&Path>, mend: bool, hear: &mut dyn FnMut(Line)) -> Result<()> {
+    let url = address(checkout)?;
     let repo = routines::short_name(computer, &url)?;
     if routines::github_name(&url).is_none() {
         return fail(format!("no agent works outside GitHub, and the remote is {url}"));
     }
     let install = Install { computer, repo: &repo, url: &url, full_name: routines::full_name(&url) };
-    let mut report = Report(hear);
+    let act = |act| repair(computer, checkout, act);
+    let mut report = Report { hear, mend: mend.then_some(&act as Mend) };
     computer::look(&install, plugin, &mut report);
 
     let checks = app_checks::of(computer, &repo, &url, &Api::here);
@@ -103,8 +162,8 @@ pub fn look(computer: &Computer, checkout: &Path, plugin: Option<&Path>, hear: &
     for check in checks {
         let found = match check.end {
             End::Passed(found) => Found::Good(found),
-            End::Wrong(repair) => Found::Wrong(repair),
-            End::NotKnown(why) => Found::Wrong(not_known(&Fault::new(why))),
+            End::Wrong(repair) => Found::Wrong(Repair::Person(repair)),
+            End::NotKnown(why) => Found::Wrong(Repair::Person(not_known(&Fault::new(why)))),
         };
         report.say(check.what, found);
     }

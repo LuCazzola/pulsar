@@ -108,7 +108,7 @@ pub fn build(computer: &Computer, repo: &str, full: &str, known: &Known, depth: 
         }
     }
     let mut state = json!({
-        "v": 1, "written": "", "repo": full, "runner": Version::mine().to_string(), "paused": pause::on(computer, repo),
+        "v": 1, "written": "", "repo": full, "runner": Version::mine().to_string(), "marks": true, "paused": pause::on(computer, repo),
         "computers": [{"id": here.id, "name": here.name, "serves": true}],
         "troubles": troubles(computer, repo, full, &routines)?,
         "available": available(computer, repo)?,
@@ -141,7 +141,7 @@ pub fn small(computer: &Computer, repo: &str, full: &str, said: &str) -> Result<
         found.push((said.into(), String::new()));
     }
     Ok(json!({
-        "v": 1, "written": "", "repo": full, "runner": Version::mine().to_string(), "paused": pause::on(computer, repo),
+        "v": 1, "written": "", "repo": full, "runner": Version::mine().to_string(), "marks": true, "paused": pause::on(computer, repo),
         "computers": [{"id": here.id, "name": here.name, "serves": true}],
         "troubles": timed(computer, repo, full, found),
         "available": {"agents": [], "accounts": []},

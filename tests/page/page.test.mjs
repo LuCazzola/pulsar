@@ -58,7 +58,9 @@ async function sentAll(page, n) {
   await page.js('new Promise(done => setTimeout(done, 10e3))');
   assert.equal(github.requests.length, n, `${n} requests, and no one more`);
   assert.deepEqual([github.wrong, page.errors], [[], []]);
-  return github.requests.map(({v, id, made, ...asked}) => {
+  return github.requests.map(({v, id, made, device, ...asked}) => {
+    // Only a computer whose state says `marks` takes the mark of the device.
+    assert.equal(device, github.state.marks ? createHash('sha256').update(`pulsar device ${TOKEN}`).digest('hex').slice(0, 16) : undefined);
     assert.deepEqual(Object.keys(asked).sort(), ['do', ...KEYS[asked.do]].sort());
     assert.equal(v, 1);
     assert.match(made, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d/);
@@ -958,6 +960,12 @@ describe('the control page', {concurrency: 6, timeout: 120e3}, () => {
     assert.deepEqual(await sent(page), {do: 'pause'});
     page.github.result(true, 'Paused.', {paused: true});
     await page.says('Nothing starts until you resume.');
+  });
+
+  it('a computer that takes the mark of the device gets it with each request', async t => {
+    const page = await signed(t, {github: new GitHub(state({marks: true}))});
+    await page.press('Pause');
+    assert.deepEqual(await sent(page), {do: 'pause'});  // `sent` compares the mark
   });
 
   it('a setting is one request with the constellation, the agent, the key and the value', async t => {
