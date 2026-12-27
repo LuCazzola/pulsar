@@ -8,6 +8,8 @@ import {after, before, describe, it} from 'node:test';
 import {Browser, Page, serve} from './browser.mjs';
 
 const read = name => readFile(new URL(`../../crates/app/web/${name}`, import.meta.url), 'utf8');
+// As the program puts them together: the style of the page with no font, then the layout of the app.
+const style = async () => (await read('../../../web/page.css')).split('\n').filter(line => !line.startsWith('@font-face')).join('\n') + await read('app.css');
 const SCREENS = ['needs', 'repositories', 'phones', 'places', 'accounts', 'pulsar'];
 const LONG = 'x'.repeat(28);
 const ANSWERS = {
@@ -30,7 +32,7 @@ describe('the screen Phones of the local app', () => {
     const parts = await Promise.all(['app.js', ...SCREENS.map(name => `screens/${name}.js`)].map(read));
     const stand = `window.get = window.post = async address => JSON.stringify(${JSON.stringify(ANSWERS)}[address]);\n`;
     await writeFile(join(folder, 'app.js'), [stand, ...parts, 'start();\n'].join(''));
-    await writeFile(join(folder, 'index.html'), `<!DOCTYPE html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${await read('app.css')}</style><main id="app"></main><script src="app.js"></script>`);
+    await writeFile(join(folder, 'index.html'), `<!DOCTYPE html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${await style()}</style><main id="app"></main><script src="app.js"></script>`);
     site = await serve(folder);
     chrome = new Browser();
   });
@@ -48,13 +50,13 @@ describe('the screen Phones of the local app', () => {
     };
     // Enter on the button or input that `find` gives, which has the focus first.
     const enter = async find => { await page.wait(`!!(${find})`); await page.js(`(${find}).focus()`); await key('Enter', 13, '\r'); };
-    const button = text => `[...document.querySelectorAll('button')].find(e => e.textContent === ${JSON.stringify(text)})`;
+    const button = text => `[...document.querySelectorAll('button')].find(e => (e.getAttribute('aria-label') || e.textContent) === ${JSON.stringify(text)})`;
 
     await enter(button('Phones'));
     await page.says('Computers on the page');
     await enter(button(`Lock out ${LONG}`));
     await page.says('Yes, lock out');
-    assert.equal(await page.js('document.activeElement.textContent'), `No, keep ${LONG}`, 'the focus is not on the safe answer');
+    assert.equal(await page.js(`document.activeElement.getAttribute('aria-label')`), `No, keep ${LONG}`, 'the focus is not on the safe answer');
     await page.js(`{const [name, token] = document.querySelectorAll('input'); name.value = 'my-phone'; token.value = 'github_pat_abc';}`);
     await enter(button('Make the token on GitHub'));
     await page.says('Only select repositories');
@@ -83,7 +85,7 @@ describe('the screen Phones of the local app', () => {
 const PATH = `/home/${'a'.repeat(40)}/${'b'.repeat(60)}`;
 const REPOSITORIES = {
   '/state': {version: '9.9.9'},
-  '/repositories/list': {repos: [{repo: LONG.repeat(3), paused: true, reason: PATH, squads: [LONG, LONG],
+  '/repositories/list': {repos: [{repo: LONG.repeat(3), paused: true, reason: PATH, waits: true, squads: [LONG, LONG],
     account: {word: 'Claude account', folder: PATH, logged_in: false}}]},
   '/link': {running: false, folder: PATH, fault: PATH, question: {kind: 'plan', number: '0123456789', text: `${PATH}\n${'word '.repeat(60)}`},
     steps: [{kind: 'gate', name: 'tools', state: 'you', words: PATH, command: PATH}, {kind: 'command', words: PATH, command: PATH}]},
@@ -99,7 +101,7 @@ describe('the screen Repositories of the local app', () => {
     const parts = await Promise.all(['app.js', ...SCREENS.map(name => `screens/${name}.js`)].map(read));
     const stand = `window.get = window.post = async address => JSON.stringify(${JSON.stringify(REPOSITORIES)}[address]);\n`;
     await writeFile(join(folder, 'app.js'), [stand, ...parts, 'start();\n'].join(''));
-    await writeFile(join(folder, 'index.html'), `<!DOCTYPE html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${await read('app.css')}</style><main id="app"></main><script src="app.js"></script>`);
+    await writeFile(join(folder, 'index.html'), `<!DOCTYPE html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${await style()}</style><main id="app"></main><script src="app.js"></script>`);
     site = await serve(folder);
     chrome = new Browser();
   });
@@ -116,14 +118,14 @@ describe('the screen Repositories of the local app', () => {
       for (const type of ['keyDown', 'keyUp']) await page.call('Input.dispatchKeyEvent', {type, key: name, code: name, windowsVirtualKeyCode: number, ...(type === 'keyDown' && text && {text})});
     };
     const enter = async find => { await page.wait(`!!(${find})`); await page.js(`(${find}).focus()`); await key('Enter', 13, '\r'); };
-    const button = text => `[...document.querySelectorAll('button')].find(e => e.textContent === ${JSON.stringify(text)})`;
+    const button = text => `[...document.querySelectorAll('button')].find(e => (e.getAttribute('aria-label') || e.textContent) === ${JSON.stringify(text)})`;
 
     await enter(button('Repositories'));
     await page.says('Start with this plan?');
-    await enter(button('Changed settings'));
+    await enter(button(`Changed settings of ${LONG.repeat(3)}`));
     await page.says('Open each one before you say yes');
-    await enter(button(`Open environment.${LONG}`));
-    await page.says('Before: not set');
+    await enter(button(`Open environment.${LONG} of ${LONG}`));
+    await page.says('not set');
 
     const fits = async () => {
       for (const width of [320, 1440]) {
@@ -143,7 +145,8 @@ describe('the screen Repositories of the local app', () => {
     const missed = await page.js(`${CONTROLS}.filter(e => !window.focused.has(e)).map(e => e.outerHTML.slice(0, 120))`);
     assert.deepEqual(missed, [], 'the Tab key does not reach these');
 
-    await enter(button('Take it off this computer'));
+    await enter(`document.querySelector('.repos summary')`);
+    await enter(button(`Take it off this computer of ${LONG.repeat(3)}`));
     await page.says('Yes, take it off');
     await fits();
     assert.deepEqual(page.errors, []);

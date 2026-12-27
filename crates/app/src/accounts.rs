@@ -103,5 +103,11 @@ fn spent(spending: &Spending) -> Value {
         Ok(budget) => json!(budget.map(|usd| format!("The budget of a day is ${usd:.2}."))),
         Err(fault) => json!(format!("The budget of a day cannot be read: {fault}")),
     };
-    json!({"rows": rows, "budget": budget})
+    let usd = |cost: &Cost| match cost {
+        Cost::Usd(usd) | Cost::Estimate { usd, .. } => Some(*usd),
+        Cost::Unknown => None,
+    };
+    let today = spending.all.as_ref().and_then(|all| usd(&all.today));
+    let most = spending.daily_budget.as_ref().ok().copied().flatten();
+    json!({"rows": rows, "budget": budget, "today_usd": today, "budget_usd": most})
 }
