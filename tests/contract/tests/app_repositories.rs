@@ -14,7 +14,7 @@ use regex::Regex;
 use serde_json::Value;
 
 /// The app of a computer, with a session.
-struct App {
+pub(crate) struct App {
     port: u16,
     session: String,
 }
@@ -28,7 +28,7 @@ fn request(port: u16, method: &str, address: &str, headers: &str) -> String {
     answer
 }
 
-fn opened(world: &mut World) -> App {
+pub(crate) fn opened(world: &mut World) -> App {
     opened_with_umask(world, None)
 }
 
@@ -73,7 +73,7 @@ impl App {
         serde_json::from_str(body).unwrap_or_else(|_| panic!("{address}: {answer}"))
     }
 
-    fn post(&self, address: &str, words: &[(&str, &str)]) -> Value {
+    pub(crate) fn post(&self, address: &str, words: &[(&str, &str)]) -> Value {
         self.ask("POST", address, words)
     }
 

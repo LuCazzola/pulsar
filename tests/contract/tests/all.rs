@@ -38,6 +38,7 @@ mod runs;
 mod setup;
 mod state;
 mod stops;
+mod unreadable;
 mod update;
 
 #[path = "../found/app.rs"]

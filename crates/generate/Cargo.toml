@@ -1,0 +1,18 @@
+[package]
+name = "generate"
+description = "Made-up input for the tests of other crates: the same for the same seed. No released program depends on it."
+version.workspace = true
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dev-dependencies]
+guard = { workspace = true }
+serde_json = "1"
+tempfile = "3"
+
+[lib]
+doctest = false
+
+[lints]
+workspace = true

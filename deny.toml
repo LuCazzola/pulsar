@@ -24,6 +24,7 @@ allow = [
   "base",
   "contract",
   "desk",
+  "generate",
   "github",
   "guard",
   "jobs",
