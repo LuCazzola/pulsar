@@ -524,6 +524,10 @@ function moreLocks() {
     await page.says('is not known');
     assert.equal(await page.js(`document.querySelectorAll('.way-of b').length`), 0, 'markup in a name is text');
     await page.press('Change the branch');
+    await page.type('#way-branch', `agents/pulsar/${'n'.repeat(107)}`);
+    await page.says('A branch name has at most 120 signs.');
+    assert.equal(await page.js(`document.querySelector('#way-branch').value.length`), 121, 'the field cut the name');
+    assert.equal(await page.js(`[...document.querySelectorAll('.way-of button')].find(b => b.textContent === 'Save').disabled`), true);
     await page.type('#way-branch', 'agents/pulsar/night');
     await page.says('Tasks at work keep their branch.');
     await page.press('Save');

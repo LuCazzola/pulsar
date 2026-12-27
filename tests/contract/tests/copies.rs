@@ -4,6 +4,7 @@ use contract::stage::{Act, TARGET, config, does};
 use contract::world::Running;
 use contract::{Stage, World, json_file, world};
 use serde_json::{Value, json};
+use std::time::{Duration, Instant};
 
 /// One agent `zoe` in the constellation `squad`, in a repository whose timers are there.
 fn team_in(world: World) -> World {
@@ -42,9 +43,41 @@ fn sessions_of(world: &World, agent: &str) -> Vec<Value> {
 fn started(world: &World, more: &[&str], agent: &str) -> Running {
     let before = sessions_of(world, agent).len();
     let words = [&["restless", "squad", "--hours", "1"], more].concat();
-    let run = world.start(&words);
-    world.wait_for(&format!("the session of {agent}"), || sessions_of(world, agent).len() > before);
+    let mut run = world.start(&words);
+    run.until(&format!("the session of {agent}"), || (sessions_of(world, agent).len() > before).then_some(()));
     run
+}
+
+/// Wait until `lacks` names nothing, which these runs bring about together. No run says which copy it carries, so a failure
+/// shows what each of them said. `go` are the files that let their held sessions end.
+fn together(world: &World, mut runs: Vec<Running>, go: &[&str], lacks: impl Fn() -> Vec<String>) -> Vec<Running> {
+    // As long as `World::wait_for` waits.
+    let patience = std::env::var("CONTRACT_PATIENCE").ok().map_or(50, |seconds| seconds.parse().expect("seconds"));
+    let end = Instant::now() + Duration::from_secs(patience);
+    loop {
+        // Asked before the look: what a run brought just before it ended is seen.
+        let all_go_on = runs.iter_mut().all(Running::goes_on);
+        let missing = lacks();
+        if missing.is_empty() {
+            return runs;
+        }
+        if !all_go_on || Instant::now() >= end {
+            for file in go {
+                world.write(file, "");
+            }
+            let said: Vec<_> = runs.into_iter().map(Running::end).collect();
+            // A copy that was only slow has come by now, so name those that never did.
+            let never = Some(lacks()).filter(|never| !never.is_empty()).unwrap_or(missing);
+            panic!("still not: {}. The runs said {said:#?}", never.join(", "));
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Those of `agents` that had fewer than `times` sessions.
+fn without_session(world: &World, agents: &[&str], times: usize) -> Vec<String> {
+    let few = agents.iter().filter(|agent| sessions_of(world, agent).len() < times);
+    few.map(|agent| format!("session {times} of {agent}")).collect()
 }
 
 fn ends_well(world: &World, run: Running, agent: &str) {
@@ -97,9 +130,9 @@ fn a_copy_has_names_of_its_own_and_stops_alone() {
     let stopped = world.pulsar(&["stop", "squad-b"]);
     assert_eq!(stopped.code, Some(0), "{stopped:?}");
     world.write("go-zoe-b", "");
-    let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
-    while second.goes_on() && std::time::Instant::now() < until {
-        std::thread::sleep(std::time::Duration::from_millis(20));
+    let until = Instant::now() + Duration::from_secs(60);
+    while second.goes_on() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(20));
     }
     assert!(!second.goes_on(), "the copy did not end");
     assert!(world.path("state/active/demo-squad.json").is_file(), "the original ended with it");
@@ -118,12 +151,13 @@ fn two_copies_started_at_once_get_two_letters() {
     plays(&world, &["zoe", "zoe-b", "zoe-c"]);
     let first = started(&world, &[], "zoe");
     let words = ["restless", "squad", "--another", "--hours", "1"];
-    let (one, two) = (world.start(&words), world.start(&words));
-    world.wait_for("both copies", || !sessions_of(&world, "zoe-b").is_empty() && !sessions_of(&world, "zoe-c").is_empty());
+    let both = vec![world.start(&words), world.start(&words)];
+    let go = ["go-zoe", "go-zoe-b", "go-zoe-c"];
+    let both = together(&world, both, &go, || without_session(&world, &["zoe-b", "zoe-c"], 1));
     for agent in ["zoe", "zoe-b", "zoe-c"] {
         world.write(&format!("go-{agent}"), "");
     }
-    for run in [first, one, two] {
+    for run in std::iter::once(first).chain(both) {
         let ran = run.end();
         assert_eq!(ran.code, Some(0), "{ran:?}");
     }
@@ -272,8 +306,8 @@ fn a_copy_stays_itself_after_an_update_of_the_program() {
     assert_eq!(installed.code, Some(0), "{installed:?}");
     let first = started(&world, &[], "zoe");
     let words = ["restless", "squad", "--another", "--hours", "1", "--prefer", "A fast start"];
-    let second = world.start_installed(&words);
-    world.wait_for("the session of the copy", || sessions_of(&world, "zoe-b").len() == 1);
+    let mut second = world.start_installed(&words);
+    second.until("the session of zoe-b", || (sessions_of(&world, "zoe-b").len() == 1).then_some(()));
     let until = json_file(&world.path("state/active/demo-squad-b.json"))["until"].clone();
     world.replace_installed();
     ends_well(&world, second, "zoe-b");
@@ -407,12 +441,23 @@ echo $n > task-$n.txt && git add task-$n.txt && git commit -q -m task && pulsar 
     let words = |more: &[&'static str]| [&["restless", "dev", "--hours", "1"], more].concat();
     let mut runs = Vec::new();
     for (at, agent) in agents.into_iter().enumerate() {
-        runs.push(world.start(&words(if at == 0 { &[] } else { &["--another"] })));
-        world.wait_for("its session", || !sessions_of(world, agent).is_empty());
+        let mut run = world.start(&words(if at == 0 { &[] } else { &["--another"] }));
+        run.until(&format!("the session of {agent}"), || (!sessions_of(world, agent).is_empty()).then_some(()));
+        runs.push(run);
     }
     let claims = || stage.locks().iter().filter(|lock| lock.contains("/issue-")).count();
     for round in 1..=2 {
-        world.wait_for("a task for each copy", || claims() == 3 && world.sessions().len() == 3 * round);
+        runs = together(world, runs, &["go-1", "go-2"], || {
+            let mut missing = without_session(world, &agents, round);
+            // No copy plays a session too many.
+            if world.sessions().len() > 3 * round {
+                missing.push(format!("only {} sessions: there are {}", 3 * round, world.sessions().len()));
+            }
+            if claims() != 3 {
+                missing.push(format!("a task for each copy: {} of 3 are claimed", claims()));
+            }
+            missing
+        });
         world.write(&format!("go-{round}"), "");
         world.wait_for("the end of the round", || claims() < 3 || world.sessions().len() > 3 * round);
     }
@@ -471,8 +516,8 @@ fn a_copy_starts_no_session_for_the_task_that_another_holds() {
     let waits = format!("until [ -e '{}' ]; do sleep 0.05; done", world.path("go").display());
     let call = |command: &str| json!({"tool": "Bash", "input": {"command": command}});
     world.plays("builder", json!([{"calls": [call(&claims), call(&waits)], "report": "Did it."}, idle()]));
-    let first = world.start(&["restless", "dev", "--hours", "1"]);
-    world.wait_for("the claim", || !stage.locks().is_empty());
+    let mut first = world.start(&["restless", "dev", "--hours", "1"]);
+    first.until("the claim of the session of builder", || (!stage.locks().is_empty()).then_some(()));
     let second = world.pulsar(&["restless", "dev", "--another", "--hours", "1"]);
     assert!(second.code == Some(0) && !second.lines_with(&["build", "nothing waits"]).is_empty(), "{second:?}");
     assert_eq!(world.sessions().len(), 1, "{second:?}");

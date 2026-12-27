@@ -19,9 +19,19 @@ use crate::{Held, data};
 pub struct Collection(String);
 
 impl Collection {
+    /// The most signs in the name of such a branch. The page cuts a longer name, and sends the cut one back as the choice.
+    pub const LONGEST: usize = 120;
+
     /// `default` is the default branch of the repository.
     pub fn of(branch: &str, default: &str) -> Result<Collection> {
         static NAME: LazyLock<Regex> = LazyLock::new(|| pattern(r"^agents/pulsar/[A-Za-z0-9_][A-Za-z0-9_.-]*$"));
+        if branch.len() > Collection::LONGEST {
+            return fail(format!(
+                "`{}...` can collect no work: a branch name has at most {} signs",
+                plain_line(&branch.chars().take(40).collect::<String>()),
+                Collection::LONGEST
+            ));
+        }
         // git refuses each of these as a name, too.
         let odd = branch.contains("..") || branch.ends_with('.') || branch.ends_with(".lock");
         if default.is_empty() || branch == default || !NAME.is_match(branch) || branch.ends_with('\n') || odd || !collection(branch) {
@@ -436,6 +446,25 @@ mod tests {
         }
         assert!(Collection::of("agents/pulsar/main", "agents/pulsar/main").is_err(), "also when the default branch is under it");
         assert!(Collection::of("agents/pulsar/main", "").is_err(), "it is not known what the default branch is");
+    }
+
+    /// A name of this many signs that is good in every other way.
+    fn name_of(signs: usize) -> String {
+        format!("agents/pulsar/{}", "a".repeat(signs - "agents/pulsar/".len()))
+    }
+
+    #[test]
+    fn a_branch_name_is_never_longer_than_the_page_shows() {
+        let (longest, longer) = (name_of(120), name_of(121));
+        for key in ["Branch", "Next"] {
+            assert!(way(&format!("{key}: {longest}")).is_ok(), "{key}");
+            let said = way(&format!("{key}: {longer}"));
+            assert!(said.as_ref().is_err_and(|fault| fault.to_string().contains("120 signs")), "{key}: {said:?}");
+        }
+        // The page cuts each name at its own limit and sends it back: the two limits are one.
+        let page = include_str!("../../../web/js/logic.js");
+        let limit = format!("export const LONGEST_BRANCH = {};", Collection::LONGEST);
+        assert!(page.contains(&limit), "web/js/logic.js does not say `{limit}`");
     }
 
     #[test]

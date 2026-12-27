@@ -290,7 +290,15 @@ fn a_way_of_a_goal_names_only_branches_that_can_collect_work() {
         Request::read(one.to_string().as_bytes(), &id, now, now).is_ok()
     };
     assert!(asked("number", json!(3)));
+    let name_of = |signs: usize| format!("agents/pulsar/{}", "a".repeat(signs - "agents/pulsar/".len()));
     for key in ["branch", "next"] {
+        assert!(asked(key, json!(name_of(120))), "{key}");
+        let mut one = json!({"v": 1, "id": ID, "made": MADE, "do": "milestone-way", "number": 3,
+                             "branch": "", "next": "", "ask": "each change"});
+        one[key] = json!(name_of(121));
+        let (id, now) = (Id::of(ID).expect("an id"), MADE.parse().expect("a time"));
+        let said = Request::read(one.to_string().as_bytes(), &id, now, now).expect_err("121 signs").to_string();
+        assert!(said.contains(key) && said.contains("120 signs"), "{said}");
         for bad in [
             "main",
             "refs/heads/main",

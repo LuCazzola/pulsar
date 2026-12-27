@@ -9,14 +9,14 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use base::systemd::Systemd;
 use base::{Computer, Routine, Table, files, pause};
 use contract::GitHub;
 use contract::github::{CLIENT_ID, bot, key, owner, stranger};
 use desk::hands::Environment;
-use desk::{Desk, Hands, Locks, Name, Project, after};
+use desk::{Desk, Hands, Locks, Moment, Name, Project, after};
 use github::api::Api;
 use github::app::Bot;
 use jobs::place::{Nickname, Place};
@@ -205,6 +205,8 @@ impl Stage {
             asked_for: None,
             trial: false,
             scratch: None,
+            bin: None,
+            scratch_fails: None,
         }
     }
 }
@@ -218,12 +220,18 @@ struct Session<'s> {
     trial: bool,
     /// The tasks whose scratch folders were brought, when the session has such folders.
     scratch: Option<Mutex<Vec<u64>>>,
+    /// The folder of a script in the place of git, for the runner's calls.
+    bin: Option<PathBuf>,
+    /// The fault of the folder for a task.
+    scratch_fails: Option<String>,
 }
 
 impl Session<'_> {
     fn hands(&self) -> base::Result<Hands> {
+        let path = std::env::var("PATH").expect("a PATH");
+        let path = self.bin.as_ref().map_or(path.clone(), |bin| format!("{}:{path}", bin.display()));
         let env = [
-            ("PATH", std::env::var("PATH").expect("a PATH")),
+            ("PATH", path),
             ("HOME", self.stage.path("home").display().to_string()),
             ("GIT_CONFIG_GLOBAL", self.stage.path("gitconfig").display().to_string()),
             ("GIT_CONFIG_NOSYSTEM", "1".into()),
@@ -278,6 +286,9 @@ impl Session<'_> {
                 brought.lock().expect("the list").push(task);
                 Ok(format!("The scratch folder of #{task}"))
             }));
+        }
+        if let Some(fault) = self.scratch_fails.clone() {
+            desk = desk.with_scratch(Box::new(move |_, _| base::fail(fault.clone())));
         }
         act(&mut desk)
     }
@@ -2480,4 +2491,124 @@ fn a_release_whose_comment_was_lost_does_no_harm_at_the_next_pass() {
     tasks.open(&[issue_of(12, bot(), &["ready-for-agent"], "open")]);
     assert!(tasks.pass().is_empty());
     assert_eq!(tasks.stage.sent("PATCH", "/issues/12").len(), 1, "it was moved twice");
+}
+
+/// Git for the runner's calls, in which each fetch and push runs `fails` first.
+fn git_that(session: &mut Session, fails: &str) {
+    let path = std::env::var_os("PATH").expect("a PATH");
+    let real = base::programs::find("git", &path).expect("git is here");
+    let bin = session.stage.path("bin");
+    fs::create_dir_all(&bin).expect("a folder");
+    let script = format!("#!/bin/sh\ncase \" $* \" in *' fetch '*|*' push '*)\n  {fails};;\nesac\nexec {} \"$@\"\n", real.display());
+    contract::world::write_program(&bin.join("git"), script);
+    fs::set_permissions(bin.join("git"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).expect("a program can start");
+    session.bin = Some(bin);
+}
+
+/// The three faults that could carry a word of this computer into an issue: a path below the home folder, the name of the
+/// computer and the host of a place. The case runs itself as a program of its own, to read the runner's log.
+#[test]
+fn a_fault_reaches_the_session_without_the_words_of_this_computer() {
+    const CASE: &str = "a_fault_reaches_the_session_without_the_words_of_this_computer";
+    if std::env::var_os("PULSAR_TEST_CASE").is_none_or(|case| case != CASE) {
+        let mut itself = Command::new(std::env::current_exe().expect("this program"));
+        itself.args(["--exact", CASE, "--nocapture"]).env("PULSAR_TEST_CASE", CASE);
+        let said = base::programs::end_of(itself, Some(300));
+        let out = String::from_utf8_lossy(&said.out);
+        assert!(said.ok, "{out}{}", said.err);
+        // The whole text of each is in the log.
+        let private = out.lines().find_map(|line| line.split_once("PRIVATE ")).expect("the words").1;
+        for word in private.split(' ') {
+            assert!(said.err.contains(word), "{word} is not in the log: {}", said.err);
+        }
+        // What a session wrote makes no line of its own there, gives no sign to the terminal, and is cut.
+        assert!(said.err.contains("FORGED"), "{}", said.err);
+        for line in said.err.lines() {
+            assert!(!line.starts_with("demo-builder: FORGED"), "{line}");
+            assert!(line.len() < 5000, "{} signs", line.len());
+        }
+        assert!(!said.err.contains('\u{1b}'), "{}", said.err);
+        return;
+    }
+    let stage = Stage::new();
+    let mut session = stage.session("reviewer", "review");
+    place_here(&session.computer);
+    let seen = stage.path("state/jobs/places/near.json");
+    let text = fs::read_to_string(&seen).expect("the place");
+    fs::write(&seen, text.replace("\"hosts\":[]", "\"hosts\":[\"rack.example.org\"]")).expect("its host");
+    let node = base::programs::end_of(base::programs::command("uname", &["-n"], None), None).text();
+    let home = stage.path("home").display().to_string();
+    let private = [format!("{home}/deep/index"), node, "rack.example.org".to_string()];
+    println!("PRIVATE {}", private.join(" "));
+    // A refusal quotes what the session asked for, and the whole text goes to the log when it holds a private word.
+    let forged = format!("x {home}\ndemo-builder: FORGED LINE OF THE RUNNER\u{1b}[2J{}", "A".repeat(200_000));
+    session.asks(&json!({ "do": forged }).to_string()).expect_err("no such act");
+    git_that(&mut session, &format!("echo 'fatal: {} is gone' >&2; exit 128", private.join(" and ")));
+    let said = session.asks(r#"{"do": "held"}"#).expect_err("the fetch fails");
+    assert!(said.contains("git fetch failed: fatal: "), "{said}");
+    for word in &private {
+        assert!(!said.to_lowercase().contains(&word.to_lowercase()), "{word}: {said}");
+    }
+    assert!(!said.contains(&home), "{said}");
+
+    // A fault that a yes carries.
+    stage.issue(5, bot(), &["ready-for-agent"]);
+    stage.answers("/issues/5/events", json!([]));
+    let mut builder = stage.session("builder", "code");
+    builder.scratch_fails = Some(format!("{home}/scratch/5: no room"));
+    let branch = format!("{MINE}/issue-5");
+    let sha = stage.commits(&branch, "src/a.py");
+    let said = builder.pushes(&branch, &sha, "", false).expect("the push");
+    assert!(said.contains("#5 has no scratch folder now: ") && said.contains("no room") && !said.contains(&home), "{said}");
+}
+
+/// A session with three locks that are due for a new sign, and a remote that stalls.
+#[test]
+fn a_stalled_remote_keeps_no_request_waiting_and_each_lock_still_gets_its_sign() {
+    let stage = Stage::new();
+    let mut session = stage.session("builder", "code");
+    let stalled = stage.path("stalled");
+    git_that(&mut session, &format!("[ -f {} ] && exec sleep 20", stalled.display()));
+    let (project, work) = (session.project(), stage.work());
+    let passed = AtomicU32::new(0);
+    let clock = || {
+        let now = Moment::now()?;
+        let more = f64::from(passed.load(Ordering::Relaxed)) * 60.0;
+        Ok(Moment { wall: now.wall + more, running: now.running + more, start: now.start })
+    };
+    let locks = Locks::with_clock(&session.computer, "demo", "demo-builder", clock).expect("the locks");
+    let mut desk = Desk::open(&project, &work, locks).expect("a desk").renews_within(Duration::from_secs(1));
+    let names = [Name::Issue(1), Name::Issue(2), Name::Issue(3)];
+    for name in names {
+        desk.locks.take(name, &session.hands().expect("a token")).expect("the lock");
+    }
+    let signs = desk.locks.mine().clone();
+    let asks = |desk: &mut Desk| {
+        let name = session.leaves(r#"{"do": "goes"}"#);
+        let begin = Instant::now();
+        desk.look();
+        session.answer(&name).expect("an answer").expect("a yes");
+        begin.elapsed()
+    };
+    // Due, and the remote stalls: one look gives up on one lock in its short time, and the next request waits no longer.
+    passed.store(6, Ordering::Relaxed);
+    files::write_whole(&stalled, "").expect("a file");
+    for _ in names {
+        let took = asks(&mut desk);
+        assert!(took < Duration::from_secs(10), "{took:?}");
+    }
+    assert_eq!(*desk.locks.mine(), signs, "no answer takes no lock away");
+    // While requests keep coming, each lock gets its new sign. One that another took meanwhile is noticed.
+    fs::remove_file(&stalled).expect("the line is back");
+    passed.store(12, Ordering::Relaxed);
+    let theirs = stage.git("github.git", &["commit-tree", "-m", r#"{"owner": "other/x"}"#, "4b825dc642cb6eb9a060e54bf8d69288fbee4904"]);
+    stage.git("github.git", &["update-ref", "refs/pulsar/locks/issue-2", &theirs]);
+    for _ in names {
+        asks(&mut desk);
+    }
+    let now = desk.locks.mine();
+    assert_eq!(now.keys().copied().collect::<Vec<_>>(), [Name::Issue(1), Name::Issue(3)]);
+    assert!(now.iter().all(|(name, sign)| signs[name] != *sign), "{now:?}");
+    let lost = desk.locks.take(Name::Issue(2), &session.hands().expect("a token")).expect_err("it is lost");
+    assert!(lost.to_string().contains("#2 went to another agent"), "{lost}");
 }
