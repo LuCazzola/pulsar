@@ -5,14 +5,14 @@ const NICKNAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 // The characters that open the code are made here, so no answer of the program holds them. 256 is 8 times 32.
 const newLetters = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), (byte) => LETTERS[byte % 32]).join("");
 
-const tell = (place, text) => place.replaceChildren(element("p", text));
-const button = (text, click, type = "button") => {
+const phoneTell = (place, text) => place.replaceChildren(element("p", text));
+const phoneButton = (text, click, type = "button") => {
   const made = element("button", text);
   made.type = type;
   if (click) made.addEventListener("click", click);
   return made;
 };
-const field = (label, type) => {
+const phoneField = (label, type) => {
   const whole = element("label", label);
   const input = element("input");
   input.type = type;
@@ -69,7 +69,7 @@ function deviceList(found, lock) {
       element("strong", one.name),
       element("span", "token ends " + one.ends + " · " + (STANDING[one.standing] || "not known")),
       element("span", "last sign of life: " + one.last),
-      button("Lock out " + one.name, () => lock(one.name)),
+      phoneButton("Lock out " + one.name, () => lock(one.name)),
     );
     list.append(item);
   }
@@ -108,7 +108,7 @@ async function showPhones(place) {
     try {
       devices.replaceChildren(deviceList(await phones("GET", "/phones"), lock));
     } catch (fault) {
-      tell(devices, fault.message);
+      phoneTell(devices, fault.message);
     }
   };
 
@@ -117,7 +117,7 @@ async function showPhones(place) {
     try {
       follows = await phones("GET", "/phones/what-follows", {"X-Name": name});
     } catch (fault) {
-      tell(asked, fault.message);
+      phoneTell(asked, fault.message);
       return;
     }
     const steps = element("ul");
@@ -128,9 +128,10 @@ async function showPhones(place) {
       element("li", "Each other computer of yours needs the new code: run `pulsar page --code` here."),
       element("li", "You delete the token " + follows.token + " on GitHub. Pulsar cannot delete it."),
     );
-    const keep = button("No, keep " + name, () => asked.replaceChildren());
-    const yes = button("Yes, lock out " + name, async () => {
+    const keep = phoneButton("No, keep " + name, () => asked.replaceChildren());
+    const yes = phoneButton("Yes, lock out " + name, async () => {
       yes.disabled = keep.disabled = true;
+      asked.append(element("p", "Locking out " + name + ". This waits for GitHub."));
       try {
         const done = await phones("POST", "/phones/lock-out", {"X-Name": name});
         asked.replaceChildren(
@@ -141,7 +142,7 @@ async function showPhones(place) {
         // The button that had the focus is gone, so the keyboard goes on from the next step.
         asked.children[1].focus();
       } catch (fault) {
-        tell(asked, fault.message);
+        phoneTell(asked, fault.message);
       }
       await reload();
     });
@@ -150,16 +151,16 @@ async function showPhones(place) {
   };
 
   const form = element("form");
-  const [nameLabel, name] = field("Nickname of the device, such as my-phone", "text");
-  const [tokenLabel, token] = field("The token from GitHub", "password");
+  const [nameLabel, name] = phoneField("Nickname of the device, such as my-phone", "text");
+  const [tokenLabel, token] = phoneField("The token from GitHub", "password");
   const link = element("p"), shown = element("div");
   shown.setAttribute("aria-live", "polite");
   const good = () => {
     const fits = NICKNAME.test(name.value) && name.value.length <= 28;
-    if (!fits) tell(shown, "A nickname has 28 signs at most: small letters, digits and -, such as my-phone.");
+    if (!fits) phoneTell(shown, "A nickname has 28 signs at most: small letters, digits and -, such as my-phone.");
     return fits;
   };
-  const make = button("Make the token on GitHub", async () => {
+  const make = phoneButton("Make the token on GitHub", async () => {
     link.replaceChildren();
     shown.replaceChildren();
     if (!good()) return;
@@ -170,10 +171,10 @@ async function showPhones(place) {
         element("span", " At “Repository access” choose “Only select repositories”, then " + made.repository + ". Then make the token and paste it below."),
       );
     } catch (fault) {
-      tell(shown, fault.message);
+      phoneTell(shown, fault.message);
     }
   });
-  const show = button("Show the code", null, "submit");
+  const show = phoneButton("Show the code", null, "submit");
   form.append(nameLabel, make, link, tokenLabel, show, shown);
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -182,7 +183,7 @@ async function showPhones(place) {
     // The token leaves the field at once.
     token.value = "";
     show.disabled = true;
-    tell(shown, "Pulsar tries what the token may do. This can take some minutes.");
+    phoneTell(shown, "Pulsar tries what the token may do. This can take some minutes.");
     try {
       // A header holds no other signs, and a token has none.
       if (!/^[A-Za-z0-9_]+$/.test(pasted)) throw new Error("That is not a fine-grained token. It starts with github_pat_.");
@@ -191,24 +192,24 @@ async function showPhones(place) {
         element("p", "Scan it with your phone’s camera. Then type these 12 characters there. Keep them here until you are in. Nobody else may see them."),
         drawCode(made.code),
         element("p", letters.replace(/(.{4})(?=.)/g, "$1-")),
-        button("Done, hide the code", () => shown.replaceChildren()),
+        phoneButton("Done, hide the code", () => shown.replaceChildren()),
       );
       shown.children[2].className = "letters";
       await reload();
     } catch (fault) {
-      tell(shown, fault.message);
+      phoneTell(shown, fault.message);
     }
     show.disabled = false;
   });
   adding.append(element("h3", "Add a phone"), form);
 
   box.append(adding, element("h3", "Phones and browsers"), devices, asked, element("h3", "Computers on the page"), computers);
-  tell(computers, "Asking GitHub…");
+  phoneTell(computers, "Asking GitHub…");
   await reload();
   try {
     computers.replaceChildren(computerList(await phones("GET", "/phones/computers")));
   } catch (fault) {
-    tell(computers, "The computers on the page are not known: " + fault.message);
+    phoneTell(computers, "The computers on the page are not known: " + fault.message);
   }
 }
 

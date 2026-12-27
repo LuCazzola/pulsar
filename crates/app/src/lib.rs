@@ -39,8 +39,15 @@ pub enum Phones<'a> {
     LockOut { name: &'a str },
 }
 
+impl Phones<'_> {
+    /// Whether the answer needs GitHub, which can be slow or silent.
+    fn waits_for_github(&self) -> bool {
+        matches!(self, Phones::Computers | Phones::Add { .. } | Phones::LockOut { .. })
+    }
+}
+
 /// The program's part behind that screen. What it returns goes to the browser, so it holds no token and no secret.
-pub type Answers<'a> = dyn Fn(Phones<'_>) -> Result<Value> + 'a;
+pub type Answers<'a> = dyn Fn(Phones<'_>) -> Result<Value> + Sync + 'a;
 
 /// Without a request for this long, the app stops.
 pub const IDLE: Duration = Duration::from_secs(30 * 60);

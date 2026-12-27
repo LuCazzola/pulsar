@@ -19,7 +19,22 @@ class Element {
 const words = node => [node.textContent, ...node.children.map(words)].join(' ').replace(/\s+/g, ' ').trim();
 const settle = () => new Promise(done => setTimeout(done, 20));
 
-async function screen(answers) {
+// The `window` that the real start page makes, for a tab of an app that answers `later` by now.
+async function started(later) {
+  let now = async () => ({ok: true, text: async () => ''});
+  const context = vm.createContext({
+    fetch: (...asked) => now(...asked), location: {hash: ''}, history: {replaceState() {}},
+    sessionStorage: {getItem: () => 'session', removeItem() {}},
+    document: {currentScript: {nonce: 'n'}, createElement: tag => new Element(tag), head: {append() {}}},
+  });
+  vm.runInContext('globalThis.window = globalThis', context);
+  vm.runInContext(/<script nonce="NONCE">([\s\S]*)<\/script>/.exec(read('start.html'))[1], context);
+  await settle();
+  now = later;
+  return context.window;
+}
+
+async function screen(answers, window) {
   const asked = [], made = new Element('section');
   const context = vm.createContext({
     crypto: webcrypto,
@@ -29,7 +44,7 @@ async function screen(answers) {
     asked.push({method, address, headers});
     return JSON.stringify(answers[address]);
   };
-  context.window = {get: ask('GET'), post: ask('POST')};
+  context.window = window ?? {get: ask('GET'), post: ask('POST')};
   vm.runInContext(`${read('app.js')}${read('screens/phones.js')}`, context);
   vm.runInContext('(place) => screens[0].show(place)', context)(made);
   await settle();
@@ -96,3 +111,14 @@ test('the browser makes the 12 characters, and the token leaves its field', asyn
   assert.ok(said.includes(sent['X-Letters'].replace(/(.{4})(?=.)/g, '$1-')) && !said.includes(token), said);
   assert.ok([...page.made.all()].some(one => one.tag === 'path'), 'no code is drawn');
 });
+
+for (const [state, later, words_] of [
+  ['stopped', async () => { throw new TypeError('Failed to fetch'); }, /The app does not answer\. Open it again with its icon\./],
+  ['was started again', async () => ({ok: false}), /The app does not know this tab\. Open it again with its icon\./],
+]) {
+  test(`an app that ${state} is named, with what to do`, async () => {
+    const page = await screen({}, await started(later));
+    assert.match(words(page.made), words_);
+    assert.doesNotMatch(words(page.made), /Failed to fetch|\/phones/);
+  });
+}

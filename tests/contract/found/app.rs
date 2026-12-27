@@ -626,3 +626,46 @@ fn the_app_adds_a_phone_shows_it_and_locks_it_out() {
     let read = std::panic::catch_unwind(|| opened(&page.place, &state));
     assert!(read.is_err(), "the old secret opens the new state");
 }
+
+/// Covers: open
+#[test]
+fn a_github_that_never_answers_holds_up_no_other_request() {
+    let mut world = world!();
+    with_screen(&mut world, "600");
+    world.with_work();
+    let page = world.with_page();
+    let world = page.world;
+    assert_eq!(page.publish().code, Some(0));
+    // It takes each connection into its queue, and no one there reads or answers.
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+    let address = silent.local_addr().expect("its address");
+    let config = fs::read_to_string(world.path("home/.gitconfig")).expect("git's configuration");
+    let hosted = format!("[url \"{}\"]", world.path("state.git").display());
+    assert!(config.contains(&hosted), "{config}");
+    world.write("home/.gitconfig", &config.replace(&hosted, &format!("[url \"http://{address}/state.git\"]")));
+    world.write("config/page.json", &json!({"state_repo": STATE_REPOSITORY, "repos": ["demo"], "sign_in_ends": "2099-01-01"}).to_string());
+
+    let tab = open(world);
+    let port = tab.port;
+    let mine = session(port, &tab.code).expect("the code");
+    std::thread::scope(|scope| {
+        let waits = scope.spawn(|| {
+            let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("the app listens");
+            stream.set_read_timeout(Some(Duration::from_secs(3))).expect("a time");
+            let head = format!("GET /phones/computers HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-Session: {mine}\r\n\r\n");
+            stream.write_all(head.as_bytes()).expect("the app takes it");
+            stream.read(&mut [0; 1]).is_ok()
+        });
+        sleep(Duration::from_millis(500));
+        for (address, headers) in [("/state", vec![]), ("/phones", vec![]), ("/phones/what-follows", vec![("X-Name", "nobody")])] {
+            let start = Instant::now();
+            let (answer, _) = phones(port, &mine, "GET", address, &headers);
+            assert!(answer.starts_with("HTTP/1.1 200 "), "{address}: {answer}");
+            assert!(start.elapsed() < Duration::from_secs(1), "{address} took {:?}", start.elapsed());
+        }
+        assert!(!waits.join().expect("it ended"), "the computers came, so GitHub was not silent");
+    });
+    // The git that waits for it ends now.
+    drop(silent);
+    kill_the_app(world);
+}

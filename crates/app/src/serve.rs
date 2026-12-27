@@ -3,7 +3,9 @@ use std::collections::HashSet;
 use std::fs::File;
 use std::net::TcpStream;
 use std::path::Path;
-use std::thread;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread::{self, Scope};
 use std::time::{Duration, Instant};
 
 use base::door::{self, Door, Request, secret};
@@ -42,28 +44,33 @@ pub fn serve(computer: &Computer, version: &str, idle: Duration, phones: &Answer
     }
     let door = Door::open().map_err(|error| Fault::new(format!("this computer opens no page: {error}")))?;
     files::write_private(&port, &door.port().to_string())?;
-    let mut app = App { computer, version, phones, host: door.host(), sessions: HashSet::new() };
+    let working = Arc::new(AtomicUsize::new(0));
+    let mut app = App { computer, version, phones, host: door.host(), sessions: HashSet::new(), working: working.clone() };
     let (used, swept) = (std::cell::Cell::new(Instant::now()), std::cell::Cell::new(Instant::now()));
-    door.serve(
-        || {
-            if swept.get().elapsed() >= SWEEP {
-                swept.set(Instant::now());
-                for note in notes(computer) {
-                    if young(&note) {
-                        used.set(Instant::now()); // a browser is on its way
-                    } else {
-                        let _ = drop_code(&note); // the next sweep tries again
+    // What waits for GitHub is answered from a thread of its own, and the app ends only after it.
+    thread::scope(|scope| {
+        door.serve(
+            || {
+                if swept.get().elapsed() >= SWEEP {
+                    swept.set(Instant::now());
+                    for note in notes(computer) {
+                        if young(&note) {
+                            used.set(Instant::now()); // a browser is on its way
+                        } else {
+                            let _ = drop_code(&note); // the next sweep tries again
+                        }
                     }
                 }
-            }
-            used.get().elapsed() >= idle
-        },
-        |asked, stream| {
-            if app.answer(&asked, stream) {
-                used.set(Instant::now());
-            }
-        },
-    );
+                // What waits for GitHub is not cut off by the end of the app.
+                used.get().elapsed() >= idle && working.load(Ordering::SeqCst) == 0
+            },
+            |asked, stream| {
+                if app.answer(scope, asked, stream) {
+                    used.set(Instant::now());
+                }
+            },
+        );
+    });
     files::remove(&port)
 }
 
@@ -86,27 +93,35 @@ struct App<'a> {
     host: String,
     /// The hashes of the sessions that are open.
     sessions: HashSet<String>,
+    /// How many requests are answered beside the server now.
+    working: Arc<AtomicUsize>,
 }
 
-impl App<'_> {
+impl<'a> App<'a> {
     /// Answer one request. True when the person made it.
-    fn answer(&mut self, asked: &Request, stream: TcpStream) -> bool {
+    fn answer<'s>(&mut self, scope: &'s Scope<'s, '_>, asked: Request, stream: TcpStream) -> bool
+    where
+        'a: 's,
+    {
         // Another site may send a request, and its browser then names it here.
         let here = asked.header("host") == Some(&self.host)
             && (!asked.has("origin") || asked.header("origin") == Some(&format!("http://{}", self.host)));
+        if here && asked.asks().1.starts_with("/phones") && self.has_session(&asked) {
+            return self.answer_phones(scope, asked, stream);
+        }
         match asked.asks() {
             ("GET", "/") if here => {
                 start_page(stream);
                 false
             }
-            ("POST", "/session") if here => match self.open_session(asked) {
+            ("POST", "/session") if here => match self.open_session(&asked) {
                 Some(session) => {
                     send(stream, "application/json", &json!({"session": session}).to_string());
                     true
                 }
                 None => refuse(stream),
             },
-            ("GET", address @ ("/app.js" | "/app.css" | "/state")) if here && self.has_session(asked) => {
+            ("GET", address @ ("/app.js" | "/app.css" | "/state")) if here && self.has_session(&asked) => {
                 match address {
                     "/app.js" => send(stream, "text/javascript", SCRIPT),
                     "/app.css" => send(stream, "text/css", STYLE),
@@ -114,18 +129,32 @@ impl App<'_> {
                 }
                 true
             }
-            (method, address) if here && address.starts_with("/phones") && self.has_session(asked) => {
-                match asked_of_phones(method, address, asked) {
-                    Some(what) => {
-                        let answer = (self.phones)(what).unwrap_or_else(|fault| json!({"fault": fault.to_string()}));
-                        send(stream, "application/json", &answer.to_string());
-                        true
-                    }
-                    None => refuse(stream),
-                }
-            }
             _ => refuse(stream),
         }
+    }
+
+    /// What waits for GitHub can take minutes, so it runs beside the server, which answers each other request meanwhile.
+    fn answer_phones<'s>(&self, scope: &'s Scope<'s, '_>, asked: Request, stream: TcpStream) -> bool
+    where
+        'a: 's,
+    {
+        let (method, address) = asked.asks();
+        let Some(what) = asked_of_phones(method, address, &asked) else { return refuse(stream) };
+        let phones = self.phones;
+        if !what.waits_for_github() {
+            tell(stream, phones(what));
+            return true;
+        }
+        let working = Working::start(&self.working);
+        // Without a thread the connection ends, and the screen says that the app does not answer.
+        let _ = thread::Builder::new().spawn_scoped(scope, move || {
+            let _working = working;
+            let (method, address) = asked.asks();
+            if let Some(what) = asked_of_phones(method, address, &asked) {
+                tell(stream, phones(what));
+            }
+        });
+        true
     }
 
     fn open_session(&mut self, asked: &Request) -> Option<String> {
@@ -145,6 +174,28 @@ impl App<'_> {
     fn state(&self) -> Value {
         json!({"version": self.version})
     }
+}
+
+/// One request that is answered beside the server. It is counted until it is dropped.
+struct Working(Arc<AtomicUsize>);
+
+impl Working {
+    fn start(count: &Arc<AtomicUsize>) -> Working {
+        count.fetch_add(1, Ordering::SeqCst);
+        Working(count.clone())
+    }
+}
+
+impl Drop for Working {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// The answer of the program's part, or its fault in words.
+fn tell(stream: TcpStream, answer: Result<Value>) {
+    let answer = answer.unwrap_or_else(|fault| json!({"fault": fault.to_string()}));
+    send(stream, "application/json", &answer.to_string());
 }
 
 /// What a request of the screen of the phones asks. None for any other method or address, or without one of its words.

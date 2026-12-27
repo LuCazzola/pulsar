@@ -1,5 +1,7 @@
 //! What the screen of the phones in the local app does: the same as `pulsar page`, `--devices` and `--lock-out`. Each
 //! answer goes to a browser, so none holds a token, the secret of the page, or the characters that open a code.
+use std::sync::{Mutex, PoisonError};
+
 use app::Phones;
 use base::text::slug;
 use base::{Computer, Fault, Result, fail};
@@ -95,13 +97,14 @@ fn add(computer: &Computer, name: &str, pasted: &str, letters: &str) -> Result<V
     let name = nickname(computer, name)?;
     let letters = Code::read(letters).ok_or_else(|| Fault::new("the browser sent no 12 characters: load the app again"))?;
     let setup = setup(computer)?;
-    let secret = Secret::need(computer)?;
     let tell = |_: &str| {};
     let github = GitHub::at(&github::api::address(), &tell);
     let phone = Token::read(pasted).and_then(|token| github.check(token, setup.state_repo())).map_err(|unfit| match unfit {
         Unfit::Wrong(why) => Fault::new(format!("{why} Delete a token that is wrong: {TOKENS}")),
         Unfit::Unchecked(fault) => fault,
     })?;
+    // Read after GitHub's answer: a lock-out that ran meanwhile made a new one.
+    let secret = Secret::need(computer)?;
     let link = Link::with_code(connect::address(&setup), &phone, &secret, &letters)?;
     let drawn = qr::encode(link.address.as_bytes())?;
     let rows: Vec<String> = drawn.iter().map(|row| row.iter().map(|dark| if *dark { '1' } else { '0' }).collect()).collect();
@@ -110,6 +113,9 @@ fn add(computer: &Computer, name: &str, pasted: &str, letters: &str) -> Result<V
 }
 
 fn lock_out(computer: &Computer, name: &str) -> Result<Value> {
+    // The screen goes on meanwhile, and two lock-outs at once would start from the same old secret.
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
     others_than(&devices::list(computer)?, name)?;
     let heard = std::cell::RefCell::new(Vec::new());
     let person = Person {

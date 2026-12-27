@@ -20,7 +20,7 @@ The file is in your home folder itself, because a browser in a snap reads no hid
 
 The screen does what `pulsar page`, `--devices` and `--lock-out` do ([the control page](control-page.md#sign-in)). The page itself is set up with `pulsar page` in a terminal first.
 
-- **Add a phone.** Give a nickname: 28 signs at most, small letters, digits and `-`. Make the token on GitHub's form, paste it, and scan the code. Then type the 12 characters on the phone. Your browser makes them, so no answer of the app holds them. The token is checked as `pulsar page` checks it. With many public repositories this takes minutes, and the app answers nothing else meanwhile.
+- **Add a phone.** Give a nickname: 28 signs at most, small letters, digits and `-`. Make the token on GitHub's form, paste it, and scan the code. Then type the 12 characters on the phone. Your browser makes them, so no answer of the app holds them. The token is checked as `pulsar page` checks it. With many public repositories this takes minutes. The rest of the app answers meanwhile, also while GitHub is asked for the computers or for a lock-out.
 - **See each device.** The list has the nickname, the last day of the token and the last request of each phone or browser that signed in from this computer. A device from before the list shows "not known". The screen also lists the computers on the page, with their last sign of life.
 - **Lock a lost one out.** The app first says what follows. After your yes it makes a new secret and opens GitHub's tokens, where you delete `pulsar-page-<nickname>`.
 
