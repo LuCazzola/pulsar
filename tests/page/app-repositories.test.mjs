@@ -41,7 +41,7 @@ async function screen(answers) {
   };
   return {made, buttons, press, shown: () => words(made)};
 }
-const answers = (more = {}) => ({'/repositories': {repos: [REPO]}, '/link': {running: false, steps: [], question: null, fault: null}, ...more});
+const answers = (more = {}) => ({'/repositories/list': {repos: [REPO]}, '/link': {running: false, steps: [], question: null, fault: null}, ...more});
 
 test('each repository shows its state, its squads and its account, and each button has a name', async () => {
   const page = await screen(answers());

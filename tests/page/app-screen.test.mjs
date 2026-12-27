@@ -83,7 +83,7 @@ describe('the screen Phones of the local app', () => {
 const PATH = `/home/${'a'.repeat(40)}/${'b'.repeat(60)}`;
 const REPOSITORIES = {
   '/state': {version: '9.9.9'},
-  '/repositories': {repos: [{repo: LONG.repeat(3), paused: true, reason: PATH, squads: [LONG, LONG],
+  '/repositories/list': {repos: [{repo: LONG.repeat(3), paused: true, reason: PATH, squads: [LONG, LONG],
     account: {word: 'Claude account', folder: PATH, logged_in: false}}]},
   '/link': {running: false, folder: PATH, fault: PATH, question: {kind: 'plan', number: '0123456789', text: `${PATH}\n${'word '.repeat(60)}`},
     steps: [{kind: 'gate', name: 'tools', state: 'you', words: PATH, command: PATH}, {kind: 'command', words: PATH, command: PATH}]},

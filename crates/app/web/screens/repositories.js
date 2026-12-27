@@ -61,7 +61,7 @@ function repositoriesScreen(screen) {
   };
 
   const draw = async () => {
-    const {repos, fault} = await repoAsk("GET", "/repositories");
+    const {repos, fault} = await repoAsk("GET", "/repositories/list");
     if (fault) throw new Error(fault);
     list.replaceChildren(...repos.map((repo) => repoCard(repo, act, open)));
     if (!repos.length) list.append(element("p", "No repository is linked on this computer yet."));

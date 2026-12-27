@@ -1,8 +1,16 @@
 # The local app
 
-`pulsar open` opens the app in the browser of this computer. After `pulsar install`, the app menu has its icon too. The app shows its version, the screens [Repositories](#repositories), [Phones](#phones) and [Places](#places), your [accounts](#accounts), and one place for each later screen.
+`pulsar open` opens the app in the browser of this computer. After `pulsar install`, the app menu has its icon too. It starts on what needs you now, runs your squads, and has the screens [Repositories](#repositories), [Phones](#phones) and [Places](#places), and your [accounts](#accounts). The other screens come later.
 
-It runs in the background, and stops after 30 minutes without a request from you. A second `pulsar open` opens one more tab, and the first tab goes on. A tab whose app has stopped says at the next act on Places that the app does not answer. With no screen, such as in a remote shell, the command says so and ends.
+It runs in the background, and stops after 30 minutes without a request. A tab that you see on the start screen or on the squads asks by itself, so close the tabs or hide them. A second `pulsar open` opens one more tab, and the first tab goes on. With no screen, such as in a remote shell, the command says so and ends.
+
+## Needs you
+
+The first screen shows what needs you now, in all linked repositories. Below it stand the news, which you close, and what works. A repair that pulsar can do alone is a button. What GitHub said last is there at once, and new answers follow. The look for repairs only asks: it syncs nothing and tries no right of a token. When the app has stopped, each screen says to open it again. Places says it at the next act there.
+
+## Squads
+
+The squads of a repository are the page of [the phone](control-page.md), with the same views. Each of its requests is done on this computer, with no wait for GitHub. A pause and a resume act at once, and each other request keeps its 5 seconds for an Undo. A repository with no phone page works too. Start, at the foot, brings you back.
 
 ## Places
 
@@ -66,17 +74,17 @@ A command for you is in the app, or stays in the terminal.
 | `pulsar install` | Not yet. The first install is a command, because there is no app before it. |
 | `pulsar update` | Not yet: the place Pulsar (#445). Until then, the terminal. |
 | `pulsar sync` | Terminal only: pulsar runs it by itself. |
-| `pulsar run` | Not yet: the place Needs you (#439). Until then, the terminal. |
-| `pulsar restless` | Not yet: the place Needs you (#439). Until then, the terminal. |
+| `pulsar run` | In the app: the place Squads. |
+| `pulsar restless` | In the app: the place Squads. |
 | `pulsar review` | Terminal only: you start it to check one pull request. |
 | `pulsar open` | It opens the app. |
-| `pulsar list` | Not yet: the place Needs you (#439). |
-| `pulsar logs` | Not yet: the place Needs you (#439). |
-| `pulsar status` | Not yet: the place Needs you (#439). |
-| `pulsar pause` | Repositories. |
-| `pulsar resume` | Repositories. It does not end the wait for a usage limit: the place Accounts does. |
-| `pulsar stop` | Not yet: the place Needs you (#439). |
-| `pulsar set` | Not yet: the place Needs you (#439). |
+| `pulsar list` | In the app: the place Squads. |
+| `pulsar logs` | Terminal only: the report under Squads says what each run did. |
+| `pulsar status` | In the app: the place Needs you. The settings in use are in the terminal. |
+| `pulsar pause` | In the app: the places Squads and Repositories. |
+| `pulsar resume` | In the app: the places Squads and Repositories. They do not end the wait for a usage limit: the place Accounts does. |
+| `pulsar stop` | In the app: the place Squads. |
+| `pulsar set` | In the app: the place Squads. |
 | `pulsar accept` | Repositories: open each change, then say yes. |
 | `pulsar account` | The place Accounts. A folder that pulsar does not find stays in the terminal. |
 | `pulsar available` | Terminal only: it answers another program. |
@@ -84,13 +92,13 @@ A command for you is in the app, or stays in the terminal.
 | `pulsar agent` | Terminal only: it checks a file that you write. |
 | `pulsar team` | Terminal only: it writes and reads a file for a colleague. |
 | `pulsar verify` | Terminal only: it checks a checkout that you work in. |
-| `pulsar doctor` | Not yet: the place Pulsar (#445). |
+| `pulsar doctor` | Not yet: the place Pulsar (#445). Its repairs that pulsar can do alone are buttons in Needs you. |
 | `pulsar compare` | Terminal only: the update skill reads it. |
 | `pulsar show` | Terminal only: for an agent session. |
 | `pulsar page` | Phones: add a phone, see the devices, lock one out. The first set-up of the page stays in the terminal. |
 | `pulsar publish` | Terminal only: pulsar runs it by itself. |
 | `pulsar setup` | Repositories: link one, and take one off. `setup plan` and `setup status` stay in the terminal. |
-| `pulsar constellation` | Not yet: the place Needs you (#439). |
+| `pulsar constellation` | In the app: the place Squads. |
 | `pulsar place` | The place Places. `login`, and the real test of `test --real`, stay in the terminal. |
 | `pulsar take-in` | Terminal only: for an agent session. |
 | `pulsar switch` | Terminal only: for an agent session. |
@@ -104,7 +112,7 @@ A command for you is in the app, or stays in the terminal.
 | `pulsar unblock` | Terminal only: pulsar runs it by itself. |
 | `pulsar ask` | Terminal only: for an agent session. |
 | `pulsar reply` | Terminal only: for an agent session. |
-| `pulsar milestone` | Terminal only: the skill `/pulsar:milestone` writes it with you. |
+| `pulsar milestone` | In the app: the place Squads, under Work. |
 | `pulsar notebook` | Terminal only: for an agent session. |
 | `pulsar loop` | Terminal only: for an agent session. |
 | `pulsar challenge` | Terminal only: for an agent session. |
@@ -113,5 +121,5 @@ A command for you is in the app, or stays in the terminal.
 | `pulsar verdict` | Terminal only: for an agent session. |
 | `pulsar merge` | Terminal only: for an agent session. |
 | `pulsar drop` | Terminal only: for an agent session. |
-| `pulsar waiting` | Not yet: the place Needs you (#439). |
-| `pulsar approve` | Not yet: the place Needs you (#439). |
+| `pulsar waiting` | In the app: the place Needs you has what waits for you. |
+| `pulsar approve` | Terminal only: it is your own decision on GitHub or at this terminal, never one from a page. |

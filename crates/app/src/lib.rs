@@ -8,6 +8,11 @@
 //!   page keeps its session in `sessionStorage` and sends it in a header.
 //! - **A stranger learns nothing.** The start page does not name pulsar. The script and each word of the app come only
 //!   to a session, and each other request gets one fixed refusal.
+//! - **The squads are the phone page.** The app serves the page's own files, and gives them a client that asks this
+//!   program instead of GitHub. So there is one set of views, and each request of the page is one of the app.
+//! - **The start screen, the squads, the phones and the repositories reach pulsar through [`Pulsar`] alone.** So a test gives them its own.
+//!   The screens Places and Accounts call `jobs` and
+//!   `setup::account` themselves.
 mod accounts;
 mod places;
 mod serve;
@@ -21,9 +26,8 @@ use std::time::{Duration, Instant};
 use base::door::secret;
 use base::text::sha256;
 use base::{Computer, Fault, Result, fail, files};
-use serde_json::Value;
 
-pub use serve::serve;
+pub use serve::{Pulsar, serve};
 
 /// What the screen of the phones asks of this computer. It has no `Debug`: one of them holds a token.
 pub enum Phones<'a> {
@@ -47,9 +51,6 @@ impl Phones<'_> {
         matches!(self, Phones::Computers | Phones::Add { .. } | Phones::LockOut { .. })
     }
 }
-
-/// The program's part behind that screen. What it returns goes to the browser, so it holds no token and no secret.
-pub type Answers<'a> = dyn Fn(Phones<'_>) -> Result<Value> + Sync + 'a;
 
 /// What the screens Repositories and Link ask of this computer. Each word in it came from the browser.
 pub enum Repos {
@@ -107,9 +108,6 @@ impl Repos {
         matches!(self, Repos::Look { .. } | Repos::Accept { .. } | Repos::WhatGoes { .. } | Repos::Remove { .. })
     }
 }
-
-/// The program's part behind those screens.
-pub type ReposAnswers<'a> = dyn Fn(Repos) -> Result<Value> + Sync + 'a;
 
 /// Without a request for this long, the app stops.
 pub const IDLE: Duration = Duration::from_secs(30 * 60);

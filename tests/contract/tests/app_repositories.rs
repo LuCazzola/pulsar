@@ -145,7 +145,7 @@ fn a_link_in_the_app_asks_what_the_terminal_asks_and_reaches_you_can_go() {
     assert_eq!(end["passed"], end["of"], "{last}");
     assert!(world.path("units/pulsar-demo-dream-team.timer").is_file(), "no timer after the last gate");
 
-    let listed = app.ask("GET", "/repositories", &[]);
+    let listed = app.ask("GET", "/repositories/list", &[]);
     assert_eq!(listed["repos"][0]["repo"], "demo", "{listed}");
     assert!(listed["repos"][0]["squads"].as_array().is_some_and(|squads| !squads.is_empty()), "{listed}");
 }
@@ -236,7 +236,7 @@ fn a_yes_to_settings_counts_only_for_what_was_opened_and_shown() {
 fn pause_resume_and_taking_off_do_what_the_screen_showed() {
     let (world, app) = linked();
     let repo = [("repo", "demo")];
-    let listed = || app.ask("GET", "/repositories", &[])["repos"][0].clone();
+    let listed = || app.ask("GET", "/repositories/list", &[])["repos"][0].clone();
     app.post("/repositories/pause", &repo);
     assert_eq!(listed()["paused"], true);
     app.post("/repositories/resume", &[("repo", "demo"), ("reason", "")]);
@@ -256,7 +256,7 @@ fn pause_resume_and_taking_off_do_what_the_screen_showed() {
     assert!(world.path("units/pulsar-demo-dream-team.timer").is_file());
     assert_eq!(app.post("/repositories/remove", &[("repo", "demo"), ("seen", seen)]).get("fault"), None);
     assert!(!world.path("units/pulsar-demo-dream-team.timer").exists());
-    assert_eq!(app.ask("GET", "/repositories", &[])["repos"], Value::Array(Vec::new()));
+    assert_eq!(app.ask("GET", "/repositories/list", &[])["repos"], Value::Array(Vec::new()));
 }
 
 #[test]

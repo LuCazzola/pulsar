@@ -45,7 +45,7 @@ pub fn look(install: &Install, clone: &Clone, config: &Table, sessions_held: boo
         hub.target(target, &app, report);
     }
     owners_pulls(clone, config, report);
-    hub.plan(report);
+    plan(clone, report);
 
     let readable = "the settings that this computer accepted can be read";
     match consent::accepted_config(install.computer, clone) {
@@ -298,34 +298,32 @@ impl Hub<'_> {
             self.full_name
         )
     }
+}
 
-    /// The labels of the states of a task, and the milestone for what no other one holds.
-    fn plan(&self, report: &mut Report) {
-        // Azimuth makes those of the states itself, with the names that the repository gave them.
-        let azimuth = self.clone.has(&format!("{}:{AZIMUTH}", self.clone.main()));
-        report.mended("labels", || match asked::all(&self.clone.folder, "repos/{owner}/{repo}/labels") {
-            Err(fault) => Found::Wrong(Repair::Person(not_known(&fault))),
-            Ok(there) => {
-                let mut missing = missing_labels(&there, azimuth);
-                missing.sort_unstable();
-                if missing.is_empty() {
-                    Found::Good(String::new())
-                } else {
-                    let words = format!("missing: {}. `pulsar setup` makes them", missing.join(", "));
-                    Found::Wrong(Repair::Pulsar(Act::Labels, words))
-                }
+/// The labels of the states of a task, and the milestone for what no other one holds.
+pub fn plan(clone: &Clone, report: &mut Report) {
+    // Azimuth makes those of the states itself, with the names that the repository gave them.
+    let azimuth = clone.has(&format!("{}:{AZIMUTH}", clone.main()));
+    report.mended("labels", || match asked::all(&clone.folder, "repos/{owner}/{repo}/labels") {
+        Err(fault) => Found::Wrong(Repair::Person(not_known(&fault))),
+        Ok(there) => {
+            let mut missing = missing_labels(&there, azimuth);
+            missing.sort_unstable();
+            if missing.is_empty() {
+                Found::Good(String::new())
+            } else {
+                let words = format!("missing: {}. `pulsar setup` makes them", missing.join(", "));
+                Found::Wrong(Repair::Pulsar(Act::Labels, words))
             }
-        });
-        report.mended(format!("the milestone {BUCKET}"), || {
-            match asked::all(&self.clone.folder, "repos/{owner}/{repo}/milestones?state=open") {
-                Err(fault) => Found::Wrong(Repair::Person(not_known(&fault))),
-                Ok(all) => match bucket(all) {
-                    Some(_) => Found::Good(String::new()),
-                    None => Found::Wrong(Repair::Pulsar(Act::Milestone, "missing: `pulsar setup` makes it".into())),
-                },
-            }
-        });
-    }
+        }
+    });
+    report.mended(format!("the milestone {BUCKET}"), || match asked::all(&clone.folder, "repos/{owner}/{repo}/milestones?state=open") {
+        Err(fault) => Found::Wrong(Repair::Person(not_known(&fault))),
+        Ok(all) => match bucket(all) {
+            Some(_) => Found::Good(String::new()),
+            None => Found::Wrong(Repair::Pulsar(Act::Milestone, "missing: `pulsar setup` makes it".into())),
+        },
+    });
 }
 
 /// How GitHub takes "any source" for a required check. It answers with this one, or with null.

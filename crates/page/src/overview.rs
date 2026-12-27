@@ -61,6 +61,8 @@ pub struct News {
     pub repo: String,
     pub text: String,
     pub since: Option<Timestamp>,
+    /// The name and the time of its note, which the request `news-close` takes.
+    pub note: (String, String),
 }
 
 /// How one repository works now.
@@ -114,10 +116,23 @@ pub fn look(computer: &Computer, ask: &Ask) -> Overview {
     names.sort_unstable();
     names.dedup();
     ask_github(computer, ask, &names);
+    gather(computer, &routines, &damaged, &names)
+}
+
+/// The same from what this computer knows now. It asks GitHub nothing.
+pub fn kept(computer: &Computer) -> Overview {
+    let (routines, damaged) = routines::all_and_damaged(computer);
+    let mut names: Vec<&str> = routines.iter().map(Routine::repo).collect();
+    names.sort_unstable();
+    names.dedup();
+    gather(computer, &routines, &damaged, &names)
+}
+
+fn gather(computer: &Computer, routines: &[Routine], damaged: &[std::path::PathBuf], names: &[&str]) -> Overview {
     let unread = damaged.iter().map(|path| plain_line(&path.display().to_string())).collect();
     let mut all = Overview { unread, ..Overview::default() };
     for name in names {
-        let of: Vec<&Routine> = routines.iter().filter(|routine| routine.repo() == name).collect();
+        let of: Vec<&Routine> = routines.iter().filter(|routine| routine.repo() == *name).collect();
         one(computer, name, &of, &mut all);
     }
     all.needs.sort_by(|one, other| (one.kind, one.since, &one.repo).cmp(&(other.kind, other.since, &other.repo)));
@@ -185,8 +200,8 @@ fn one(computer: &Computer, name: &str, routines: &[&Routine], all: &mut Overvie
     let news = trouble::news_of(computer, name);
     for (text, since) in trouble::noted(computer, name) {
         let line = plain_line(&text);
-        if news.contains_key(&text) {
-            all.news.push(News { repo: name.into(), text: line, since: moment(&since) });
+        if let Some(key) = news.get(&text) {
+            all.news.push(News { repo: name.into(), text: line, since: moment(&since), note: (key.clone(), since.clone()) });
         } else if line == settings {
             need(Kind::Settings, &line, moment(&since), format!("pulsar accept {name}"));
         } else if line != github {
