@@ -4,19 +4,32 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 import vm from 'node:vm';
+import {webcrypto as crypto} from 'node:crypto';
 
 const read = name => readFileSync(new URL(`../../crates/app/web/${name}`, import.meta.url), 'utf8');
 const SCREENS = ['needs', 'repositories', 'phones', 'places', 'accounts', 'pulsar'];
 const SCRIPT = [read('app.js'), ...SCREENS.map(name => read(`screens/${name}.js`)), 'start();\n'].join('');
+
+const START = {
+  needs: [{repo: 'demo', text: 'Which <b>name</b>?', since: null, next: 'https://github.com/acme/demo/issues/7'}],
+  news: [{repo: 'demo', text: 'A request was refused', news: 'refused', since: '2026-12-27T10:00:00Z'}],
+  repos: [{name: 'demo', on: 1, constellations: 2, at_work: [], paused: false, waits_until: null, faults: []}],
+  repairs: [{repo: 'demo', act: 'page-timer', words: 'run `pulsar page`'}], unread: [],
+};
 
 function element(tag, run) {
   return {
     tag, children: [], textContent: '', attributes: {},
     append(...more) {
       this.children.push(...more);
-      if (tag === 'head') more.filter(one => one.tag === 'script').forEach(one => run(one.textContent));
+      if (tag === 'head') more.filter(one => one.tag === 'script').forEach(one => {
+        if (one.src) queueMicrotask(one.onload); // a file that the browser loads: what it asked for is looked at
+        else run(one.textContent);
+      });
     },
     replaceChildren(...more) { this.children = more; },
+    replaceWith(other) { this.replaced = other; },
+    contains(other) { return this === other || this.children.some(one => one.contains(other)); },
     addEventListener(_, act) { this.click = act; },
     setAttribute(name, value) { this.attributes[name] = value; },
   };
@@ -25,26 +38,38 @@ const words = node => [node.textContent, ...node.children.map(words)].join(' ').
 
 // One tab: the address it opens with, what its `sessionStorage` holds, and what it asked.
 async function tab(hash, stored = {}) {
-  const asked = [], left = [];
+  const asked = [], left = [], posted = [], made = [], data = structuredClone(START), style = element('style');
+  const blobs = {createObjectURL: blob => `blob:${made.push(blob) - 1}`};
   let context;
   const run = text => vm.runInContext(text, context);
   const app = element('main', run), head = element('head', run);
   app.textContent = 'Open this page again with its icon.';
+  let reloads = 0;
   context = vm.createContext({
-    document: {currentScript: {nonce: 'n'}, head, title: 'Local page', createElement: tag => element(tag, run), getElementById: () => app},
-    location: {hash}, history: {replaceState: (_, __, address) => left.push(address)},
+    // The screen asks again after a while: a case does not wait for that.
+    setTimeout: (act, ms) => ms > 1000 ? 0 : setTimeout(act, ms), crypto, URL: blobs, Blob, TextEncoder, TextDecoder, btoa, atob,
+    document: {currentScript: {nonce: 'n'}, head, title: 'Local page', createElement: tag => element(tag, run), getElementById: () => app, querySelector: of => of === 'style' ? style : {nonce: 'n'}},
+    location: {hash, reload: () => reloads++}, history: {replaceState: (_, __, address) => left.push(address)},
     sessionStorage: {getItem: key => stored[key] ?? null, setItem: (key, value) => { stored[key] = value; }, removeItem: key => delete stored[key]},
-    fetch: async (address, {method = 'GET', headers} = {}) => {
+    fetch: async (address, {method = 'GET', headers, body: sent} = {}) => {
       asked.push([method, address]);
       const ok = address === '/session' ? headers['X-Code'] === 'code' : headers['X-Session'] === 'session';
-      const body = {'/app.js': SCRIPT, '/app.css': 'body{}', '/state': '{"version":"<b>9.9.9</b>"}'}[address];
-      return {ok, text: async () => body, json: async () => ({session: 'session'})};
+      if (method === 'POST' && address !== '/session') posted.push([address, sent]);
+      if (address.startsWith('/repair')) data.repairs = [];
+      if (address.startsWith('/web?file=')) {
+        const file = readFileSync(new URL(`../../web/${decodeURIComponent(address.slice(10))}`, import.meta.url), 'utf8');
+        return {ok, text: async () => file};
+      }
+      const body = {'/app.js': SCRIPT, '/app.css': 'body{}', '/state': '{"version":"<b>9.9.9</b>"}', '/start': JSON.stringify(data),
+        '/start?fresh=1': JSON.stringify(data), '/repositories': '[["acme/demo","demo"]]', '/look?repo=demo': '{"results":[{"id":"old","sum":"-"}]}'}[address]
+        ?? '{"ok":true,"text":"done"}';
+      return {ok, text: async () => body, json: async () => address === '/session' ? {session: 'session'} : JSON.parse(body)};
     },
   });
   run('globalThis.window = globalThis');
   run(/<script nonce="NONCE">([\s\S]*)<\/script>/.exec(read('start.html'))[1]);
   await new Promise(done => setTimeout(done, 50));
-  return {app, head, asked, left, stored, title: () => context.document.title};
+  return {app, head, asked, left, stored, posted, made, style, context, run, reloads: () => reloads, title: () => context.document.title};
 }
 
 test('a code opens the app, with its version and a place for each screen', async () => {
@@ -53,8 +78,8 @@ test('a code opens the app, with its version and a place for each screen', async
   const [top, menu, place] = page.app.children;
   assert.equal(page.title(), 'Pulsar');
   assert.equal(words(top), 'Pulsar version <b>9.9.9</b>', 'what the computer says is text');
-  assert.deepEqual(menu.children.map(one => one.textContent), ['Needs you', 'Repositories', 'Phones', 'Places', 'Accounts', 'Pulsar']);
-  menu.children[3].click();
+  assert.deepEqual(menu.children.map(one => one.textContent), ['Needs you', 'Squads', 'Repositories', 'Phones', 'Places', 'Accounts', 'Pulsar']);
+  menu.children[4].click();
   assert.match(words(place), /^Places This screen comes later\. .*`pulsar place`/);
 });
 
@@ -66,4 +91,63 @@ test('a tab that is loaded again keeps its session, and one with none asks nothi
   const gone = await tab('', {session: 'of an app that stopped'});
   assert.equal(gone.stored.session, undefined);
   assert.equal(words(gone.app), 'Open this page again with its icon.');
+});
+
+const buttons = node => [...node.tag === 'button' ? [node] : [], ...node.children.flatMap(buttons)];
+const named = (page, label) => buttons(page.app).find(one => (one.attributes['aria-label'] ?? '').startsWith(label));
+const soon = () => new Promise(done => setTimeout(done, 30));
+
+test('the start screen shows what waits, and what works below it, as text', async () => {
+  const page = await tab('#code'), shown = words(page.app.children[2]);
+  assert.match(shown, /Needs you now .*Which <b>name<\/b>\?.*News .*A request was refused.*What works demo 1 of 2 squads on/);
+  assert.ok(buttons(page.app).every(one => one.textContent), 'a button with no name');
+});
+
+test('a repair is a button, and the trouble is gone after it', async () => {
+  const page = await tab('#code');
+  named(page, 'Repair in demo').click();
+  await soon();
+  assert.equal(page.posted[0][0], '/repair?repo=demo&act=page-timer');
+  assert.equal(named(page, 'Repair in demo'), undefined);
+});
+
+test('news is closed by the request of the phone page', async () => {
+  const page = await tab('#code');
+  named(page, 'Close the news of demo').click();
+  await soon();
+  const [address, body] = page.posted[0], sent = JSON.parse(body);
+  assert.deepEqual([address, sent.do, sent.news, sent.since, sent.v], ['/request?repo=demo', 'news-close', 'refused', '2026-12-27T10:00:00Z', 1]);
+});
+
+test('the squads of a repository take the window', async () => {
+  const page = await tab('#code');
+  named(page, 'Open the squads of demo').click();
+  assert.deepEqual([page.stored.squads, page.reloads()], ['demo', 1]);
+});
+
+test('the client of the phone page sends each request of the list as it is', async () => {
+  const page = await tab('#code'), client = page.run("localClient([['acme/demo', 'demo']], 'demo')");
+  assert.equal(client.wanted, 'acme/demo');
+  const list = JSON.parse(readFileSync(new URL('requests.json', import.meta.url), 'utf8'));
+  for (const [kind, keys] of Object.entries(list)) {
+    const body = {v: 1, id: `id of ${kind}`, do: kind, ...Object.fromEntries(keys.map(key => [key, 'ä']))};
+    page.posted.length = 0;
+    await client.send('acme/demo', body.id, await client.seal('acme/demo', body));
+    assert.deepEqual([page.posted[0][0], JSON.parse(page.posted[0][1])], ['/request?repo=demo', JSON.parse(JSON.stringify(body))], kind);
+  }
+  // What came of each stands in the results, with no hash that the page would compare.
+  const {raw} = await client.read('acme/demo');
+  assert.equal(raw.results.length, Object.keys(list).length + 1);
+  assert.ok(raw.results.every(one => one.sum === '' && (one.id === 'old' || one.ok)));
+});
+
+test('the squads are the files of the phone page, each import with the one before it', async () => {
+  const page = await tab('', {session: 'session', squads: 'demo'});
+  await soon();
+  const files = await Promise.all(page.made.map(blob => blob.text()));
+  assert.equal(page.app.replaced.id, 'page');
+  assert.equal(page.context.pulsarLocal.wanted, 'acme/demo');
+  assert.ok(files.some(text => text.includes('window.pulsarLocal')), 'main.js was not loaded');
+  assert.ok(files.every(text => !/from '\.\//.test(text)), 'an import that nothing in the app answers');
+  assert.equal(page.style.textContent, readFileSync(new URL('../../web/page.css', import.meta.url), 'utf8'));
 });

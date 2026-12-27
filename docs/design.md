@@ -67,7 +67,7 @@ The program reads and writes the files of 0.3, so an update keeps everything. It
 
 | Crate | For | May import |
 |---|---|---|
-| `crates/app` | the local app: the server on this computer, its codes and sessions, and its page | `crates/base` |
+| `crates/app` | the local app: the server on this computer, its codes and sessions, and its page. It reaches the rest of pulsar through one trait, which `crates/pulsar` fills | `crates/base` |
 | `crates/base` | the files of this computer, settings, team, routines, timers, the cache clone, what this computer accepted, the small server on this computer | no other crate of ours |
 | `crates/desk` | what the runner does on GitHub with its own token: what a session asks for, the locks of several computers, and the watch over the default branch | `crates/base`, `crates/github`, `crates/guard` and `crates/jobs` |
 | `crates/github` | issues, pull requests, runs, records, notebooks and milestones, whose word counts, the pull request of the collected work, the loop on one number, and the app: how it is made, its checks and its tokens | `crates/base` and `crates/guard` |

@@ -182,6 +182,8 @@ What is not covered:
 | One fixed refusal | Each request without a session. It does not name pulsar, and the start page does not either. |
 | Limits | Many requests or open connections. The oldest request that is not whole goes first, so your own gets in. |
 | The owner's command | An agent session that types `pulsar open`. |
+| The list of requests | A request that the phone page could not send. The app's requests are read by the same code. |
+| Names from a list | A repository that is not linked, and a picture whose name is not the hash of one. |
 | The guards and the sandbox of a session | A session that reads the file with the code or the app's folder, or that connects to the port. Its commands reach the hosts of `allowed_domains` only. |
 
 What it does not cover:

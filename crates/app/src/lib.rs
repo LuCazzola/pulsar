@@ -8,6 +8,9 @@
 //!   page keeps its session in `sessionStorage` and sends it in a header.
 //! - **A stranger learns nothing.** The start page does not name pulsar. The script and each word of the app come only
 //!   to a session, and each other request gets one fixed refusal.
+//! - **The squads are the phone page.** The app serves the page's own files, and gives them a client that asks this
+//!   program instead of GitHub. So there is one set of views, and each request of the page is one of the app.
+//! - **The app reaches pulsar through [`Pulsar`] alone.** So this crate knows no other part, and a test gives it its own.
 mod serve;
 
 use std::fs;
@@ -20,7 +23,7 @@ use base::door::secret;
 use base::text::sha256;
 use base::{Computer, Fault, Result, fail, files};
 
-pub use serve::serve;
+pub use serve::{Pulsar, serve};
 
 /// Without a request for this long, the app stops.
 pub const IDLE: Duration = Duration::from_secs(30 * 60);

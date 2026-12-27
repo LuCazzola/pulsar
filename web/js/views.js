@@ -597,11 +597,12 @@ export const wait = (app, act) => {
 const FOUR = 340;  // the narrowest page on which four actions stand in one row
 export function foot(app, act) {
   if (!app.demo && !app.client) return null;
-  const own = app.demo ? [h('a', {href: '?'}, 'Leave it')] : app.key ? [press('Lock', act.lock), press(app.sure ? 'Tap again to forget' : 'Forget this device', act.leave)] : [press('Sign out', act.leave)];
-  const away = [!app.demo && link(TOKENS, 'Your tokens', {class: 'btn'}), link(`https://github.com/${SOURCE}`, 'GitHub', {class: 'btn'})].filter(Boolean);
+  const local = app.client?.local;
+  const own = app.demo ? [h('a', {href: '?'}, 'Leave it')] : local ? [press('Start', act.start)] : app.key ? [press('Lock', act.lock), press(app.sure ? 'Tap again to forget' : 'Forget this device', act.leave)] : [press('Sign out', act.leave)];
+  const away = [!app.demo && !local && link(TOKENS, 'Your tokens', {class: 'btn'}), link(`https://github.com/${SOURCE}`, 'GitHub', {class: 'btn'})].filter(Boolean);
   const all = [...own, ...away], fits = all.length < 4 || app.width >= FOUR;
   return h('footer', {class: 'foot', key: 'foot'}, h('div', {class: 'in'},
-    h('p', null, app.demo ? 'An example with an invented project' : ['Signed in as ', h('b', null, app.client.me)]),
+    h('p', null, app.demo ? 'An example with an invented project' : local ? 'At this computer' : ['Signed in as ', h('b', null, app.client.me)]),
     h('div', {class: 'ways'}, fits ? all : [own, menu('More actions', away)])));
 }
 

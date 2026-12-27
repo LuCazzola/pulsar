@@ -18,11 +18,13 @@
   }
   const session = sessionStorage.getItem("session");
   if (!session) return;
-  const get = async (address) => {
-    const got = await fetch(address, {headers: {"X-Session": session}});
+  const call = async (address, how = {}) => {
+    const got = await fetch(address, {...how, headers: {"X-Session": session}});
     if (!got.ok) throw new Error(address);
-    return got.text();
+    return got;
   };
+  const get = async (address) => (await call(address)).text();
+  window.call = call;
   try {
     const [style, script] = await Promise.all([get("/app.css"), get("/app.js")]);
     for (const [tag, text] of [["style", style], ["script", script]]) {
