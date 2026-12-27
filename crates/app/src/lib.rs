@@ -10,10 +10,12 @@
 //!   to a session, and each other request gets one fixed refusal.
 //! - **The squads are the phone page.** The app serves the page's own files, and gives them a client that asks this
 //!   program instead of GitHub. So there is one set of views, and each request of the page is one of the app.
-//! - **The start screen, the squads and the phones reach pulsar through [`Pulsar`] alone.** So a test gives them its own.
+//! - **The start screen, the squads, the phones and the screen Pulsar reach pulsar through [`Pulsar`] alone.** So a test
+//!   gives them its own.
 //!   The screens Places and Accounts call `jobs` and
 //!   `setup::account` themselves.
 mod accounts;
+mod itself;
 mod places;
 mod serve;
 
@@ -27,6 +29,7 @@ use base::door::secret;
 use base::text::sha256;
 use base::{Computer, Fault, Result, fail, files};
 
+pub use itself::{Act, Item};
 pub use serve::{Pulsar, serve};
 
 /// What the screen of the phones asks of this computer. It has no `Debug`: one of them holds a token.

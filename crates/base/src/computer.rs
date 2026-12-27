@@ -75,10 +75,15 @@ impl Computer {
 
     /// The same computer for one act that must not wait for GitHub, with words of its own that another thread does not hush.
     pub fn without_github(&self) -> Computer {
-        let timer = Systemd { units: self.timer.units.clone(), live: self.timer.live };
-        let mut copy = Computer::at(&self.home, self.state.clone(), self.config.clone(), timer, self.fetch_retries.clone());
+        let mut copy = self.apart();
         copy.as_fetched = true;
         copy
+    }
+
+    /// The same computer with words of its own, for an act beside others: its listener gets its lines alone.
+    pub fn apart(&self) -> Computer {
+        let timer = Systemd { units: self.timer.units.clone(), live: self.timer.live };
+        Computer::at(&self.home, self.state.clone(), self.config.clone(), timer, self.fetch_retries.clone())
     }
 
     /// The state and the keys are this person's alone, whatever umask the shell or the timer has.

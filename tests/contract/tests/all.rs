@@ -7,6 +7,7 @@ mod account;
 mod alarms;
 mod app_accounts;
 mod app_places;
+mod app_pulsar;
 mod commands;
 mod copies;
 mod coverage;

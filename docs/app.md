@@ -1,6 +1,6 @@
 # The local app
 
-`pulsar open` opens the app in the browser of this computer. After `pulsar install`, the app menu has its icon too. It starts on what needs you now, runs your squads, and has the screens [Phones](#phones) and [Places](#places), and your [accounts](#accounts). The other screens come later.
+`pulsar open` opens the app in the browser of this computer. After `pulsar install`, the app menu has its icon too. It starts on what needs you now, runs your squads, and has the screens [Phones](#phones), [Places](#places) and [Pulsar](#pulsar), and your [accounts](#accounts). The other screens come later.
 
 It runs in the background, and stops after 30 minutes without a request. A tab that you see on the start screen or on the squads asks by itself, so close the tabs or hide them. A second `pulsar open` opens one more tab, and the first tab goes on. With no screen, such as in a remote shell, the command says so and ends.
 
@@ -32,6 +32,20 @@ It shows what was spent today and in the last 7 days, with the budget of a day b
 
 Not tried for real: no real login and no real usage limit. No browser has shown the screen, so its look at 320 and at 1440 pixels is not checked.
 
+## Pulsar
+
+The screen Pulsar does what `pulsar update`, `pulsar update --back` and `pulsar doctor` do, with the same functions. It shows the version that runs, and the installed one when they differ.
+
+- **Look for an update.** It updates the plugin and installs no program. Then it shows the new version with what is new, or says that there is none. It looks only when you ask.
+- **Update.** It installs exactly the release that the look found, and shows each line. After a fault, the program that was there stays. One act on the version runs at a time.
+- **Go back.** The button names the version before. With none, a line says why there is no button.
+- **After either one,** the installed version opens its app in a new tab. Close the old tab. When it does not open, the screen says to run `pulsar open`.
+- **Health check.** It checks each linked repository, and shows each item as soon as it is known. What is wrong stands first. A repair that pulsar can do alone is a button. Else the item has the command.
+
+An update takes the plugin of the account of the terminal that started the app. The screen names its folder. An app that you start with its icon uses the usual account.
+
+Not tried for real: no sealed release was installed from the app, and no browser has shown the screen on this computer.
+
 ## How you get in
 
 1. `pulsar open` starts the app on a free port of `127.0.0.1`.
@@ -61,7 +75,7 @@ A command for you is in the app, or stays in the terminal.
 | Command | In the app |
 |---|---|
 | `pulsar install` | Not yet. The first install is a command, because there is no app before it. |
-| `pulsar update` | Not yet: the place Pulsar (#445). Until then, the terminal. |
+| `pulsar update` | In the app: the place Pulsar, also `--back`. |
 | `pulsar sync` | Terminal only: pulsar runs it by itself. |
 | `pulsar run` | In the app: the place Squads. |
 | `pulsar restless` | In the app: the place Squads. |
@@ -81,7 +95,7 @@ A command for you is in the app, or stays in the terminal.
 | `pulsar agent` | Terminal only: it checks a file that you write. |
 | `pulsar team` | Terminal only: it writes and reads a file for a colleague. |
 | `pulsar verify` | Terminal only: it checks a checkout that you work in. |
-| `pulsar doctor` | Not yet: the place Pulsar (#445). Its repairs that pulsar can do alone are buttons in Needs you. |
+| `pulsar doctor` | In the app: the place Pulsar. Its repairs that pulsar can do alone are buttons there and in Needs you. |
 | `pulsar compare` | Terminal only: the update skill reads it. |
 | `pulsar show` | Terminal only: for an agent session. |
 | `pulsar page` | Phones: add a phone, see the devices, lock one out. The first set-up of the page stays in the terminal. |

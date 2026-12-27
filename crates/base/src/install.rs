@@ -70,7 +70,7 @@ pub fn install(computer: &Computer) -> Result<()> {
 pub fn update(computer: &Computer, fetch: Fetch, keys: &str) -> Result<()> {
     let found = look(computer, keys, None)?;
     // In one go nothing lies between the two halves, so the release is not read a second time.
-    install_found(computer, &found, fetch)
+    install_found(computer, &found, fetch, None)
 }
 
 /// What [`look`] found, for [`take`].
@@ -118,8 +118,8 @@ pub fn look(computer: &Computer, keys: &str, mut said: Option<&mut dyn FnMut(&st
 }
 
 /// The second half, some time after [`look`]: install exactly the release that it found. Another one in the plugin's
-/// folder by now is refused.
-pub fn take(computer: &Computer, found: &Look, fetch: Fetch, keys: &str) -> Result<()> {
+/// folder by now is refused. `said` is as in [`look`], for what the installed program writes when it finishes the update.
+pub fn take(computer: &Computer, found: &Look, fetch: Fetch, keys: &str, said: Option<&mut dyn FnMut(&str)>) -> Result<()> {
     let here = present(computer);
     let now = newest_release(computer, &here, keys)?.map(|(release, _)| release);
     if now != found.release {
@@ -128,7 +128,7 @@ pub fn take(computer: &Computer, found: &Look, fetch: Fetch, keys: &str) -> Resu
              look again, or run `pulsar update`"
         ));
     }
-    install_found(computer, found, fetch)
+    install_found(computer, found, fetch, said)
 }
 
 /// The version that no release may go under. The plugin's own program can run this, beside an installed one that is newer.
@@ -139,7 +139,7 @@ fn present(computer: &Computer) -> Version {
 
 /// Install what was found, tell what is new in it, and let the installed program finish. The news comes before that last
 /// step, so a fault of it stays the last thing that a person reads.
-fn install_found(computer: &Computer, found: &Look, fetch: Fetch) -> Result<()> {
+fn install_found(computer: &Computer, found: &Look, fetch: Fetch, said: Option<&mut dyn FnMut(&str)>) -> Result<()> {
     let here = present(computer);
     match &found.release {
         Some(release) => {
@@ -170,7 +170,7 @@ fn install_found(computer: &Computer, found: &Look, fetch: Fetch) -> Result<()> 
         }
         None => computer.tell(format!("no plugin here names a release of the owner that is newer than {here}: it stays")),
     }
-    hand_over(computer)
+    hand_over(computer, said)
 }
 
 /// Run a command of the coding agent, and give the caller each line that it writes, to either output, in their order. It
@@ -224,9 +224,18 @@ fn heard(command: &mut Command, said: &mut dyn FnMut(&str)) -> io::Result<ExitSt
 }
 
 /// The installed program looks after what only it knows, such as the templates of its release. It is the one with the seal.
-fn hand_over(computer: &Computer) -> Result<()> {
+fn hand_over(computer: &Computer, said: Option<&mut dyn FnMut(&str)>) -> Result<()> {
     let program = computer.installed();
-    if !program.exists() || Command::new(&program).args(["update", "--after"]).status().is_ok_and(|status| status.success()) {
+    if !program.exists() {
+        return Ok(());
+    }
+    let mut after = Command::new(&program);
+    after.args(["update", "--after"]);
+    let ended = match said {
+        Some(said) => heard(&mut after, said),
+        None => after.status(),
+    };
+    if ended.is_ok_and(|status| status.success()) {
         return Ok(());
     }
     fail(format!(
@@ -401,6 +410,13 @@ fn before_folder(computer: &Computer) -> Option<PathBuf> {
     let name = Path::new(text.trim());
     let one = name.file_name() == Some(name.as_os_str());
     (one && versions(computer).join(name).join("bin/pulsar").is_file()).then(|| name.into())
+}
+
+/// The version that [`back`] would return to. None when there is none.
+pub fn version_before(computer: &Computer) -> Option<String> {
+    let now = installed_folder(computer)?;
+    let before = before_folder(computer).filter(|before| *before != now)?;
+    Some(version_of(&before))
 }
 
 /// `pulsar update --back`: the version that was installed before takes its place again, once it has started.

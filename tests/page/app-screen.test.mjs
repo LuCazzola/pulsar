@@ -20,8 +20,36 @@ const ANSWERS = {
   '/phones/what-follows': {others: [LONG, 'laptop'], token: `pulsar-page-${LONG}`},
   '/phones/form': {form: 'https://github.com/settings/personal-access-tokens/new', repository: `${'o'.repeat(39)}/${'r'.repeat(60)}`},
   '/phones/add': {code: Array.from({length: 57}, (_, y) => Array.from({length: 57}, (_, x) => (x + y) % 2).join(''))},
+  '/pulsar': {
+    running: '9.9.9', installed: '10.0.0', back: '9.9.8', account: `/home/${LONG}${LONG}${LONG}/.claude`,
+    found: {there: '10.0.0', newer: '11.0.0', news: ['new since 10.0.0:', `- ${'word'.repeat(60)}`]},
+    work: {title: 'Update', lines: [`$ ${'x'.repeat(200)}`], ok: false},
+    health: {running: false, items: [{repo: `${'o'.repeat(39)}/${'r'.repeat(60)}`, name: 'n'.repeat(80), found: 'wrong', words: 'w'.repeat(120), repair: 'labels'}]},
+  },
 };
 const CONTROLS = `[...document.querySelectorAll('a[href], button, input')].filter(e => !e.disabled && e.getBoundingClientRect().width)`;
+
+// Nothing is wider than the screen, and the Tab key reaches each control.
+async function reads(page) {
+  const key = async (name, number) => {
+    for (const type of ['keyDown', 'keyUp']) await page.call('Input.dispatchKeyEvent', {type, key: name, code: name, windowsVirtualKeyCode: number});
+  };
+  for (const width of [320, 1440]) {
+    for (const scheme of ['light', 'dark']) {
+      await page.call('Emulation.setDeviceMetricsOverride', {width, height: 900, deviceScaleFactor: 1, mobile: width < 700});
+      await page.call('Emulation.setEmulatedMedia', {features: [{name: 'prefers-color-scheme', value: scheme}]});
+      const wide = await page.js(`[...document.querySelectorAll('body *')].filter(e => { const r = e.getBoundingClientRect(); return r.width && (r.left < -0.5 || r.right > ${width}.5); }).map(e => e.outerHTML.slice(0, 120))`);
+      assert.deepEqual(wide, [], `wider than the screen at ${width}, ${scheme}`);
+      assert.ok(await page.js(`document.documentElement.scrollWidth <= ${width}`), `the page scrolls sideways at ${width}, ${scheme}`);
+    }
+  }
+
+  await page.js(`document.activeElement.blur(); window.focused = new Set(); document.addEventListener('focusin', e => window.focused.add(e.target))`);
+  const count = await page.js(`${CONTROLS}.length`);
+  for (let n = 0; n < 3 * count; n++) await key('Tab', 9);
+  const missed = await page.js(`${CONTROLS}.filter(e => !window.focused.has(e)).map(e => e.outerHTML.slice(0, 120))`);
+  assert.deepEqual(missed, [], 'the Tab key does not reach these');
+}
 
 describe('the screen Phones of the local app', () => {
   let chrome, site, folder;
@@ -61,21 +89,18 @@ describe('the screen Phones of the local app', () => {
     await enter(button('Show the code'));
     await page.says('Done, hide the code');
 
-    for (const width of [320, 1440]) {
-      for (const scheme of ['light', 'dark']) {
-        await page.call('Emulation.setDeviceMetricsOverride', {width, height: 900, deviceScaleFactor: 1, mobile: width < 700});
-        await page.call('Emulation.setEmulatedMedia', {features: [{name: 'prefers-color-scheme', value: scheme}]});
-        const wide = await page.js(`[...document.querySelectorAll('body *')].filter(e => { const r = e.getBoundingClientRect(); return r.width && (r.left < -0.5 || r.right > ${width}.5); }).map(e => e.outerHTML.slice(0, 120))`);
-        assert.deepEqual(wide, [], `wider than the screen at ${width}, ${scheme}`);
-        assert.ok(await page.js(`document.documentElement.scrollWidth <= ${width}`), `the page scrolls sideways at ${width}, ${scheme}`);
-      }
-    }
+    await reads(page);
+    assert.deepEqual(page.errors, []);
+  });
 
-    await page.js(`document.activeElement.blur(); window.focused = new Set(); document.addEventListener('focusin', e => window.focused.add(e.target))`);
-    const count = await page.js(`${CONTROLS}.length`);
-    for (let n = 0; n < 3 * count; n++) await key('Tab', 9);
-    const missed = await page.js(`${CONTROLS}.filter(e => !window.focused.has(e)).map(e => e.outerHTML.slice(0, 120))`);
-    assert.deepEqual(missed, [], 'the Tab key does not reach these');
+  it('shows the screen Pulsar at both widths, by day and by night, and by keyboard alone', async t => {
+    const page = await Page.open(chrome, `${site.address}/index.html`);
+    t.after(() => page.close());
+    const pulsar = `[...document.querySelectorAll('nav button')].find(e => e.textContent === 'Pulsar')`;
+    await page.wait(`!!(${pulsar})`);
+    await page.js(`(${pulsar}).click()`);
+    await page.says('Health check');
+    await reads(page);
     assert.deepEqual(page.errors, []);
   });
 });
