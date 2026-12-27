@@ -61,7 +61,7 @@ nav a[aria-current]{color:var(--ink);border-color:var(--blue)}
 .more>div>:is(a,button){width:100%;font-size:15px;min-height:44px}
 @media(min-width:700px){.foot .in{flex-direction:row;align-items:center;justify-content:space-between}.ways>*{flex:none}.ways :is(button,a,summary){padding:0 14px;font-size:14px}}
 
-.act{display:flex;gap:8px}.act>*{flex:1 1 0}
+.act{display:flex;gap:8px}.act>*{flex:1 1 0}.act>:only-child{flex:0 1 auto;min-width:130px}
 .txt{border:0;background:none;color:var(--blue);padding:0;font-weight:500;text-decoration:underline}
 .note{background:#fff4e0;border-radius:12px;padding:12px 14px;margin-top:14px;display:grid;gap:8px}.note.news{background:var(--soft)}
 .one{text-align:center;padding:26px 0 10px;display:grid;gap:16px;justify-items:center}
@@ -182,7 +182,7 @@ body:has(.stars,.report,.work>.hd){background:#dbe2f7;--dim:#444b73}
 .think{width:120px;height:80px}
 
 .hd{display:flex;align-items:center;justify-content:space-between;margin:20px 0 14px}
-.more{position:relative;flex:none}.more>summary{list-style:none;display:flex;align-items:center;justify-content:center;min-height:44px;padding:0 14px;border:1px solid var(--line);border-radius:12px;background:var(--bg);white-space:nowrap}.more>summary::-webkit-details-marker{display:none}
+.more{position:relative;flex:none}.more>summary{list-style:none;display:flex;align-items:center;justify-content:center;min-height:44px;padding:0 14px;border:1px solid var(--line);border-radius:12px;background:var(--bg);color:var(--ink);white-space:nowrap}.more>summary::-webkit-details-marker{display:none}
 .more>div{position:absolute;right:0;top:calc(100% + 4px);z-index:4;display:grid;gap:8px;width:max-content;max-width:80vw;padding:8px;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:14px;box-shadow:0 8px 30px #11163a33}
 .foot .more>div{top:auto;bottom:calc(100% + 4px)}
 .mrow{display:grid;gap:6px;width:100%;text-align:left;padding:16px 18px;font-weight:400}
@@ -270,4 +270,4 @@ body:has(.space){background:#0b0e24 linear-gradient(170deg,#1b2250,#0b0e24) fixe
 #toast div{background:#f4f6ff;color:#11163a;border-radius:14px;padding:8px 8px 8px 16px;min-height:60px;display:flex;align-items:center;gap:10px;box-shadow:0 8px 30px #0006}
 #toast span{flex:1;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 #toast button{background:transparent;color:var(--blue);border:0;flex:none}
-@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}.pulse{opacity:.3}.comet{display:none}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}.pulse{opacity:.3}.comet{display:none}}

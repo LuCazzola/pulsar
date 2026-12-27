@@ -451,7 +451,7 @@ const act = app.act = {
 addEventListener('hashchange', () => {
   const came = pulsarSignIn();  // the code was scanned while the page was open
   if (came && !app.demo && window.top === window.self) { if (app.client) { save(); flush(); } return scanned(came); }
-  app.ui.write = app.ui.pick = null; if (location.hash.includes('/')) scrollTo(0, 0); draw(location.hash.includes('/') ? 'h2' : '');
+  app.ui.write = app.ui.pick = app.ui.closing = app.ui.date = null; if (location.hash.includes('/')) scrollTo(0, 0); draw(location.hash.includes('/') ? 'h2' : '');
 });
 addEventListener('resize', () => draw());
 addEventListener('online', () => { if (app.client) poll(); });
