@@ -945,17 +945,17 @@ fn a_look_installs_nothing_and_a_take_installs_what_the_look_found() {
 #[test]
 fn a_look_ends_with_the_command_of_the_agent_and_not_with_what_it_leaves_behind() {
     let here = Here::installed_here();
-    // Much more than a pipe holds, a last line with no end, and a program that stays and writes on.
+    // Much more than a pipe holds, a last line with no end, and a program that stays, and writes on later.
     program(
         &here.path("bin/claude"),
-        b"#!/bin/sh\n(i=0; while [ $i -lt 200 ]; do sleep 0.1; echo late; i=$((i+1)); done) &\nseq 1 30000\nprintf 'the last'\n",
+        b"#!/bin/sh\n(sleep 2; i=0; while [ $i -lt 200 ]; do sleep 0.1; echo late; i=$((i+1)); done) &\nseq 1 30000\nprintf 'the last'\n",
     );
     here.offers("9.0.0");
     let begin = Instant::now();
     let done = here.look_and_take(None);
     let (said, took) = (text(&done), begin.elapsed());
     assert!(done.status.success() && took < Duration::from_secs(15), "{took:?}");
-    let words: Vec<&str> = said.lines().filter_map(|line| line.strip_prefix("said: ")).filter(|word| *word != "late").collect();
+    let words: Vec<&str> = said.lines().filter_map(|line| line.strip_prefix("said: ")).collect();
     // Each of the two commands wrote the same.
     let once: Vec<String> = (1..=30000).map(|at| at.to_string()).chain(["the last".to_string()]).collect();
     assert!(words == [once.clone(), once].concat(), "{} lines, the last is {:?}", words.len(), words.last());
