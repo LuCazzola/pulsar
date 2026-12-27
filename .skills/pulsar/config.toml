@@ -63,6 +63,7 @@ verified = "2026-12-24"
 # A milestone that must change some of them gets one list of them, opened at its start and closed at its end (#259).
 # Open now, for the local app: the 17 files of the list in #438, and crates/app/. They close with that milestone.
 # Open too, for the attacks that pulsar tries on itself: the 17 files of the list in #489, and crates/base/src/programs.rs (#513). They close with that milestone.
+# With them: crates/run/src/passes.rs, for one session for each review (#483).
 paths = [
   "AGENTS.md", "install.sh", ".claude-plugin/", ".github/", "hooks/hooks.json", "templates/github/",
   # the guards of a session, its sandbox and its account
@@ -83,7 +84,7 @@ paths = [
   "crates/session/src/setup.rs", "crates/session/src/take_in.rs", "crates/session/tests/", "crates/run/Cargo.toml",
   "crates/run/src/after.rs", "crates/run/src/again.rs", "crates/run/src/beside.rs", "crates/run/src/disk.rs",
   "crates/run/src/goals.rs", "crates/run/src/lib.rs", "crates/run/src/look.rs", "crates/run/src/measures.rs",
-  "crates/run/src/passes.rs", "crates/run/src/preflight.rs", "crates/run/src/prompt.rs", "crates/run/src/restless.rs",
+  "crates/run/src/preflight.rs", "crates/run/src/prompt.rs", "crates/run/src/restless.rs",
   "crates/run/src/review.rs", "crates/run/src/spend.rs", "crates/run/src/stop.rs", "crates/run/src/waiting.rs",
   "crates/run/tests/", "crates/desk/Cargo.toml", "crates/desk/src/clock.rs", "crates/desk/src/commits.rs",
   "crates/desk/src/hands.rs", "crates/desk/src/identity.rs", "crates/desk/src/job.rs", "crates/desk/src/lib.rs",
