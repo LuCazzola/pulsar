@@ -1,6 +1,6 @@
 //! Generated input goes to each reader of data that a stranger, an agent or a thief of the token can write. Each case fails
 //! on a panic, a read that does not end, another value at a second read, or too much memory. `READERS` names them all.
-//! The local app is tried from outside, in `tests/contract/tests/app_hostile.rs`.
+//! The local app is tried from outside, in `tests/contract/tests/app_repositories.rs`.
 //!
 //! `GENERATE_MINUTES=10` makes a longer run, from the seed in `GENERATE_SEED`. Read it with `--nocapture`.
 use std::collections::{BTreeMap, BTreeSet};
@@ -395,9 +395,9 @@ readers! {
     typed_code: "page/src/secret.rs";
     routine_file: "base/src/routines.rs", "base/src/files.rs";
     local_file: "base/src/local.rs";
-    run_record: "base/src/files.rs";
+    run_record: "base/src/files.rs", "base/src/runs.rs";
     run_wish: "base/src/files.rs";
-    trouble_note: "base/src/files.rs";
+    trouble_note: "base/src/trouble.rs";
     job_record: "jobs/src/store.rs";
     job_wanted: "jobs/src/asked.rs";
     job_act: "jobs/src/asked.rs";
@@ -418,7 +418,40 @@ readers! {
 /// The files that read JSON or TOML and have no generated input of their own yet. A file leaves this list when it gets a
 /// case, and none enters it without a look at who writes what it reads. Who that is was not checked for each of these.
 const NO_CASE: &[&str] = &[
-    "app/src/serve.rs", // tried from outside: tests/contract/tests/app_hostile.rs
+    "base/src/claude_code.rs",
+    "base/src/limit.rs",
+    "base/src/old_runs.rs",
+    "base/src/programs.rs",
+    "base/src/sync.rs",
+    "desk/src/clock.rs",
+    "desk/src/code.rs",
+    "desk/src/desk.rs",
+    "desk/src/identity.rs",
+    "desk/src/watch.rs",
+    "github/src/app.rs",
+    "github/src/ask.rs",
+    "github/src/newapp.rs",
+    "jobs/src/there.rs",
+    "page/src/keep.rs",
+    "page/src/known.rs",
+    "page/src/publish.rs",
+    "page/src/setup.rs",
+    "pulsar/src/update.rs",
+    "requests/src/in_state.rs",
+    "requests/src/page_loop.rs",
+    "requests/src/person.rs",
+    "run/src/look.rs",
+    "run/src/one.rs",
+    "session/src/cut.rs",
+    "session/src/reach.rs",
+    "session/src/scratch.rs",
+    "setup/src/account.rs",
+    "setup/src/doctor/page.rs",
+    "setup/src/doctor/project.rs",
+    "setup/src/plan.rs",
+    "setup/src/remove.rs",
+    "talk/src/interview.rs",
+    "app/src/serve.rs", // tried from outside: tests/contract/tests/app_repositories.rs
     "base/src/consent.rs",
     "base/src/copies.rs",
     "base/src/github.rs",
@@ -472,7 +505,22 @@ const NO_CASE: &[&str] = &[
 
 #[test]
 fn each_file_that_reads_json_or_toml_is_named() {
-    let reads = ["serde_json::from_str", "serde_json::from_slice", "serde_json::from_reader", "tables::parse", "toml::from_str"];
+    // Each way to read: the crates' own helpers too, and a function of `serde_json` under its own name.
+    let reads = [
+        "serde_json::from_",
+        "use serde_json::{from_",
+        ", from_str}",
+        ", from_str,",
+        "{from_str",
+        ", from_slice",
+        "{from_slice",
+        "parse::<serde_json",
+        "parse::<Value>",
+        "tables::parse",
+        "toml::from_str",
+        "files::object(",
+        "files::note(",
+    ];
     let crates = here("..");
     let mut folders = vec![crates.clone()];
     let mut unnamed = Vec::new();
