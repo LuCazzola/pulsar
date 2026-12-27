@@ -1,11 +1,15 @@
-//! What the screen of the phones in the local app does: the same as `pulsar page`, `--devices` and `--lock-out`. Each
-//! answer goes to a browser, so none holds a token, the secret of the page, or the characters that open a code.
-use std::sync::{Mutex, PoisonError};
+//! What the screen of the phones in the local app does: the same as `pulsar page`, `--off`, `--devices` and `--lock-out`.
+//! Each answer goes to a browser, so none holds a token, the secret of the page, or the characters that open a code.
+use std::cell::{Cell, RefCell};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use app::Phones;
-use base::text::slug;
-use base::{Computer, Fault, Result, fail};
-use page::connect::{self, Person};
+use base::computer::in_session_of_an_agent;
+use base::text::{plain_line, slug};
+use base::{Computer, Fault, Result, fail, routines};
+use desk::identity::Identity;
+use page::connect::{self, Person, Wish};
 use page::devices::{self, Device, LastRequest, NAME_MOST, Standing};
 use page::qr;
 use page::seal::{Code, Link, Mark};
@@ -14,12 +18,18 @@ use page::setup::Setup;
 use page::token::{GitHub, TOKENS, Token, Unfit};
 use serde_json::{Value, json};
 
-use crate::page::others_than;
+use crate::page::{others_than, put_on};
 use crate::sign_in::form;
 use crate::terminal::open_here;
 
 pub fn answer(computer: &Computer, asked: Phones<'_>) -> Result<Value> {
+    if in_session_of_an_agent() {
+        return fail("the app is the owner's; an agent session does not use it");
+    }
     match asked {
+        Phones::Page => on_the_page(computer),
+        Phones::PutOn { repo, name, create, code } => put(computer, &repo, &name, &create, &code),
+        Phones::TakeOff { repo } => take_off(&repo),
         Phones::List => list(computer),
         Phones::Computers => computers(computer),
         Phones::Form { name } => the_form(computer, name),
@@ -82,7 +92,7 @@ fn nickname<'a>(computer: &Computer, name: &'a str) -> Result<&'a str> {
 }
 
 fn setup(computer: &Computer) -> Result<Setup> {
-    Setup::read(computer)?.ok_or_else(|| Fault::new("the control page is not set up here: run `pulsar page` in a terminal"))
+    Setup::read(computer)?.ok_or_else(|| Fault::new("the control page is not set up here: set it up on this screen first"))
 }
 
 fn the_form(computer: &Computer, name: &str) -> Result<Value> {
@@ -112,10 +122,87 @@ fn add(computer: &Computer, name: &str, pasted: &str, letters: &str) -> Result<V
     Ok(json!({"code": rows, "ends": phone.ends()}))
 }
 
-fn lock_out(computer: &Computer, name: &str) -> Result<Value> {
-    // The screen goes on meanwhile, and two lock-outs at once would start from the same old secret.
+/// The screen goes on meanwhile. Two acts at once that change the page would each start from the same old setup or secret.
+fn one_at_a_time() -> MutexGuard<'static, ()> {
     static ONE: Mutex<()> = Mutex::new(());
-    let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+    ONE.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn linked(computer: &Computer) -> Vec<String> {
+    let mut repos: Vec<String> = routines::all(computer).iter().map(|one| one.repo().to_string()).collect();
+    repos.sort();
+    repos.dedup();
+    repos
+}
+
+/// Only a name of the list goes on, so a name from a request reaches no file.
+fn refuse_unlinked(computer: &Computer, repo: &str) -> Result<()> {
+    if linked(computer).iter().any(|one| one == repo) {
+        return Ok(());
+    }
+    fail(format!("`{}` is not linked on this computer: link it on the screen Repositories", plain_line(repo)))
+}
+
+fn on_the_page(computer: &Computer) -> Result<Value> {
+    // One that cannot be read is set up again, as `pulsar page` does.
+    let setup = Setup::read(computer).ok().flatten().unwrap_or_default();
+    let repos: Vec<Value> = linked(computer).iter().map(|repo| json!({"repo": repo, "on": setup.shows(repo)})).collect();
+    let mine = Identity::here(computer)?;
+    let name = if mine.is_named { mine.name } else { String::new() };
+    Ok(json!({"set_up": !setup.repos().is_empty(), "repos": repos, "name": name}))
+}
+
+/// One try of `pulsar page` for this repository. What it would ask at a terminal comes with the request: without it the
+/// answer says what to ask, and the next try goes on.
+fn put(computer: &Computer, repo: &str, name: &str, create: &str, code: &str) -> Result<Value> {
+    refuse_unlinked(computer, repo)?;
+    let _one = one_at_a_time();
+    let new_repository = RefCell::new(None);
+    let wants_code = Cell::new(false);
+    let person = Person {
+        hears: &|_| {},
+        lets_make: &|full| {
+            let yes = create == full;
+            if !yes {
+                *new_repository.borrow_mut() = Some(full.to_string());
+            }
+            yes
+        },
+        names: &|_| String::new(),
+        code: &|| {
+            wants_code.set(true);
+            Some(code.to_string())
+        },
+    };
+    let wish = Wish { repo, address: None, name: name.trim(), state_repo: create };
+    match put_on(computer, &wish, &person, None, Duration::ZERO) {
+        Ok((_, report)) => Ok(json!({"done": format!("{repo} is on the page."), "note": report.map(|told| told.trim().to_string())})),
+        Err(fault) => {
+            if let Some(full) = new_repository.take() {
+                Ok(json!({"needs": "repository", "repository": full}))
+            } else if wants_code.get() {
+                // Without a code the fault names a terminal here, and the screen has a field instead.
+                let why = if code.trim().is_empty() { String::new() } else { fault.to_string() };
+                Ok(json!({"needs": "code", "why": why}))
+            } else {
+                Err(fault)
+            }
+        }
+    }
+}
+
+fn take_off(repo: &str) -> Result<Value> {
+    // A `Computer` of its own, so that no line of another act lands in the answer.
+    let own = Computer::here()?;
+    refuse_unlinked(&own, repo)?;
+    let _one = one_at_a_time();
+    let (done, notes) = own.listening(|| (connect::take_off(&own, repo), own.heard()));
+    let notes: Vec<String> = notes.into_iter().map(|said| said.line).collect();
+    Ok(json!({"done": done?, "note": notes.join(" ")}))
+}
+
+fn lock_out(computer: &Computer, name: &str) -> Result<Value> {
+    let _one = one_at_a_time();
     others_than(&devices::list(computer)?, name)?;
     let heard = std::cell::RefCell::new(Vec::new());
     let person = Person {

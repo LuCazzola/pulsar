@@ -190,8 +190,8 @@ What is not covered:
 | One fixed refusal | Each request without a session. It does not name pulsar, and the start page does not either. |
 | Limits | Many requests or open connections. The oldest request that is not whole goes first, so your own gets in. |
 | The owner's command | An agent session that types `pulsar open`. |
-| No secret in an answer | A tab that is looked at later. The screen Phones gets no token, no secret of the page and no 12 characters. It gets the drawing of the code, which the browser's own 12 characters open. |
-| A yes for what was shown | A yes to a plan with another number, to settings that the app did not show or that you did not open, and to settings that were merged since. A folder that is no repository or is one of pulsar's own. |
+| No secret in an answer | A tab that is looked at later. The screen Phones gets no token, no secret of the page, no code of another computer and no 12 characters. It gets the drawing of the code, which the browser's own 12 characters open. |
+| A yes for what was shown | A yes to a plan with another number, to settings that the app did not show or that you did not open, and to settings that were merged since. A yes for another private repository than the one that the screen showed. A folder that is no repository or is one of pulsar's own. |
 | The accounts | A request with another act, or with one key more. An account is one that the screen offered, so the app takes no path. An agent's session changes no account and ends no wait. No answer holds a part of a login file. |
 | One strict list of acts | A request with another act, or with one key more. Each act is the function of the terminal's command, with its refusals: a place with the network takes a job only after you typed its nickname. |
 | The list of requests | A request that the phone page could not send. The app's requests are read by the same code. |
@@ -200,8 +200,8 @@ What is not covered:
 
 What it does not cover:
 
-- **A program that runs as you**, outside every box, can read the file with the code. Through the app it can link a repository, accept its settings and take one off. It can move one to another account and end a wait, and do what `pulsar place` does.
-- **The browser of this computer** holds the token that you paste, and makes the 12 characters. An extension that reads your pages reads both.
+- **A program that runs as you**, outside every box, can read the file with the code. Through the app it can link a repository, accept its settings and take one off. It can set the phone page up, and put a repository on it or take it off. It can move one to another account and end a wait, and do what `pulsar place` does.
+- **The browser of this computer** holds the token that you paste, and the code of another computer that you type. It makes the 12 characters. An extension that reads your pages reads all three.
 - **A box that shares the network**, such as the setup of a repository or a job at a place with `network = true`, can connect. It gets what each stranger gets.
 - **A box that sends requests without end** can slow your tab. It cannot get a session.
 - **A project whose `[sandbox] deny_read` leaves your home folder open.** Its sessions can read the file with the code while it is there, for 60 seconds at most. The app's own folder stays hidden. A code gets a session only for one who reaches the port.

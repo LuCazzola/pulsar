@@ -43,12 +43,26 @@ pub enum Phones<'a> {
     WhatFollows { name: &'a str },
     /// Shut this device out. The person has said yes.
     LockOut { name: &'a str },
+    /// The linked repositories, and which of them are on the page.
+    Page,
+    /// Put a repository on the page, and set the page up where none is.
+    PutOn {
+        repo: String,
+        /// The name of this computer on the page, "" for the one that is offered.
+        name: String,
+        /// The private repository that the person said yes to, "" before they were asked.
+        create: String,
+        /// The code of another computer of theirs, "" before they were asked. Like a token, no answer holds it.
+        code: String,
+    },
+    /// Take a repository off the page. The person has said yes.
+    TakeOff { repo: String },
 }
 
 impl Phones<'_> {
     /// Whether the answer needs GitHub, which can be slow or silent.
     fn waits_for_github(&self) -> bool {
-        matches!(self, Phones::Computers | Phones::Add { .. } | Phones::LockOut { .. })
+        matches!(self, Phones::Computers | Phones::Add { .. } | Phones::LockOut { .. } | Phones::PutOn { .. } | Phones::TakeOff { .. })
     }
 }
 

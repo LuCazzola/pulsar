@@ -92,13 +92,9 @@ pub fn page(computer: &Computer, asked: &Setup) -> Result<()> {
         },
     };
     let wish = Connect { repo: &repo, address: asked.address.as_deref(), name: &asked.name, state_repo: &asked.create };
-    let connected = connect::connect(computer, &wish, &person)?;
-    let setup = connect::after_connect(computer)?;
-    let site = asked.site.clone().unwrap_or_else(|| tables::text(&setup.0, "site").into());
-    if !site.is_empty() && asked.address.is_none() {
-        connect::give_site(computer, &site, if is_there { FIRST_BUILD } else { Duration::ZERO }, &person)?;
-    }
-    if let Some(told) = connect::double_report(computer, &repo)? {
+    let wait = if is_there { FIRST_BUILD } else { Duration::ZERO };
+    let (connected, report) = put_on(computer, &wish, &person, asked.site.as_deref(), wait)?;
+    if let Some(told) = report {
         computer.tell(told);
     }
     let setup = connect::after_connect(computer)?;
@@ -115,6 +111,24 @@ pub fn page(computer: &Computer, asked: &Setup) -> Result<()> {
     }
     let known = if needed { String::new() } else { tables::text(&setup.0, "sign_in_ends").to_string() };
     sign_in(computer, &connected.full, &address, &known, connected.was_used && !needed)
+}
+
+/// Put a repository on the page, for `pulsar page` and for the screen Phones: connect it, and bring a page of one's own up
+/// to date. `site`: a new organization for that page. Returns also what the person should hear about a double report.
+pub(crate) fn put_on(
+    computer: &Computer,
+    wish: &Connect,
+    person: &Person,
+    site: Option<&str>,
+    wait: Duration,
+) -> Result<(connect::Connected, Option<String>)> {
+    let connected = connect::connect(computer, wish, person)?;
+    let setup = connect::after_connect(computer)?;
+    let site = site.map_or_else(|| tables::text(&setup.0, "site").to_string(), str::to_string);
+    if !site.is_empty() && wish.address.is_none() {
+        connect::give_site(computer, &site, wait, person)?;
+    }
+    Ok((connected, connect::double_report(computer, wish.repo)?))
 }
 
 /// `pulsar page --new-secret`: the secret, then the sign-in of a device that gets it. At a terminal only, since it shows the code.

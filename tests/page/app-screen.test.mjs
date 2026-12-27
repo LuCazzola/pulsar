@@ -19,6 +19,8 @@ const ANSWERS = {
     unnamed: {ends: '2027-01-01', standing: 'again'},
   },
   '/phones/computers': {computers: [{name: 'W'.repeat(40), seen: '2026-12-01 10:00 UTC'}]},
+  '/phones/page': {set_up: true, repos: [{repo: LONG.repeat(3), on: true}, {repo: 'demo', on: false}], name: 'W'.repeat(40)},
+  '/phones/page/on': {needs: 'code', why: `${'o'.repeat(39)}/${'r'.repeat(60)}`},
   '/phones/what-follows': {others: [LONG, 'laptop'], token: `pulsar-page-${LONG}`},
   '/phones/form': {form: 'https://github.com/settings/personal-access-tokens/new', repository: `${'o'.repeat(39)}/${'r'.repeat(60)}`},
   '/phones/add': {code: Array.from({length: 57}, (_, y) => Array.from({length: 57}, (_, x) => (x + y) % 2).join(''))},
@@ -62,6 +64,11 @@ describe('the screen Phones of the local app', () => {
     await page.says('Only select repositories');
     await enter(button('Show the code'));
     await page.says('Done, hide the code');
+    await enter(button('Put demo on the page'));
+    await page.says('Use this code');
+    await enter(button(`Take ${LONG.repeat(3)} off the page`));
+    await page.says('Yes, take it off');
+    assert.equal(await page.js(`document.activeElement.textContent`), 'No, keep it', 'the focus is not on the safe answer');
 
     for (const width of [320, 1440]) {
       for (const scheme of ['light', 'dark']) {
