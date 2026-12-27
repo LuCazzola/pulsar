@@ -13,6 +13,7 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use tempfile::TempDir;
 
@@ -446,6 +447,7 @@ fn an_update_that_downloads_never_takes_the_place_of_a_newer_program_that_came_m
     assert!(here.start(Path::new(MINE), &["install"]).status.success());
     let (slow, fast) = (says("9.0.0"), says("9.5.0"));
     here.plugin("9.0.0", &release("9.0.0", &slow));
+    here.changelog("9.0.0", "## 9.0.0\n\n- HIDDEN.\n");
     here.site.put(&download("9.0.0"), &slow, false);
     here.site.put(&download("9.5.0"), &fast, false);
     let (other, newer) = (Arc::downgrade(&here), release("9.5.0", &fast));
@@ -457,6 +459,8 @@ fn an_update_that_downloads_never_takes_the_place_of_a_newer_program_that_came_m
     });
     let done = here.update();
     assert!(done.status.success() && text(&done).contains("9.5.0, newer"), "{}", text(&done));
+    // This run installed nothing, so it tells no news.
+    assert!(!text(&done).contains("HIDDEN"), "{}", text(&done));
     assert_eq!(fs::read(here.installed()).expect("it"), fast);
 }
 
@@ -936,6 +940,42 @@ fn a_look_installs_nothing_and_a_take_installs_what_the_look_found() {
     let terminal = here.update();
     let said = text(&terminal);
     assert!(said.lines().any(|line| line == "of the agent: plugin update pulsar@lucazzola") && !said.contains("said:"), "{said}");
+}
+
+#[test]
+fn a_look_ends_with_the_command_of_the_agent_and_not_with_what_it_leaves_behind() {
+    let here = Here::installed_here();
+    // Much more than a pipe holds, a last line with no end, and a program that stays and writes on.
+    program(
+        &here.path("bin/claude"),
+        b"#!/bin/sh\n(i=0; while [ $i -lt 200 ]; do sleep 0.1; echo late; i=$((i+1)); done) &\nseq 1 30000\nprintf 'the last'\n",
+    );
+    here.offers("9.0.0");
+    let begin = Instant::now();
+    let done = here.look_and_take(None);
+    let (said, took) = (text(&done), begin.elapsed());
+    assert!(done.status.success() && took < Duration::from_secs(15), "{took:?}");
+    let words: Vec<&str> = said.lines().filter_map(|line| line.strip_prefix("said: ")).filter(|word| *word != "late").collect();
+    // Each of the two commands wrote the same.
+    let once: Vec<String> = (1..=30000).map(|at| at.to_string()).chain(["the last".to_string()]).collect();
+    assert!(words == [once.clone(), once].concat(), "{} lines, the last is {:?}", words.len(), words.last());
+}
+
+#[test]
+fn the_news_comes_also_when_the_link_for_a_terminal_fails_after_the_install() {
+    let here = Here::installed_here();
+    let folder = here.path("home/.local/bin");
+    fs::remove_dir_all(&folder).expect("the folder of the link");
+    fs::write(&folder, "a plain file").expect("a file in its place");
+    here.offers("9.0.0");
+    here.changelog("9.0.0", "## 9.0.0\n\n- A new thing.\n");
+    let done = here.update();
+    let said = text(&done);
+    assert!(!done.status.success(), "{said}");
+    assert_eq!(fs::read(here.installed()).expect("it"), says("9.0.0"));
+    assert_eq!(told(&done), [format!("new since {MY_VERSION}:"), "- A new thing.".to_string()], "{said}");
+    // The fault stays the last thing that a person reads.
+    assert!(said.find("- A new thing.").expect("the news") < said.find("File exists").expect("the fault"), "{said}");
 }
 
 #[test]

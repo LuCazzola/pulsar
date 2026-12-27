@@ -9,11 +9,14 @@
 //! `<state>/bin/before` names the version that was installed before, for the way back. It can be the program in Python.
 use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, Read, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
+
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use rustix::io::{Errno, ioctl_fionread};
 
 use crate::computer::variable;
 use crate::programs::end_of;
@@ -138,7 +141,7 @@ fn install_found(computer: &Computer, found: &Look, fetch: Fetch) -> Result<()> 
     let here = present(computer);
     match &found.release {
         Some(release) => {
-            let installed = install_release(computer, release, &here, fetch).map_err(|fault| {
+            let cut = |fault: Fault| {
                 let plugin = &release.version;
                 if *plugin <= here {
                     return fault;
@@ -146,10 +149,14 @@ fn install_found(computer: &Computer, found: &Look, fetch: Fetch) -> Result<()> 
                 Fault::new(format!(
                     "{fault}\nthe plugin is {plugin} now and the program is still {here}: run `pulsar update` again, which finishes it"
                 ))
-            })?;
+            };
+            let installed = install_release(computer, release, &here, fetch).map_err(cut)?;
+            let linked = link_for_terminal(computer);
+            // Whatever became of the link: the next update finds this program installed, and would tell nothing.
             if installed {
                 found.news.iter().for_each(|line| computer.tell(line));
             }
+            linked.map_err(cut)?;
         }
         None => computer.tell(format!("no plugin here names a release of the owner that is newer than {here}: it stays")),
     }
@@ -157,15 +164,51 @@ fn install_found(computer: &Computer, found: &Look, fetch: Fetch) -> Result<()> 
 }
 
 /// Run a command of the coding agent, and give the caller each line that it writes, to either output, in their order. It
-/// gets no input: nobody sees a question of it to answer.
+/// gets no input: nobody sees a question of it to answer. The end of the command ends the wait: a program that it leaves
+/// behind holds the pipe open, so nobody waits for the pipe's end.
 fn heard(command: &mut Command, said: &mut dyn FnMut(&str)) -> io::Result<ExitStatus> {
-    let (read, write) = io::pipe()?;
+    let (mut read, write) = io::pipe()?;
     command.stdin(Stdio::null()).stdout(write.try_clone()?).stderr(write);
     let mut child = command.spawn()?;
     // The command holds the writing end until it gets another one, and until then the reading has no end.
     command.stdout(Stdio::null()).stderr(Stdio::null());
-    for line in BufReader::new(read).split(b'\n') {
-        said(&String::from_utf8_lossy(&line?));
+    let (mut line, mut bytes) = (Vec::new(), [0; 4096]);
+    loop {
+        let ended = child.try_wait()?;
+        // Take what is in the pipe now and no more, so one that writes on holds nothing up. After the end of the command,
+        // that is all that it wrote.
+        let mut waiting = ioctl_fionread(&read)?;
+        while waiting > 0 {
+            let most = usize::try_from(waiting).map_or(bytes.len(), |waiting| waiting.min(bytes.len()));
+            let count = read.read(&mut bytes[..most])?;
+            if count == 0 {
+                break;
+            }
+            waiting = waiting.saturating_sub(count as u64);
+            for part in bytes[..count].split_inclusive(|byte| *byte == b'\n') {
+                line.extend_from_slice(part);
+                if line.pop_if(|byte| *byte == b'\n').is_some() {
+                    said(&String::from_utf8_lossy(&line));
+                    line.clear();
+                }
+            }
+        }
+        if ended.is_some() {
+            break;
+        }
+        // Wake for the next words, or soon, to see whether the command ended.
+        let mut on = [PollFd::new(&read, PollFlags::IN)];
+        match poll(&mut on, Timespec::try_from(Duration::from_millis(10)).ok().as_ref()) {
+            Ok(_) | Err(Errno::INTR) => {}
+            Err(error) => return Err(error.into()),
+        }
+        // Nobody can write any more, and nothing is left to read: only the end of the command is to come.
+        if on[0].revents().contains(PollFlags::HUP) && ioctl_fionread(&read)? == 0 {
+            break;
+        }
+    }
+    if !line.is_empty() {
+        said(&String::from_utf8_lossy(&line));
     }
     child.wait()
 }
@@ -220,7 +263,6 @@ fn install_release(computer: &Computer, release: &Release, here: &Version, fetch
             }
         }
     }
-    link_for_terminal(computer)?;
     Ok(now)
 }
 
