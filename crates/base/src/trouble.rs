@@ -93,6 +93,12 @@ pub fn news_of(computer: &Computer, repo: &str) -> BTreeMap<String, String> {
     news.filter_map(|(key, one)| Some((one["text"].as_str()?.to_string(), key))).collect()
 }
 
+/// Whether the notes of a repository can be read. The other functions here take damaged ones as none, so whoever would
+/// say that nothing is wrong asks this too.
+pub fn readable(computer: &Computer, repo: &str) -> Result<()> {
+    files::object(&file(computer, repo)).map(drop)
+}
+
 /// The text that is noted under one key, "" for none.
 pub fn under(computer: &Computer, repo: &str, key: &str) -> String {
     let all = files::note(&file(computer, repo));
