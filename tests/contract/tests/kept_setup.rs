@@ -681,6 +681,17 @@ fn a_second_computer_shows_what_its_yes_accepts() {
     assert_eq!((yes.code, accepted.exists(), has_timers(&world)), (Some(0), true, true), "{yes:?}");
 }
 
+/// The line of the next step is of `pulsar install` alone: the setup goes on by itself.
+#[test]
+fn the_install_inside_a_setup_says_no_next_step() {
+    let world = world!().before_setup();
+    let installed = world.path("state/bin/pulsar");
+    assert!(!installed.exists(), "there is nothing for the setup to install");
+    let ran = world.at_terminal(&["setup"], "y\n");
+    assert!(installed.is_file(), "the setup installed nothing: {ran:?}");
+    assert!(!ran.out.contains("your app menu") && !ran.out.contains("folder of your repository"), "{ran:?}");
+}
+
 #[test]
 fn an_install_off_the_path_gives_the_line_that_repairs_it() {
     let mut world = world!();
