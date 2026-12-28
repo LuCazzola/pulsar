@@ -989,6 +989,28 @@ describe('the control page', {concurrency: 6, timeout: 120e3}, () => {
     assert.deepEqual(page.errors, []);
   });
 
+  it('what a question is about reads at 320 and at 1440 pixels, by day and by night', async t => {
+    const page = await signed(t, {github: new GitHub(state({asks: [{...question, matter: 'protected'}]}))});
+    await page.says('Needs a file that only you change');
+    for (const width of [320, 1440]) {
+      await page.call('Emulation.setDeviceMetricsOverride', {width, height: 800, deviceScaleFactor: 1, mobile: width < 500});
+      for (const scheme of ['light', 'dark']) {
+        await page.call('Emulation.setEmulatedMedia', {features: [{name: 'prefers-color-scheme', value: scheme}]});
+        assert.ok(await page.js(`matchMedia('(prefers-color-scheme: ${scheme})').matches`));
+        // On the screen, not cut, and with the contrast that WCAG asks for against the colour behind it.
+        const [shown, inside, ratio] = await page.js(`{const light = rgb => rgb.match(/[0-9.]+/g).slice(0, 3).map(v => v / 255).map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+          const tag = document.querySelector('article.one .tag'), r = tag.getBoundingClientRect();
+          let under = tag;
+          while (under && getComputedStyle(under).backgroundColor === 'rgba(0, 0, 0, 0)') under = under.parentElement;
+          const [one, other] = [getComputedStyle(tag).color, getComputedStyle(under ?? document.body).backgroundColor].map(light);
+          [r.width > 0 && r.height > 0, r.left >= -0.5 && r.right <= ${width}.5 && tag.scrollWidth <= tag.clientWidth + 1, (Math.max(one, other) + 0.05) / (Math.min(one, other) + 0.05)];}`);
+        assert.ok(shown && inside, `not to read at ${width} pixels, ${scheme}`);
+        assert.ok(ratio >= 4.5, `too faint at ${width} pixels, ${scheme}: ${ratio}`);
+      }
+    }
+    assert.deepEqual(page.errors, []);
+  });
+
   it('a goal with long branch names reads at 320 pixels, in the list and on its page with the form open', async t => {
     const long = `agents/pulsar/${'longbranch'.repeat(9)}`, url = 'https://github.com/me/app/pull/1';
     const way = {branch: long, next: 'agents/pulsar/main', main: 'main', usual: 'agents/pulsar/main', ask: 'goal done', set_branch: long, set_next: '', ahead: 2, changes: [{number: 1, title: 'x'.repeat(90), url}], fault: ''};
@@ -1022,6 +1044,16 @@ describe('the control page', {concurrency: 6, timeout: 120e3}, () => {
     const read = await inPage(page, 'logic', `const way = ${JSON.stringify({...way, branch: 'agents/pulsar/night', next: 'agents/pulsar/main', set_branch: 'agents/pulsar/night'})};
       return m.ahead({milestones: [{number: 7, way}], asks: [], constellations: [], computers: [], talks: [], jobs: []}, [{phase: 'sent', body: {do: 'milestone-way', number: 7, branch: '', next: '', ask: 'goal done'}}]).milestones[0].way;`);
     assert.deepEqual([read.branch, read.next], ['agents/pulsar/main', 'main']);
+  });
+
+  it('each question says in words what it is about, and one of an older pulsar says nothing', async t => {
+    const words = {work: 'A choice about the work', protected: 'Needs a file that only you change', fact: 'Asks for what you know', danger: 'Only you can decide'};
+    const said = `document.querySelector('article.one .tag')?.textContent ?? ''`;
+    for (const [matter, expected] of [...Object.entries(words), [undefined, ''], ['constructor', ''], ['<b>work</b>', '']]) {
+      const page = await signed(t, {github: new GitHub(state({asks: [{...question, matter}]}))});
+      await page.says('May we?');
+      assert.equal(await page.js(said), expected, `${matter}`);
+    }
   });
 
   it('an answer leaves as one request, with the id of its question', async t => {

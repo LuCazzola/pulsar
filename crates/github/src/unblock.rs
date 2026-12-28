@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 use crate::data::{Comment, Issue};
 use crate::labels::Labels;
+use crate::order::{KEPT, is_ordered_wait};
 use crate::records::{blockers, ends_a_block};
 use crate::writers::comments_of;
 use crate::{Asks, Gh, Policy, Runner};
@@ -57,6 +58,8 @@ pub enum Waiting<'a> {
     All,
     /// Those that waited for one of these, which are closed: a merge just ended them, so GitHub is not asked again.
     For(&'a BTreeSet<u64>),
+    /// Those that a person ordered: the runner frees them after each pass, also when somebody closed the first one by hand.
+    Ordered,
 }
 
 pub fn unblock(computer: &Computer, gh: &Gh, policy: &Policy) -> Result<()> {
@@ -143,8 +146,8 @@ pub fn release(
         }
         let comments = github.comments_to_believe(policy, issue.number)?;
         // Blocked by hand with no blocker named, a person releases it. The watcher of a job releases one of a job.
-        let (by, was) = match waits_for(&comments, policy) {
-            Ok((_, (Some(by), was))) => (by, was),
+        let (by, was, ordered) = match waits_for(&comments, policy) {
+            Ok((comment, (Some(by), was))) => (by, was, is_ordered_wait(comment, policy)),
             Ok((_, (None, _))) => continue,
             Err(why) => {
                 unread.push((issue.number, why));
@@ -155,6 +158,8 @@ pub fn release(
             Waiting::All => None,
             Waiting::For(ended) if by.iter().any(|one| ended.contains(one)) => Some(*ended),
             Waiting::For(_) => continue,
+            Waiting::Ordered if ordered => None,
+            Waiting::Ordered => continue,
         };
         match blockers_are(github, policy, &by, ended)? {
             Blockers::Ended => {}
@@ -164,7 +169,12 @@ pub fn release(
                 continue;
             }
         }
-        let back = if QUEUE.contains(&was.as_str()) { "ready-for-agent" } else { "needs-triage" };
+        // A person's order gives back the very state. Each other wait ends as it did before.
+        let back = match KEPT.iter().find(|state| ordered && **state == was) {
+            Some(state) => *state,
+            None if QUEUE.contains(&was.as_str()) => "ready-for-agent",
+            None => "needs-triage",
+        };
         let path = format!("/issues/{}", issue.number);
         github.patch(&path, &json!({"labels": labels.moved(&issue.label_names(), back)}))?;
         let named: Vec<String> = by.iter().map(|number| format!("#{number}")).collect();
@@ -172,6 +182,11 @@ pub fn release(
         freed(issue.number, back, &by);
     }
     Ok(unread)
+}
+
+/// Whether this task still holds what waits for it: it is open, or only a stranger closed it.
+pub(crate) fn stands_open(github: &impl Frees, policy: &Policy, number: u64) -> Result<bool> {
+    Ok(!matches!(blockers_are(github, policy, &[number], None)?, Blockers::Ended))
 }
 
 /// What `records::blockers` reads out of a comment: the issues, or None for a job, and the state from before.

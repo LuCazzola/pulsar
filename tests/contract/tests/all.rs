@@ -29,6 +29,7 @@ mod kept_teams;
 mod killed;
 mod limits;
 mod loops;
+mod order;
 mod overview;
 mod page;
 mod page_live;

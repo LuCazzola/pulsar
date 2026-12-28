@@ -153,6 +153,7 @@ In a terminal, in the repo's folder. `pulsar --help` lists the rest.
 | `pulsar team save <file>`, `take <file>` | Puts your own agents, teams and methods in one file for a colleague; takes theirs, after you read it |
 | `pulsar account` | The account of the sessions; what they cost today and in 7 days, and until when a usage limit holds |
 | `pulsar run <id>`, `pulsar logs <id>` | Starts a constellation now; shows its last sessions |
+| `pulsar order <task> <first>`, `--undo` | Says which of two tasks goes first. The other one waits, with its open change |
 | `pulsar tell <squad> <task> <text>` | Tells a squad that works one thing about a task. It hears it before its next step |
 | `pulsar told`, `told --back <id>` | What you told the squads and still holds; takes one back |
 | `pulsar pause`, `pulsar resume` | Stops and restarts every agent of the repo |

@@ -20,7 +20,10 @@ use crate::writers::comments_of;
 use crate::writing::{self, is_one_line};
 use crate::{Gh, Policy, Session};
 
+mod matter;
 mod round;
+
+pub use matter::{Matter, matter};
 
 /// What the runner answers to `calls` when it sends a message of its own.
 pub const MESSAGES: &str = "messages";

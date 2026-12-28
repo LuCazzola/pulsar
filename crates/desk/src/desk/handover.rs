@@ -4,12 +4,15 @@
 //! own. The verdicts that sent the work back move there, so the rounds go on: the commits are the same, and so is what a
 //! verdict posted on them.
 //!
+//! An approval names its pull request, so it cannot move. The new branch gets a commit that changes no file, which no
+//! verdict was posted on: the new pull request gets a review of its own.
+//!
 //! Each step looks at GitHub first, and the old branch goes last. So a stop anywhere loses nothing, and the same act again
 //! finishes it.
 use base::{Fault, Result, fail};
 use github::Asks;
 use github::data::{Comment, Issue, Pull};
-use github::reviews::sent_back_mark;
+use github::reviews::{is_approved, sent_back_mark};
 use github::trust::Whose;
 use github::writing::calls_nobody;
 use guard::trust::Standing;
@@ -109,16 +112,25 @@ fn moved(now: &Now, locks: &mut Locks, task: &Handover) -> Result<Vec<String>> {
 
     let commits = Commits::with(now.hands.tray()?, &now.clone)?;
     let (sha, at) = (now.tip(old), commits.tip(&new));
-    let push = |sha: &str, was: &str| commits.tray.push(sha, &format!("refs/heads/{new}"), was).map_err(|why| not_pushed(&new, why));
-    if at.is_empty() {
-        // A branch without a pull request stops others only while its last commit is young, so it gets a young one.
-        let start = if before.is_some() { sha.clone() } else { emptied(now, &commits, &sha, task, agent)? };
-        push(&start, "")?;
-    } else if !commits.contains(&at, &sha) {
-        if !commits.contains(&sha, &at) {
+    let approved = match before {
+        Some(pull) => is_approved(github, &now.policy, &sha, pull.number, &pull.base.branch)?,
+        None => false,
+    };
+    let mut head = at.clone();
+    if at.is_empty() || !commits.contains(&at, &sha) {
+        // An earlier try's empty commit on an older one of `old` holds no work, so it gives way.
+        if !at.is_empty() && !commits.contains(&sha, &at) && !is_empty_of(&commits, &at, &sha, issue, agent) {
             return fail(format!("`{new}` and `{old}` each have commits that the other one lacks: nothing was moved"));
         }
-        push(&sha, &at)?; // the old squad went on after a stop
+        head.clone_from(&sha); // the branch is new, or the old squad went on after a stop
+    }
+    // A branch without a pull request stops others only while its last commit is young, so it gets a young one. An
+    // approved commit gets one too: it has the status of the old pull request, so no reviewer would read the new one.
+    if head == sha && (approved || (at.is_empty() && before.is_none())) {
+        head = emptied(now, &commits, &sha, task, agent)?;
+    }
+    if head != at {
+        commits.tray.push(&head, &format!("refs/heads/{new}"), &at).map_err(|why| not_pushed(&new, why))?;
     }
 
     let mut lines = Vec::new();
@@ -130,6 +142,10 @@ fn moved(now: &Now, locks: &mut Locks, task: &Handover) -> Result<Vec<String>> {
         labelled(now, before.number, number)?;
         carried(now, before.number, number)?;
         lines.push(format!("#{number} takes the place of #{}", before.number));
+        if approved {
+            let why = format!("the approval of #{} counts for that pull request alone", before.number);
+            lines.push(format!("the approved work is reviewed again, because {why}"));
+        }
     }
     told(now, task, old, &new, &sha, agent)?;
     if let Some(before) = before {
@@ -147,11 +163,24 @@ fn moved(now: &Now, locks: &mut Locks, task: &Handover) -> Result<Vec<String>> {
     Ok(lines)
 }
 
+/// The message of the commit that [`emptied`] makes.
+fn handing(issue: u64, agent: &str) -> String {
+    format!("chore: hand #{issue} over to {agent}")
+}
+
+/// Whether `commit` is one that [`emptied`] made for this task, on a commit that `sha` has.
+fn is_empty_of(commits: &Commits, commit: &str, sha: &str, issue: u64, agent: &str) -> bool {
+    let read = |args: &[&str]| commits.tray.said(args).text();
+    let tree = |of: &str| read(&["rev-parse", "-q", "--verify", &format!("{of}^{{tree}}")]);
+    let parent = format!("{commit}^");
+    read(&["log", "-1", "--format=%s", commit]) == handing(issue, agent) && tree(commit) == tree(&parent) && commits.contains(sha, &parent)
+}
+
 /// A commit of the agents' app on `sha` that changes no file.
 fn emptied(now: &Now, commits: &Commits, sha: &str, task: &Handover, agent: &str) -> Result<String> {
     let bot = &now.project.bot;
     let (name, email) = (format!("user.name={}", bot.login), format!("user.email={}", bot.email));
-    let message = format!("chore: hand #{} over to {agent}", task.issue);
+    let message = handing(task.issue, agent);
     commits.tray.git(&["-c", &name, "-c", &email, "commit-tree", "-p", sha, "-m", &message, &format!("{sha}^{{tree}}")])
 }
 

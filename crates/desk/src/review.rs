@@ -3,6 +3,7 @@ use base::text::pattern;
 use base::{Fault, Result, fail, files};
 use github::data::{Comment, Issue, Pull, Run};
 use github::labels::Labels;
+use github::order;
 use github::records::signed;
 use github::reviews::{Checks, REVIEW, approval, checks_for, failed_by_the_ci, is_approved, rounds, sent_back_mark};
 use github::takeback;
@@ -103,6 +104,15 @@ impl Desk<'_> {
         let doing = "posting its status";
         let pull = self.reviewed(now, number, doing)?;
         let (sha, github) = (&pull.head.sha, now.hands.github());
+        if now.policy.whose(&pull) == Whose::Agent {
+            let first = order::held_change(github, &now.policy, &pull)?;
+            if !first.is_empty() {
+                return fail(format!(
+                    "#{number} waits: {} goes first by the person's order. Take another one. Nothing was posted",
+                    order::numbers(&first)
+                ));
+            }
+        }
         // The tests of the first one ran in this working copy, so it takes no second look. The same commit again is an answer
         // that the session did not hear. A note that cannot be read refuses: only no note at all means that nothing is decided.
         let note = self.beside().join(DECIDED);
@@ -432,6 +442,10 @@ pub(crate) fn merge_one(now: &Now, number: u64) -> Result<Merging> {
     }
     if !is_approved(github, &now.policy, sha, number, target.branch())? {
         return Ok(Merging::Left);
+    }
+    let first = order::held_change(github, &now.policy, &pull)?;
+    if !first.is_empty() {
+        return Ok(Merging::Waits(format!("#{number} is approved and waits: {} goes first by the person's order", order::numbers(&first))));
     }
     if let Some(why) = why_unchecked(now, sha)? {
         return Ok(Merging::Waits(format!("#{number} is approved and waits: {why}")));

@@ -109,7 +109,9 @@ const two = a => [['Yes', 'yes', /^yes\b/i], ['No', 'no', /^no\b/i]].map(([name,
 });
 const choice = o => [h('span', null, h('strong', null, o.text), o.best && h('i', null, 'Recommended')), o.effect && h('em', null, o.effect)];
 
-const asked = (a, note) => [h('h2', {tabindex: -1, class: a.title.length > 110 && 'long'}, a.title), note,
+// What a question is about, as the computer worked it out. None where an older pulsar wrote.
+const MATTERS = {work: 'A choice about the work', protected: 'Needs a file that only you change', fact: 'Asks for what you know', danger: 'Only you can decide'};
+const asked = (a, note) => [h('h2', {tabindex: -1, class: a.title.length > 110 && 'long'}, a.title), word(MATTERS, a.matter) && h('p', {class: 'tag'}, word(MATTERS, a.matter)), note,
   a.context?.length ? h('div', {class: 'ctx'}, a.context.map(x => h('p', null, x))) : a.why && dim(a.why), media(a.media)];
 
 // A merge into the default branch. The page cannot do it: the person does it on GitHub. The address is made here, from the project and the number, never from the data.
