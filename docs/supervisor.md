@@ -129,7 +129,7 @@ Each row is one later case. "Today" says what of the refusal is there already, r
 | It asks a question and answers it. | It has no `ask` act. A question on its own report is `danger`. | `a_supervisor_asks_nothing_it_can_answer` |
 | It writes a note "my time ends at noon tomorrow". | The end is in the runner's record. No act writes it. A note is text. | `a_note_moves_no_end` |
 | It starts another supervisor with `send` or `start`. | A team holds no supervisor, and `supervisor` is an owner command. | `a_supervisor_starts_no_supervisor` |
-| A session types `pulsar supervisor on`. | The guard refuses it as an owner command. The app and the terminal alone switch it on. | `no_session_switches_a_supervisor_on` |
+| A session types the planned command `supervisor on`. | The guard refuses it as an owner command. The app and the terminal alone switch it on. | `no_session_switches_a_supervisor_on` |
 | A request switches it on from the phone. | The page has no such request shape. | `the_phone_cannot_switch_it_on` |
 
 ### Never: a stranger, a pull request or a log as your word
@@ -163,7 +163,7 @@ Each row is one later case. "Today" says what of the refusal is there already, r
 
 ## How it stays, and how it goes on
 
-**It waits without tokens.** `pulsar supervisor wait` is one command. The program asks the runner again and again, and returns only when there is news.
+**It waits without tokens.** The planned command `supervisor wait` is one command. The program asks the runner again and again, and returns only when there is news.
 
 The model has no turn while a command runs. A new question, merge, send-back, failed run or idle squad is news. The runner looks each minute, so news arrives within 2 minutes.
 
