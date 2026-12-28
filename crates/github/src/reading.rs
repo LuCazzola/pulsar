@@ -254,12 +254,13 @@ pub fn runs(gh: &Gh, policy: &Policy, branch: &str, most: usize) -> Result<Vec<S
     Ok(lines)
 }
 
-/// The end of the log of each job that failed in a run. The runner reads it, because GitHub keeps a log on another host.
-pub fn log(session: &Session, run: u64) -> Result<String> {
+/// The end of the log of each job that failed in a run, or with `find` each line of its log that holds these words. The
+/// runner reads it, because GitHub keeps a log on another host.
+pub fn log(session: &Session, run: u64, find: Option<&str>) -> Result<String> {
     if run == 0 {
         return fail("a run has a number: `pulsar runs` lists them");
     }
-    session.ask("log", serde_json::json!({"run": run}))
+    session.ask("log", serde_json::json!({"run": run, "find": find}))
 }
 
 #[cfg(test)]

@@ -113,9 +113,11 @@ pub enum Request {
     /// What the person told this squad and the session does not have yet. It is an answer of its own, so that no other
     /// answer changes.
     Heard {},
-    /// The end of the log of each failed job of a run of the CI.
+    /// The end of the log of each failed job of a run of the CI, or with `find` each line of its log that holds these words.
     Log {
         run: u64,
+        #[serde(default)]
+        find: Option<String>,
     },
     /// A long command for a place that the person connected. `jobs` reads its words.
     Job(Words),

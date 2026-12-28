@@ -176,6 +176,9 @@ pub enum Command {
         /// The end of the log of each job that failed in this run (for an agent session)
         #[arg(long, value_name = "ID")]
         log: Option<u64>,
+        /// Each line of the log of that run that holds these words, also when it passed
+        #[arg(long, value_name = "WORDS", requires = "log", allow_hyphen_values = true)]
+        find: Option<String>,
     },
     /// Post a session's comment on an issue or pull request
     Record {
@@ -502,8 +505,8 @@ fn done(computer: &Computer, command: Command) -> Result<()> {
                 tell_all(computer, &board.lines());
             }
         }
-        Command::Runs { log: Some(run), .. } => computer.tell(reading::log(&Session::needed("runs --log")?, run)?),
-        Command::Runs { branch, limit, log: None } => {
+        Command::Runs { log: Some(run), find, .. } => computer.tell(reading::log(&Session::needed("runs --log")?, run, find.as_deref())?),
+        Command::Runs { branch, limit, log: None, .. } => {
             let lines = policy(Session::here()?.as_ref()).and_then(|policy| reading::runs(&gh, &policy, &branch, limit));
             tell_all(computer, &lines.map_err(after("could not read the runs of the CI".into()))?);
         }

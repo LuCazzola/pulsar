@@ -1,5 +1,7 @@
 //! What a session decides about the work of others: a verdict, a merge, and the points against a result.
-use base::text::pattern;
+use std::time::{Duration, Instant};
+
+use base::text::{cut, pattern, plain_line};
 use base::{Fault, Result, fail, files};
 use github::data::{Comment, Issue, Pull, Run};
 use github::labels::Labels;
@@ -29,6 +31,15 @@ use crate::{Desk, Name};
 
 /// A second try after a cut line comes soon.
 const AGAIN_SECONDS: i64 = 3600;
+/// What `--find` takes and gives: the signs of its words, the lines of an answer, the signs of a line and the jobs of a run.
+const FIND_SIGNS: usize = 200;
+const FOUND_LINES: usize = 50;
+const LINE_SIGNS: usize = 400;
+const SEARCHED_JOBS: usize = 20;
+/// After this time a search starts no further log. One call may take 30 seconds more, and a session waits 240 for its answer.
+const SEARCH_TIME: Duration = Duration::from_secs(120);
+/// Where `Api::log` stops to read. A text of this length is taken as cut.
+const LOG_READ: usize = 20_000_000;
 const HOW_TO_NAME_THE_FAILURE: &str = "security work is listed here, so a send-back names what fails, in a line of its own: \
     `Fails: <the number of a line under \"Attack cases\", or several, such as 1, 2>`, `Fails: check <the first words of an acceptance check>`, or \
     `Fails: the last release refused <what>`. A new form of attack that was open before is a ticket. Nothing was posted";
@@ -318,33 +329,44 @@ impl Desk<'_> {
         Ok(format!("commented on #{number}"))
     }
 
-    /// The end of the log of each job that failed in a run. The log lies on another host, which no session reaches.
-    pub(crate) fn log(&mut self, now: &Now, run: u64) -> Result<String> {
-        #[derive(Deserialize)]
-        struct Job {
-            id: u64,
-            name: String,
-            conclusion: Option<String>,
-        }
+    /// The end of the log of each job that failed in a run, or each line of its log that holds the words `find`. The log
+    /// lies on another host, which no session reaches.
+    pub(crate) fn log(&mut self, now: &Now, run: u64, find: Option<&str>) -> Result<String> {
         let github = now.hands.github();
         let about: Run = github.get(&format!("/actions/runs/{run}"))?;
         if !reading::is_own(&about, &now.policy) {
             return fail("this run is of a fork or another repository, so its log is anybody's text: leave it");
         }
+        if let Some(words) = find {
+            if words.trim().is_empty() {
+                return fail("`--find` needs some words");
+            }
+            if words.contains(['\n', '\r', '\u{2028}', '\u{2029}']) {
+                return fail("`--find` takes words on one line");
+            }
+            if words.chars().count() > FIND_SIGNS {
+                return fail(format!("`--find` takes {FIND_SIGNS} signs at most"));
+            }
+        }
         let mut jobs: Vec<Job> = github.all_under(&format!("/actions/runs/{run}/jobs"), "jobs")?;
+        if let Some(words) = find {
+            let finished = about.status.as_deref() == Some("completed");
+            return Ok(search(|job| github.log(job), jobs, finished, words, SEARCH_TIME));
+        }
         jobs.retain(|job| matches!(job.conclusion.as_deref(), Some("failure" | "timed_out")));
         let mut out = Vec::new();
         for job in jobs.iter().take(5) {
-            let text = github.log(job.id)?;
-            let text = pattern(r"\x1b\[[0-9;]*[A-Za-z]").replace_all(&text, "");
-            let time = pattern(r"^\S+Z ");
-            let lines: Vec<String> = text.lines().map(|line| time.replace(line, "").chars().take(400).collect()).collect();
+            let lines: Vec<String> = log_lines(&github.log(job.id)?).map(|line| line.chars().take(LINE_SIGNS).collect()).collect();
             out.push(format!("=== {}: {}", job.name, job.conclusion.as_deref().unwrap_or("")));
             out.extend(lines[lines.len().saturating_sub(150)..].iter().cloned());
         }
         if out.is_empty() {
             let state = about.conclusion.or(about.status).unwrap_or_else(|| "not known".into());
-            return Ok(format!("no job of this run failed: it is {state}"));
+            let how = match state.as_str() {
+                "success" => format!(". `pulsar runs --log {run} --find \"<words>\"` gives the lines of its log that hold these words"),
+                _ => String::new(),
+            };
+            return Ok(format!("no job of this run failed: it is {state}{how}"));
         }
         Ok(out.join("\n"))
     }
@@ -491,4 +513,144 @@ fn weak_points(text: &str) -> Vec<String> {
         .map(|found| found[1].to_string())
         .filter(|point| !point.contains(|sign: char| sign == '`' || sign.is_ascii_digit()));
     weak.map(|point| point.chars().take(80).collect()).take(3).collect()
+}
+
+#[derive(Deserialize)]
+struct Job {
+    id: u64,
+    name: String,
+    status: Option<String>,
+    conclusion: Option<String>,
+}
+
+/// The lines of a job's log, without the colours and the time at the start.
+fn log_lines(text: &str) -> impl Iterator<Item = String> {
+    let text = pattern(r"\x1b\[[0-9;]*[A-Za-z]").replace_all(text.trim_start_matches('\u{feff}'), "").into_owned();
+    let time = pattern(r"^\S+Z ");
+    let lines: Vec<String> = text.lines().map(|line| time.replace(line, "").into_owned()).collect();
+    lines.into_iter()
+}
+
+/// Each line that holds these words, under the name of its job, and what was not read. The words are plain text.
+fn search(log: impl Fn(u64) -> Result<String>, jobs: Vec<Job>, finished: bool, words: &str, most: Duration) -> String {
+    let words = plain_line(words).to_lowercase(); // as each line
+    let begun = Instant::now();
+    let [mut read, mut waits, mut long, mut lost, mut over, mut late] = [const { Vec::new() }; 6];
+    let (mut out, mut found) = (Vec::new(), 0);
+    for job in jobs {
+        if job.conclusion.as_deref() == Some("skipped") {
+            continue; // it ran nothing
+        }
+        let name = cut(&plain_line(&job.name), 100);
+        if job.status.as_deref() != Some("completed") {
+            waits.push(name);
+        } else if read.len() + lost.len() == SEARCHED_JOBS {
+            over.push(name);
+        } else if begun.elapsed() >= most {
+            late.push(name);
+        } else if let Ok(text) = log(job.id) {
+            if text.len() >= LOG_READ {
+                long.push(name.clone());
+            }
+            let mut head = Some(format!("=== {name}"));
+            for line in log_lines(&text).map(|line| plain_line(&line)).filter(|line| line.to_lowercase().contains(&words)) {
+                if found < FOUND_LINES {
+                    out.extend(head.take());
+                    out.push(line.chars().take(LINE_SIGNS).collect());
+                }
+                found += 1;
+            }
+            read.push(name);
+        } else {
+            lost.push(name);
+        }
+    }
+    let whole = finished && [&waits, &long, &lost, &over, &late].iter().all(|part| part.is_empty());
+    if found == 0 {
+        let of = if whole { "" } else { " of what was read" };
+        let names = if read.is_empty() { "nothing".into() } else { read.join(", ") };
+        out.push(format!("no line{of} holds these words. Read: {names}"));
+    }
+    if found > FOUND_LINES {
+        out.push(format!("{} more lines hold these words and are left out: more words narrow them", found - FOUND_LINES));
+    }
+    if !finished {
+        out.push("this run is not finished".into());
+    }
+    let notes = [
+        (waits, "not finished, so with no log yet"),
+        (long, "too long, so the rest was not read"),
+        (lost, "no log could be read"),
+        (over, "not read, after the first 20 jobs"),
+        (late, "not read, for the search took too long"),
+    ];
+    out.extend(notes.into_iter().filter(|(names, _)| !names.is_empty()).map(|(names, what)| format!("{what}: {}", names.join(", "))));
+    out.join("\n")
+}
+
+#[cfg(test)]
+mod search_tests {
+    use super::*;
+
+    fn job(id: u64, name: &str, conclusion: &str) -> Job {
+        Job { id, name: name.into(), status: Some("completed".into()), conclusion: Some(conclusion.into()) }
+    }
+
+    fn two() -> Vec<Job> {
+        vec![job(1, "gate", "success"), job(2, "page", "failure"), job(3, "nightly", "skipped")]
+    }
+
+    #[test]
+    fn each_line_comes_as_plain_text_under_its_job() {
+        let log = |id| match id {
+            1 => Ok("\u{feff}2026-12-28T10:00:00.1Z \u{1b}[32mThe page draws in 0.4 s\u{1b}[0m\r\nnothing else".into()),
+            2 => Ok("2026-12-28T10:00:00.2Z THE PAGE DRAWS\u{7}\u{200b} [a.b]".into()),
+            _ => fail("a skipped job has no log"),
+        };
+        assert_eq!(
+            search(log, two(), true, "page draws", SEARCH_TIME),
+            "=== gate\nThe page draws in 0.4 s\n=== page\nTHE PAGE DRAWS?? [a.b]"
+        );
+        assert_eq!(search(log, two(), true, "[A.B]", SEARCH_TIME), "=== page\nTHE PAGE DRAWS?? [a.b]");
+    }
+
+    #[test]
+    fn fifty_lines_of_400_signs_come_at_most_and_the_rest_is_counted() {
+        let many: String = (0..60).map(|line| format!("hit {line} {}\n", "x".repeat(500))).collect();
+        let said = search(|id| Ok(if id == 1 { many.clone() } else { "hit".into() }), two(), true, "hit", SEARCH_TIME);
+        let lines: Vec<&str> = said.lines().filter(|line| line.starts_with("hit ")).collect();
+        assert!(lines.len() == 50 && lines.iter().all(|line| line.chars().count() == 400), "{said}");
+        assert!(said.contains("11 more lines") && !said.contains("=== page"), "{said}");
+    }
+
+    #[test]
+    fn what_was_not_read_is_named_and_the_words_are_not_said_to_be_absent() {
+        let said = search(|id| if id == 1 { Ok("x".repeat(LOG_READ)) } else { fail("gone") }, two(), true, "hit", SEARCH_TIME);
+        assert_eq!(
+            said,
+            "no line of what was read holds these words. Read: gate\ntoo long, so the rest was not read: gate\nno log could be read: page"
+        );
+        let jobs: Vec<Job> = (1..=22).map(|id| job(id, &format!("job {id}"), "success")).collect();
+        let said = search(|_| Ok("x".into()), jobs, true, "hit", SEARCH_TIME);
+        assert!(said.contains("of what was read") && said.ends_with("not read, after the first 20 jobs: job 21, job 22"), "{said}");
+    }
+
+    #[test]
+    fn words_with_a_sign_that_cannot_be_seen_find_the_line_that_holds_them() {
+        let said = search(|_| Ok("time: 0.4\u{a0}s".into()), vec![job(1, "a", "success")], true, "0.4\u{a0}s", SEARCH_TIME);
+        assert_eq!(said, "=== a\ntime: 0.4?s");
+    }
+
+    #[test]
+    fn a_slow_search_starts_no_further_log_and_names_what_it_did_not_read() {
+        let slow = |_| {
+            std::thread::sleep(Duration::from_millis(60));
+            fail("GitHub could not be reached")
+        };
+        let said = search(slow, two(), true, "hit", Duration::from_millis(30));
+        assert_eq!(
+            said,
+            "no line of what was read holds these words. Read: nothing\nno log could be read: gate\nnot read, for the search took too long: page"
+        );
+    }
 }

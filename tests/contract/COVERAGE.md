@@ -44,7 +44,7 @@ One line for each command of `pulsar --help`, the hidden ones too, and for each 
 | `notebook` | `desk::a_question_is_answered_after_its_plan_and_one_challenge` |
 | `challenge` | `desk::a_question_is_answered_after_its_plan_and_one_challenge` |
 | `loop` | `loops::a_loop_keeps_a_better_try_on_the_branch_and_ends_by_a_stop_and_a_pause`, `loops::a_loop_whose_runs_are_jobs_goes_on_over_sessions`. The tries themselves, with a cut session, a refused write and a lost answer at each start of a job, have their cases in `crates/github/src/loops/tests.rs`, and the runner's answer in `crates/jobs/tests/asked.rs` |
-| `runs` | `desk::runs_show_no_title_and_nothing_of_a_fork` |
+| `runs` | `desk::runs_show_no_title_and_nothing_of_a_fork`, `desk_path::a_session_finds_a_line_in_the_log_of_a_run_that_passed` |
 | `merge` | `desk::a_merge_is_typed_by_the_reviewer`, `desk::an_approval_holds_for_one_commit_and_one_target`, `desk::an_approval_by_somebody_else_merges_nothing`, `desk::nothing_goes_to_github_in_a_pause` |
 | `drop` | `desk::a_branch_with_unmerged_work_is_not_dropped`, `desk::nothing_goes_to_github_in_a_pause` |
 | `ask` | `page::a_question_goes_to_the_page_and_its_answer_comes_back`, `page::one_more_round_is_asked_in_the_words_of_pulsar_alone` |
