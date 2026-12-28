@@ -1952,6 +1952,11 @@ fn the_week_of_a_goal_counts_each_merge_of_the_agents_and_no_other_in_a_bounded_
         "20260101-000003",
         &json!({"id": "demo-builder", "started": hours(-3.0), "ended": hours(-3.0), "outcome": "preflight-failed"}),
     );
+    // So did a start that found its work taken, or a pause.
+    for (run, outcome) in [("20260101-000004", "busy"), ("20260101-000005", "paused")] {
+        let record = json!({"id": "demo-builder", "started": hours(-3.0), "ended": hours(-3.0), "outcome": outcome});
+        kept(&page, "demo-builder", run, &record);
+    }
     // The run of a constellation sums its sessions, which have records of their own.
     kept(
         &page,

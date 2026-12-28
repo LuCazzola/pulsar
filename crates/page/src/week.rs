@@ -273,8 +273,8 @@ impl Cost {
     }
 }
 
-/// These end before the coding agent starts, so a record of theirs with no cost spent nothing.
-const NEVER_BEGAN: [&str; 3] = ["preflight-failed", "setup-failed", "budget"];
+/// A record with one of these ends and no cost is of a start that the coding agent never saw, so it spent nothing.
+const NEVER_BEGAN: [&str; 5] = ["preflight-failed", "setup-failed", "budget", "busy", "paused"];
 
 /// What the sessions of this computer cost in the last week: for each of the `goals`, and for no one of them, such as a
 /// review or a plan, which notes no task. A session with several tasks gives each the same part.
