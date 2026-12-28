@@ -387,6 +387,9 @@ impl Attempt<'_> {
         if let Some(pull) = self.start.asked_for {
             desk = desk.asked_for(pull);
         }
+        if let Some(task) = self.start.preference.only {
+            desk = desk.only(task);
+        }
         let scratch = Scratch::of(computer, repo, around, limits.scratch);
         let brought = scratch.clone();
         desk = desk.with_scratch(Box::new(move |task, reopened| brought.bring(task, reopened)));
@@ -495,7 +498,14 @@ impl Attempt<'_> {
         // A red target branch is repaired by one agent: the others of its line start nothing, since that is the only code work.
         let planned = match role {
             Role::Plan => desk.plan(),
-            Role::Code if mark_of(routine, &lines_of(computer, repo)).is_empty() && is_red(computer, &clone, routine) => desk.repair(),
+            // A run for one task repairs no red branch: it takes no other work.
+            Role::Code
+                if self.start.preference.only.is_none()
+                    && mark_of(routine, &lines_of(computer, repo)).is_empty()
+                    && is_red(computer, &clone, routine) =>
+            {
+                desk.repair()
+            }
             _ => Ok(()),
         };
         let held = match planned {

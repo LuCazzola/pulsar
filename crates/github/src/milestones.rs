@@ -252,6 +252,8 @@ pub struct Preference {
     pub order: Option<&'static str>,
     /// The preferred milestones, by title. `pulsar issues` lists their tasks first.
     pub names: Vec<String>,
+    /// The one task of a run that is for one task alone. The runner refuses each other one to its sessions.
+    pub only: Option<u64>,
 }
 
 impl Preference {
@@ -264,14 +266,14 @@ impl Preference {
                 "In this run the ranks and due dates of milestones and the numbers of issues set no order. {order} A red branch, review \
                  rounds, a cut session and `Prio:CRITICAL` keep their place."
             );
-            return Preference { words, order: Some(word), names: Vec::new() };
+            return Preference { words, order: Some(word), ..Preference::default() };
         }
         let words = format!(
             "The owner prefers progress on these milestones in this run: {}. They go before the ranking, and `pulsar issues` lists their \
              tasks first (see \"Preferences\" in the protocol). When they have nothing ready, take other work.",
             names.join("; ")
         );
-        Preference { words, order: None, names: names.iter().map(ToString::to_string).collect() }
+        Preference { words, names: names.iter().map(ToString::to_string).collect(), ..Preference::default() }
     }
 }
 

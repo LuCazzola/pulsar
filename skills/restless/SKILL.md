@@ -14,6 +14,7 @@ Arguments: $ARGUMENTS. First the constellation, then the hours (72 is fine), the
 - With no constellation named, list those of `pulsar status` with their descriptions, and ask which.
 - Match each milestone the user names to an open one (`gh api "repos/{owner}/{repo}/milestones?state=open" --jq '.[].title'`). Pass its exact title with `--prefer`, once for each. Say that it is a preference: the agents take other work when those have nothing ready.
 - A goal in free words goes in `--goal`.
+- When the user names one task alone, pass the number of its issue with `--task`, and no `--goal` or `--prefer`. The run takes no other task and ends with it.
 
 1. `pulsar list` must show the constellation. Otherwise run `pulsar sync .`. If it still is not there, its file is not on the default branch yet.
 2. Tell the user that the run uses the plan of their own sessions, so those may meet the limit. When the limit is spent, the run tries again after 5, 10, then every 15 minutes, and goes on where it stopped.
@@ -21,7 +22,7 @@ Arguments: $ARGUMENTS. First the constellation, then the hours (72 is fine), the
 
    ```bash
    systemd-run --user --unit "pulsar-restless-<repo>-<constellation>" --working-directory="$PWD" --setenv=PATH="$PATH" \
-     ~/.local/share/pulsar/bin/pulsar restless <constellation> --hours <hours> [--goal "<goal>"] [--prefer "<milestone title>" ...]
+     ~/.local/share/pulsar/bin/pulsar restless <constellation> --hours <hours> [--goal "<goal>"] [--prefer "<milestone title>" ...] [--task <number>]
    ```
 
 4. A constellation that runs already refuses a second start. When the user wants one more beside it, add `--another`, and give the unit a name of its own, such as `pulsar-restless-<repo>-<constellation>-2`. The copy tells its name, such as `dev-squad-b`, which `pulsar stop` takes.
