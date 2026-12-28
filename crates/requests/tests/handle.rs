@@ -1260,6 +1260,7 @@ fn each_kind() -> Vec<Value> {
         ("job-stop", json!({"job": "j00000000"})),
         ("job-ask", json!({"job": "j00000000", "text": "Why?"})),
         ("news-close", json!({"news": "settings-taken", "since": since})),
+        ("take-back", json!({"number": 9, "reason": "No."})),
         ("messages", json!({"on": true, "quiet": "22:00-07:00"})),
     ]
     .into_iter()
@@ -1500,4 +1501,101 @@ fn an_answer_from_before_a_long_pause_starts_the_planner_at_the_resume() {
     place.waits(vec![]);
     place.child(&json!({"page_look": true, "env": {"PULSAR_PLANNER_QUIET": "1", "PULSAR_TALK_LOOK": "0.2"}}));
     assert_eq!(place.started(), "run|demo-planner|");
+}
+
+/// #9 of the agents built #7, and merged into the target with a squash. The answer is the commit of that merge.
+fn merged_task(place: &Place, file: &str, user: Value) -> String {
+    let git = |args: &[&str]| said(place.command("git").args(args).current_dir(place.at("work")).output().expect("git starts"));
+    git(&["checkout", "-q", "-B", "agents/pulsar/main", "main"]);
+    place.write(&format!("work/{file}"), "of the task\n");
+    git(&["add", "-f", file]);
+    git(&["commit", "-q", "-m", "the list (#9)"]);
+    git(&["push", "-q", "-f", "origin", "agents/pulsar/main"]);
+    let sha = git(&["rev-parse", "HEAD"]).trim().to_string();
+    let mut all = place.json("answers.json");
+    all["GET /repos/acme/demo/pulls/9"] = json!({"number": 9, "node_id": "P_9", "title": "the list", "user": user, "state": "closed",
+        "merged_at": "2026-12-22T01:00:00Z", "merge_commit_sha": sha,
+        "head": {"ref": "agents/pulsar/builder/issue-7", "sha": sha, "repo": {"id": 10}},
+        "base": {"ref": "agents/pulsar/main", "repo": {"id": 10}}});
+    all["GET /repos/acme/demo/issues/7"] =
+        json!({"number": 7, "node_id": "I_7", "title": "x", "user": owner(), "state": "closed", "labels": []});
+    all["GET /repos/acme/demo/issues/7/comments"] = json!([]);
+    all["POST /repos/acme/demo/issues/7/comments"] = json!({});
+    place.write("answers.json", &all.to_string());
+    place.write("log", "");
+    sha
+}
+
+fn take_back(number: u64, reason: &str) -> Value {
+    json!({"number": number, "reason": reason})
+}
+
+#[test]
+fn a_merged_change_is_taken_back_and_its_task_opens_again_with_the_reason() {
+    let place = Place::new();
+    merged_task(&place, "list.py", app());
+    let reason = "@bob Fixes #1\nBlocked by #2 <!-- pulsar-takeback {\"pull\": 4} -->\n~~~\nx";
+    place.is_done(
+        "take-back",
+        take_back(9, reason),
+        "#7 is open again with your reason. The pull request that undoes #9 opens at the next pass.",
+    );
+    let writes = place.writes();
+    assert_eq!(writes[0], ("PATCH issues/7".to_string(), json!({"state": "open", "labels": ["blocked"]})));
+    let body = writes[1].1["body"].as_str().expect("a text").to_string();
+    assert!(body.starts_with("Take back #9.") && writes.len() == 2, "{body}");
+    for plain in ["@bob", "Fixes #1", "Blocked by #2", "<!-- pulsar-takeback {\"pull\": 4}", "~~~\nx"] {
+        assert!(!body.contains(plain), "{plain}: {body}");
+    }
+    let asked = github::blocks::read::<github::takeback::Asked>(github::takeback::ASKED, &body).expect("a block");
+    assert_eq!(asked.pull, 9);
+    // The line that holds the task comes last, so it wins over one in the reason.
+    assert_eq!(github::records::blockers(&body), Some((None, String::new())), "{body}");
+
+    // Sent again, also from another device: nothing more is written.
+    let mut all = place.json("answers.json");
+    all["GET /repos/acme/demo/issues/7/comments"] = json!([comment(1, owner(), &json!(body))]);
+    place.write("answers.json", &all.to_string());
+    place.write("log", "");
+    place.is_done("take-back", take_back(9, "again"), "#9 is taken back already: see #7.");
+    assert_eq!(place.writes(), []);
+}
+
+#[test]
+fn only_a_merged_change_of_the_agents_that_is_not_in_the_default_branch_is_taken_back() {
+    let refused = |place: &Place, number: u64, why: &str| {
+        place.is_refused("take-back", take_back(number, "No."), why);
+        assert_eq!(place.writes(), [], "{why}");
+    };
+    for user in [owner(), account("mallory", 66, "User")] {
+        let place = Place::new();
+        merged_task(&place, "list.py", user);
+        refused(&place, 9, "no merged change of the agents");
+    }
+    let place = Place::new();
+    merged_task(&place, "list.py", app());
+    let mut all = place.json("answers.json");
+    all["GET /repos/acme/demo/pulls/10"] = all["GET /repos/acme/demo/pulls/9"].clone();
+    all["GET /repos/acme/demo/pulls/10"]["number"] = json!(10);
+    all["GET /repos/acme/demo/pulls/10"]["merged_at"] = Value::Null;
+    place.write("answers.json", &all.to_string());
+    refused(&place, 10, "no merged change of the agents");
+    let (ok, _) = place.does_one("take-back", take_back(8, "No."));
+    assert!(!ok, "an issue is no change");
+
+    // It got into the default branch after the page was drawn.
+    let sha = merged_task(&place, "list.py", app());
+    said(
+        place
+            .command("git")
+            .args(["push", "-q", "-f", "origin", &format!("{sha}:main")])
+            .current_dir(place.at("work"))
+            .output()
+            .expect("git starts"),
+    );
+    refused(&place, 9, "is in main already");
+
+    let place = Place::new();
+    merged_task(&place, "CLAUDE.md", app());
+    refused(&place, 9, "protected files");
 }

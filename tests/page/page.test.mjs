@@ -495,6 +495,26 @@ function moreLocks() {
     assert.ok(marks.includes('Not this device'), `the request from elsewhere is not marked: ${marks}`);
   });
 
+  it('a merged change is taken back with two taps, and what stands on it is read before the second', async t => {
+    const item = (id, number, title) => ({id, title, text: 'x', state: 'merged', number, url: `https://github.com/me/app/pull/${number}`, media: null, say: []});
+    const merged = (number, back) => ({number, title: 'x', when: '2026-12-27T05:00:00Z', url: '', back});
+    const github = new GitHub(state({report: [{constellation: 'nightly', line: 'x', items: [item('pull-30', 30, 'The list'), item('pull-28', 28, 'In main')]}],
+      merged: [merged(30, {conflict: true, later: [{number: 31, title: 'Later one'}]}), merged(28, {shipped: true})]}));
+    const page = await signed(t, {github});
+    await tab(page, 'report');
+    await page.js(`document.querySelectorAll('.report details').forEach(d => { d.open = true; }); 1`);
+    // One that is in the default branch leads to GitHub, and has no button.
+    assert.equal(await page.js(`document.querySelectorAll('button[aria-label^="Take it back"]').length`), 1);
+    await page.says('Take it back on GitHub');
+    await page.press('Take it back: The list');
+    await page.says('Later work stands on this change');
+    await page.says('#31 Later one');
+    await page.type('#answer', 'It is too slow.');
+    assert.equal(page.github.requests.length, 0, 'the first tap sends nothing');
+    await page.press('Take it back');
+    assert.deepEqual(await sent(page), {do: 'take-back', number: 30, reason: 'It is too slow.'});
+  });
+
   it('a picture that is not what its name says, or too large, is not shown', async t => {
     const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
     const large = Buffer.concat([png, Buffer.alloc(9 << 20)]), named = data => `${createHash('sha256').update(data).digest('hex')}.png`;

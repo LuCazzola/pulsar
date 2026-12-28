@@ -183,6 +183,22 @@ fn a_task_that_was_blocked_before_this_change_is_freed_as_ever() {
     assert_eq!(freed, [(7, "ready-for-agent".to_string())]);
 }
 
+/// `pulsar unblock` leaves a task whose take-back waits, also with an older blocker that is closed.
+#[test]
+fn an_old_blocker_does_not_free_a_task_whose_take_back_waits() {
+    let mut closed = issue(3, APP, &[]);
+    closed["state"] = json!("closed");
+    let mut hub = Hub::of(vec![closed, issue(7, APP, &["blocked"])]);
+    let said = |by: &str, body: &str| (7, json!({"node_id": "C", "body": body, "user": user(by)}));
+    hub.comments =
+        vec![said(APP, "Blocked by #3. Was: ready-for-agent."), said("acme", &format!("Take back #9.\n\n{}", github::takeback::HOLDS))];
+    let policy = Policy::by_settings(&hub, &Table::new(), APP, 0).expect("a policy");
+    let mut freed = Vec::new();
+    let labels = Labels::noted(&Default::default());
+    let unread = release(&hub, &policy, &labels, &Waiting::All, |number, _, _| freed.push(number)).expect("it looked");
+    assert_eq!((freed, unread), (vec![], vec![]));
+}
+
 /// A stranger closes their own issue whenever they like.
 #[test]
 fn a_task_is_not_freed_by_a_stranger_who_closes_their_issue() {

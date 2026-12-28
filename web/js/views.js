@@ -365,7 +365,7 @@ export function report(app, view, act) {
   return [h('h2', {class: 'rh', tabindex: -1, key: 'rh'}, 'Last 24 hours'),
     // Closed, each constellation is one line. Open, each of its results is one line, and opens too.
     view.report.map(p => { const top = [h('h3', null, proper(p.constellation), on(view, p)), h('small', null, p.line)], key = `p ${p.at} ${p.constellation}`;
-      return p.items.length ? h('details', {class: 'proc', key}, h('summary', null, top), p.items.map(i => result(app, act, i))) : h('section', {class: 'proc', key}, top); }),
+      return p.items.length ? h('details', {class: 'proc', key}, h('summary', null, top), p.items.map(i => result(app, act, i, view.merged))) : h('section', {class: 'proc', key}, top); }),
     quiet.length > 0 && h('section', {class: 'proc', key: 'quiet'}, h('h3', null, 'Did not run'), h('small', null, quiet.map(c => proper(c.id) + on(view, c)).join(', '))),
     !view.report.length && !quiet.length && h('p', {class: 'dim proc', key: 'none'}, 'Nothing ran.'),
     week(view)];
@@ -383,13 +383,27 @@ function week(view) {
 }
 
 const SHOWS = {image: 'picture', compare: 'picture', video: 'video', chart: 'chart'};
-function result(app, act, i) {
+// A merged change of the agents can be taken back. What follows stands there before the second tap.
+function undo(app, act, i, merged) {
+  const back = i.state === 'merged' && merged.find(m => m.number === i.number)?.back, id = `back ${i.id}`;
+  if (!back) return null;
+  if (back.shipped) return h('p', null, 'It is in your main branch, so only you can undo it: ', link(i.url, 'Take it back on GitHub'));
+  if (app.ui.undoing !== i.id) return h('div', null, press('Take it back', () => act.undoing(i), 'txt', {'aria-label': `Take it back: ${i.title}`}));
+  return [h('p', null, back.conflict ? 'Later work stands on this change. No pull request opens: a builder undoes it by hand. Its task opens again.'
+    : 'A pull request that undoes this change goes through the usual review. Its task opens again with your reason.'),
+  back.later.length > 0 && h('ul', null, back.later.map(l => h('li', null, `#${l.number} ${l.title}`))),
+  field(app, id, 'Why do you take it back?', 2),
+  acts(press('Take it back', () => written(app.ui.text[id], v => act.undoChange(i, v, id)), 'go'), press('Keep it', () => { app.ui.undoing = null; act.redo(); }))];
+}
+
+function result(app, act, i, merged) {
   const {ui} = app, id = `about ${i.id}`, open = ui.about?.id === i.id && ui.about;
   return h('details', {class: 'res', key: i.id},
     h('summary', null, h('b', null, i.title), h('small', {class: i.state === 'waits' && 'live'}, [word(ENDS, i.state) ?? cap(i.state), word(SHOWS, i.media?.kind) && `with a ${SHOWS[i.media.kind]}`, i.say.at(-1)?.who === 'agent' && 'your question has an answer'].filter(Boolean).join(', '))),
     h('article', null, h('p', null, i.text, i.number > 0 && [' ', number(i)]),
     media(i.media),
     talked(i.say, 'The agent answers at its next session.'),
+    !open && undo(app, act, i, merged),
     open ? [field(app, id, 'Your question', 2, open.at != null && {placeholder: `What about this moment, at ${second(open.at)}?`}),
       acts(press('Send', () => written(ui.text[id], v => act.about(i, v, id)), 'go'), press('Cancel', () => { ui.about = null; act.redo(); }))]
       : h('div', null, press('Ask about it', e => act.wonder(i, e.target), 'txt', {'aria-label': `Ask about it: ${i.title}`}))));
@@ -489,7 +503,7 @@ const fold = (name, items, none, n) => h('details', {key: name}, h('summary', nu
 const DID = {another: 'One more copy', 'copy-stop': 'A stop of a copy', pause: 'Pause', resume: 'Resume', answer: 'An answer', set: 'A setting', 'run-once': 'One run', restless: 'A restless run', stop: 'Stop after this session', 'stop-round': 'Stop after this round', 'stop-undo': 'A stop undone',
   'constellation-add': 'A new constellation', 'constellation-agents': 'The agents of a constellation', 'constellation-remove': 'A constellation removed', 'constellation-back': 'A constellation back',
   rank: 'The order of the milestones', 'milestone-close': 'A milestone closed', 'milestone-due': 'The due date of a milestone', 'milestone-way': 'The branch of a milestone', 'talk-start': 'A new interview', 'talk-answer': 'An answer in an interview',
-  'talk-create': 'A milestone from an interview', 'talk-cancel': 'An interview stopped', 'ask-about': 'A question about a result', 'task-line': 'A task on another line', 'job-stop': 'A job stopped', 'job-ask': 'A question about a job', 'news-close': 'News closed', messages: 'Phone messages'};
+  'talk-create': 'A milestone from an interview', 'talk-cancel': 'An interview stopped', 'ask-about': 'A question about a result', 'task-line': 'A task on another line', 'job-stop': 'A job stopped', 'job-ask': 'A question about a job', 'news-close': 'News closed', 'take-back': 'A change taken back', messages: 'Phone messages'};
 const mine = (app, r) => app.sent.some(x => x.id === r.id && same(r, x.sum));
 const last = (app, view) => view.results.filter(r => r.when).sort((a, b) => a.when < b.when ? 1 : -1).slice(0, 30).map(r => line(Object.hasOwn(DID, r.what) ? DID[r.what] : 'A request that was not read',
   [moment(r.when) + on(view, r), !r.ok && 'Refused', r.text].filter(Boolean).join('. '), mine(app, r) ? 'This device' : `Not this device${r.by && r.by !== app.client.me ? `: ${r.by}` : ''}`, mine(app, r) ? 'tag' : 'tag w'));
