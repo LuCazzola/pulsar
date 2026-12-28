@@ -4,6 +4,7 @@ This page holds the decisions and their reasons. The rest is elsewhere:
 
 - [AGENTS.md](../AGENTS.md): the principles. [CLAUDE.md](../CLAUDE.md): the rules for a change.
 - [safety.md](safety.md): what holds the agents, and what does not.
+- [supervisor.md](supervisor.md): the plan for the supervisor. None of it is built.
 - [control-page.md](control-page.md): the page. [connectors.md](connectors.md): how to write a connector.
 
 ## What it is
