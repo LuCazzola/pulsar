@@ -331,6 +331,15 @@ fn place_file() {
     );
 }
 
+/// Its notes and its report are words of an agent.
+fn supervisor_note() {
+    let good = r#"{"started": 1, "ends": 2, "ended": 2, "notes": ["the gardener is idle"], "report": {"decided": "a", "waiting": "b", "wrong": "c"}, "seen": "{\"board\": {\"missing\": []}}"}"#;
+    let file = |computer: &Computer| computer.state.join("supervisor").join("demo.json");
+    of_file("supervisor", &[good], file, |computer| {
+        base::supervisor::Watch::of(computer, "demo").ok().flatten().map(|watch| format!("{watch:?} {}", watch.seen_board()))
+    });
+}
+
 // --- answers of GitHub -----------------------------------------------------------
 
 fn github_issue() {
@@ -492,6 +501,7 @@ readers! {
     chart_of_an_agent: "page/src/chart.rs";
     hook_input: "guard/src/claude_code.rs";
     shown_items: "page/src/item.rs", "page/src/store.rs";
+    supervisor_note: "base/src/supervisor.rs";
 }
 
 /// The files that read JSON or TOML and have no generated input of their own yet. A file leaves this list when it gets a

@@ -234,6 +234,17 @@ fn hours(since: SignedDuration) -> String {
     format!("{} hours", since.as_hours())
 }
 
+/// A sentence of the board without its length of time, to tell whether something happened or only time passed.
+pub fn timeless(says: &str) -> String {
+    let mut words: Vec<&str> = says.split(' ').collect();
+    for after in 1..words.len() {
+        if words[after].starts_with("hours") && words[after - 1].parse::<u64>().is_ok() {
+            words[after - 1] = "some";
+        }
+    }
+    words.join(" ")
+}
+
 /// Why more hands do not help, the widest cause first.
 fn no_help(here: Option<&Here>, limit: bool, protected: bool, asks: bool) -> Option<String> {
     let cause = if here.is_some_and(|here| here.paused) {

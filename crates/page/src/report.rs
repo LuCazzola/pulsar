@@ -7,7 +7,7 @@ use std::sync::LazyLock;
 
 use base::routines::members;
 use base::text::{line_of, pattern, slug};
-use base::{Computer, Result, Routine, Table, runs, tables};
+use base::{Computer, Result, Routine, Table, copies, runs, tables};
 use github::Policy;
 use github::blocks::Said;
 use github::data::{Comment, Issue, Pull};
@@ -191,6 +191,8 @@ struct Ran {
     last: Vec<(String, Option<Table>)>,
     /// The constellation that took each issue.
     took: BTreeMap<u64, String>,
+    /// The team that ran for each task.
+    of_team: BTreeMap<u64, String>,
 }
 
 fn ran(computer: &Computer, routines: &[Routine]) -> Result<Ran> {
@@ -202,6 +204,12 @@ fn ran(computer: &Computer, routines: &[Routine]) -> Result<Ran> {
         let mut last = None;
         for folder in runs::of(computer, routine.id()).iter().filter(|folder| is_new(folder)) {
             let Ok(Some(record)) = runs::record(folder) else { continue }; // a damaged one does not take the others away
+            // A team takes no other task, so each change of its task is the team's. Its agents are gone with it.
+            if copies::is_team(routine)
+                && let Some(task) = record.table().get("task").and_then(Value::as_u64)
+            {
+                ran.of_team.insert(task, slug(routine.constellation().unwrap_or_default()));
+            }
             let ended = record.text("ended");
             if !is_recent(if ended.is_empty() { record.text("started") } else { ended }) {
                 continue;
@@ -228,6 +236,8 @@ struct Part {
     agents: Vec<String>,
     /// None when it did not run.
     run: Option<Option<Table>>,
+    /// A team's line is the last record of its run: its name, its task, its end and its cost.
+    team: bool,
     states: Vec<End>,
     items: Vec<Value>,
 }
@@ -247,14 +257,15 @@ pub fn build(computer: &Computer, routines: &[Routine], work: &[Item], media: &[
         });
         let agents = agents.collect();
         let run = ran.last.iter().find(|(one, _)| *one == name).map(|(_, run)| run.clone());
-        parts.push(Part { name, agents, run, states: Vec::new(), items: Vec::new() });
+        parts.push(Part { name, agents, run, team: copies::is_team(routine), states: Vec::new(), items: Vec::new() });
     }
     parts.sort_by_key(|part| ran.last.iter().position(|(name, _)| *name == part.name).unwrap_or(usize::MAX));
     let of_task = |task: u64| media.iter().rev().map(|(_, kept)| kept).find(|kept| kept.item.task() == task);
     for item in work.iter().filter(|item| is_recent(&item.when)) {
         let shown = of_task(item.number).or_else(|| of_task(item.issue?));
         let took = item.issue.and_then(|issue| ran.took.get(&issue));
-        let named = [took.map(String::as_str), Some(item.by.as_str()), shown.map(|kept| kept.by.as_str())];
+        let team = item.issue.and_then(|issue| ran.of_team.get(&issue));
+        let named = [took.map(String::as_str), team.map(String::as_str), Some(item.by.as_str()), shown.map(|kept| kept.by.as_str())];
         let at = named.into_iter().flatten().find_map(|name| parts.iter().position(|part| part.name == name));
         let at = at.or_else(|| parts.iter().position(|part| part.agents.contains(&item.agent)));
         let Some(part) = at.map(|at| &mut parts[at]).filter(|part| part.items.len() < ITEMS_MOST) else { continue };
@@ -270,6 +281,7 @@ pub fn build(computer: &Computer, routines: &[Routine], work: &[Item], media: &[
     let shown = parts.into_iter().filter(|part| part.run.is_some() || !part.items.is_empty());
     let told = |part: Part| {
         let line = match part.run {
+            Some(Some(run)) if part.team => line_of(tables::text(&run, "summary"), LINE),
             _ if !part.items.is_empty() => in_words(&part.states),
             Some(Some(run)) => run_line(&run, LINE),
             _ => "It runs now.".into(),

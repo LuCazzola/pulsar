@@ -36,6 +36,7 @@ pub mod routines;
 pub mod runs;
 pub mod set;
 pub mod state;
+pub mod supervisor;
 pub mod sync;
 pub mod systemd;
 pub mod tables;

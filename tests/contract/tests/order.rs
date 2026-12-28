@@ -312,6 +312,7 @@ fn stop(stage: &Stage, names: &[&str], runs: Vec<Running>) {
     }
 }
 
+/// Covers: `restless`
 #[test]
 fn a_run_that_stays_reviews_the_change_once_the_order_ends() {
     let (stage, _pull) = held_change_and_a_squad_that_looks();
@@ -327,6 +328,7 @@ fn a_run_that_stays_reviews_the_change_once_the_order_ends() {
     stop(&stage, &["look"], vec![run]);
 }
 
+/// Covers: `restless`
 #[test]
 fn a_copy_that_waits_reviews_the_change_once_the_order_ends() {
     let (stage, _pull) = held_change_and_a_squad_that_looks();
@@ -339,4 +341,32 @@ fn a_copy_that_waits_reviews_the_change_once_the_order_ends() {
     release(&stage);
     stage.world.wait_for("the reviewer of the copy", || sessions_of(&stage, "reviewer-b") >= 1);
     stop(&stage, &["look", "look-b"], vec![first, second]);
+}
+
+/// Covers: `restless`
+#[test]
+fn an_order_that_comes_during_a_pass_wakes_the_reviewer_after_its_end() {
+    let (stage, _pull) = held_change_and_a_squad_that_looks();
+    stage.world.constellation("look", "agents = [\"builder\", \"reviewer\"]\n");
+    stage.world.sync();
+    let first = task(&stage, 4, "ready-for-human");
+    let second = stage.issue(5, bot(), &["in-review"]);
+    stage.world.github.answer("GET /repos/acme/demo/issues", 200, json!([first, second]));
+    stage.comments(5, &[]);
+    let command = format!("until [ -e '{}' ]; do sleep 0.05; done", stage.world.path("go").display());
+    let works = json!({"report": "nothing to do", "calls": [{"tool": "Bash", "input": {"command": command}}]});
+    stage.world.plays("builder", json!([works, {"report": "nothing to do"}]));
+    let run = stage.world.start(&["restless", "look", "--hours", "1", "--stay"]);
+    stage.world.wait_for("the builder", || sessions_of(&stage, "builder") == 1);
+    // The person gives the order now.
+    let first = task(&stage, 4, "ready-for-human");
+    let second = stage.issue(5, bot(), &["blocked"]);
+    stage.world.github.answer("GET /repos/acme/demo/issues", 200, json!([first, second]));
+    stage.comments(5, &[(owner(), WAIT)]);
+    stage.world.write("go", "");
+    looks(&stage, 6);
+    assert_eq!(sessions_of(&stage, "reviewer"), 0);
+    release(&stage);
+    stage.world.wait_for("the reviewer", || sessions_of(&stage, "reviewer") == 1);
+    stop(&stage, &["look"], vec![run]);
 }
