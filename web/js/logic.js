@@ -60,7 +60,7 @@ const work = (r, at) => some(r) ? {agent: str(r.agent), since: str(r.since), doe
 // About when the open tasks of a goal end. Nothing for a finished one, or from an older pulsar.
 const endsOf = e => some(e) ? {waits: num(e.waits), few: e.few === true, low: num(e.low), high: num(e.high)} : null;
 // The last week of each goal. A cost that is not known is null, and never 0.
-const weekOf = (w, at) => some(w) ? {partial: w.partial === true, goals: rows(w.goals, g => ({number: num(g.number), count: num(g.count), merged: rows(g.merged, p => ({number: num(p.number), url: at(p.url)})),
+const weekOf = (w, at) => some(w) ? {partial: w.partial === true, other: num(w.other_usd, null), other_partial: w.other_partial === true, goals: rows(w.goals, g => ({number: num(g.number), count: num(g.count), merged: rows(g.merged, p => ({number: num(p.number), url: at(p.url)})),
   sent_back: num(g.sent_back), uncounted: num(g.uncounted), cost: num(g.cost_usd, null), cost_partial: g.cost_partial === true, questions: num(g.questions), waited: num(g.waited_hours)}))} : null;
 
 // `repo`: the project that the file stands under.
@@ -118,7 +118,8 @@ export function read(raw, repo) {
 // What GitHub knows of the week, with the costs of each computer added up: each one knows its own sessions only.
 function weeks(week, others) {
   if (!week) return week;
-  return {...week, goals: week.goals.map(g => {
+  const rest = others.filter(w => w), told = rest.filter(w => w.other !== null);
+  return {...week, other: told.length ? told.reduce((sum, w) => sum + w.other, 0) : null, other_partial: rest.some(w => w.other_partial), goals: week.goals.map(g => {
     const all = others.map(w => w?.goals.find(x => x.number === g.number)).filter(x => x), known = all.filter(x => x.cost !== null);
     return {...g, cost: known.length ? known.reduce((sum, x) => sum + x.cost, 0) : null, cost_partial: known.length > 0 && all.some(x => x.cost_partial)};
   })};
@@ -323,6 +324,11 @@ export function doneBy(e) {
   const span = e.few ? 'Too little to say when it is done' : !e.low ? ''
     : e.high <= 1 ? 'Done in about a day' : e.low === e.high ? `Done in about ${e.low} days` : `Done in ${e.low} to ${e.high} days`;
   return [span, waits].filter(Boolean).join('. ');
+}
+// What the sessions cost that no open goal has, such as reviews and plans. Nothing when there was none.
+export function otherCost({other, other_partial: partial}) {
+  if (other === null) return partial ? 'The cost of other sessions, such as reviews and plans, is not known.' : '';
+  return `Other sessions, such as reviews and plans, cost ${partial ? 'at least ' : ''}$${other.toFixed(2)}${partial ? ', some told no cost' : ''}.`;
 }
 // One line each: what was merged, how often it was sent back, what it cost, and how long questions waited.
 export function weekly(g) {

@@ -523,18 +523,20 @@ function moreLocks() {
     const goal = more => ({...state().milestones[0], ...more});
     const milestones = [goal({ends: {waits: 1, few: false, low: 1, high: 3}}), goal({number: 8, short: 'Young', ends: {waits: 0, few: true, low: null, high: null}}), goal({number: 9, short: 'Done', done: 2})];
     const of = (number, more) => ({number, count: 0, merged: [], sent_back: 0, uncounted: 0, cost_usd: null, cost_partial: false, questions: 0, waited_hours: 0, ...more});
-    const week = {partial: false, goals: [of(7, {count: 150, merged: [{number: 41, url: 'https://github.com/me/app/pull/41'}], sent_back: 3, cost_usd: 12.5, questions: 2, waited_hours: 5}), of(8)]};
+    const week = {partial: false, other_usd: 7, other_partial: false, goals: [of(7, {count: 150, merged: [{number: 41, url: 'https://github.com/me/app/pull/41'}], sent_back: 3, cost_usd: 12.5, questions: 2, waited_hours: 5}), of(8)]};
     const page = await signed(t, {github: new GitHub(state({milestones, week}))}), {github} = page;
     await tab(page, 'report');
-    for (const said of ['Last 24 hours', 'Last week', '150 changes merged', 'Sent back 3 times', 'Cost $12.50', '2 questions waited 5 hours for you', '#41', 'and 149 more', 'Cost not known', 'Costs are of the sessions of this project’s computer only.']) await page.says(said);
+    for (const said of ['Last 24 hours', 'Last week', '150 changes merged', 'Sent back 3 times', 'Cost $12.50', '2 questions waited 5 hours for you', '#41', 'and 149 more', 'Cost not known', 'Costs are of the sessions of this project’s computer only.', 'Other sessions, such as reviews and plans, cost $7.00.']) await page.says(said);
     assert.ok(!(await page.text()).includes('$0'), 'a cost that is not known is told as 0');
     await tab(page, 'work');
     await page.says('Done in 1 to 3 days. 1 task waits for you');
     await page.says('Too little to say when it is done');
     assert.equal((await page.text()).match(/Done in|Too little/g).length, 2, 'a finished goal has a span');
     // Each computer knows its own costs: those of two are added up, and one that knows none takes nothing away.
-    const two = [12.5, 2, null].map((cost, n) => ({at: `c${n}`, state: state({milestones, week: {partial: false, goals: [of(7, {cost_usd: cost})]}})}));
+    const two = [12.5, 2, null].map((cost, n) => ({at: `c${n}`, state: state({milestones, week: {partial: false, other_usd: cost, other_partial: cost === null, goals: [of(7, {cost_usd: cost})]}})}));
     assert.equal(await inPage(page, 'logic', `return m.join(${JSON.stringify(two)}.map(p => ({at: p.at, state: m.read(p.state, 'me/app')}))).week.goals[0].cost;`), 14.5);
+    assert.deepEqual(await inPage(page, 'logic', `const w = m.join(${JSON.stringify(two)}.map(p => ({at: p.at, state: m.read(p.state, 'me/app')}))).week; return [w.other, w.other_partial, m.otherCost(w)];`),
+      [14.5, true, 'Other sessions, such as reviews and plans, cost at least $14.50, some told no cost.']);
     // A state of an older pulsar has neither, and the page shows no fault.
     github.change({week: undefined, milestones: [goal()]});
     await later(page, 1);

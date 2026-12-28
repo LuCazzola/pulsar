@@ -55,7 +55,8 @@ fn contract() -> Value {
                         "rank": "whole", "url": "text", "way?": way,
                         "ends?": {"waits": "whole", "few": "yes or no", "low": {"any of": ["null", "whole"]}, "high": {"any of": ["null", "whole"]}}}],
         "week": {"any of": ["null", {"partial": "yes or no", "goals": [{"number": "whole", "count": "whole", "merged": [{"number": "whole", "url": "text"}], "sent_back": "whole",
-                  "uncounted": "whole", "cost_usd": number, "cost_partial": "yes or no", "questions": "whole", "waited_hours": "number"}]}]},
+                  "uncounted": "whole", "cost_usd": number, "cost_partial": "yes or no", "questions": "whole", "waited_hours": "number"}],
+                  "other_usd": number, "other_partial": "yes or no"}]},
         "tasks": [{"number": "whole", "title": "text", "state": "text", "url": "text", "by": "text", "mark?": "text", "branch?": "text", "agents?": ["text"]}],
         "merged": [{"number": "whole", "title": "text", "when": "time", "url": "text"}],
         "runs": [{"constellation": "text", "started": "time", "ended": time, "outcome": "text", "line": "text", "cost_usd": number,
@@ -1927,6 +1928,13 @@ fn worked(page: &Page, run: &str, tasks: &[u64], cost: Option<f64>) {
     std::fs::write(folder.join("meta.json"), record.to_string()).expect("the record");
 }
 
+/// The record of a run, as it is on the disk.
+fn kept(page: &Page, routine: &str, run: &str, record: &Value) {
+    let folder = page.home(&format!("runs/{routine}/{run}"));
+    std::fs::create_dir_all(&folder).expect("the folder of the run");
+    std::fs::write(folder.join("meta.json"), record.to_string()).expect("the record");
+}
+
 #[test]
 fn the_week_of_a_goal_counts_each_merge_of_the_agents_and_no_other_in_a_bounded_number_of_calls() {
     let mut world = world!();
@@ -1936,6 +1944,21 @@ fn the_week_of_a_goal_counts_each_merge_of_the_agents_and_no_other_in_a_bounded_
     a_busy_week(world);
     worked(&page, "20260101-000000", &[100, 101], Some(3.0));
     worked(&page, "20260101-000001", &[102], None);
+    // A review or a plan notes no task. A start that failed spent nothing.
+    worked(&page, "20260101-000002", &[], Some(7.0));
+    kept(
+        &page,
+        "demo-builder",
+        "20260101-000003",
+        &json!({"id": "demo-builder", "started": hours(-3.0), "ended": hours(-3.0), "outcome": "preflight-failed"}),
+    );
+    // The run of a constellation sums its sessions, which have records of their own.
+    kept(
+        &page,
+        "demo-nightly",
+        "20260101-000000",
+        &json!({"id": "demo-nightly", "started": hours(-3.0), "ended": hours(-2.0), "outcome": "success", "cost_usd": 10.0}),
+    );
     let before = world.github.requests().len();
     let ran = page.publish();
     assert_eq!(ran.code, Some(0), "{ran:?}");
@@ -1944,6 +1967,8 @@ fn the_week_of_a_goal_counts_each_merge_of_the_agents_and_no_other_in_a_bounded_
     let week = entry(&state["week"]["goals"], "number", 3);
     assert_eq!((&week["count"], week["merged"].as_array().map(Vec::len)), (&json!(150), Some(30)), "{week:#}");
     assert_eq!((&week["cost_usd"], &week["cost_partial"]), (&json!(3.0), &json!(true)));
+    let other = |state: &Value| (state["week"]["other_usd"].clone(), state["week"]["other_partial"].clone());
+    assert_eq!(other(&state), (json!(7.0), json!(false)), "{}", state["week"]);
     assert_eq!(week["questions"], 2, "one was answered, and #5 waits: {week:#}");
     let waited = week["waited_hours"].as_f64().expect("hours");
     assert!((11.5..12.5).contains(&waited), "4 hours for #100 and 8 for #5: {waited}");
@@ -1963,4 +1988,19 @@ fn the_week_of_a_goal_counts_each_merge_of_the_agents_and_no_other_in_a_bounded_
     let newest = world.github.requests().iter().find(|call| call.path.ends_with("/issues/comments")).expect("the first look").query.clone();
     assert_ne!(asked.query, newest, "it reads on from the newest comment");
     assert_eq!(entry(&page.state()["week"]["goals"], "number", 3)["questions"], 2);
+    // Sessions that were stopped from outside have no end and no cost.
+    std::fs::remove_dir_all(page.home("runs/demo-builder/20260101-000001")).expect("the record goes");
+    for (run, tasks) in [("20260101-000004", json!([103])), ("20260101-000005", json!([]))] {
+        kept(
+            &page,
+            "demo-builder",
+            run,
+            &json!({"id": "demo-builder", "started": hours(-3.0), "ended": "", "outcome": "cut", "tasks": tasks}),
+        );
+    }
+    assert_eq!(page.publish().code, Some(0));
+    let state = page.state();
+    let week = entry(&state["week"]["goals"], "number", 3);
+    assert_eq!((&week["cost_usd"], &week["cost_partial"]), (&json!(3.0), &json!(true)), "{week:#}");
+    assert_eq!(other(&state), (json!(7.0), json!(true)));
 }

@@ -7,7 +7,7 @@ import {acts, back, bar, dim, empty, field, gh, head, link, live, menu, number, 
 import {there} from './vault.js';
 import {endless, icon, mark, moon, star, thinking, trace} from './sky.js';
 import {SOURCE, STATE_REPO, TOKENS} from './github.js';
-import {ago, ahead, arranged, behind, cap, copiesOf, cut, date, DAYS, daysLeft, dayname, doneBy, goodDate, headline, isOld, local, LONGEST_BRANCH, moment, morning, moved, named, pendingSwitch, place, plan, pull, proper, ranks, relined, runs, same, schedule, second, short, since, SOON, switchKey, timer, waitsUntil, weekly, word} from './logic.js';
+import {ago, ahead, arranged, behind, cap, copiesOf, cut, date, DAYS, daysLeft, dayname, doneBy, goodDate, headline, isOld, local, LONGEST_BRANCH, moment, morning, moved, named, pendingSwitch, place, plan, pull, proper, ranks, relined, runs, same, schedule, second, short, since, SOON, switchKey, timer, waitsUntil, weekly, otherCost, word} from './logic.js';
 
 const WEEK = 7 * 864e5;
 // Whether a computer is paused, or will be: a request that is on its way counts, and the words say that it is not there yet.
@@ -368,7 +368,7 @@ function week(view) {
   return [h('h2', {class: 'rh', key: 'wh'}, 'Last week'),
     goals.map(([g, m]) => h('section', {class: 'proc week', key: `w ${g.number}`}, h('h3', null, m.short), weekly(g).map(line => h('small', {key: line}, line)),
       g.count > 0 && h('p', null, g.merged.map((p, i) => [i > 0 && ' ', link(p.url, `#${p.number}`)]), g.count > g.merged.length && ` and ${g.count - g.merged.length} more`))),
-    h('p', {class: 'dim', key: 'of'}, `Costs are of the sessions of ${whose} only.`, view.week.partial && ' The week was too large to read whole, so its numbers are too low.')];
+    h('p', {class: 'dim', key: 'of'}, `Costs are of the sessions of ${whose} only.`, ' A goal has the cost of the sessions that noted its tasks.', otherCost(view.week) && ` ${otherCost(view.week)}`, view.week.partial && ' The week was too large to read whole, so its numbers are too low.')];
 }
 
 const SHOWS = {image: 'picture', compare: 'picture', video: 'video', chart: 'chart'};

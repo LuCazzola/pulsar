@@ -257,45 +257,77 @@ fn ends(work: usize, asked: usize, done: usize, days: f64) -> Value {
     out
 }
 
-/// What the sessions of this computer cost for each goal in the last week: the sum of what was told, and whether one told
-/// none. A session with several tasks gives each the same part.
-fn costs(computer: &Computer, routines: &[Routine], of_task: &BTreeMap<u64, u64>) -> BTreeMap<u64, (Option<f64>, bool)> {
+/// What some sessions cost: the sum of what was told, and whether one that could spend told none.
+#[derive(Debug, Default, Clone, Copy)]
+struct Cost {
+    usd: Option<f64>,
+    unknown: bool,
+}
+
+impl Cost {
+    fn add(&mut self, share: Option<f64>) {
+        match share {
+            Some(usd) => self.usd = Some(self.usd.unwrap_or(0.0) + usd),
+            None => self.unknown = true,
+        }
+    }
+}
+
+/// These end before the coding agent starts, so a record of theirs with no cost spent nothing.
+const NEVER_BEGAN: [&str; 3] = ["preflight-failed", "setup-failed", "budget"];
+
+/// What the sessions of this computer cost in the last week: for each of the `goals`, and for no one of them, such as a
+/// review or a plan, which notes no task. A session with several tasks gives each the same part.
+fn costs(computer: &Computer, routines: &[Routine], of_task: &BTreeMap<u64, u64>, goals: &BTreeSet<u64>) -> (BTreeMap<u64, Cost>, Cost) {
     let since = ago(DAYS);
-    let mut all: BTreeMap<u64, (Option<f64>, bool)> = BTreeMap::new();
-    let folders = routines.iter().flat_map(|one| runs::of(computer, one.id()));
+    let (mut of_goal, mut other) = (BTreeMap::<u64, Cost>::new(), Cost::default());
+    // The record of a constellation's run has the sum of its sessions, and each of those has a record of its own.
+    let folders = routines.iter().filter(|one| one.constellation().is_none()).flat_map(|one| runs::of(computer, one.id()));
     for record in folders.filter_map(|folder| runs::record(&folder).ok().flatten()) {
-        if !moment(record.text("ended")).is_some_and(|ended| ended >= since) {
+        // A session that was stopped from outside has no end.
+        let ended = record.text("ended");
+        let last = if ended.is_empty() { record.text("started") } else { ended };
+        if !moment(last).is_some_and(|last| last >= since) {
+            continue;
+        }
+        let cost = record.table().get("cost_usd").and_then(Value::as_f64);
+        if cost.is_none() && NEVER_BEGAN.contains(&record.text("outcome")) {
             continue;
         }
         let tasks: Vec<u64> = tables::get(record.table(), "tasks");
-        let cost = record.table().get("cost_usd").and_then(Value::as_f64);
+        if tasks.is_empty() {
+            other.add(cost);
+        }
         for task in &tasks {
-            let Some(goal) = of_task.get(task) else { continue };
-            let (sum, unknown) = all.entry(*goal).or_default();
-            match cost {
-                Some(cost) => *sum = Some(sum.unwrap_or(0.0) + cost / tasks.len() as f64),
-                None => *unknown = true,
+            let share = cost.map(|cost| cost / tasks.len() as f64);
+            match of_task.get(task).filter(|goal| goals.contains(goal)) {
+                Some(goal) => of_goal.entry(*goal).or_default().add(share),
+                None => other.add(share),
             }
         }
     }
-    all
+    (of_goal, other)
 }
 
 /// `week` of the state.
 pub(crate) fn told(computer: &Computer, routines: &[Routine], week: &Week) -> Value {
-    let costs = costs(computer, routines, &week.of_task);
+    let goals = week.goals.iter().map(|one| one.number).collect();
+    let (costs, other) = costs(computer, routines, &week.of_task, &goals);
     let goal = |one: &Of| {
-        let (cost, unknown) = costs.get(&one.number).copied().unwrap_or_default();
+        let cost = costs.get(&one.number).copied().unwrap_or_default();
         let back: Vec<usize> = one.merged.iter().filter_map(|(number, _)| week.rounds.get(number).copied()).collect();
         let shown = one.merged.iter().take(SHOWN).map(|(number, url)| json!({"number": number, "url": url}));
         json!({
             "number": one.number, "count": one.merged.len(), "merged": shown.collect::<Vec<_>>(),
             "sent_back": back.iter().sum::<usize>(), "uncounted": one.merged.len() - back.len(),
-            "cost_usd": cost.map(base::runs::cents), "cost_partial": unknown && cost.is_some(),
+            "cost_usd": cost.usd.map(base::runs::cents), "cost_partial": cost.unknown,
             "questions": one.questions, "waited_hours": one.waited_hours,
         })
     };
-    json!({"partial": week.partial, "goals": week.goals.iter().map(goal).collect::<Vec<_>>()})
+    json!({
+        "partial": week.partial, "goals": week.goals.iter().map(goal).collect::<Vec<_>>(),
+        "other_usd": other.usd.map(base::runs::cents), "other_partial": other.unknown,
+    })
 }
 
 #[cfg(test)]
@@ -334,6 +366,36 @@ mod tests {
         assert_eq!(read(150, 9999), (150, false, 2), "a week with more than 100 merges");
         assert_eq!(read(500, 120), (200, false, 2), "the first page that ends with an old one is the last");
         assert_eq!(read(5000, 9999), (1000, true, 10), "the calls of one look are bounded");
+    }
+
+    /// The closed pull requests of GitHub: so many that merged now, 100 to a page.
+    struct Merged(usize);
+
+    impl Asks for Merged {
+        fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
+            let page: usize = path.split("&page=").nth(1).and_then(|page| page.parse().ok()).unwrap_or(1);
+            let now = Timestamp::now().to_string();
+            let side = json!({"ref": "x", "sha": "0", "repo": null});
+            let pull = |number| {
+                json!({"number": number, "node_id": "P", "title": "t", "user": null, "head": side, "base": side, "body": null,
+                       "updated_at": now, "merged_at": now})
+            };
+            github::data::read(json!((0..self.0).skip((page - 1) * 100).take(100).map(pull).collect::<Vec<_>>()), path)
+        }
+
+        fn all<T: DeserializeOwned>(&self, path: &str) -> Result<Vec<T>> {
+            self.get(path)
+        }
+
+        fn all_under<T: DeserializeOwned>(&self, path: &str, _: &str) -> Result<Vec<T>> {
+            self.get(path)
+        }
+    }
+
+    #[test]
+    fn a_week_with_150_merges_is_read_whole() {
+        let (found, more) = closed(&Merged(150)).expect("a list");
+        assert_eq!((found.len(), found.last().map(|pull| pull.number), more), (150, Some(149), false));
     }
 
     #[test]

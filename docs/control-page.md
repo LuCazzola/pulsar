@@ -125,7 +125,8 @@ A milestone with open tasks says about when they end, as a span such as "Done in
 Under the report of the last 24 hours, "Last week" says for each open goal what was merged, how often it was sent back, what it cost and how long questions waited for you. No model writes it.
 
 - Only merged pull requests of the agents count. A question about a merge is not counted as waiting.
-- A cost that is not known is named so, and is never 0. Each computer knows the cost of its own sessions only.
+- A goal has the cost of the sessions that noted one of its tasks. Reviews and plans note no task. Their cost and that of the other sessions of no open goal stand on a line of their own.
+- A cost that is not known is named so, and is never 0. A session that was stopped from outside has none. Each computer knows the cost of its own sessions only.
 - One look at GitHub asks 20 merged changes how often they were sent back. Until each was asked, the line says how many are not counted.
 - A list of GitHub is read up to 1000 entries. A week that has more says that its numbers are too low.
 
