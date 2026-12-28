@@ -3149,7 +3149,8 @@ fn the_runner_undoes_only_what_a_person_may_take_back() {
 fn a_take_back_that_is_approved_merges_and_closes_no_task() {
     let stage = Stage::new();
     let sha = stage.on_github(UNDOES, "src/base.py");
-    let undo = Work { number: 9, branch: UNDOES.into(), sha, base: TARGET.into(), user: bot(), from: 10, mergeable: true, check: "success" };
+    let undo =
+        Work { number: 9, branch: UNDOES.into(), sha, base: TARGET.into(), user: bot(), from: 10, mergeable: true, check: "success" };
     stage.issue(7, owner(), &["blocked"]);
     stage.pulls(&[&undo]);
     stage.github.answer("PUT /repos/acme/demo/pulls/9/merge", 200, json!({"merged": true, "sha": "1".repeat(40)}));
