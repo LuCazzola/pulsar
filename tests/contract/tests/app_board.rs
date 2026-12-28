@@ -299,3 +299,25 @@ fn only_the_person_at_the_app_tells_and_orders() {
     assert_eq!(holds(&stage), "no text holds");
     assert_eq!(stage.seen().1, before, "nothing was written to GitHub");
 }
+
+/// Covers: open
+#[test]
+fn two_presses_at_once_on_goes_first_give_one_order() {
+    let mut stage = two();
+    let app = App::open(&mut stage.world);
+    let both = thread::scope(|scope| {
+        let press = || order(&app, "5", "4");
+        let presses = [scope.spawn(press), scope.spawn(press)];
+        // GitHub shows the order once the first press is through with its writes: the label comes after the comment.
+        let done = (0..3000).any(|_| {
+            thread::sleep(std::time::Duration::from_millis(1));
+            stage.seen().1.iter().any(|one| one == "PATCH /repos/acme/demo/issues/5")
+        });
+        assert!(done, "no order: {:?}", stage.seen().1);
+        let written = stage.sent("POST", "/issues/5/comments");
+        stage.comments(5, &[(owner(), written[0]["body"].as_str().expect("a text"))]);
+        presses.map(|one| one.join().expect("an answer"))
+    });
+    assert!(both.iter().all(|(ok, _)| *ok), "{both:?}");
+    assert_eq!(stage.sent("POST", "/issues/5/comments").len(), 1, "{both:?} {:?}", stage.seen().1);
+}

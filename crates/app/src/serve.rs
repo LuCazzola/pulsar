@@ -64,6 +64,8 @@ pub trait Pulsar: Sync {
     fn tell(&self, repo: &str, task: u64, squad: &str, text: &str) -> Result<Vec<String>>;
     /// `task` waits for `first`, as `pulsar order` says it. The answer is its lines.
     fn order(&self, repo: &str, task: u64, first: u64) -> Result<Vec<String>>;
+    /// The last runs of one squad of a repository, the newest first. None for a name that is no squad of it.
+    fn runs(&self, repo: &str, squad: &str) -> Option<Value>;
     /// The state of one repository, in the form of the phone page.
     fn state(&self, repo: &str) -> Result<Value>;
     /// A picture or clip of it, by the name that the state gives.
@@ -246,7 +248,7 @@ impl<'a> App<'a> {
                 && self.has_session(&asked)
                 && matches!(
                     (method, path),
-                    ("GET", "/start" | "/repositories" | "/board" | "/look" | "/media" | "/web" | "/repairs")
+                    ("GET", "/start" | "/repositories" | "/board" | "/look" | "/runs" | "/media" | "/web" | "/repairs")
                         | ("POST", "/request" | "/repair" | "/refresh" | "/handover" | "/tell" | "/order")
                 ) =>
             {
@@ -415,6 +417,12 @@ fn work(pulsar: &dyn Pulsar, asked: &Request, stream: TcpStream) {
                 refuse(stream);
             }
         },
+        ("/runs", Some(repo)) => match value("squad").and_then(|squad| pulsar.runs(&repo, &squad)) {
+            Some(runs) => json_of(stream, runs),
+            None => {
+                refuse(stream);
+            }
+        },
         ("/media", Some(repo)) => match value("name").and_then(|name| pulsar.media(&repo, &name)) {
             Some(bytes) => send_bytes(stream, "application/octet-stream", &bytes),
             None => {
@@ -562,6 +570,8 @@ fn asked_of_repos(method: &str, address: &str, asked: &Request) -> Option<Repos>
         ("POST", "/repositories/look") => Repos::Look { repo: repo()? },
         ("POST", "/repositories/open") => Repos::Open { look: word("x-look")?, change: word("x-change")?.parse().ok()? },
         ("POST", "/repositories/accept") => Repos::Accept { look: word("x-look")?, branch: word("x-branch")? },
+        ("POST", "/repositories/supervise") => Repos::Supervise { repo: repo()?, hours: word("x-hours")?.parse().ok()? },
+        ("POST", "/repositories/supervise-off") => Repos::SuperviseOff { repo: repo()?, started: word("x-started")? },
         ("POST", "/repositories/what-goes") => Repos::WhatGoes { repo: repo()? },
         ("POST", "/repositories/remove") => Repos::Remove { repo: repo()?, seen: word("x-seen")? },
         ("POST", "/link/start") => Repos::Link { folder: word("x-folder")? },

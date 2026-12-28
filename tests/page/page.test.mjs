@@ -683,8 +683,11 @@ function moreLocks() {
     assert.equal(await page.js(`document.querySelectorAll('.rest .row').length`), 0, 'a closed list has rows');
     await page.press('Merged (500)');
     await rows('Merged', 500);
-    for (const name of ['Tasks in progress (1)', 'Last requests (1)', 'Runs (1)']) await page.press(name);
-    for (const name of ['Tasks in progress', 'Last requests', 'Runs']) await rows(name, 1);
+    // The rows of a list move the lists below down: the next press waits for them.
+    for (const name of ['Tasks in progress', 'Last requests', 'Runs']) {
+      await page.press(`${name} (1)`);
+      await rows(name, 1);
+    }
     // A new state while the list is open: it stays open, with the focus, and its first row is the new one. A state holds 500 at most.
     const first = change => page.wait(`${list('Merged')}.querySelector('.row b')?.textContent === '${change}'`);
     await page.js(`${list('Merged')}.firstChild.focus()`);
@@ -706,6 +709,25 @@ function moreLocks() {
     await tab(page, 'report');
     await tab(page, 'work');
     assert.equal(await page.js(`document.querySelectorAll('.rest > details[open], .rest .row').length`), 0);
+    assert.deepEqual(page.errors, []);
+  });
+
+  it('a press waits until its button stands still, and names a button that never does', async t => {
+    const page = await signed(t);
+    // From the first look on, a button goes down one step at each frame. Its first step comes before a click can, so a click on the place of the first look misses.
+    const moving = (name, steps) => page.js(`{const b = document.createElement('button'), at = Element.prototype.getClientRects; let step = 0;
+      b.textContent = '${name}'; b.style.cssText = 'position: fixed; left: 0; top: 0; z-index: 9999';
+      const go = () => { b.style.top = 100 * (++step % 7) + 'px'; if (step < ${steps}) requestAnimationFrame(go); };
+      b.getClientRects = () => { const seen = at.call(b); if (!step) queueMicrotask(go); return seen; };
+      b.onclick = () => { window.pressed = '${name}'; }; document.body.append(b);}`);
+    await moving('Run away', 6);
+    await page.press('Run away');
+    await page.wait(`window.pressed === 'Run away'`);
+    await page.js(`document.querySelectorAll('body > button').forEach(b => b.remove())`);
+    await moving('Never still', Infinity);
+    page.patience = 1;
+    await assert.rejects(page.press('Never still'), /“Never still” never stood still/);
+    assert.equal(await page.js(`window.pressed`), 'Run away');
     assert.deepEqual(page.errors, []);
   });
 
@@ -807,6 +829,52 @@ function cardCases() {
     const paused = await cards(t, night(), {paused: true});
     await paused.press('Nightly timer');
     assert.deepEqual(await sent(paused), set(false));
+  });
+
+  it('a supervisor that is on says until when, and only its end can be asked here', async t => {
+    const supervisor = {on: true, started: '2026-12-28T06:00:00Z', until: later_on()};
+    const on = await cards(t, night(), {supervisor});
+    await on.says('On until');
+    await on.press('Turn off the supervisor');
+    assert.deepEqual(await sent(on), {do: 'supervisor-off', started: supervisor.started});
+    await on.says('It ends when that computer has your request.');
+    const off = await cards(t, night(), {supervisor: {...supervisor, on: false}});
+    await off.says('You switch it on at that computer');
+    assert.equal(await off.js(`[...document.querySelectorAll('button')].filter(b => /supervisor/i.test(b.getAttribute('aria-label') || b.textContent)).length`), 0);
+    const older = await cards(t, night());
+    assert.ok(!(await older.text()).includes('Supervisor'), 'a state of an older pulsar says nothing of one');
+  });
+
+  it('the row of a supervisor that is on reads at 320 and at 1440 pixels, by day and by night', async t => {
+    const supervisor = {on: true, started: '2026-12-28T06:00:00Z', until: later_on()};
+    const page = await cards(t, night(), {supervisor});
+    await page.says('On until');
+    for (const width of [320, 1440]) {
+      await page.call('Emulation.setDeviceMetricsOverride', {width, height: 800, deviceScaleFactor: 1, mobile: width < 500});
+      for (const scheme of ['light', 'dark']) {
+        await page.call('Emulation.setEmulatedMedia', {features: [{name: 'prefers-color-scheme', value: scheme}]});
+        // On the screen, not cut, and with the contrast that WCAG asks for against the colour behind it.
+        const faults = await page.js(`{const light = rgb => rgb.match(/[0-9.]+/g).slice(0, 3).map(v => v / 255).map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+          const row = [...document.querySelectorAll('.mrow')].find(e => e.textContent.includes('On until'));
+          [...row.querySelectorAll('b, small, button')].map(e => {
+            const r = e.getBoundingClientRect();
+            let under = e;
+            while (under && getComputedStyle(under).backgroundColor === 'rgba(0, 0, 0, 0)') under = under.parentElement;
+            const [one, other] = [getComputedStyle(e).color, getComputedStyle(under ?? document.body).backgroundColor].map(light);
+            return {text: e.textContent.slice(0, 40), inside: r.width > 0 && r.left >= -0.5 && r.right <= ${width}.5 && e.scrollWidth <= e.clientWidth + 1, ratio: (Math.max(one, other) + 0.05) / (Math.min(one, other) + 0.05)};
+          }).filter(x => !x.inside && x.text !== '' || !(x.ratio >= 4.5));}`);
+        assert.deepEqual(faults, [], `not to read at ${width} pixels, ${scheme}`);
+      }
+    }
+    assert.deepEqual(page.errors, []);
+  });
+
+  it('with two computers, "off" is shown on the one where the supervisor runs', async t => {
+    const page = await cards(t, night()), started = '2026-12-28T06:00:00Z';
+    const shown = await inPage(page, 'logic', `const view = m.join([{at: 'a', state: m.read({v: 1, written: new Date().toISOString(), repo: 'me/app', supervisor: {on: true, started: '${started}'}}, 'me/app')}, {at: 'b', state: m.read({v: 1, written: new Date().toISOString(), repo: 'me/app'}, 'me/app')}]);
+      const waits = phase => m.ahead(view, [{at: 'a', phase, body: m.request('supervisor-off', {started: '${started}'})}]).computers.map(c => c.supervisor && [c.supervisor.on, c.supervisor.asked === true]);
+      return [waits('sent'), waits('silent')];`);
+    assert.deepEqual(shown, [[[true, true], null], [[true, false], null]]);
   });
 
   it('the switch of one that starts by hand starts a run, goes back when it ends, and ends it', async t => {

@@ -51,6 +51,11 @@ impl<'a> Actions<'a> {
     pub fn act(&mut self, act: &Act, login: &str) -> Done {
         let (computer, repo) = (self.desk.computer, self.desk.repo);
         match act {
+            // It starts nothing, so it works in a pause too.
+            Act::SupervisorOff { started } => {
+                run::restless::supervisor::off_of(computer, repo, started)?;
+                Ok("The supervisor ends now.".into())
+            }
             Act::Pause => {
                 pause::put(computer, repo)?;
                 Ok("Paused. A session that runs now ends its work.".into())

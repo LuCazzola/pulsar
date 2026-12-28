@@ -8,10 +8,10 @@ use std::time::{Duration, Instant};
 use base::computer::{Hear, in_session_of_an_agent, variable};
 use base::text::{one_spaced, plain_line};
 use base::version::Version;
-use base::{Computer, Result, claude_code, fail, install, release, routines, told};
+use base::{Computer, Result, claude_code, fail, install, release, routines, runs, told};
 use github::download;
 use page::medium::FileName;
-use page::overview::{self, Ask};
+use page::overview::{self, Ask, Kind};
 use page::store::Store;
 use serde_json::{Value, json};
 use setup::doctor::{self, Act, Found, Line, Repair};
@@ -22,6 +22,8 @@ use crate::{phones, tell, terminal};
 
 /// The words with which this program serves the app in the background.
 const SERVE: [&str; 2] = ["open", "--serve"];
+/// How many runs of a squad the app shows, as `pulsar logs` does.
+const RUNS: usize = 5;
 /// How long the start screen waits for GitHub when it asks for fresh answers.
 const GITHUB: Duration = Duration::from_secs(20);
 /// How long what a look for repairs found holds. Each look asks GitHub many things.
@@ -181,11 +183,26 @@ impl app::Pulsar for Here<'_> {
             overview::kept(self.computer)
         };
         let since = |time: Option<jiff::Timestamp>| time.map(|time| time.to_string());
-        let needs = all.needs.iter().map(|one| json!({"repo": one.repo, "text": one.text, "since": since(one.since), "next": one.next}));
-        let news = all.news.iter().map(|one| json!({"repo": one.repo, "text": one.text, "news": one.note.0, "since": one.note.1}));
+        let needs = all.needs.iter().map(|one| {
+            // A summary and a title are text that an agent can write, so no command of theirs is copied.
+            let own = one.squad.is_none() && one.kind != Kind::Question;
+            let unquoted: Vec<String> = one.squad.iter().flat_map(|_| app::mentioned(&one.text)).collect();
+            let commands = app::quoted(&one.text).chain(unquoted.iter().map(String::as_str)).chain([one.next.as_str()]);
+            let steps = app::steps(commands, own);
+            let squad = one.squad.as_ref().map(|squad| json!({"id": squad.id, "name": squad.name}));
+            json!({"repo": one.repo, "text": one.text, "since": since(one.since), "next": one.next, "squad": squad,
+                   "screens": steps.screens, "commands": steps.commands})
+        });
+        let news = all.news.iter().map(|one| {
+            let steps = app::steps(app::quoted(&one.text), true);
+            json!({"repo": one.repo, "text": one.text, "news": one.note.0, "since": one.note.1,
+                   "screens": steps.screens, "commands": steps.commands})
+        });
         let repos = all.repos.iter().map(|one| {
+            let steps = app::steps(one.faults.iter().flat_map(|fault| app::quoted(fault)), true);
             json!({"name": one.name, "on": one.on, "constellations": one.constellations, "at_work": one.at_work,
-                   "paused": one.paused, "waits_until": since(one.waits_until), "faults": one.faults})
+                   "paused": one.paused, "waits_until": since(one.waits_until), "faults": one.faults,
+                   "screens": steps.screens, "commands": steps.commands})
         });
         let repairs: Vec<Value> = self
             .found()
@@ -299,6 +316,27 @@ impl app::Pulsar for Here<'_> {
         }
         let _one = self.acting();
         page::order(self.computer, repo, task, first, false).map(|line| vec![line])
+    }
+
+    fn runs(&self, repo: &str, squad: &str) -> Option<Value> {
+        // Only the id of a squad of this repository reaches a file.
+        let routine = routines::of(self.computer, repo).into_iter().find(|routine| routine.id() == squad)?;
+        let all = runs::of(self.computer, routine.id());
+        let shown = all.iter().rev().take(RUNS).map(|folder| {
+            let started = || {
+                let name = folder.file_name().unwrap_or_default().to_string_lossy();
+                runs::start_of(&name).map(|then| runs::time(&then))
+            };
+            match runs::record(folder) {
+                Ok(Some(run)) => {
+                    let summary: Vec<String> = run.text("summary").split('\n').map(plain_line).collect();
+                    json!({"started": run.text("started"), "outcome": plain_line(run.text("outcome")), "summary": summary.join("\n")})
+                }
+                Ok(None) => json!({"started": started(), "outcome": "running or interrupted", "summary": ""}),
+                Err(fault) => json!({"started": started(), "outcome": "cannot be read", "summary": plain_line(fault.first_line())}),
+            }
+        });
+        Some(json!({"runs": shown.collect::<Vec<_>>()}))
     }
 
     fn state(&self, repo: &str) -> Result<Value> {

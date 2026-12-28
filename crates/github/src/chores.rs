@@ -79,10 +79,7 @@ pub fn collect(
             }
             None => {
                 let title = chore.milestone.as_ref().map_or("", |one| one.title.as_str());
-                let body = format!(
-                    "Small tasks of this milestone, in one pull request. Each part has its own acceptance checks, and all of them \
-                     count.{part}"
-                );
+                let body = format!("{}{part}", guard::session::CHORES_BEGIN);
                 let made: Value = github.post(
                     "/issues",
                     &json!({"title": format!("Chores: {title}"), "body": body, "labels": [CHORES, ready], "milestone": milestone}),

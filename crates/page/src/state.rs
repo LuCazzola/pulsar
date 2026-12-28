@@ -167,6 +167,12 @@ pub fn build(computer: &Computer, repo: &str, full: &str, known: &Known, depth: 
         "jobs": jobs, "places": jobs_view::places(computer, full)?,
     });
     state["supervisor"] = json!({"on": supervisor::is_on(computer, repo), "messages": messages_of(&said, &leaving)});
+    // No times where it never was on.
+    if let Ok(Some(watch)) = Watch::of(computer, repo) {
+        let time = |second: i64| Timestamp::from_second(second).map(|moment| moment.to_string()).unwrap_or_default();
+        state["supervisor"]["started"] = json!(time(watch.started));
+        state["supervisor"]["until"] = json!(time(watch.ends));
+    }
     state["goal"] = json!(goal::here(computer, repo, known.goal.clone()));
     state["week"] = json!(known.week.as_ref().map(|week| week::told(computer, &history, week)));
     let messages = Messages::of(computer, repo)?;

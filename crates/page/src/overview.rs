@@ -52,6 +52,15 @@ pub struct Need {
     pub since: Option<Timestamp>,
     /// The command or the link for the next step.
     pub next: String,
+    /// The squad that stopped, when this is why. Its text is from the summary of its last run.
+    pub squad: Option<Squad>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Squad {
+    /// The id of its routine, which `pulsar logs` takes.
+    pub id: String,
+    pub name: String,
 }
 
 /// Something that happened and is over.
@@ -179,7 +188,7 @@ fn moment(time: &str) -> Option<Timestamp> {
 fn one(computer: &Computer, name: &str, routines: &[&Routine], all: &mut Overview) {
     let mut faults = Vec::new();
     let mut need = |kind, text: &str, since, next: String| {
-        all.needs.push(Need { repo: name.into(), kind, text: plain_line(text), since, next: plain_line(&next) });
+        all.needs.push(Need { repo: name.into(), kind, text: plain_line(text), since, next: plain_line(&next), squad: None });
     };
     let paused = pause::on(computer, name);
     match pause::why(computer, name) {
@@ -208,6 +217,7 @@ fn one(computer: &Computer, name: &str, routines: &[&Routine], all: &mut Overvie
     }
 
     let (mut on, mut constellations, mut at_work) = (0, 0, Vec::new());
+    let mut stopped_squads = Vec::new();
     for routine in routines {
         let Some(constellation) = routine.constellation() else { continue };
         constellations += 1;
@@ -221,7 +231,14 @@ fn one(computer: &Computer, name: &str, routines: &[&Routine], all: &mut Overvie
                     at_work.push(plain_line(&if waits.is_empty() { constellation.into() } else { format!("{constellation} (waits)") }));
                 }
                 if let Some((text, since)) = stopped.filter(|_| routine.enabled()) {
-                    need(Kind::Stopped, &text, moment(&since), format!("pulsar logs {}", routine.id()));
+                    stopped_squads.push(Need {
+                        repo: name.into(),
+                        kind: Kind::Stopped,
+                        text: plain_line(&text),
+                        since: moment(&since),
+                        next: plain_line(&format!("pulsar logs {}", routine.id())),
+                        squad: Some(Squad { id: routine.id().into(), name: plain_line(constellation) }),
+                    });
                 }
             }
             Err(fault) => faults.push(plain_line(fault.first_line())),
@@ -240,5 +257,6 @@ fn one(computer: &Computer, name: &str, routines: &[&Routine], all: &mut Overvie
         faults.push(plain_line(fault.first_line()));
         None
     });
+    all.needs.append(&mut stopped_squads);
     all.repos.push(Repo { name: name.into(), on, constellations, at_work, paused, waits_until, questions, faults });
 }

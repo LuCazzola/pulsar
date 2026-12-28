@@ -15,6 +15,7 @@
 //!   The screens Places and Accounts call `jobs` and
 //!   `setup::account` themselves.
 mod accounts;
+mod commands;
 mod itself;
 mod places;
 mod serve;
@@ -30,6 +31,7 @@ use base::door::secret;
 use base::text::sha256;
 use base::{Computer, Fault, Result, fail, files};
 
+pub use commands::{Steps, mentioned, quoted, steps};
 pub use itself::{Act, Item};
 pub use serve::{Pulsar, serve};
 
@@ -96,6 +98,16 @@ pub enum Repos {
         look: String,
         branch: String,
     },
+    /// Switch the supervisor on for some hours. Only this app has it: the phone page has no such request.
+    Supervise {
+        repo: String,
+        hours: u32,
+    },
+    /// End the time of the supervisor that began at `started`, which the screen showed.
+    SuperviseOff {
+        repo: String,
+        started: String,
+    },
     /// What goes and what stays when the repository is taken off this computer. It changes nothing.
     WhatGoes {
         repo: String,
@@ -139,6 +151,7 @@ impl Repos {
             self,
             Repos::Look { .. }
                 | Repos::Accept { .. }
+                | Repos::Supervise { .. }
                 | Repos::WhatGoes { .. }
                 | Repos::Remove { .. }
                 | Repos::Found
