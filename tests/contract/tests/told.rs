@@ -126,3 +126,15 @@ fn a_session_of_an_agent_tells_nothing() {
     stage.session("builder", vec![refused("pulsar tell solo 5 'do more'"), refused("pulsar told"), refused("pulsar told --back t1")]);
     assert!(stage.world.pulsar(&["told"]).out.contains("no text holds"));
 }
+
+#[test]
+fn a_cut_session_that_goes_on_has_it_too() {
+    let stage = squad();
+    stage.world.plays("builder", json!([{"calls": [], "report": "Done.", "error": true}, {"calls": [], "report": "Done."}]));
+    stage.world.pulsar(&["run", "demo-solo"]);
+    tells(&stage);
+    stage.world.pulsar(&["run", "demo-solo"]);
+    let session = stage.world.sessions().pop().expect("a session");
+    assert_eq!(session["resumed"], true, "{session:#}");
+    assert!(session["prompt"].as_str().is_some_and(|prompt| prompt.contains(TEXT)), "{session:#}");
+}
