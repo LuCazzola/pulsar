@@ -3,7 +3,7 @@ use std::cell::RefCell;
 
 use base::{Result, Table};
 use github::chores::collect;
-use github::data::Comment;
+use github::data::{Comment, Issue};
 use github::labels::Labels;
 use github::unblock::{Frees, Unread, Waiting, release};
 use github::{Asks, Policy};
@@ -51,9 +51,14 @@ impl Hub {
     }
 
     fn run(&self, red: bool) -> Vec<(u64, u64)> {
+        self.run_taking(red, |_| true)
+    }
+
+    fn run_taking(&self, red: bool, takes: impl Fn(&Issue) -> bool) -> Vec<(u64, u64)> {
         let policy = Policy::by_settings(self, &Table::new(), APP, 0).expect("a policy");
         let mut moved = Vec::new();
-        collect(self, &policy, &Labels::noted(&Default::default()), red, |chore, into| moved.push((chore, into))).expect("it looked");
+        let labels = Labels::noted(&Default::default());
+        collect(self, &policy, &labels, red, takes, |chore, into| moved.push((chore, into))).expect("it looked");
         moved
     }
 }
@@ -151,6 +156,19 @@ fn what_stays_alone() {
     let mut hub = Hub::of(vec![issue(5, APP, &["chore"]), issue(7, APP, &["blocked"])]);
     hub.comments.push((7, json!({"node_id": "C", "body": "Blocked by #5.", "user": user(APP)})));
     assert_eq!(hub.run(false), []);
+}
+
+#[test]
+fn a_chore_that_its_milestone_does_not_take_stays_a_task_of_its_own() {
+    let hub = Hub::of(vec![issue(5, APP, &["chore"]), issue(7, "acme", &["chore", "ready-for-agent"])]);
+    let left = [hub.find(5), hub.find(7)];
+    assert_eq!(hub.run_taking(false, |_| false), []);
+    assert_eq!([hub.find(5), hub.find(7)], left);
+    assert!(hub.open("chores").is_empty());
+    // One that it takes moves, and the other one stays beside it.
+    assert_eq!(hub.run_taking(false, |chore| chore.number == 7), [(7, 102)]);
+    assert_eq!(hub.find(5), left[0]);
+    assert!(!hub.find(102)["body"].as_str().expect("a text").contains("## #5"));
 }
 
 #[test]
