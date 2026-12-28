@@ -2,7 +2,7 @@
 //!
 //! A supervisor is on for some hours. The note has its end, what it noted and what it reported. The wish to end it early
 //! is a file of its own: the command that writes it is another process than the one that serves the session.
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -38,6 +38,9 @@ pub struct Watch {
     pub started: i64,
     /// Set when it is switched on. No act, note or restart writes it again.
     pub ends: i64,
+    /// When the program that ran it ended. None while it runs, and when it was killed or the computer restarted.
+    #[serde(default)]
+    pub ended: Option<i64>,
     #[serde(default)]
     pub notes: Vec<String>,
     #[serde(default)]
@@ -54,22 +57,41 @@ fn path(computer: &Computer, repo: &str, ending: &str) -> PathBuf {
 impl Watch {
     /// The present one, or the last one. None when it never was on.
     pub fn of(computer: &Computer, repo: &str) -> Result<Option<Watch>> {
-        let file = path(computer, repo, "json");
-        let Some(text) = files::text(&file)? else { return Ok(None) };
-        serde_json::from_str(&text).map(Some).map_err(|error| Fault::at(&file, format!("is damaged: {error}")))
+        Watch::read(&Watch::file(computer, repo))
+    }
+
+    /// Where it is kept.
+    pub fn file(computer: &Computer, repo: &str) -> PathBuf {
+        path(computer, repo, "json")
+    }
+
+    fn read(file: &Path) -> Result<Option<Watch>> {
+        let Some(text) = files::text(file)? else { return Ok(None) };
+        serde_json::from_str(&text).map(Some).map_err(|error| Fault::at(file, format!("is damaged: {error}")))
     }
 
     pub fn keep(&self, computer: &Computer, repo: &str) -> Result<()> {
+        self.write(&Watch::file(computer, repo))
+    }
+
+    fn write(&self, file: &Path) -> Result<()> {
         let text = serde_json::to_string(self).map_err(|error| Fault::new(format!("the note of the supervisor: {error}")))?;
-        files::write_whole(&path(computer, repo, "json"), &format!("{text}\n"))
+        files::write_whole(file, &format!("{text}\n"))
     }
 
     /// Switch it on until `ends`. What the time before noted is over.
     pub fn begin(computer: &Computer, repo: &str, started: i64, ends: i64) -> Result<Watch> {
         files::remove(&path(computer, repo, "off"))?;
-        let watch = Watch { started, ends, notes: Vec::new(), report: None, seen: String::new() };
+        let watch = Watch { started, ends, ended: None, notes: Vec::new(), report: None, seen: String::new() };
         watch.keep(computer, repo)?;
         Ok(watch)
+    }
+
+    /// Note that the present time is over, as of `now`.
+    pub fn over(file: &Path, now: i64) -> Result<()> {
+        let Some(mut watch) = Watch::read(file)? else { return Ok(()) };
+        watch.ended.get_or_insert(now);
+        watch.write(file)
     }
 
     pub fn note(&mut self, text: &str) -> Result<()> {
@@ -88,9 +110,14 @@ pub fn lock_name(repo: &str) -> String {
     format!("supervisor-{repo}.lock")
 }
 
-/// Whether it is on: the program runs, and nobody switched it off. A computer that was restarted has none.
+/// Whether its program runs. It can go on for a short while after `off`. A computer that was restarted has none.
+pub fn is_running(computer: &Computer, repo: &str) -> bool {
+    matches!(files::lock(computer, &lock_name(repo), false), Ok(None))
+}
+
+/// Whether it is on: the program runs, and nobody switched it off.
 pub fn is_on(computer: &Computer, repo: &str) -> bool {
-    !is_off(computer, repo) && matches!(files::lock(computer, &lock_name(repo), false), Ok(None))
+    !is_off(computer, repo) && is_running(computer, repo)
 }
 
 /// The wish to end it, while it is there.

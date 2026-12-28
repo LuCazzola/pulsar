@@ -284,8 +284,10 @@ fn agent_of<'a>(agents: &'a mut BTreeMap<String, Agent>, squads: &BTreeMap<Strin
     agents.entry(name.clone()).or_insert_with(|| Agent { name, squads, ..Agent::default() })
 }
 
+const UNANSWERED: &str = "GitHub did not answer: ";
+
 fn unanswered(what: &str) -> String {
-    format!("GitHub did not answer: {what}.")
+    format!("{UNANSWERED}{what}.")
 }
 
 /// The agent of a work branch, and the task that the branch names.
@@ -397,6 +399,11 @@ fn numbers(all: &[u64]) -> String {
 }
 
 impl Board {
+    /// The parts that GitHub did not give this time, in the words of `missing`. A list that it always cuts is none.
+    pub fn unanswered(&self) -> impl Iterator<Item = &str> {
+        self.missing.iter().map(String::as_str).filter(|one| one.starts_with(UNANSWERED))
+    }
+
     /// The board for a person. Each value of the JSON is in it.
     pub fn lines(&self) -> Vec<String> {
         let mut lines = Vec::new();

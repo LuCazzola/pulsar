@@ -8,7 +8,6 @@
 - `report` has three parts of one line each. It goes to `pulsar status` and the page's runs. It is not posted on GitHub, and not sent to the phone.
 - `look` names the last run of each squad, and not the log of a failed one.
 - `off` ends a session at its next wait. One that goes on for 2 minutes more ends with the program.
-- The case `github_refuses_each_write_of_its_token` is not there. A test in `crates/github/src/app.rs` holds that the token of this role asks for no write.
 
 One part is there for you, the person: see [Your own line to a squad](#your-own-line-to-a-squad).
 
@@ -44,7 +43,7 @@ The third point matters because every session comments under one login, the agen
 
 Each act is a request of its own, as `Request` in `crates/desk/src/request.rs` has them. A key too many, a key twice or a wrong type is refused.
 
-The runner refuses each act when the supervisor is off or its time is over. It also refuses one from any other role. Each act has an id, so the same act is never done twice.
+The runner refuses each act when the supervisor is off or its time is over, but for the one `report` and for `wait`, which says that it is over. It also refuses one from any other role. Each act has an id, so the same act is never done twice.
 
 In the table, "task" means an open issue of a trusted person or of the agents, in this repository. "Text" means plain text with a length limit that calls nobody.
 

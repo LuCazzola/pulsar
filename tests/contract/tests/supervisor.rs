@@ -109,8 +109,11 @@ fn a_wait_returns_when_something_is_new() {
     std::thread::sleep(std::time::Duration::from_secs(3));
     assert_eq!(made(world), 1, "nothing is new, so the one wait goes on");
     let new = [stage.issue(5, bot(), &["ready-for-agent"]), stage.issue(7, bot(), &["needs-triage"])];
+    let changed = std::time::Instant::now();
     world.github.answer("GET /repos/acme/demo/issues", 200, json!(new));
     world.wait_for("the end of the wait", || made(world) == 2);
+    // It asks each second here, and each 60 seconds else: the news is heard at the next ask.
+    assert!(changed.elapsed().as_secs() < 30, "{:?}", changed.elapsed());
     off(world);
     ends(run);
     let done = supervisors(world)[0]["calls"].clone();
@@ -142,6 +145,123 @@ fn a_wait_hears_that_it_is_switched_off() {
     ends(run);
     assert!(said(&supervisors(world)[0]["calls"][1]).contains("switched the supervisor off"));
     assert_eq!(supervisors(world).len(), 1, "no session starts after `off`");
+}
+
+#[test]
+fn a_short_fault_of_github_is_no_news() {
+    let stage = stage(world!(&config()));
+    let world = &stage.world;
+    world.plays("supervisor", json!([{"calls": [call("pulsar supervise look"), call("pulsar supervise wait")], "report": "Done."}]));
+    let run = on(world);
+    world.wait_for("the look", || made(world) == 1);
+    let asked = || world.github.requests().iter().filter(|one| one.path == "/repos/acme/demo/milestones").count();
+    let before = asked();
+    world.github.answer("GET /repos/acme/demo/milestones", 502, json!({"message": "Server Error"}));
+    world.wait_for("two looks with the fault", || asked() >= before + 2);
+    world.github.answer_as_before("GET /repos/acme/demo/milestones");
+    let after = asked();
+    world.wait_for("two looks after it", || asked() >= after + 2);
+    assert_eq!(made(world), 1, "the one wait goes on");
+    off(world);
+    ends(run);
+}
+
+/// Switch it on, let the session wait, make its time end by `end`, and check that its report is still taken.
+fn reports_after(end: impl Fn(&World)) {
+    let stage = stage(world!(&config()));
+    let world = &stage.world;
+    let report = "pulsar supervise report --decided nothing --waiting 'one task' --wrong nothing";
+    let calls = [call("pulsar supervise look"), call("pulsar supervise wait"), call(report), call("pulsar supervise look")];
+    world.plays("supervisor", json!([{"calls": calls, "report": "Done."}]));
+    let run = on(world);
+    world.wait_for("the look", || made(world) == 1);
+    end(world);
+    world.wait_for("the last call", || made(world) == 4);
+    // When only the noted time is over, the program still counts its own, so it is switched off to end the case.
+    world.pulsar(&["supervisor", "off"]);
+    ends(run);
+    let done = supervisors(world)[0]["calls"].clone();
+    assert!(said(&done[1]).contains("send your report"), "{done:#}");
+    assert!(passed(&done[2]), "{done:#}");
+    assert!(!passed(&done[3]) && said(&done[3]).contains("only `report` is left"), "{done:#}");
+    assert_eq!(kept(world)["report"]["waiting"], "one task");
+}
+
+#[test]
+fn the_report_is_taken_after_off() {
+    reports_after(off);
+}
+
+#[test]
+fn the_report_is_taken_when_the_time_is_over() {
+    reports_after(|world| {
+        let mut watch = kept(world);
+        watch["ends"] = watch["started"].clone();
+        world.write("state/supervisor/demo.json", &watch.to_string());
+    });
+}
+
+#[test]
+fn a_failed_session_keeps_its_own_words() {
+    let mut world = world!(&config());
+    world.set("PULSAR_BACKOFF", "1");
+    let stage = stage(world);
+    let world = &stage.world;
+    let report = "pulsar supervise report --decided nothing --waiting nothing --wrong nothing";
+    world.plays("supervisor", json!([{"calls": [call(report)], "error": true, "text": "API Error 500: it broke"}, {"until": "go"}]));
+    let run = on(world);
+    world.wait_for("the second session", || supervisors(world).len() == 2);
+    off(world);
+    world.write("go", "");
+    let ran = run.end();
+    assert!(format!("{ran:?}").contains("it broke"), "{ran:?}");
+    let first = &world.runs("demo-supervisor")[0];
+    assert!(first["sessions"].to_string().contains("it broke") || first.to_string().contains("it broke"), "{first:#}");
+}
+
+#[test]
+fn the_page_shows_when_it_really_ended() {
+    let stage = stage(world!(&config()));
+    watch(&stage, vec![call("pulsar supervise look")]);
+    let kept = kept(&stage.world);
+    let ended = kept["ended"].as_i64().expect("its end is noted");
+    assert!(ended < kept["ends"].as_i64().expect("its time"), "{kept}");
+}
+
+#[test]
+fn a_lost_conversation_starts_a_new_one_from_the_notes() {
+    let mut world = world!(&config());
+    world.set("PULSAR_BACKOFF", "1");
+    let stage = stage(world);
+    let world = &stage.world;
+    let first = json!({"calls": [call("pulsar supervise note --text 'the gardener is idle'")], "error": true});
+    world.plays("supervisor", json!([first, {"dies": "No conversation found"}, {"until": "go"}]));
+    let run = on(world);
+    world.wait_for("the third session", || supervisors(world).len() == 3);
+    let all = supervisors(world);
+    assert_eq!((&all[1]["resumed"], &all[2]["resumed"]), (&json!(true), &json!(false)), "{:#}", all[2]["args"]);
+    assert!(all[2]["id"] != all[0]["id"], "a new conversation");
+    let words = all[2]["prompt"].as_str().unwrap_or("");
+    assert!(words.contains("- the gardener is idle"), "{words}");
+    off(world);
+    world.write("go", "");
+    ends(run);
+}
+
+#[test]
+fn github_refuses_each_write_of_its_token() {
+    let stage = stage(world!(&config()));
+    let writes = [
+        "-X POST repos/acme/demo/git/refs -f ref=refs/heads/x",
+        "-X PATCH repos/acme/demo/issues/5 -f state=closed",
+        "-X POST repos/acme/demo/issues/5/comments -f body=x",
+        "-X PUT repos/acme/demo/pulls/9/merge",
+        "-X DELETE repos/acme/demo/git/refs/heads/main",
+    ];
+    let calls = writes.map(|write| json!({"tool": "Bash", "input": {"command": format!("gh api {write}")}, "inside": true}));
+    for one in watch(&stage, calls.into()) {
+        assert!(!passed(&one) && said(&one).contains("not accessible"), "{one:#}");
+    }
 }
 
 #[test]

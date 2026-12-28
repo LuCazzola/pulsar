@@ -573,7 +573,6 @@ impl Attempt<'_> {
             Ok(End::TimedOut) => (How::Timeout, late(routine, minutes, &settings)),
             Ok(End::Ended(answer)) => self.closed(work, answer, record),
         };
-        let summary = supervisor::reported(computer, repo).filter(|_| supervises).unwrap_or(summary);
         // Under the lock of the planning round: two computers cannot put one chore into two tasks. It is taken again,
         // because a computer that slept can have lost it to another one.
         if role == Role::Plan {

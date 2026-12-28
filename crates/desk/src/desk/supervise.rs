@@ -12,9 +12,6 @@ use serde_json::{Value, json};
 use super::{Desk, no};
 use crate::request::Request;
 
-/// What a session hears when its time as a supervisor is over.
-const OVER: &str = "write your last words and end";
-
 impl Desk<'_> {
     pub(super) fn supervises(&mut self, request: &Request) -> Result<String> {
         if !matches!(request, Request::Look {} | Request::Wait {} | Request::Note { .. } | Request::Report { .. }) {
@@ -30,21 +27,34 @@ impl Desk<'_> {
             None
         };
         if let Some(why) = ended {
-            // A wait is what a supervisor does all day, so it hears the end as news and not as a fault.
-            return match request {
-                Request::Wait {} => Ok(format!("{why}: {OVER}")),
-                _ => fail(format!("{why}: {OVER}")),
-            };
+            // The one report is still owed to the person, so it passes. A wait is what a supervisor does all day, so it
+            // hears the end as news and not as a fault.
+            match request {
+                Request::Report { .. } => {}
+                Request::Wait {} => return Ok(format!("{why}: send your report if you have not, and end")),
+                _ => return fail(format!("{why}: only `report` is left, then end")),
+            }
         }
         match request {
             Request::Look {} => {
-                let seen = self.overview()?;
-                watch.seen = sum(&seen);
+                let (local, board) = self.overview()?;
+                watch.seen = sum(&local, &json!(board));
                 watch.keep(computer, repo)?;
+                let mut seen = local;
+                seen["board"] = json!(board);
                 serde_json::to_string_pretty(&seen).map_err(|error| base::Fault::new(format!("the overview: {error}")))
             }
             Request::Wait {} => {
-                let now = sum(&self.overview()?);
+                let before: Value = serde_json::from_str(&watch.seen).unwrap_or_default();
+                let before = &before["board"];
+                let had = |part: &str| before["missing"].as_array().is_some_and(|parts| parts.iter().any(|one| one == part));
+                // A part that GitHub gave then and does not give now is a fault, and no news: else each short one gave
+                // the model two turns. What this computer knows is compared all the same.
+                let now = match self.overview() {
+                    Ok((local, board)) if board.unanswered().all(had) => sum(&local, &json!(board)),
+                    Ok((local, _)) => sum(&local, before),
+                    Err(_) => sum(&self.local()?, before),
+                };
                 if now == watch.seen {
                     return Ok(String::new());
                 }
@@ -77,16 +87,32 @@ impl Desk<'_> {
     }
 
     /// The board of the repository, and what this computer knows of its squads. No word of a stranger is in it.
-    fn overview(&mut self) -> Result<Value> {
-        let (computer, repo) = (self.project.computer, self.project.routine.repo());
-        let all = routines::of(computer, repo);
-        let mut squads = Vec::new();
+    fn overview(&mut self) -> Result<(Value, Board)> {
+        let local = self.local()?;
+        let of_agent = self.squads_of_agents();
+        let now = self.project.open()?;
+        let board = board::read(now.hands.github(), &now.policy, &Labels::of(self.work)?, &of_agent)?;
+        Ok((local, board))
+    }
+
+    fn squads_of_agents(&self) -> BTreeMap<String, Vec<String>> {
         let mut of_agent: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        for routine in &all {
+        for routine in routines::of(self.project.computer, self.project.routine.repo()) {
             let Some(name) = routine.constellation() else { continue };
             for member in routine.names("agents") {
                 of_agent.entry(routines::agent_in(&member).into()).or_default().push(name.into());
             }
+        }
+        of_agent
+    }
+
+    /// The part of the overview that GitHub has no say in.
+    fn local(&self) -> Result<Value> {
+        let (computer, repo) = (self.project.computer, self.project.routine.repo());
+        let all = routines::of(computer, repo);
+        let mut squads = Vec::new();
+        for routine in &all {
+            let Some(name) = routine.constellation() else { continue };
             let last = runs::last(computer, routine.id())?;
             squads.push(json!({
                 "name": name,
@@ -95,13 +121,11 @@ impl Desk<'_> {
                 "last_run": last.map(|run| json!({"outcome": run.text("outcome"), "ended": run.text("ended")})),
             }));
         }
-        let now = self.project.open()?;
-        let board: Board = board::read(now.hands.github(), &now.policy, &Labels::of(self.work)?, &of_agent)?;
-        Ok(json!({"paused": pause::on(computer, repo), "squads": squads, "board": board}))
+        Ok(json!({"paused": pause::on(computer, repo), "squads": squads}))
     }
 }
 
 /// One text for one state of the overview, to tell whether it changed.
-fn sum(overview: &Value) -> String {
-    overview.to_string()
+fn sum(local: &Value, board: &Value) -> String {
+    json!({"local": local, "board": board}).to_string()
 }

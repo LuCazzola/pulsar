@@ -42,10 +42,20 @@ pub fn on(computer: &Computer, repo: &str, hours: u32) -> Result<bool> {
     Watch::begin(computer, repo, started.as_second(), started.as_second() + length.as_secs())?;
     computer.tell(format!("the supervisor of {repo} is on for {hours} hours: `pulsar supervisor off` ends it"));
     end_when_off(computer, repo);
+    let ran = sessions(computer, repo, &routine, &deadline);
+    let noted = Watch::over(&Watch::file(computer, repo), Timestamp::now().as_second());
+    drop(alone); // before the page, which shows whether it runs
+    preflight::show_on_the_page(computer, repo);
+    computer.tell(format!("the supervisor of {repo} is off"));
+    noted.and(ran)
+}
+
+/// One session after the other until the time is over. Returns whether one ran.
+fn sessions(computer: &Computer, repo: &str, routine: &Routine, deadline: &Deadline) -> Result<bool> {
     let preference = Preference::of(&[]);
     let (mut ran, mut failures) = (false, 0);
     while !supervisor::is_off(computer, repo) && deadline.left()? >= LEAST {
-        let start = Start { routine: &routine, of: None, preference: &preference, deadline: Some(&deadline), asked_for: None };
+        let start = Start { routine, of: None, preference: &preference, deadline: Some(deadline), asked_for: None };
         let (record, ..) = one::session(computer, &start)?;
         computer.tell(format!("{}: {}", record.how, record.summary));
         match record.how {
@@ -53,18 +63,12 @@ pub fn on(computer: &Computer, repo: &str, hours: u32) -> Result<bool> {
             // A session ran, and the next one waits longer the more of them end badly.
             How::Cut | How::Timeout | How::Error | How::Blocked => (ran, failures) = (true, failures + 1),
             // Another computer has it, or a fault that the first start meets: no person waits hours to hear that.
-            _ if !ran => {
-                preflight::show_on_the_page(computer, repo);
-                return Ok(false);
-            }
+            _ if !ran => return Ok(false),
             _ => failures += 1,
         }
         preflight::show_on_the_page(computer, repo);
-        pause_before_the_next(computer, repo, &deadline, failures)?;
+        pause_before_the_next(computer, repo, deadline, failures)?;
     }
-    drop(alone); // before the page, which shows whether it is on
-    preflight::show_on_the_page(computer, repo);
-    computer.tell(format!("the supervisor of {repo} is off"));
     Ok(ran)
 }
 
@@ -100,12 +104,14 @@ fn routine(computer: &Computer, repo: &str, hours: u32) -> Result<Routine> {
 /// A session that does not end after `off` ends with this program: each program of a session ends with its runner.
 fn end_when_off(computer: &Computer, repo: &str) {
     let grace = variable("PULSAR_OFF_GRACE").and_then(|text| text.trim().parse().ok()).unwrap_or(GRACE);
-    let off = supervisor::off_file(computer, repo);
+    let (off, watch) = (supervisor::off_file(computer, repo), Watch::file(computer, repo));
     std::thread::spawn(move || {
         while !off.exists() {
             std::thread::sleep(LOOK);
         }
         std::thread::sleep(Duration::from_secs(grace));
+        // Nobody is left to hear a fault: a time with no noted end shows as one that failed.
+        let _ = Watch::over(&watch, Timestamp::now().as_second());
         std::process::exit(0);
     });
 }
@@ -137,10 +143,4 @@ pub(crate) fn first_words(computer: &Computer, repo: &str, around: &Path, progra
         words += &notes.iter().map(|note| format!("- {note}")).collect::<Vec<_>>().join("\n");
     }
     Ok(words)
-}
-
-/// What the record of a session says when it reported.
-pub(crate) fn reported(computer: &Computer, repo: &str) -> Option<String> {
-    let report = Watch::of(computer, repo).ok().flatten()?.report?;
-    Some(report.parts().join("\n"))
 }

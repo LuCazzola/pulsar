@@ -49,6 +49,13 @@ pub enum Supervise {
     },
 }
 
+/// Between two asks of a wait, in seconds: news is heard within 2 minutes, also when the answer of GitHub is slow.
+const WAIT_EVERY: u64 = 60;
+
+fn wait_every(given: Option<&str>) -> std::time::Duration {
+    std::time::Duration::from_secs(given.and_then(|text| text.trim().parse().ok()).unwrap_or(WAIT_EVERY))
+}
+
 /// Ask the runner for this act. A wait asks again and again, so that the model has no turn while nothing is new.
 fn supervise(computer: &Computer, act: Supervise) -> Result<()> {
     let session = Session::needed("supervise")?;
@@ -57,14 +64,14 @@ fn supervise(computer: &Computer, act: Supervise) -> Result<()> {
         Supervise::Note { text } => ("note", json!({"text": text})),
         Supervise::Report { decided, waiting, wrong } => ("report", json!({"decided": decided, "waiting": waiting, "wrong": wrong})),
         Supervise::Wait => {
-            let every = variable("PULSAR_LOOK").and_then(|text| text.trim().parse().ok()).unwrap_or(60);
+            let every = wait_every(variable("PULSAR_LOOK").as_deref());
             loop {
                 let news = session.ask("wait", json!({}))?;
                 if !news.is_empty() {
                     computer.tell(news);
                     return Ok(());
                 }
-                std::thread::sleep(std::time::Duration::from_secs(every));
+                std::thread::sleep(every);
             }
         }
     };
@@ -644,4 +651,15 @@ fn milestone(computer: &Computer, gh: &Gh, action: MilestoneAction) -> Result<()
     let address = milestones::write(computer, gh, &milestone, number)?;
     computer.tell(format!("{} \"{}\": {address}", if number.is_some() { "edited" } else { "created" }, milestone.title));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_wait_asks_once_a_minute() {
+        assert_eq!(wait_every(None), std::time::Duration::from_secs(60));
+        assert_eq!(wait_every(Some("1")), std::time::Duration::from_secs(1));
+    }
 }

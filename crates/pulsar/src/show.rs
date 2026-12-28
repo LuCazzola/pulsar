@@ -85,13 +85,7 @@ fn supervised(computer: &Computer, repo: &str) -> Result<()> {
     let Some(watch) = Watch::of(computer, repo)? else { return Ok(()) };
     let until = Timestamp::from_second(watch.ends).map(limit::words).unwrap_or_default();
     let over = !supervisor::is_on(computer, repo);
-    computer.tell(if over {
-        "
-supervisor: off"
-            .to_string()
-    } else {
-        format!("\nsupervisor: on until {until}")
-    });
+    computer.tell(if over { "\nsupervisor: off".to_string() } else { format!("\nsupervisor: on until {until}") });
     for part in watch.report.iter().flat_map(|report| report.parts()) {
         computer.tell(format!("  {}", plain_line(&part)));
     }
