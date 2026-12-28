@@ -1,6 +1,6 @@
 # The supervisor: what it may do, and what stops it
 
-**Only its first part is built:** the switches `pulsar supervisor on` and `off`, the gate, and the acts `look`, `wait`, `note` and `report`. All other acts and both pages' switches are the plan for milestone 15. A case name here is the name of a test that is there for the built part, and of a later one for the rest.
+**Only a part is built:** the switches `pulsar supervisor on` and `off`, the gate, and the acts `look`, `wait`, `note`, `report` and `file`. All other acts and both pages' switches are the plan for milestone 15. A case name here is the name of a test that is there for the built part, and of a later one for the rest.
 
 **Where the built part differs from the plan:**
 
@@ -8,6 +8,8 @@
 - `report` has three parts of one line each. It goes to `pulsar status` and the page's runs. It is not posted on GitHub, and not sent to the phone.
 - `look` names the last run of each squad, and not the log of a failed one.
 - `off` ends a session at its next wait. One that goes on for 2 minutes more ends with the program.
+- `file` takes any open goal but `Issueless`, ranked or not. It is refused in a pause.
+- The id of a `file` act is its cause. To take it back, you close the issue. The list on the page comes later.
 
 Two parts are there for you, the person: see [Your own order of two tasks](#your-own-order-of-two-tasks) and [Your own line to a squad](#your-own-line-to-a-squad).
 
@@ -63,7 +65,7 @@ In the table, "task" means an open issue of a trusted person or of the agents, i
 | `wait` | the last news it has | The role | Returns when something new is there, a pause or a planned stop too, or after a fixed time. |
 | `instruct` | task, squad, kind (`first`, `leave` or `look`), text | The squad is here and its role is `code`, `plan` or `research`. The task is one. | Notes it. The squad gets it in its prompt, or with the answer to its next request. |
 | `order` | task, the task it waits for | Both are tasks. No circle. | Sets the first one to `blocked`. The wait ends as each `blocked` does. |
-| `file` | goal, title, text, cause | The goal is open and in the person's ranking. No open task has this cause. | Opens the issue as `needs-triage`, so a planner cuts it. |
+| `file` | goal, title, text, cause | The goal is open and is not `Issueless`. No open issue that the supervisor filed has this cause. | Opens the issue as `needs-triage`, so a planner cuts it. |
 | `start` | squad | The squad ran here and stopped for a reason that is gone. No pause, budget or usage limit holds. | Starts the squad as its timer does. |
 | `send` | task or goal, team, one line why, what is done, hours | See "Sending a team" | Starts that team for that target. |
 | `call-back` | the id of a team | It sent that team. | Stops the team at its next safe point. |
@@ -98,7 +100,9 @@ Today `comment`, and `drop` for a finished branch (`drop_branch` in `crates/desk
 
 **Instructions reach no reviewer.** A `review` or `challenge` session gets none. So the supervisor cannot talk a change through its review.
 
-**A limit on the rate.** Each hour has a fixed number of `answer`, `instruct`, `order`, `file` and `send`. Past it, the runner refuses them all, stops the supervisor and calls the person. A session cannot change the number.
+**A limit on the rate.** An hour has 10 acts at most, counted together: `answer`, `instruct`, `order`, `file` and `send`. Past it, the runner refuses them, ends the supervisor and tells the person: on the page, with `pulsar status`, and on the phone if messages are on. Its `report` still passes. A session cannot change the number.
+
+**A filed cause.** Two causes are one when they differ only in case, spaces or line breaks. The runner keeps what was filed in its own state, so a later time knows it too. While that issue is open, the cause is refused. Once it is closed, the cause can be filed again. The session's text stands in the issue as a quote, and it calls nobody and closes nothing.
 
 ### Kinds of a question
 

@@ -232,11 +232,12 @@ fn pulsar_calls(words: &[String]) -> impl Iterator<Item = (&str, &[String])> {
     })
 }
 
-/// The number under which the typed `supervise note` or `supervise report` is noted, for the desk to take.
+/// The number under which the typed `supervise note`, `report` or `file` is noted, for the desk to take.
 fn written_act(args: &[String]) -> Option<u64> {
     match args.first().map(String::as_str) {
         Some("note") => Some(1),
         Some("report") => Some(2),
+        Some("file") => Some(3),
         _ => None,
     }
 }
