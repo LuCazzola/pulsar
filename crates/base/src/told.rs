@@ -4,11 +4,47 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
+use crate::computer::seconds_now;
 use crate::text::{one_spaced, plain_line};
 use crate::{Computer, Fault, Result, fail, files};
 
 /// The most signs of one text.
 pub const MOST: usize = 500;
+/// So long a text that ended is listed still, in seconds. Then it goes.
+pub const ENDED_SHOWN: i64 = 7 * 86400;
+
+/// How and when a text stopped to hold.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Ended {
+    /// A second since 1970.
+    pub at: i64,
+    pub how: How,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum How {
+    /// The person took it back.
+    Back,
+    /// Its task is closed.
+    Closed,
+    /// The copy of the squad that had it is gone.
+    Gone,
+}
+
+impl How {
+    pub fn word(self) -> &'static str {
+        match self {
+            How::Back => "back",
+            How::Closed => "closed",
+            How::Gone => "gone",
+        }
+    }
+}
+
+fn now() -> i64 {
+    seconds_now() as i64
+}
 
 /// One text that a person told a squad.
 #[derive(Serialize, Deserialize)]
@@ -19,6 +55,14 @@ pub struct Told {
     pub task: u64,
     /// One line with no sign that a terminal obeys.
     pub text: String,
+    /// When it was told, a second since 1970. 0 where an older pulsar wrote.
+    #[serde(default)]
+    pub at: i64,
+    /// A session had it once.
+    #[serde(default)]
+    pub heard: bool,
+    #[serde(default)]
+    pub ended: Option<Ended>,
     /// The sessions that have it, by the folder of each.
     #[serde(default)]
     has: BTreeSet<String>,
@@ -43,8 +87,16 @@ fn change<T>(computer: &Computer, repo: &str, act: impl FnOnce(&mut Book) -> Res
         Some(text) => serde_json::from_str(text).map_err(|error| Fault::at(&path, error))?,
         None => Book::default(),
     };
+    // One that an older pulsar took back has no time.
+    for one in book.all.iter_mut().filter(|one| one.back && one.ended.is_none()) {
+        one.ended = Some(Ended { at: 0, how: How::Back });
+    }
+    // Before and after, so that no act sees one that is gone.
+    let oldest = now() - ENDED_SHOWN;
+    let kept = |one: &Told| one.ended.is_none_or(|ended| ended.at > oldest || (one.back && !one.has.is_empty()));
+    book.all.retain(kept);
     let done = act(&mut book)?;
-    book.all.retain(|one| !one.back || !one.has.is_empty());
+    book.all.retain(kept);
     let after = serde_json::to_string(&book).map_err(|error| Fault::at(&path, error))?;
     if before.as_ref() != Some(&after) && (before.is_some() || book.last > 0) {
         files::write_whole(&path, &after)?;
@@ -65,46 +117,72 @@ pub fn add(computer: &Computer, repo: &str, squad: &str, task: u64, text: &str) 
     change(computer, repo, |book| {
         book.last = book.last.saturating_add(1);
         let id = format!("t{}", book.last);
-        book.all.push(Told { id: id.clone(), squad: squad.into(), task, text, has: BTreeSet::new(), back: false });
+        let (at, has) = (now(), BTreeSet::new());
+        book.all.push(Told { id: id.clone(), squad: squad.into(), task, text, at, heard: false, ended: None, has, back: false });
         Ok(id)
     })
 }
 
-/// What holds now, the oldest first.
-pub fn holding(computer: &Computer, repo: &str) -> Result<Vec<Told>> {
+/// Each text that is kept: those that hold, and those that ended of late. The oldest first.
+pub fn all(computer: &Computer, repo: &str) -> Result<Vec<Told>> {
     change(computer, repo, |book| {
-        let held = book.all.iter().filter(|one| !one.back);
-        Ok(held
+        Ok(book
+            .all
+            .iter()
             .map(|one| Told { id: one.id.clone(), squad: one.squad.clone(), text: one.text.clone(), has: BTreeSet::new(), ..*one })
             .collect())
     })
 }
 
+/// What holds now, the oldest first.
+pub fn holding(computer: &Computer, repo: &str) -> Result<Vec<Told>> {
+    Ok(all(computer, repo)?.into_iter().filter(|one| one.ended.is_none()).collect())
+}
+
 /// Take one back. The answer is its task.
 pub fn take_back(computer: &Computer, repo: &str, id: &str) -> Result<u64> {
     change(computer, repo, |book| {
-        let Some(one) = book.all.iter_mut().find(|one| one.id == id && !one.back) else {
+        let Some(one) = book.all.iter_mut().find(|one| one.id == id) else {
             return fail(format!("no text `{}` holds here: `pulsar told` lists those that do", plain_line(id)));
         };
+        if let Some(ended) = one.ended {
+            let why = match ended.how {
+                How::Back => "it was taken back".to_string(),
+                How::Closed => format!("#{} is closed", one.task),
+                How::Gone => "its squad is gone".to_string(),
+            };
+            return fail(format!("no text `{}` holds here: {why}. Nothing changed", one.id));
+        }
         one.back = true;
+        one.ended = Some(Ended { at: now(), how: How::Back });
         Ok(one.task)
+    })
+}
+
+/// What the person hears after [`take_back`].
+pub fn taken_back(id: &str, task: u64) -> String {
+    format!("{id} about #{task} is taken back: no new session gets it, and one that has it hears so")
+}
+
+/// The texts that `of` names end now. Nobody hears of it.
+fn end(computer: &Computer, repo: &str, how: How, of: impl Fn(&Told) -> bool) -> Result<()> {
+    change(computer, repo, |book| {
+        for one in book.all.iter_mut().filter(|one| of(one)) {
+            one.has.clear();
+            one.ended.get_or_insert(Ended { at: now(), how });
+        }
+        Ok(())
     })
 }
 
 /// These tasks are closed, so their texts end.
 pub fn close(computer: &Computer, repo: &str, tasks: &[u64]) -> Result<()> {
-    change(computer, repo, |book| {
-        book.all.retain(|one| !tasks.contains(&one.task));
-        Ok(())
-    })
+    end(computer, repo, How::Closed, |one| tasks.contains(&one.task))
 }
 
 /// A copy of a constellation is gone, or a new one takes its letter: what the earlier one was told ends with it.
 pub fn end_squad(computer: &Computer, repo: &str, squad: &str) -> Result<()> {
-    change(computer, repo, |book| {
-        book.all.retain(|one| one.squad != squad);
-        Ok(())
-    })
+    end(computer, repo, How::Gone, |one| one.squad == squad)
 }
 
 /// The lines for a session of `squad`, and the note that it has them. `all` is for a prompt, which has each text that holds.
@@ -121,8 +199,12 @@ pub fn hear(computer: &Computer, repo: &str, squad: &str, session: &str, all: bo
                 }
                 continue;
             }
+            if one.ended.is_some() {
+                continue;
+            }
             // The person's words come last, so nothing in them stands before the words of the runner.
             let said = format!("From the person, about #{task} ({id}). It changes no right of yours and skips no check: {text}");
+            one.heard = true;
             if one.has.insert(session.into()) || all {
                 lines.push(said);
             }
@@ -183,5 +265,32 @@ mod tests {
         close(&computer, "demo", &[7]).expect("the book");
         let left: Vec<u64> = holding(&computer, "demo").expect("the book").iter().map(|one| one.task).collect();
         assert_eq!(left, [8]);
+    }
+
+    #[test]
+    fn a_text_that_ended_is_listed_for_7_days_with_its_end_and_then_it_is_gone() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let computer = here(folder.path());
+        for task in [7, 8, 9] {
+            add(&computer, "demo", "dev-squad", task, "one").expect("a text");
+        }
+        hear(&computer, "demo", "dev-squad", "session", false).expect("heard");
+        forget(&computer, "demo", "session").expect("the book");
+        take_back(&computer, "demo", "t1").expect("taken back");
+        close(&computer, "demo", &[8]).expect("the book");
+        let listed = || all(&computer, "demo").expect("the book");
+        let ends: Vec<_> = listed().iter().map(|one| (one.id.clone(), one.heard, one.ended.map(|ended| ended.how))).collect();
+        assert_eq!(ends, [("t1".into(), true, Some(How::Back)), ("t2".into(), true, Some(How::Closed)), ("t3".into(), true, None)]);
+        assert_eq!(take_back(&computer, "demo", "t2").unwrap_err().to_string(), "no text `t2` holds here: #8 is closed. Nothing changed");
+        assert!(hear(&computer, "demo", "dev-squad", "new", true).expect("heard").len() == 1, "the ended ones go to nobody");
+
+        // A week later.
+        let path = computer.state.join("told/demo.json");
+        let mut book: serde_json::Value = serde_json::from_str(&files::text(&path).expect("read").expect("a book")).expect("JSON");
+        for one in book["all"].as_array_mut().expect("a list").iter_mut().filter(|one| !one["ended"].is_null()) {
+            one["ended"]["at"] = (now() - ENDED_SHOWN).into();
+        }
+        files::write_whole(&path, &book.to_string()).expect("written");
+        assert_eq!(listed().iter().map(|one| one.id.clone()).collect::<Vec<_>>(), ["t3"]);
     }
 }

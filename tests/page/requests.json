@@ -9,6 +9,7 @@
   "messages": ["on", "quiet"],
   "news-close": ["news", "since"],
   "take-back": ["number", "reason"],
+  "line-back": ["line"],
   "pause": [],
   "restless": ["constellation", "prefer", "until"],
   "run-once": ["constellation"],

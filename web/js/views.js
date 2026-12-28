@@ -436,7 +436,7 @@ export function work(app, view, act) {
       : acts(press('Save', () => act.sure(true), 'go', {disabled: same, 'aria-label': 'Save the order'}), press('Cancel', act.stay))),
     !view.milestones.length && h('p', {class: 'dim', key: 'no'}, 'No milestones yet. Make one with the planner.'),
     !order && jobs.entry(view, act),
-    lists(app, view)];
+    lists(app, view, act)];
 }
 
 // --- The branches of a goal. A state of an older pulsar has no `way`, and then nothing is said of them.
@@ -505,14 +505,15 @@ const fold = (name, items, none, n) => h('details', {key: name}, h('summary', nu
 const DID = {another: 'One more copy', 'copy-stop': 'A stop of a copy', pause: 'Pause', resume: 'Resume', answer: 'An answer', set: 'A setting', 'run-once': 'One run', restless: 'A restless run', stop: 'Stop after this session', 'stop-round': 'Stop after this round', 'stop-undo': 'A stop undone',
   'constellation-add': 'A new constellation', 'constellation-agents': 'The agents of a constellation', 'constellation-remove': 'A constellation removed', 'constellation-back': 'A constellation back',
   rank: 'The order of the milestones', 'milestone-close': 'A milestone closed', 'milestone-due': 'The due date of a milestone', 'milestone-way': 'The branch of a milestone', 'talk-start': 'A new interview', 'talk-answer': 'An answer in an interview',
-  'talk-create': 'A milestone from an interview', 'talk-cancel': 'An interview stopped', 'ask-about': 'A question about a result', 'task-line': 'A task on another line', 'job-stop': 'A job stopped', 'job-ask': 'A question about a job', 'news-close': 'News closed', 'take-back': 'A change taken back', messages: 'Phone messages'};
+  'talk-create': 'A milestone from an interview', 'talk-cancel': 'An interview stopped', 'ask-about': 'A question about a result', 'task-line': 'A task on another line', 'job-stop': 'A job stopped', 'job-ask': 'A question about a job', 'news-close': 'News closed', 'take-back': 'A change taken back', 'line-back': 'A line to the squads taken back', messages: 'Phone messages'};
 const mine = (app, r) => app.sent.some(x => x.id === r.id && same(r, x.sum));
 const last = (app, view) => view.results.filter(r => r.when).sort((a, b) => a.when < b.when ? 1 : -1).slice(0, 30).map(r => line(Object.hasOwn(DID, r.what) ? DID[r.what] : 'A request that was not read',
   [moment(r.when) + on(view, r), !r.ok && 'Refused', r.text].filter(Boolean).join('. '), mine(app, r) ? 'This device' : `Not this device${r.by && r.by !== app.client.me ? `: ${r.by}` : ''}`, mine(app, r) ? 'tag' : 'tag w'));
 
-function lists(app, view) {
+function lists(app, view, act) {
   const cost = r => r.cost ? `$${r.cost.toFixed(2)}` : '';
   return h('div', {class: 'rest', key: 'rest'},
+    view.stands && fold('Told to the squads', told(app, view, act), 'Nothing is told to a squad, and no order holds.', view.standing.filter(x => !x.end).length),
     fold('Tasks in progress', view.tasks.map(t => line(t.title, (word(lines.WORDS, t.state) ?? cap(t.state).replaceAll('-', ' ')) + (t.by && t.by !== view.computers[0].name || view.computers.length > 1 && t.by ? `: ${t.by}` : '') + (t.branch ? `, on ${t.branch}` : ''), number(t), 'tag')), 'No task is in progress.', view.tasks.length),
     fold('Merged', view.merged.map(t => line(t.title, moment(t.when), number(t), 'tag')), 'Nothing merged yet.', view.merged.length),
     fold('Last requests', [...last(app, view), view.results.some(r => r.when && !mine(app, r)) && dim('Your other devices are “not this device” too. You sent none of these? Delete the token on GitHub.')].filter(Boolean), 'No request yet.', last(app, view).length),
@@ -520,6 +521,25 @@ function lists(app, view) {
       line(proper(r.constellation) + on(view, r), [moment(r.started), r.line].filter(Boolean).join('. '), r.outcome === 'running' ? 'At work' : r.outcome === 'ok' ? cost(r) || 'OK' : cap(r.outcome), r.outcome === 'ok' ? 'tag' : 'tag w'),
       r.sessions.length > 0 && h('details', null, h('summary', null, 'What each agent did'), r.sessions.map(s => line(cap(s.agent), s.line, cost(s), 'tag')))]),
       view.runs.length > 0 && dim('Costs are at list price. They are not a bill.')].filter(Boolean), 'No runs yet.', view.runs.length));
+}
+
+// --- What the person told the squads: each text and each order of two tasks. What ended stands below what holds.
+const ENDED = {back: 'Taken back', closed: 'Ended with a closed task', gone: 'Ended with its squad'};
+function told(app, view, act) {
+  return view.standing.map(x => {
+    const order = x.kind === 'order', who = !order ? 'You' : x.by || 'A person', what = order ? `${who} set this order` : `${who} told ${proper(x.squad)} about #${x.task}`;
+    const sent = app.waiting.some(p => p.body.do === 'line-back' && p.body.line === x.id && p.at === x.at);
+    return h('div', {class: 'row told', key: x.key}, h('div', null,
+      h('b', null, x.text),
+      h('small', null, [what, moment(x.when)].filter(Boolean).join(', ') + on(view, x)),
+      !x.end && x.heard && h('small', null, 'A session has it already.'),
+      x.merged.length > 0 && h('small', null, 'Merged since: ', x.merged.map((p, i) => [i > 0 && ', ', link(p.url, `#${p.number}`) || `#${p.number}`]), '. Taking it back undoes no code.'),
+      x.end && h('small', null, [word(ENDED, x.end.how) ?? 'Ended', moment(x.end.when)].filter(Boolean).join(', ')),
+      !x.end && !sent && (app.ui.lifting === x.key
+        ? acts(press('Take it back', () => act.takeLine(x), 'go', {'aria-label': `Yes, take it back: ${x.text}`}), press('Keep it', () => act.lifting(null), null, {'aria-label': `Keep it: ${x.text}`}))
+        : h('div', null, press('Take it back', () => act.lifting(x), 'txt', {'aria-label': `Take it back: ${x.text}`}))),
+      !x.end && sent && h('small', {role: 'status'}, 'You asked to take it back.')));
+  });
 }
 
 // --- The interview for a milestone.

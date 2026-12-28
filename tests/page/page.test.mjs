@@ -515,6 +515,35 @@ function moreLocks() {
     assert.deepEqual(await sent(page), {do: 'take-back', number: 30, reason: 'It is too slow.'});
   });
 
+  it('what the squads were told stands in one list, and one line is taken back with two taps', async t => {
+    const line = (id, kind, text, more) => ({id, kind, by: kind === 'order' ? 'you' : '', when: '2026-12-27T05:00:00Z', squad: 'nightly', task: 5, text, heard: false, merged: [], end: null, ...more});
+    const github = new GitHub(state({standing: [
+      line('t2', 'tell', 'Keep the old name', {heard: true, merged: [{number: 30, url: 'https://github.com/me/app/pull/30'}]}),
+      line('o5-4', 'order', '#5 waits for #4'),
+      line('t1', 'tell', 'Look at the log', {end: {when: '2026-12-27T06:00:00Z', how: 'back'}})]}));
+    const page = await signed(t, {github});
+    await tab(page, 'work');
+    await page.js(`document.querySelectorAll('.rest details').forEach(d => { d.open = true; }); 1`);
+    for (const words of ['You told Nightly about #5', 'you set this order', 'A session has it already.', 'Merged since: #30', 'Taking it back undoes no code.', 'Taken back']) await page.says(words);
+    // One button for each line that holds, with its own name, and none for one that ended.
+    const names = () => page.js(`[...document.querySelectorAll('.told button')].map(b => b.getAttribute('aria-label'))`);
+    assert.deepEqual(await names(), ['Take it back: Keep the old name', 'Take it back: #5 waits for #4']);
+    await page.press('Take it back: #5 waits for #4');
+    assert.deepEqual(await names(), ['Take it back: Keep the old name', 'Yes, take it back: #5 waits for #4', 'Keep it: #5 waits for #4']);
+    assert.equal(page.github.requests.length, 0, 'the first tap sends nothing');
+    await page.press('Yes, take it back: #5 waits for #4');
+    assert.deepEqual(await sent(page), {do: 'line-back', line: 'o5-4'});
+  });
+
+  it('with nothing told one line says so, and an older computer has no such list', async t => {
+    for (const [more, wanted] of [[{standing: []}, true], [{}, false]]) {
+      const page = await signed(t, {github: new GitHub(state(more))});
+      await tab(page, 'work');
+      assert.equal((await page.js('document.body.textContent')).includes('Nothing is told to a squad, and no order holds.'), wanted);
+      assert.deepEqual(page.errors, []);
+    }
+  });
+
   it('a picture that is not what its name says, or too large, is not shown', async t => {
     const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
     const large = Buffer.concat([png, Buffer.alloc(9 << 20)]), named = data => `${createHash('sha256').update(data).digest('hex')}.png`;

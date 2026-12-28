@@ -3,7 +3,7 @@ use base::constellations::{self, Action};
 use base::repository::Clone as Cached;
 use base::runs::{self, After};
 use base::text::first_written;
-use base::{Fault, Result, Routine, claude_code, copies, messages, pause, routines, set, tables, trouble};
+use base::{Fault, Result, Routine, claude_code, copies, messages, pause, routines, set, tables, told, trouble};
 use github::{Gh, branches, data, lines, milestones};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
@@ -122,6 +122,7 @@ impl<'a> Actions<'a> {
                 self.github = true;
                 Ok(said)
             }
+            Act::LineBack { line } => self.line_back(line),
             Act::AskAbout { item, text, at } => {
                 let said = self.person(login).ask_about(item, text, *at)?;
                 self.github = true;
@@ -160,6 +161,26 @@ impl<'a> Actions<'a> {
             }
             Act::TalkCancel { talk } => Ok(self.desk.talks.cancel(&talk::Id::of(talk)?)?),
         }
+    }
+
+    /// What `pulsar told --back` or `pulsar order --undo` does, with the same words.
+    fn line_back(&mut self, line: &str) -> Done {
+        let (computer, repo) = (self.desk.computer, self.desk.repo);
+        let pair = line.strip_prefix('o').and_then(|pair| pair.split_once('-'));
+        let Some((task, first)) = pair else {
+            let task = told::take_back(computer, repo, line)?;
+            return Ok(told::taken_back(line, task));
+        };
+        let (Ok(task), Ok(first)) = (task.parse::<u64>(), first.parse::<u64>()) else {
+            return No::because("The request's line is not valid.");
+        };
+        // An order whose first task is closed ended by itself, after the page was drawn.
+        if self.gh().get::<data::Issue>(&format!("/issues/{first}"))?.state != "open" {
+            return No::because(format!("#{first} is closed, so this order ended by itself. Nothing changed"));
+        }
+        let said = page::order(computer, repo, task, first, true)?;
+        self.github = true;
+        Ok(said)
     }
 
     /// The job that a request names: one of this project, on this computer.

@@ -216,6 +216,8 @@ requests! {
     "news-close" => NewsClose { news: Name = name, since: String = matching(&SINCE) };
     /// Undo one merged change of the agents, and open its task again with the reason.
     "take-back" => TakeBack { number: Number = number, reason: Words = words(1, 2000) };
+    /// Take back one line of the list: a text of `pulsar tell`, or an order of two tasks.
+    "line-back" => LineBack { line: String = matching(&LINE_ID) };
 }
 
 /// The word of each request that there is.
@@ -386,6 +388,7 @@ fn second(value: &Value) -> Option<Option<f64>> {
 }
 
 // `$` of a pattern is the end of the text here, and not also the place before a last new line.
+static LINE_ID: LazyLock<Regex> = LazyLock::new(|| pattern("^(t[1-9][0-9]{0,8}|o[1-9][0-9]{0,8}-[1-9][0-9]{0,8})$"));
 static JOB: LazyLock<Regex> = LazyLock::new(|| pattern("^j[0-9a-f]{8}$"));
 static SINCE: LazyLock<Regex> = LazyLock::new(|| pattern("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"));
 static HEAD: LazyLock<Regex> = LazyLock::new(|| pattern("^[0-9a-f]{40,64}$"));

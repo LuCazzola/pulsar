@@ -449,6 +449,12 @@ const act = app.act = {
     ask('take-back', {number: item.number, reason}, `Take back #${item.number}`, {at: item.at, back: () => { app.ui.undoing = item.id; app.ui.text[id] = reason; }});
     draw('h2');
   },
+  lifting(line) { app.ui.lifting = line?.key ?? null; draw(); },
+  takeLine(line) {
+    app.ui.lifting = null;
+    ask('line-back', {line: line.id}, `Take back: ${cut(line.text, 60)}`, {at: line.at, back: () => { app.ui.lifting = line.key; }});
+    draw();
+  },
   stopJob(j) { app.ui.job = null; ask('job-stop', {job: j.id}, `Stop ${cut(j.name, 60)}`, {at: j.at, now: true}); draw('h2'); },
   askJob(j, text, id) { app.ui.job = null; delete app.ui.text[id]; ask('job-ask', {job: j.id, text}, `Your question: ${cut(text, 60)}`, {at: j.at, quiet: true}); draw('h2'); },
   start(about, wish, id) {
