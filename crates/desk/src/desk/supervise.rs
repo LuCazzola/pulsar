@@ -1,6 +1,6 @@
-//! The acts of a supervisor: `look`, `wait`, `advise`, `reply`, `note` and `report`. The runner takes these from it and nothing else, so a
-//! request that is new to pulsar is refused by itself. Its token writes nothing on GitHub.
-//! The one act that writes there, `advise`, is a comment that the runner posts after its checks. It answers nothing.
+//! The acts of a supervisor: `look`, `wait`, `advise`, `reply`, `note`, `report` and `file`. The runner takes these from it
+//! and nothing else, so a request that is new to pulsar is refused by itself. Its token writes nothing on GitHub: what
+//! `advise` posts and what `file` opens, the runner writes with its own hands, after its checks.
 use std::collections::BTreeMap;
 
 use base::supervisor::{self, ADVICE, Advice, PART, REPLY, Report, Said, Watch};
@@ -22,7 +22,7 @@ use crate::request::Request;
 
 impl Desk<'_> {
     pub(super) fn supervises(&mut self, request: &Request) -> Result<String> {
-        if !matches!(
+        let acts = matches!(
             request,
             Request::Look {}
                 | Request::Wait {}
@@ -30,19 +30,23 @@ impl Desk<'_> {
                 | Request::Reply { .. }
                 | Request::Note { .. }
                 | Request::Report { .. }
-        ) {
+                | Request::File { .. }
+        );
+        if !acts {
             return fail("a supervisor session does not do this");
         }
         let (computer, repo) = (self.project.computer, self.project.routine.repo());
         let Some(mut watch) = Watch::of(computer, repo)? else { return fail("no supervisor is switched on here") };
-        let ended = if supervisor::is_off(computer, repo) {
+        let ended = if let Some(why) = &watch.stopped {
+            Some(why.as_str())
+        } else if supervisor::is_off(computer, repo) {
             Some("the person switched the supervisor off")
         } else if Timestamp::now().as_second() >= watch.ends {
             Some("the time of the supervisor is over")
         } else {
             None
         };
-        if let Some(why) = ended {
+        if let Some(why) = ended.map(str::to_string) {
             // The one report is still owed to the person, so it passes. A wait is what a supervisor does all day, so it
             // hears the end as news and not as a fault.
             match request {
@@ -83,11 +87,11 @@ impl Desk<'_> {
                 Ok("something is new: look with `pulsar supervise look`".into())
             }
             Request::Advise { number, sum, text } => {
-                guard::session::runner::decided(self.work, "supervise", 3, false).map_err(no)?;
+                guard::session::runner::decided(self.work, "supervise", 4, false).map_err(no)?;
                 self.advise(*number, sum, text)
             }
             Request::Reply { id, text } => {
-                guard::session::runner::decided(self.work, "supervise", 4, false).map_err(no)?;
+                guard::session::runner::decided(self.work, "supervise", 5, false).map_err(no)?;
                 let text = text.trim();
                 if text.is_empty() || text.chars().count() > REPLY {
                     return fail(format!("a reply has 1 to {REPLY} signs"));
@@ -115,6 +119,10 @@ impl Desk<'_> {
                 watch.report = Some(Report { decided: part(decided)?, waiting: part(waiting)?, wrong: part(wrong)? });
                 watch.keep(computer, repo)?;
                 Ok("the person reads it on the control page and with `pulsar status`".into())
+            }
+            Request::File { goal, title, text, cause } => {
+                guard::session::runner::decided(self.work, "supervise", 3, false).map_err(no)?;
+                self.file(&mut watch, *goal, title, text, cause)
             }
             _ => fail("a supervisor session does not do this"),
         }

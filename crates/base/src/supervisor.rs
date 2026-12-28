@@ -15,6 +15,8 @@ pub const NOTE: usize = 2000;
 pub const NOTES: usize = 40;
 /// The most signs of each part of a report: what one line of the page shows.
 pub const PART: usize = 200;
+/// The most acts that change something in one hour. One more ends the supervisor.
+pub const ACTS_AN_HOUR: usize = 10;
 
 /// What it reports to the person, once for each time.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,6 +50,40 @@ pub struct Watch {
     /// The sum of what it saw last, and whether that was a pause.
     #[serde(default)]
     pub seen: String,
+    /// When each act that changed something was done, in the last hour.
+    #[serde(default)]
+    pub acts: Vec<i64>,
+    /// Why the runner ended this time, when it did.
+    #[serde(default)]
+    pub stopped: Option<String>,
+}
+
+/// A task that the supervisor filed, as the runner noted it. It stays over all times: a cause is filed once while its
+/// issue is open.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Filed {
+    /// The cause in the form in which two are compared.
+    pub cause: String,
+    /// A random word that the issue holds too, noted before the issue is opened: a cut finds the issue by it.
+    pub id: String,
+    /// None until the runner heard the number.
+    pub number: Option<u64>,
+    pub title: String,
+    pub at: i64,
+}
+
+impl Filed {
+    /// All that was filed on this computer for the repository.
+    pub fn all(computer: &Computer, repo: &str) -> Result<Vec<Filed>> {
+        let file = path(computer, repo, "filed.json");
+        let Some(text) = files::text(&file)? else { return Ok(Vec::new()) };
+        serde_json::from_str(&text).map_err(|error| Fault::at(&file, format!("is damaged: {error}")))
+    }
+
+    pub fn keep(computer: &Computer, repo: &str, all: &[Filed]) -> Result<()> {
+        let text = serde_json::to_string(all).map_err(|error| Fault::new(format!("what the supervisor filed: {error}")))?;
+        files::write_whole(&path(computer, repo, "filed.json"), &format!("{text}\n"))
+    }
 }
 
 fn path(computer: &Computer, repo: &str, ending: &str) -> PathBuf {
@@ -82,7 +118,8 @@ impl Watch {
     /// Switch it on until `ends`. What the time before noted is over.
     pub fn begin(computer: &Computer, repo: &str, started: i64, ends: i64) -> Result<Watch> {
         files::remove(&path(computer, repo, "off"))?;
-        let watch = Watch { started, ends, ended: None, notes: Vec::new(), report: None, seen: String::new() };
+        let watch =
+            Watch { started, ends, ended: None, notes: Vec::new(), report: None, seen: String::new(), acts: Vec::new(), stopped: None };
         watch.keep(computer, repo)?;
         Ok(watch)
     }
@@ -98,6 +135,16 @@ impl Watch {
     pub fn seen_board(&self) -> serde_json::Value {
         let mut seen: serde_json::Value = serde_json::from_str(&self.seen).unwrap_or_default();
         seen.get_mut("board").map(serde_json::Value::take).unwrap_or_default()
+    }
+
+    /// Count one act at `now`. False when the hour before it had all that it may: nothing is counted then.
+    pub fn act(&mut self, now: i64) -> bool {
+        self.acts.retain(|at| now - at < 3600);
+        let fits = self.acts.len() < ACTS_AN_HOUR;
+        if fits {
+            self.acts.push(now);
+        }
+        fits
     }
 
     pub fn note(&mut self, text: &str) -> Result<()> {

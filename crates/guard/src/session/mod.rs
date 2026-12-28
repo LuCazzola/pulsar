@@ -237,8 +237,9 @@ fn written_act(args: &[String]) -> Option<u64> {
     match args.first().map(String::as_str) {
         Some("note") => Some(1),
         Some("report") => Some(2),
-        Some("advise") => Some(3),
-        Some("reply") => Some(4),
+        Some("file") => Some(3),
+        Some("advise") => Some(4),
+        Some("reply") => Some(5),
         _ => None,
     }
 }

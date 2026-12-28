@@ -85,6 +85,13 @@ pub enum Request {
         waiting: String,
         wrong: String,
     },
+    /// A task for the cause of a trouble that repeats, which the runner opens in a goal.
+    File {
+        goal: u64,
+        title: String,
+        text: String,
+        cause: String,
+    },
     /// What the person told this squad and the session does not have yet. It is an answer of its own, so that no other
     /// answer changes.
     Heard {},
