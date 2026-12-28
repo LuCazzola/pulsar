@@ -300,6 +300,7 @@ fn is_one_empty_commit_on(stage: &Stage, approved: &str) {
     assert_eq!(git(&["diff", "--name-only", approved, NEW]).trim(), "");
 }
 
+/// Covers: handover
 #[test]
 fn an_approved_task_gets_its_review_again_under_the_new_number_and_merges() {
     let mut stage = stage();
@@ -350,6 +351,8 @@ fn an_approved_task_gets_its_review_again_under_the_new_number_and_merges() {
 }
 
 /// A pull request on the approved commit itself, under another number: the approval is not its own.
+///
+/// Covers: handover
 #[test]
 fn the_approval_of_the_old_pull_request_merges_nothing_under_the_new_number() {
     let stage = stage();
@@ -362,6 +365,7 @@ fn the_approval_of_the_old_pull_request_merges_nothing_under_the_new_number() {
     assert!(stage.sent("PUT", "/pulls/12/merge").is_empty());
 }
 
+/// Covers: handover
 #[test]
 fn an_approval_that_came_to_the_old_branch_after_a_stop_is_reviewed_again() {
     // At the stop the work was approved already, or it was not.
@@ -390,6 +394,32 @@ fn an_approval_that_came_to_the_old_branch_after_a_stop_is_reviewed_again() {
     }
 }
 
+/// The pull request of the new branch is not open yet: the empty commit there is the one to keep.
+///
+/// Covers: handover
+#[test]
+fn a_second_try_after_a_stop_keeps_the_one_empty_commit() {
+    let stage = stage();
+    stage.issue(5, bot(), &["in-review"]);
+    let sha = stage.commit(OLD, TARGET, "src/5.py", "x = 1\n");
+    approved_by(&stage, &sha, bot());
+    stage.pulls(&[&pull(9, OLD, &sha)]);
+    stage.world.github.answer("POST /repos/acme/demo/pulls", 500, json!({"message": "Server Error"}));
+    assert_ne!(stage.world.pulsar(&GO).code, Some(0));
+    let first = stage.tip(NEW);
+    is_one_empty_commit_on(&stage, &sha);
+    // A commit has its time in seconds: a second one in the same second would be the same commit.
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    stage.world.github.answer(
+        "POST /repos/acme/demo/pulls",
+        201,
+        json!({"number": 12, "html_url": "https://github.com/acme/demo/pull/12"}),
+    );
+    passed(&stage.world.pulsar(&GO));
+    assert_eq!(stage.tip(NEW), first);
+}
+
+/// Covers: handover
 #[test]
 fn work_without_an_approval_of_the_agents_moves_with_no_new_commit() {
     for status in [Some(stranger()), None] {
