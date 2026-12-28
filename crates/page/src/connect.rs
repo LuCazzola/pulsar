@@ -1,5 +1,6 @@
 //! Connect a repository of this computer with the control page, and take it off again. Each condition is looked at before
 //! anything is written: a page that a session could reach, or that somebody else controls, is not set up.
+use base::messages::Messages;
 use base::repository::Clone;
 use base::routines::{self, full_name};
 use base::text::pattern;
@@ -270,7 +271,8 @@ pub fn drop_repo(computer: &Computer, repo: &str) -> Result<Option<(Setup, bool)
         let left: Vec<String> = setup.repos().into_iter().filter(|one| one != repo).collect();
         setup.0.insert("repos".into(), left.into());
     })?;
-    if setup.repos().is_empty() {
+    let tells = |routine: &base::Routine| Messages::of(computer, routine.repo()).is_ok_and(|messages| messages.on);
+    if setup.repos().is_empty() && !routines::all(computer).iter().any(tells) {
         computer.timer.remove(TIMER)?;
     }
     Ok(Some((setup, was_shown)))

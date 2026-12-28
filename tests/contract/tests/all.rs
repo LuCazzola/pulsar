@@ -77,6 +77,8 @@ mod locks;
 mod logins;
 #[path = "../found/merge_rules.rs"]
 mod merge_rules;
+#[path = "../found/messages.rs"]
+mod messages;
 #[path = "../found/names_leave.rs"]
 mod names_leave;
 #[path = "../found/page_forged.rs"]
