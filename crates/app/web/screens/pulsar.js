@@ -8,7 +8,9 @@ function pulsarScreen(screen) {
   const updated = region(), went = region(), checked = region(), found = element("div");
   version.append(classed(element("p", "Reading the version. This takes a moment."), "state"));
   const part = (title, ...parts) => box("section", "box", element("h3", title), ...parts);
-  screen.append(said, box("div", "cards", part("Version", version), part("Update", update, updated), part("Way back", back, went)),
+  // The two cards that belong together are one column, so no short card stands alone below a long one.
+  screen.append(said, box("div", "cards", box("div", "column", part("Version", version), part("Update", update, updated)),
+    part("Way back", back, went)),
     box("section", "part", element("h3", "Health check"), health, checked, found));
   let drawn = "", buttons = [], timer;
   // The acts that were sent and have no answer yet, and those that run. The buttons of both wait.
@@ -37,6 +39,21 @@ function pulsarScreen(screen) {
     where.was = text;
   };
 
+  // An entry of what is new is one of a list, and each other line is a sentence of its own.
+  const news = (lines) => {
+    const made = [];
+    let list = null;
+    for (const line of lines) {
+      if (!line.startsWith("- ")) {
+        list = null;
+        made.push(prose("p", line));
+        continue;
+      }
+      if (!list) made.push(list = element("ul"));
+      list.append(prose("li", line.slice(2)));
+    }
+    return made;
+  };
   const versionPart = (data) => {
     const made = [element("p", "This app runs version " + data.running + ".")];
     if (data.installed && data.installed !== data.running) {
@@ -59,7 +76,8 @@ function pulsarScreen(screen) {
     if (last && !last.newer) made.push(element("p", "There is no newer version than " + last.there + "."));
     if (last && last.newer) {
       const take = button("Update to " + last.newer, "Update to " + last.newer, () => ask("update"), "work");
-      made.push(element("p", "Version " + last.newer + " is new."), element("pre", last.news.join("\n")), acts(take),
+      take.className = "go"; // the main act, once there is a newer version
+      made.push(element("p", "Version " + last.newer + " is new."), ...news(last.news), acts(take),
         element("p", "A run that goes on keeps its version."));
     }
     update.replaceChildren(...made);

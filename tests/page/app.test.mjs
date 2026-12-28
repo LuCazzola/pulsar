@@ -523,6 +523,17 @@ test('with no version before, there is no button to go back, and a line says why
   assert.match(page.shown(), /This app runs version 1\.0\.0\. Version 1\.1\.0 is installed\./);
 });
 
+test('the news of a version are a list in the usual type, and the update is the one main button', async () => {
+  const news = ['new since 1.0.0:', '- A `pulsar` thing.', '- Another thing.', 'and 2 more lines in /a/CHANGELOG.md'];
+  const page = await versions({...VERSIONS, work: null, found: {...VERSIONS.found, news}});
+  const nodes = all(page.screen);
+  assert.deepEqual(nodes.filter(one => one.tag === 'li').map(words).slice(0, 2), ['A pulsar thing.', 'Another thing.']);
+  assert.ok(nodes.some(one => one.tag === 'p' && words(one) === 'new since 1.0.0:'));
+  assert.ok(nodes.some(one => one.tag === 'p' && words(one) === 'and 2 more lines in /a/CHANGELOG.md'));
+  assert.ok(!nodes.some(one => one.tag === 'pre'), 'news in the type of a terminal');
+  assert.deepEqual(page.buttons().filter(one => one.className === 'go').map(one => one.textContent), ['Update to 1.1.0']);
+});
+
 // The screen Pulsar with a document that knows where the keyboard is: a removed or a disabled control does not have it.
 async function acting(after) {
   const body = element('body'), document = {body, activeElement: body}, timers = [];
