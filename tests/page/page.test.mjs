@@ -93,6 +93,12 @@ async function tenTries(t, at) {
 
 const MARKUP = '<img src=x onerror="window.hacked=1"><script>window.hacked=1</script><svg onload=window.hacked=1>';
 const LINKS = ['https://evil.example/x', 'javascript:window.hacked=1', 'https://github.com@evil.example/', 'https://github.com.evil.example/', 'http://github.com/'];
+// Opens each fold that fits. A list makes its rows only then, and a fold among them comes with them: so it goes on until none is closed.
+async function openAll(page, fits) {
+  const closed = `[...document.querySelectorAll(${JSON.stringify(fits)})].filter(d => !d.open)`;
+  for (let turn = 0; turn < 3; turn++) await page.js(`${closed}.forEach(d => { d.open = true; }); new Promise(done => setTimeout(done, 100))`);
+  assert.equal(await page.js(`${closed}.length`), 0, `a fold stayed closed: ${fits}`);
+}
 // Each text of the state becomes markup, and each address a bad one. The kind and the status stay: they choose what is drawn.
 function poison(value, key = '', turn = {n: 0}) {
   if (Array.isArray(value)) return value.map(x => poison(x, '', turn));
@@ -104,7 +110,8 @@ async function everywhere(t, at, check) {
   for (const name of ['now', 'stars', 'report', 'work', 'work/7', 'work/jobs']) {
     await tab(page, name);
     await check(page, name);
-    await page.js(`document.querySelectorAll('details').forEach(d => { d.open = true; }); document.querySelectorAll('.map g[role], .dots button').forEach(e => e.dispatchEvent(new MouseEvent('click', {bubbles: true})))`);
+    await openAll(page, 'details');
+    await page.js(`document.querySelectorAll('.map g[role], .dots button').forEach(e => e.dispatchEvent(new MouseEvent('click', {bubbles: true})))`);
     await page.js('new Promise(done => setTimeout(done, 1000))');
     await check(page, name);
   }
@@ -490,7 +497,8 @@ function moreLocks() {
     github.change({results: [...others, {id: github.requests[0].id, ok: true, text: 'Resumed.', when, do: 'resume', by: 'me', sum: '0'.repeat(40)}]});
     await page.says('somebody put another one in its place');
     await tab(page, 'work');
-    await page.wait(`document.body.textContent.includes('Not this device: mallory')`);
+    await page.press('Last requests (3)');
+    await page.wait(`!!document.querySelector('.rest .row')`);
     const marks = await page.js(`[...document.querySelectorAll('.rest .row')].filter(r => r.textContent.includes('Resumed.')).map(r => r.lastChild.textContent)`);
     assert.ok(marks.includes('Not this device'), `the request from elsewhere is not marked: ${marks}`);
   });
@@ -584,12 +592,64 @@ function moreLocks() {
     const fixed = await page.js(`(start => { for (let i = 0, x = 0; i < 1e7; i++) x = (x + i) % 1009; return performance.now() - start; })(performance.now())`);
     t.diagnostic(`${Math.round(read)} ms to read, ${Math.round(fixed)} ms for the fixed work, 4 times slower than here`);
     await page.js(`for (const name of ['createElement', 'createElementNS', 'createTextNode']) { const make = document[name].bind(document); document[name] = (...a) => { window.made++; return make(...a); }; }`);
-    for (const [name, drawn, most] of [['report', '.week', 2100], ['work', '.mrow', 6800]]) {
+    for (const [name, drawn, most] of [['report', '.week', 2100], ['work', '.mrow', 1000]]) {
       const [draw, made] = await page.js(`new Promise((done, fail) => { window.made = 0; const start = performance.now(); location.hash = '${name}';
         const look = () => { if (performance.now() - start > 10e3) return fail(new Error('never drawn')); if (!document.querySelector('${drawn}')) return setTimeout(look, 0); void document.body.offsetHeight; done([performance.now() - start, window.made]); }; look(); })`);
       t.diagnostic(`${name}: ${made} elements and texts, ${Math.round(draw)} ms to draw`);
       assert.ok(made > 0 && made <= most, `${name}: ${made} elements and texts made, ${most} at most`);
     }
+    assert.deepEqual(page.errors, []);
+  });
+
+  it('a list on the work view makes its rows only while it is open, and then it shows those of now', async t => {
+    const url = 'https://github.com/me/app/pull/5', when = stamp();
+    const merged = n => Array.from({length: n}, (_, i) => ({number: n - i, title: `Change ${n - i}`, when, url}));
+    const task = {number: 1, title: 'A task', state: 'in-progress', url}, run = {constellation: 'nightly', started: when, ended: when, outcome: 'ok', line: 'It ran.', cost_usd: 1, sessions: [{agent: 'builder', line: 'It built.', cost_usd: 1}]};
+    const results = [{id: 'o1', ok: true, text: 'Resumed.', when, do: 'resume', by: 'me'}];
+    const page = await signed(t, {github: new GitHub(state({tasks: [task], merged: merged(500), runs: [run], results}))}), {github} = page;
+    await tab(page, 'work');
+    const LISTS = ['Tasks in progress', 'Merged', 'Last requests', 'Runs'];
+    const list = name => `[...document.querySelectorAll('.rest > details')].find(d => d.firstChild.textContent.startsWith('${name}'))`;
+    const rows = (name, n) => page.wait(`[...${list(name)}.children].filter(e => e.className === 'row').length === ${n}`);
+    const said = () => page.js(`[...document.querySelectorAll('.rest > details > summary')].map(s => s.textContent)`);
+    assert.deepEqual(await said(), ['Tasks in progress (1)', 'Merged (500)', 'Last requests (1)', 'Runs (1)']);
+    assert.equal(await page.js(`document.querySelectorAll('.rest .row').length`), 0, 'a closed list has rows');
+    await page.press('Merged (500)');
+    await rows('Merged', 500);
+    for (const name of ['Tasks in progress (1)', 'Last requests (1)', 'Runs (1)']) await page.press(name);
+    for (const name of ['Tasks in progress', 'Last requests', 'Runs']) await rows(name, 1);
+    // A new state while the list is open: it stays open, with the focus, and its first row is the new one. A state holds 500 at most.
+    const first = change => page.wait(`${list('Merged')}.querySelector('.row b')?.textContent === '${change}'`);
+    await page.js(`${list('Merged')}.firstChild.focus()`);
+    github.change({merged: merged(501)});
+    await later(page, 1);
+    await first('Change 501');
+    await rows('Merged', 500);
+    assert.deepEqual(await page.js(`[${list('Merged')}.open, document.activeElement === ${list('Merged')}.firstChild]`), [true, true]);
+    for (const name of LISTS) await page.js(`${list(name)}.firstChild.click()`);
+    await page.wait(`!document.querySelector('.rest .row')`);
+    github.change({merged: merged(502), tasks: [], runs: [], results: []});
+    await later(page, 1);
+    await page.wait(`${list('Runs')}.firstChild.textContent === 'Runs'`);
+    await page.press('Merged (500)');
+    await first('Change 502');
+    await page.press('Runs');
+    await page.says('No runs yet.');
+    // Another view and back: each list is closed again, and makes nothing.
+    await tab(page, 'report');
+    await tab(page, 'work');
+    assert.equal(await page.js(`document.querySelectorAll('.rest > details[open], .rest .row').length`), 0);
+    assert.deepEqual(page.errors, []);
+  });
+
+  it('the Enter key opens a list on the work view, which has its rows then', async t => {
+    const merged = [{number: 1, title: 'A change', when: stamp(), url: 'https://github.com/me/app/pull/1'}];
+    const page = await signed(t, {github: new GitHub(state({merged}))});
+    await tab(page, 'work');
+    await page.wait(`!!document.querySelector('.rest summary')`);
+    await page.js(`[...document.querySelectorAll('.rest summary')].find(s => s.textContent === 'Merged (1)').focus()`);
+    for (const type of ['keyDown', 'keyUp']) await page.call('Input.dispatchKeyEvent', {type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, ...(type === 'keyDown' && {text: '\r'})});
+    await page.wait(`document.querySelectorAll('.rest .row').length === 1`);
     assert.deepEqual(page.errors, []);
   });
 
@@ -843,7 +903,8 @@ function cardCases() {
     await page.wait(`!!document.querySelector('nav')`);
     for (const name of SCREENS) {
       await tab(page, name);
-      await page.js(`document.querySelectorAll('main details:not(.more)').forEach(d => { d.open = true; }); new Promise(done => setTimeout(done, 1000))`);
+      await openAll(page, 'main details:not(.more)');
+      await page.js('new Promise(done => setTimeout(done, 1000))');
       await check(page, `${name} at ${width}`);
     }
     assert.deepEqual(page.errors, []);
