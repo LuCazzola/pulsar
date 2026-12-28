@@ -2648,7 +2648,11 @@ fn a_ready_task_of_the_agents_with_a_text_that_no_guard_judged_leaves_the_queue(
     const UNREAD: &str = "## How to work\n- Finish line: ajar.";
     // What a person wrote, a text with its list, security work that the person left open, and a finish line that takes the
     // text: with its `Proves:` line, open, or that of `Issueless`.
-    const COLLECTED: &str = "Small tasks of this milestone.\n\n## #5: chore 5\n\nProves: the list is sorted fast";
+    const COLLECTED: &str = "Small tasks of this milestone, in one pull request. Each part has its own acceptance checks, and all of \
+                             them count.\n\n## #5: chore 5\n\nProves: the list is sorted fast";
+    let mut five = issue_of(5, bot(), &["chore"], "closed");
+    (five["title"], five["body"]) = (json!("chore 5"), json!(PROVEN.replace("Sort the list.\r\n\r\n", "")));
+    tasks.stage.answers("/issues/5", five);
     let mut chores = task(bot(), COLLECTED, milestone("User", CLOSED));
     chores["labels"] = json!([{"name": "chores"}, {"name": "ready-for-agent"}]);
     for one in [
@@ -2689,6 +2693,73 @@ fn a_ready_task_of_the_agents_with_a_text_that_no_guard_judged_leaves_the_queue(
         let said = tasks.pass();
         assert!(said.len() == 1 && said[0].contains("proves no"), "{body}: {said:?}");
     }
+}
+
+/// #645: a chores task is asked as one text, so one proven part must carry no other one.
+#[test]
+fn a_part_of_a_chores_task_that_proves_no_line_takes_the_task_out_of_the_queue() {
+    const HEAD: &str = "Small tasks of this milestone, in one pull request. Each part has its own acceptance checks, and all of \
+                        them count.";
+    const PROVEN: &str = "Sort it.\r\n\r\n## Acceptance checks\r\n\r\n## #9: a heading of its own\r\n\r\nProves: the list is sorted fast";
+    const UNPROVEN: &str = "## Acceptance checks\n\nPaint it.";
+    let tasks = Tasks::new();
+    tasks.ended(true);
+    for (number, user, label, text) in [
+        (4, bot(), "chore", PROVEN),
+        (5, bot(), "chore", UNPROVEN),
+        (6, owner(), "chore", PROVEN),
+        (7, stranger(), "chore", PROVEN),
+        (8, bot(), "bug", PROVEN),
+        (9, bot(), "chore", PROVEN),
+    ] {
+        let mut chore = issue_of(number, user, &[label], "closed");
+        (chore["title"], chore["body"]) = (json!(format!("chore {number}")), json!(text));
+        tasks.stage.answers(&format!("/issues/{number}"), chore);
+    }
+    let part = |number: u64, text: &str| format!("\n\n## #{number}: chore {number}\n\n{text}");
+    let task = |body: &str, labels: &[&str]| {
+        let mut one = issue_of(12, bot(), labels, "open");
+        one["body"] = json!(body);
+        one["milestone"] = json!({"number": 3, "title": "Rust", "description": "## Done when\n- the list is sorted fast", "state": "open",
+                                  "creator": {"login": "acme", "id": 1, "type": "User"}});
+        one
+    };
+    let chores = ["chores", "ready-for-agent"];
+    let one = format!("{HEAD}{}", part(4, PROVEN));
+    tasks.open(&[task(&one, &chores)]);
+    assert!(tasks.pass().is_empty());
+    let two = format!("{one}{}{}", part(6, PROVEN), part(9, PROVEN));
+    tasks.open(&[task(&two.replace('\n', "\r\n").replace("\r\r", "\r"), &chores)]);
+    assert!(tasks.pass().is_empty());
+    for (body, labels, why) in [
+        (format!("{one}{}", part(5, UNPROVEN)), &chores[..], "its part #5 proves no"),
+        (format!("{one}\n\n## More\n\nAlso paint it."), &chores[..], "below the part #4"),
+        (format!("{one} Also paint it."), &chores[..], "below the part #4"),
+        (format!("{HEAD}\n\nAlso paint it.{}", part(4, PROVEN)), &chores[..], "above its first part"),
+        (format!("{one}\n\n{UNPROVEN}"), &chores[..], "below the part #4"),
+        (format!("{one}{}", part(7, PROVEN)), &chores[..], "#7 is no chore"),
+        (format!("{one}{}", part(8, PROVEN)), &chores[..], "#8 is no chore"),
+        (format!("{one}{}", part(99, PROVEN)), &chores[..], "there is no issue #99"),
+        (format!("{one}{}", part(4, UNPROVEN)), &chores[..], "names #4 twice"),
+        (format!("{HEAD}{}", part(4, "Proves: the list is sorted fast")), &chores[..], "not what the issue #4 says"),
+        (format!("{HEAD}\n\n## #4: chore 4, and paint it\n\n{PROVEN}"), &chores[..], "not what the issue #4 says"),
+        // Without the label, the sentence of the runner still says what the text is.
+        (format!("{one}{}", part(5, UNPROVEN)), &["ready-for-agent"][..], "its part #5 proves no"),
+    ] {
+        let comments = tasks.comments(12).len();
+        tasks.open(&[task(&body, labels)]);
+        let said = tasks.pass();
+        assert!(said.len() == 1 && said[0].starts_with("#12 left the queue: ") && said[0].contains(why), "{why}: {said:?}");
+        let comment = tasks.comments(12)[comments]["body"].as_str().expect("a text").to_string();
+        assert!(comment.contains("a new small task is an issue of its own with the label `chore`"), "{comment}");
+    }
+    // GitHub does not answer: nothing moves, and it is said.
+    tasks.stage.github.answer("GET /repos/acme/demo/issues/4", 500, json!({"message": "down"}));
+    tasks.open(&[task(&one, &chores)]);
+    let patches = tasks.stage.sent("PATCH", "/issues/12").len();
+    let said = tasks.pass();
+    assert!(said.len() == 1 && said[0].starts_with("#12 was not judged, and stays in the queue: "), "{said:?}");
+    assert_eq!(tasks.stage.sent("PATCH", "/issues/12").len(), patches);
 }
 
 /// The merged tasks are closed before the queue is read, so a fault there is no fault of theirs.
