@@ -1,5 +1,6 @@
 //! What a question is about, which software says and no agent: `work`, `protected`, `fact` or `danger`. It is worked out
 //! again wherever it is used, from the question's words and GitHub's facts, and no comment and no session names it.
+use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
 use base::text::pattern;
@@ -54,14 +55,12 @@ fn names_protected(question: &Question, protected: &[String]) -> bool {
 }
 
 /// The words of a text that can be a path, in small letters and with no `.` or `..` in them.
-fn paths_in(text: &str) -> Vec<String> {
+fn paths_in(text: &str) -> BTreeSet<String> {
     static UNSEEN: LazyLock<Regex> = LazyLock::new(|| pattern(r"[\p{Cf}\p{Default_Ignorable_Code_Point}]"));
     static BETWEEN: LazyLock<Regex> = LazyLock::new(|| pattern(r#"[\s\p{Cc},;:!?()\[\]{}<>"'`*|=#“”‘’«»…‒–—―]+"#));
     let seen = UNSEEN.replace_all(text, "").to_lowercase().replace(['\\', '／', '∕', '⁄'], "/").replace(['．', '․'], ".");
     let tidy = |word: &str| {
         let mut parts = Vec::new();
-        // A `_` around a word marks it on GitHub.
-        let word = word.trim_matches('_').trim_end_matches(['.', '-']);
         for part in word.split('/') {
             match part {
                 "" | "." => {}
@@ -73,7 +72,23 @@ fn paths_in(text: &str) -> Vec<String> {
         let folder = if word.ends_with('/') { "/" } else { "" };
         (!parts.is_empty()).then(|| format!("{}{folder}", parts.join("/")))
     };
-    BETWEEN.split(&seen).filter_map(tidy).collect()
+    BETWEEN.split(&seen).flat_map(readings).filter_map(|word| tidy(word.trim_end_matches(['.', '-']))).collect()
+}
+
+/// The signs at an end of a word that may mark it, on GitHub or in a sentence, or be a part of the name in it.
+const MARKS: [char; 5] = ['_', '~', '@', '.', '-'];
+
+/// A word without the marks around it, and with up to three of them on each side: `__init__.py` keeps its own, and
+/// `__paths.rs__` loses them. A word of marks alone is no name.
+fn readings(word: &str) -> impl Iterator<Item = &str> {
+    let name = word.trim_matches(MARKS);
+    let from = word.len() - word.trim_start_matches(MARKS).len();
+    let to = from + name.len();
+    // Each mark is one byte, so each of these places is between two signs.
+    let starts = from - from.min(3)..=from;
+    let ends = to..=word.len().min(to + 3);
+    let all = starts.flat_map(move |start| ends.clone().map(move |end| &word[start..end]));
+    all.filter(move |_| !name.is_empty())
 }
 
 /// Whether a person would read this word as the protected `rule`, a file of it, or a folder above it. A word with no `.` and no
@@ -265,6 +280,10 @@ mod tests {
             "_crates/guard/src/paths.rs_",
             "__paths.rs__",
             "paths.rs—the",
+            "@AGENTS.md",
+            "@crates/guard/src/paths.rs",
+            "~~paths.rs~~",
+            "...paths.rs",
         ];
         for name in names {
             let question = free(&format!("I change {name} for this task."));
@@ -275,9 +294,62 @@ mod tests {
             "The tests of each crate and the scripts stay.",
             "I read src/export.rs and crates/page/src/known.rs.",
             "Is it e.g. and/or 3.5 seconds?",
+            "Does @max read this today?",
+            "It takes ~5 minutes, or ~3.5 hours.",
+            "Is this _really_ the release?",
         ];
         for text in words {
             assert_eq!(asking(&hub, &free(text)), Matter::Fact, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_protected_name_that_begins_with_a_mark_is_seen() {
+        let theirs = ["_config.yml", "_layouts/", "src/__init__.py", "__tests__/", "web/_headers", "packages/@scope/"].map(String::from);
+        let names =
+            ["_config.yml", "_layouts/", "_layouts/default.html", "__init__.py", "__tests__/a.js", "_headers", "packages/@scope/a.js"];
+        for name in names {
+            let question = free(&format!("I change {name} for this task."));
+            assert!(names_protected(&question, &theirs), "{name}");
+        }
+    }
+
+    /// Bold, italic, struck out, code and a link, as GitHub's Markdown writes them.
+    #[test]
+    fn each_protected_path_is_seen_in_each_form_of_markdown() {
+        let forms = [
+            ("**", "**"),
+            ("__", "__"),
+            ("*", "*"),
+            ("_", "_"),
+            ("***", "***"),
+            ("___", "___"),
+            ("~~", "~~"),
+            ("~", "~"),
+            ("**_", "_**"),
+            ("~~__", "__~~"),
+            ("`", "`"),
+            ("[", "](https://example.org)"),
+            ("[the file](", ")"),
+        ];
+        let others = ["_config.yml", "__tests__/", "src/__init__.py"].map(String::from);
+        let theirs: Vec<String> = protected().into_iter().chain(others).collect();
+        for path in &theirs {
+            for (before, after) in forms {
+                let question = free(&format!("I change {before}{path}{after}."));
+                assert!(names_protected(&question, &theirs), "{before}{path}{after}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_long_row_of_marks_gets_its_kind_at_once() {
+        let rows = ["_", "@", "~", ".", "_@~."].map(|signs| signs.repeat(100_000 / signs.len()));
+        let spaced = ["_ ", "_@a.~_ "].map(|word| word.repeat(100_000 / word.len()));
+        for row in rows.into_iter().chain(spaced) {
+            let began = std::time::Instant::now();
+            assert_eq!(asking(&Down, &free(&row)), Matter::Fact);
+            assert!(began.elapsed().as_secs() < 1, "{:?}", &row[..8]);
         }
     }
 
