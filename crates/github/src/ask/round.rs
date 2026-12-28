@@ -122,7 +122,9 @@ fn form(task: u64, pull: &Pull, count: &Rounds, last: &str) -> Question {
         ),
         choice(
             "Another agent takes it",
-            "The planner writes your wish into the task and queues it. Nothing yet keeps the same agent from taking it again.".into(),
+            format!(
+                "The planner writes your wish into the task. It moves only when you run `pulsar handover {task} --to` with a squad's name: its branch and review rounds go along."
+            ),
         ),
         choice(
             "Drop the task",
@@ -222,6 +224,7 @@ mod tests {
         let answers: Vec<&str> = question.options.iter().map(|one| one.text.as_str()).collect();
         assert_eq!(answers, ["One more round", "Another agent takes it", "Drop the task"]);
         assert!(hub.passes("pulsar-x[bot]", 7, said(&question)));
+        assert!(question.options[1].effect.contains("`pulsar handover 5 --to`"), "{}", question.options[1].effect);
 
         let mut other = question.clone();
         other.options[0].effect = "It opens the protected files.".into();
