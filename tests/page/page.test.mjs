@@ -984,8 +984,11 @@ function cardCases() {
       assert.deepEqual(await unread(page, width), [], `the form of a team, ${where}`);
       await reach(page, 'Builder');
       await key(page, ' ', 32, ' ');
+      await page.wait(`document.activeElement?.type === 'checkbox' ? document.activeElement.checked : !!document.querySelector('.pan input[type=checkbox]:checked')`);
+      // A closed list takes the option whose first letter is typed.
       await reach(page, 'Task');
-      await key(page, 'ArrowDown', 40);
+      await key(page, '#', 51, '#');
+      await page.wait(`[...document.querySelectorAll('.pan select')].some(e => e.value === '5' && e.closest('label').textContent.startsWith('Task'))`);
       await reach(page, 'Start the team');
       await key(page, 'Enter', 13, '\r');
       const {until, ...asked} = await sent(page);
