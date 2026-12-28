@@ -11,6 +11,7 @@ use base::text::plain_line;
 use guard::trust::{Account, Written};
 use serde::{Deserialize, Serialize};
 
+use crate::runner::Runner;
 use crate::data::{Comment, Issue, Milestone, Pull};
 use crate::labels::Labels;
 use crate::trust::Whose;
@@ -31,6 +32,13 @@ pub trait Reads: Asks + guard::GitHub {
 }
 
 impl Reads for Gh {
+    fn comments(&self, number: u64) -> Result<Vec<Comment>> {
+        comments_of(self, number)
+    }
+}
+
+/// The runner reads it for a supervisor.
+impl Reads for Runner {
     fn comments(&self, number: u64) -> Result<Vec<Comment>> {
         comments_of(self, number)
     }

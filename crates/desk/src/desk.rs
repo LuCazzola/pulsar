@@ -4,6 +4,7 @@
 //! each request outside the sandbox, checks it against GitHub and its own clone, and acts with a token that lives for this one
 //! request. Whatever goes wrong is an answer: a doubt does nothing.
 pub mod handover;
+mod supervise;
 
 use std::collections::BTreeSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -177,6 +178,12 @@ impl<'a> Desk<'a> {
         self.locks.take(Name::PlanRound, &hands)
     }
 
+    /// The lock of the supervisor: one watches a repository at a time, on all computers together.
+    pub fn supervise(&mut self) -> Result<(), NotTaken> {
+        let hands = (self.project.hands)()?;
+        self.locks.take(Name::Supervisor, &hands)
+    }
+
     /// The lock of the repair of a red target branch: one agent repairs it, on all computers together.
     pub fn repair(&mut self) -> Result<(), NotTaken> {
         let hands = (self.project.hands)()?;
@@ -257,9 +264,12 @@ impl<'a> Desk<'a> {
         if self.trial && !is_trial(&request) {
             return fail("this is the login test of `pulsar verify`, which changes nothing");
         }
-        // First of all, because some requests below pass for each role. The acts of a supervisor get a list of their own here.
+        // First of all, because some requests below pass for each role. A supervisor has a list of its own, and nothing else.
         if self.can == Role::Supervise {
-            return fail("a supervisor session does not do this");
+            return self.supervises(&request);
+        }
+        if matches!(request, Request::Look {} | Request::Wait {} | Request::Note { .. } | Request::Report { .. }) {
+            return fail("only a `supervise` session does this");
         }
         // It asks nothing of GitHub, so each role may ask it, and in a pause too.
         if let Request::Jobs { act, id } = &request {
@@ -302,6 +312,9 @@ impl<'a> Desk<'a> {
             Request::Jobs { act, id } => self.jobs(&act, &id),
             Request::Goes {} => self.goes(),
             Request::Calls {} => self.calls(),
+            Request::Look {} | Request::Wait {} | Request::Note { .. } | Request::Report { .. } => {
+                fail("only a `supervise` session does this")
+            }
         }
     }
 

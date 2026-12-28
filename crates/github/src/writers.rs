@@ -1,5 +1,6 @@
 //! Who wrote the text that is there now. GitHub goes on to name the author of an issue or a comment after somebody else
 //! changed it, so GraphQL is asked who did. `guard` decides it for an issue, and here for a whole list at once.
+use crate::Asks;
 use std::collections::HashMap;
 
 use base::{Fault, Result};
@@ -84,7 +85,7 @@ pub(crate) fn may_be_changed(comment: &Comment) -> bool {
 
 /// These comments, each with the one who wrote its present text as its `user`. One that somebody else changed is nobody's:
 /// its text is left out, and it answers nothing.
-pub fn as_written(gh: &Gh, mut comments: Vec<Comment>) -> Result<Vec<Comment>> {
+pub fn as_written(gh: &impl guard::GitHub, mut comments: Vec<Comment>) -> Result<Vec<Comment>> {
     let asked: Vec<&Comment> = comments.iter().filter(|comment| may_be_changed(comment)).collect();
     let editors = editors(gh, &asked)?;
     for comment in comments.iter_mut().filter(|comment| may_be_changed(comment)) {
@@ -97,7 +98,7 @@ pub fn as_written(gh: &Gh, mut comments: Vec<Comment>) -> Result<Vec<Comment>> {
 }
 
 /// The comments of an issue or a pull request, oldest first.
-pub fn comments_of(gh: &Gh, number: u64) -> Result<Vec<Comment>> {
+pub fn comments_of(gh: &(impl Asks + guard::GitHub), number: u64) -> Result<Vec<Comment>> {
     let mut comments = as_written(gh, gh.all(&format!("/issues/{number}/comments"))?)?;
     comments.sort_by(|one, other| one.when().cmp(other.when()));
     Ok(comments)

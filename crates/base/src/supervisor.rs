@@ -1,0 +1,98 @@
+//! What the runner keeps of the supervisor of a repository, in the state folder, where no session writes.
+//!
+//! A supervisor is on for some hours. The note has its end, what it noted and what it reported. The wish to end it early
+//! is a file of its own: the command that writes it is another process than the one that serves the session.
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+use crate::{Computer, Fault, Result, fail, files};
+
+/// The hours for which a person can switch it on.
+pub const HOURS: [u32; 4] = [4, 8, 12, 24];
+/// The most signs of one note, and how many are kept: the last ones.
+pub const NOTE: usize = 2000;
+pub const NOTES: usize = 40;
+/// The most signs of each part of a report: what one line of the page shows.
+pub const PART: usize = 200;
+
+/// What it reports to the person, once for each time.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Report {
+    pub decided: String,
+    pub waiting: String,
+    pub wrong: String,
+}
+
+impl Report {
+    /// Each part with its name, as the person reads it.
+    pub fn parts(&self) -> [String; 3] {
+        [("Decided", &self.decided), ("Waiting", &self.waiting), ("Went wrong", &self.wrong)].map(|(name, part)| format!("{name}: {part}"))
+    }
+}
+
+/// One time for which it was switched on.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Watch {
+    /// In seconds since 1970, as `ends`.
+    pub started: i64,
+    /// Set when it is switched on. No act, note or restart writes it again.
+    pub ends: i64,
+    #[serde(default)]
+    pub notes: Vec<String>,
+    #[serde(default)]
+    pub report: Option<Report>,
+    /// The sum of what it saw last, and whether that was a pause.
+    #[serde(default)]
+    pub seen: String,
+}
+
+fn path(computer: &Computer, repo: &str, ending: &str) -> PathBuf {
+    computer.state.join("supervisor").join(format!("{repo}.{ending}"))
+}
+
+impl Watch {
+    /// The present one, or the last one. None when it never was on.
+    pub fn of(computer: &Computer, repo: &str) -> Result<Option<Watch>> {
+        let file = path(computer, repo, "json");
+        let Some(text) = files::text(&file)? else { return Ok(None) };
+        serde_json::from_str(&text).map(Some).map_err(|error| Fault::at(&file, format!("is damaged: {error}")))
+    }
+
+    pub fn keep(&self, computer: &Computer, repo: &str) -> Result<()> {
+        let text = serde_json::to_string(self).map_err(|error| Fault::new(format!("the note of the supervisor: {error}")))?;
+        files::write_whole(&path(computer, repo, "json"), &format!("{text}\n"))
+    }
+
+    /// Switch it on until `ends`. What the time before noted is over.
+    pub fn begin(computer: &Computer, repo: &str, started: i64, ends: i64) -> Result<Watch> {
+        files::remove(&path(computer, repo, "off"))?;
+        let watch = Watch { started, ends, notes: Vec::new(), report: None, seen: String::new() };
+        watch.keep(computer, repo)?;
+        Ok(watch)
+    }
+
+    pub fn note(&mut self, text: &str) -> Result<()> {
+        if text.trim().is_empty() || text.chars().count() > NOTE {
+            return fail(format!("a note has 1 to {NOTE} signs"));
+        }
+        self.notes.push(text.trim().into());
+        let over = self.notes.len().saturating_sub(NOTES);
+        self.notes.drain(..over);
+        Ok(())
+    }
+}
+
+/// Whether the person switched it off.
+pub fn is_off(computer: &Computer, repo: &str) -> bool {
+    path(computer, repo, "off").exists()
+}
+
+pub fn switch_off(computer: &Computer, repo: &str) -> Result<()> {
+    files::write_whole(&path(computer, repo, "off"), "off\n")
+}
+
+/// The id under which its runs are kept.
+pub fn id(repo: &str) -> String {
+    format!("{repo}-supervisor")
+}
