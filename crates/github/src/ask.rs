@@ -11,7 +11,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::asking::SCRATCH;
+use crate::asking::{self, SCRATCH};
 use crate::blocks;
 use crate::data::{Comment, Issue, Label};
 use crate::labels::Labels;
@@ -20,6 +20,8 @@ use crate::writers::comments_of;
 use crate::writing::{self, is_one_line};
 use crate::{Gh, Policy, Session};
 
+/// What the runner answers to `calls` when it sends a message of its own.
+pub const MESSAGES: &str = "messages";
 const TITLE_CHARS: usize = 160;
 pub const OPTION_CHARS: usize = 80;
 const EFFECT_CHARS: usize = 260;
@@ -175,9 +177,9 @@ impl Question {
         hex(sum.as_ref())
     }
 
-    /// As a person reads it on GitHub, and the block. It names the owner, so GitHub sends a notice. An assignment would make
-    /// the issue the owner's work, which no agent takes.
-    fn text(&self, owner: &str) -> String {
+    /// As a person reads it on GitHub, and the block. It names the owner, so GitHub sends a notice, unless pulsar sends a
+    /// message of its own. An assignment would make the issue the owner's work, which no agent takes.
+    fn text(&self, owner: Option<&str>) -> String {
         let option = |(at, option): (usize, &Choice)| {
             let best = if self.best == Some(at) { " (recommended)" } else { "" };
             format!("{}. **{}**{best}: {}", at + 1, option.text, option.effect)
@@ -187,7 +189,8 @@ impl Question {
         if !self.options.is_empty() {
             parts.push(self.options.iter().enumerate().map(option).collect::<Vec<_>>().join("\n"));
         }
-        parts.push(format!("@{owner}: Answer on the control page, or in a comment here."));
+        let call = owner.map_or_else(String::new, |owner| format!("@{owner}: "));
+        parts.push(format!("{call}Answer on the control page, or in a comment here."));
         parts.push(blocks::write(blocks::ASK, self));
         parts.join("\n\n")
     }
@@ -231,6 +234,31 @@ fn open_question(comments: &[Comment], policy: &Policy) -> Option<Question> {
     open
 }
 
+/// Whether the question has to call the owner itself. Only the runner's plain word that it sends a message takes the call
+/// out: with no runner, or one that does not know the request, the notice stays.
+fn calls_itself(session: &Session) -> bool {
+    !asking::is_served(session.folder()) || session.ask("calls", json!({})).as_deref() != Ok(MESSAGES)
+}
+
+/// A question that waits for the person, as pulsar's own message names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Waiting {
+    /// GitHub's id of the comment that asks.
+    pub comment: String,
+    pub url: String,
+    pub title: String,
+    /// The question called the owner itself, so no message says it again.
+    pub called: bool,
+}
+
+/// The question on an issue that waits, from the agents' own comments alone.
+pub fn waiting(comments: &[Comment], policy: &Policy) -> Option<Waiting> {
+    let question = open_question(comments, policy)?;
+    let asks = comments.iter().rev().find(|one| policy.is_record(one) && Question::of(one).as_ref() == Some(&question))?;
+    let called = guard::writing::mention(asks.text().split(&blocks::write(blocks::ASK, &question)).next().unwrap_or("")).is_some();
+    Some(Waiting { comment: asks.node_id.clone(), url: asks.html_url.clone(), title: question.title, called })
+}
+
 /// Ask on an issue, and leave the issue to the person. The same question again only moves the issue.
 /// A question with a fault asks GitHub nothing: the policy comes after the check.
 pub fn ask(gh: &Gh, session: &Session, policy: impl FnOnce() -> Result<Policy>, number: u64, draft: Draft) -> Result<()> {
@@ -245,7 +273,8 @@ pub fn ask(gh: &Gh, session: &Session, policy: impl FnOnce() -> Result<Policy>, 
     question.media = shown(&session.work(), number);
     if open_question(&comments_of(gh, number).map_err(not_asked)?, &policy).as_ref() != Some(&question) {
         // The runner posts nothing here: only an issue gets a question, and a session may write there.
-        let text = signed(session, &question.text(&policy.trust.owner().login))?;
+        let owner = calls_itself(session).then(|| policy.trust.owner().login.clone());
+        let text = signed(session, &question.text(owner.as_deref()))?;
         gh.post(&format!("{path}/comments"), &json!({"body": text})).map_err(not_asked)?;
     }
     to_human(gh, Path::new("."), number).map_err(|fault| {
@@ -341,6 +370,23 @@ mod tests {
     }
 
     #[test]
+    fn only_the_runners_word_takes_the_call_out_and_a_message_skips_a_question_that_called() {
+        let folder = tempfile::tempdir().expect("a folder");
+        assert!(calls_itself(&crate::session::sample(folder.path())), "with no runner the notice stays");
+
+        let policy = sample();
+        let question = draft().check().expect("a question");
+        let of = |login: &str, id: u64, text: String| -> Comment {
+            let user = json!({"login": login, "id": id, "type": "Bot"});
+            data::read(json!({"node_id": "C_1", "user": user, "body": text}), "a test").expect("a comment")
+        };
+        let agent = |owner| waiting(&[of("pulsar-x[bot]", 7, question.text(owner))], &policy).expect("it waits");
+        assert!(agent(Some("own")).called && !agent(None).called);
+        assert_eq!(agent(None).title, "May I add a package?");
+        assert_eq!(waiting(&[of("eve", 3, question.text(None))], &policy), None, "a stranger's words are no question");
+    }
+
+    #[test]
     fn a_question_is_open_until_a_person_answers() {
         let policy = sample();
         let question = draft().check().expect("a question");
@@ -348,7 +394,7 @@ mod tests {
             data::read(json!({"node_id": "C", "user": {"login": login, "id": id, "type": kind}, "body": text}), "a test")
                 .expect("a comment")
         };
-        let asked = |login: &str, id: u64, kind: &str| comment(login, id, kind, &question.text("own"));
+        let asked = |login: &str, id: u64, kind: &str| comment(login, id, kind, &question.text(Some("own")));
         let agent = || asked("pulsar-x[bot]", 7, "Bot");
         let open = |all: &[Comment]| open_question(all, &policy) == Some(question.clone());
         assert!(open(&[agent()]) && open(&[agent(), comment("eve", 3, "User", "Yes")]));

@@ -109,6 +109,7 @@ fn requests_of_the_page() -> Vec<String> {
         json!({"do": "talk-answer", "talk": talk, "count": 1, "value": "the second"}),
         json!({"do": "ask-about", "item": "pull-9", "text": "why?", "at": 2.5}),
         json!({"do": "news-close", "news": "refused", "since": since, "device": "a1b2c3d4a1b2c3d4"}),
+        json!({"do": "messages", "on": true, "quiet": "22:00-07:00"}),
     ];
     let whole = |mut one: Value| {
         for (key, value) in [("v", json!(1)), ("id", json!(ID)), ("made", json!(MADE))] {
@@ -506,6 +507,9 @@ const NO_CASE: &[&str] = &[
     "requests/src/person.rs",
     "run/src/look.rs",
     "run/src/one.rs",
+    // Its own count of a run's time, for the program that replaces it. No session can write there. One that cannot be read counts
+    // as none: the run then goes by its time of day.
+    "run/src/restless.rs",
     "session/src/cut.rs",
     "session/src/reach.rs",
     "session/src/scratch.rs",

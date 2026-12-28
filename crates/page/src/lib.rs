@@ -30,6 +30,7 @@ pub mod keep;
 mod known;
 pub mod medium;
 mod merge_ask;
+pub mod messages;
 pub mod overview;
 mod plain;
 pub mod publish;

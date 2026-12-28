@@ -98,6 +98,11 @@ impl Session {
         Ok(lines.mark.filter(|_| takes).map(|own| Mark { known: lines.marks, own }))
     }
 
+    /// The folder around the working copy, where the runner answers.
+    pub(crate) fn folder(&self) -> &std::path::Path {
+        &self.folder
+    }
+
     pub fn work(&self) -> PathBuf {
         self.folder.join("work")
     }

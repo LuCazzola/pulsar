@@ -3,7 +3,7 @@ use base::constellations::{self, Action};
 use base::repository::Clone as Cached;
 use base::runs::{self, After};
 use base::text::first_written;
-use base::{Fault, Result, Routine, claude_code, copies, pause, routines, set, tables, trouble};
+use base::{Fault, Result, Routine, claude_code, copies, messages, pause, routines, set, tables, trouble};
 use github::{Gh, branches, data, lines, milestones};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
@@ -129,6 +129,13 @@ impl<'a> Actions<'a> {
             Act::JobAsk { job, text } => {
                 let found = self.job(job)?;
                 Ok(self.desk.talks.ask_about(&talk::Id::of(&found.id)?, text.trim())?)
+            }
+            Act::Messages { on, quiet } => {
+                messages::change(computer, repo, Some(*on), Some(quiet))?;
+                if *on {
+                    page::connect::keep_looking(computer)?; // what looks for something to tell
+                }
+                Ok(if *on { "Pulsar tells your phone when it needs you." } else { "A question calls you itself." }.into())
             }
             // It starts nothing, so it works in a pause too.
             Act::NewsClose { news, since } => match trouble::close(computer, repo, news, since)? {
@@ -270,8 +277,9 @@ impl<'a> Actions<'a> {
             Prefer::Order(order) => Some(format!("--prefer={order}")),
             Prefer::Milestone(number) => Some(format!("--prefer={}", self.title(*number)?)),
         };
-        let hours = format!("{:.3}", left.as_secs_f64() / 3600.0);
-        let words = ["restless", name, "--repo", self.desk.repo, "--hours", &hours];
+        // The person chose a time of day, so the run gets that and no length.
+        let ends = until.to_string();
+        let words = ["restless", name, "--repo", self.desk.repo, "--ends", &ends];
         Ok(words.into_iter().map(String::from).chain(prefer).collect())
     }
 
