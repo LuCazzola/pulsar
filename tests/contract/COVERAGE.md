@@ -45,7 +45,7 @@ One line for each command of `pulsar --help`, the hidden ones too, and for each 
 | `runs` | `desk::runs_show_no_title_and_nothing_of_a_fork` |
 | `merge` | `desk::a_merge_is_typed_by_the_reviewer`, `desk::an_approval_holds_for_one_commit_and_one_target`, `desk::an_approval_by_somebody_else_merges_nothing`, `desk::nothing_goes_to_github_in_a_pause` |
 | `drop` | `desk::a_branch_with_unmerged_work_is_not_dropped`, `desk::nothing_goes_to_github_in_a_pause` |
-| `ask` | `page::a_question_goes_to_the_page_and_its_answer_comes_back` |
+| `ask` | `page::a_question_goes_to_the_page_and_its_answer_comes_back`, `page::one_more_round_is_asked_in_the_words_of_pulsar_alone` |
 | `show` | `page::a_picture_and_a_chart_go_to_the_page_and_a_forged_file_does_not` |
 | `reply` | `page::the_report_has_each_task_and_a_question_about_one_gets_its_reply` |
 | `stop` | `passes::a_stop_ends_a_restless_run_and_its_undo_lets_it_go_on` |
