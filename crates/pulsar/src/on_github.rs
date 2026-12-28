@@ -8,6 +8,7 @@ use base::repository::Clone;
 use base::{Computer, Fault, Result, fail, files, programs, routines};
 use clap::{ArgAction, ArgGroup, ArgMatches, Args, FromArgMatches, Subcommand, ValueEnum};
 use github::ask::{Draft, Kind};
+use github::asking;
 use github::board;
 use github::branches;
 use github::labels::Labels;
@@ -290,7 +291,33 @@ fn note_default_branch(computer: &Computer, checkout: &Path) -> Result<()> {
     programs::must(PersonsUmask::of_this_start().lend(note), "git remote set-head origin --auto").map(drop)
 }
 
+/// Do the command. A session whose model reads the output then hears what the person told its squad since. No program reads
+/// what these commands say, and a loop pushes by another way, so no text is lost in one.
 pub fn run(computer: &Computer, command: Command) -> Result<()> {
+    let read_by_the_model = matches!(
+        command,
+        Command::Issue { .. }
+            | Command::Issues { .. }
+            | Command::Push { .. }
+            | Command::Pull { .. }
+            | Command::Record { .. }
+            | Command::Ask { .. }
+            | Command::Reply { .. }
+    );
+    done(computer, command)?;
+    if read_by_the_model
+        && let Some(session) = Session::here()?
+        && asking::is_served(&session.work().join(".."))
+        // A runner that does not answer this costs the command nothing: its own work is done.
+        && let Ok(told) = session.ask("heard", json!({}))
+        && !told.is_empty()
+    {
+        computer.tell(told);
+    }
+    Ok(())
+}
+
+fn done(computer: &Computer, command: Command) -> Result<()> {
     let here = Path::new(".");
     let gh = Gh::at(here);
     let after = |what: String| move |fault: Fault| fault.after(what);

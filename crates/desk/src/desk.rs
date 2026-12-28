@@ -26,6 +26,8 @@ use crate::project::{Now, PREFIX, Project};
 use crate::request::Request;
 use crate::{Locks, Name, NotTaken};
 
+mod heard;
+
 /// From one look for requests to the next.
 const PAUSE: Duration = Duration::from_millis(100);
 /// What one new sign of a lock may take, with its login. No git call to GitHub starts after it. A request can arrive
@@ -47,6 +49,8 @@ pub struct Desk<'a> {
     pub locks: Locks<'a>,
     /// The pull request for which a person started this session.
     asked_for: Option<u64>,
+    /// The constellation that runs this session, whose texts of the person it hears.
+    squad: Option<String>,
     /// The login test of `pulsar verify`, and no session that works.
     trial: bool,
     seen: BTreeSet<String>,
@@ -79,6 +83,7 @@ impl<'a> Desk<'a> {
             mine,
             locks,
             asked_for: None,
+            squad: None,
             trial: false,
             seen,
             scratch: None,
@@ -156,7 +161,13 @@ impl<'a> Desk<'a> {
     /// The session is over. Its locks are free, and the results of jobs that it read go from the disk. One that was cut keeps its
     /// locks: the agent comes back for its work.
     pub fn end(mut self, was_cut: bool) -> Result<()> {
-        let freed = if was_cut { Ok(()) } else { self.locks.free(&self.project.hands) };
+        let session = self.beside().display().to_string();
+        let freed = if was_cut {
+            Ok(())
+        } else {
+            let forgot = base::told::forget(self.project.computer, self.project.routine.repo(), &session);
+            self.locks.free(&self.project.hands).and(forgot)
+        };
         freed.and(asked::put_away(&self.beside().join(ANSWERS)))
     }
 
@@ -238,6 +249,10 @@ impl<'a> Desk<'a> {
         if let Request::Calls {} = request {
             return self.calls();
         }
+        // It reads the runner's own note, so each role may ask it, and in a pause too: who hears a text is decided there.
+        if let Request::Heard {} = request {
+            return self.heard(false);
+        }
         let challenges = matches!(request, Request::Challenge { .. });
         if (self.can == Role::Challenge) != challenges && !request.is_for_all() {
             return fail(if challenges {
@@ -268,6 +283,7 @@ impl<'a> Desk<'a> {
             Request::Jobs { act, id } => self.jobs(&act, &id),
             Request::Goes {} => self.goes(),
             Request::Calls {} => self.calls(),
+            Request::Heard {} => self.heard(false),
         }
     }
 
