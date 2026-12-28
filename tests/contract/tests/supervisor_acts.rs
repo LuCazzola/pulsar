@@ -101,8 +101,10 @@ fn a_team_has_only_what_the_person_set() {
 fn a_team_past_the_limit_is_refused() {
     let stage = stage(world!(&config()));
     stage.world.write("config/demo.toml", "supervisor_teams = 1\n");
-    let second = SEND.replace("three times", "four times");
-    let done = watch(&stage, vec![call(SEND), call(second.as_str())]);
+    let both = [stage.issue(5, bot(), &["ready-for-agent"]), stage.issue(6, bot(), &["ready-for-agent"])];
+    stage.world.github.answer("GET /repos/acme/demo/issues", 200, json!(both));
+    let second = "pulsar supervise send 6 --team builder --why w --done d --hours 2";
+    let done = watch(&stage, vec![call(SEND), call(second)]);
     assert!(passed(&done[0]), "{}", said(&done[0]));
     refuses(&done[1], "1 teams of yours run at once at most");
     assert_eq!(started(&stage.world).len(), 1);
@@ -349,5 +351,15 @@ fn more_acts_in_an_hour_than_the_most_end_its_time() {
     let done = supervisors(&stage.world)[0]["calls"].clone();
     assert!(passed(&done[11]), "{}", said(&done[11]));
     refuses(&done[12], "12 acts in one hour are the most");
+    assert_eq!(started(&stage.world).len(), 1);
+}
+
+/// Covers: `supervise send`
+#[test]
+fn a_task_gets_no_second_team_while_the_first_one_goes_to_it() {
+    let stage = stage(world!(&config()));
+    let other = SEND.replace("three times", "four times");
+    let done = watch(&stage, vec![call(SEND), call(other.as_str())]);
+    refuses(&done[1], "team 1 is on #5");
     assert_eq!(started(&stage.world).len(), 1);
 }

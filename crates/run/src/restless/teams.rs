@@ -119,15 +119,17 @@ impl<'a> Sender<'a> {
     }
 
     /// The teams that the supervisor sent and that have not ended. One that never said that it runs counts for a while.
-    fn going(&self, sent: &Sent) -> Result<u64> {
-        let mut going = 0;
+    fn going<'s>(&self, sent: &'s Sent) -> Result<Vec<&'s Team>> {
+        let mut going = Vec::new();
         for one in sent.teams.iter().filter(|one| one.ended.is_none()) {
             let is_going = if one.run.is_empty() {
                 Timestamp::now().as_second().saturating_sub(one.sent) < STARTS_WITHIN
             } else {
                 note_of(self.computer, one)?.is_some()
             };
-            going += u64::from(is_going);
+            if is_going {
+                going.push(one);
+            }
         }
         Ok(going)
     }
@@ -154,7 +156,12 @@ impl Teams for Sender<'_> {
                 return Ok(format!("this was done already: it is team {}", one.id));
             }
             let most = local::read(computer, repo)?.supervisor_teams.unwrap_or(TEAMS);
-            if self.going(sent)? >= most {
+            let going = self.going(sent)?;
+            // Also one that has not said yet that it runs: GitHub and the locks know nothing of it.
+            if let Some(one) = going.iter().find(|one| one.task == number || one.who == who) {
+                return fail(format!("team {} is on #{} with {}: wait for its end, or call it back", one.id, one.task, one.who));
+            }
+            if going.len() as u64 >= most {
                 return fail(format!("{most} teams of yours run at once at most: wait for one to end, or call one back"));
             }
             self.not_paused()?;
