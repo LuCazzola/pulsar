@@ -126,8 +126,11 @@ pub enum Command {
     Ask {
         number: u64,
         /// One question of 20 words at most
-        #[arg(long, value_name = "QUESTION")]
-        text: String,
+        #[arg(long, value_name = "QUESTION", required_unless_present = "one_more_round")]
+        text: Option<String>,
+        /// Ask for one more review round on this task. Pulsar writes the whole question from GitHub's facts
+        #[arg(long, conflicts_with_all = ["text", "context", "best", "yes_no", "choice"])]
+        one_more_round: bool,
         #[command(flatten)]
         answers: Answers,
         /// The answer you recommend, counted from 1 (for --yes-no: 1 is yes)
@@ -419,7 +422,7 @@ pub fn run(computer: &Computer, command: Command) -> Result<()> {
             let done = policy(Session::here()?.as_ref()).and_then(|policy| unblock::unblock(computer, &gh, &policy));
             done.map_err(after("could not look at all blocked issues and who wrote their comments".into()))?;
         }
-        Command::Ask { number, text, answers, best, context } => {
+        Command::Ask { number, text, one_more_round, answers, best, context } => {
             let session = Session::needed("ask")?;
             let context = match context {
                 None => String::new(),
@@ -430,8 +433,13 @@ pub fn run(computer: &Computer, command: Command) -> Result<()> {
                 }
                 Some(file) => text_of(&file)?,
             };
-            let draft = Draft { title: text, kind: answers.kind, options: answers.options, best, context };
-            ask::ask(&gh, &session, || policy(Some(&session)), number, draft)?;
+            match text.filter(|_| !one_more_round) {
+                Some(title) => {
+                    let draft = Draft { title, kind: answers.kind, options: answers.options, best, context };
+                    ask::ask(&gh, &session, || policy(Some(&session)), number, draft)?;
+                }
+                None => ask::ask_for_a_round(&gh, &session, || policy(Some(&session)), number)?,
+            }
             computer.tell(format!("asked on #{number}. It waits for the human: take other work"));
         }
         Command::Reply { number, text } => {

@@ -409,7 +409,7 @@ A move from an older layout is still a text in `/pulsar:init`, with `pulsar comp
 - **Gathered.** The first message goes at once. What comes in the next 10 minutes goes as one at their end, and so does what came in quiet hours. GitHub's app has "Working Hours" too, but it cannot put what waited into one.
 - **No stranger's word.** The message has the titles of the agents' own questions, never an issue's title or a comment's text.
 
-**A question** (`pulsar ask`) needs a context of 40 to 120 words, and the effect of each choice. The person must be able to answer from the page alone.
+**A question** (`pulsar ask`) needs a context of 40 to 120 words, and the effect of each choice. The person must be able to answer from the page alone. One question has a fixed form: `pulsar ask <n> --one-more-round`, after three review rounds. The agent gives the task's number, and pulsar writes each word from GitHub's facts, with one line of the last review as a quote. The same facts write the same question, so software can tell it from a comment that only looks alike. An answer holds until the next send-back: before that, the command asks nothing and says to do what the person chose.
 
 **A milestone talk** is one session of the planner's coding agent, resumed for each answer. It has a copy of the default branch, no git data, no login, and tools that only read. The runner creates the milestone, after the person's yes. Limits: 3 open talks, 40 questions, 7 minutes for an answer, 24 hours of silence.
 
