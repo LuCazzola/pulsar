@@ -311,3 +311,25 @@ fn a_planner_sees_the_board_and_a_builder_does_not() {
     let refused = stage.session("builder", vec![does("pulsar board 2>&1 || true")]);
     assert!(refused[0].contains("is for a person and for a planner session") && !refused[0].contains("#5 ["), "{}", refused[0]);
 }
+
+#[test]
+fn a_session_finds_a_line_in_the_log_of_a_run_that_passed() {
+    let stage = Stage::new(world!(&config()));
+    let run = json!({"id": 5, "event": "push", "status": "completed", "conclusion": "success", "path": ".github/workflows/tests.yml",
+                     "head_branch": "main", "head_sha": "a", "created_at": "2026-12-24T01:00:00Z", "actor": owner(), "repository": {"id": 10},
+                     "head_repository": {"id": 10}});
+    let github = &stage.world.github;
+    github.answer("GET /repos/acme/demo/actions/runs/5", 200, run);
+    github.answer(
+        "GET /repos/acme/demo/actions/runs/5/jobs",
+        200,
+        json!({"total_count": 1, "jobs": [{"id": 7, "name": "gate", "status": "completed", "conclusion": "success"}]}),
+    );
+    github.answer("GET /repos/acme/demo/actions/jobs/7/logs", 200, json!("the page draws in 0.4 s"));
+    let said = stage.session(
+        "builder",
+        vec![does("pulsar runs --log 5 --find 'PAGE draws'"), does("pulsar runs --log 5"), refused("pulsar runs --find draws")],
+    );
+    assert!(said[0].contains("=== gate") && said[0].contains("0.4 s"), "{}", said[0]);
+    assert!(said[1].contains("--find"), "{}", said[1]);
+}
