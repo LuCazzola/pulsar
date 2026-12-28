@@ -85,7 +85,7 @@ Each line says whether more hands can help. They cannot with a pause, a usage li
 
 The records of the runs are files of one computer. So only a person's board and a supervisor's `look` read them, with the pause and the usage limit, and both say that the runs of another computer are not known. A session's board says that it is not told them.
 
-**The checks on GitHub** (`github::checks`) are on the same two boards, for one call more, however many changes are open. They name each branch that a constellation here collects on, and each open change of the agents, as red, green or not known. Of each workflow the newest finished run counts, among the 100 newest runs. A run that was skipped or cancelled says nothing, and so does one of a fork, of a stranger, or that an issue or a comment started. A branch or a change with no finished run is not known, and never green. A `wait` compares the red ones alone.
+**The checks on GitHub** (`github::checks`) are on the same two boards, for one call more, however many changes are open. They name each branch that a constellation here collects on, and each open change of the agents, as red, green or not known. Of each workflow and event the newest finished run counts, among the 100 newest runs. A `push` run and a `pull_request` run of one file test different code, so neither hides the other. So a failure stays red until a newer run of the same event passes, or until it leaves those 100. A run that was skipped or cancelled says nothing, and so does one of a fork, of a stranger, or that an issue or a comment started. A branch or a change with no finished run is not known, and never green. A `wait` compares the red ones alone.
 
 ## The crates
 

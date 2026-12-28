@@ -65,10 +65,11 @@ pub(crate) fn newest(github: &impl Asks, policy: &Policy) -> Result<Vec<Run>> {
     Ok(runs)
 }
 
-/// What these runs say, the newest first. Of each workflow the newest that finished counts. A run that was skipped says
-/// nothing, and one that was cancelled only that the workflow has no result of its own.
+/// What these runs say, the newest first. Of each workflow and event the newest that finished counts: a `push` run and a
+/// `pull_request` run of one file test different code, so neither hides the other. A run that was skipped says nothing,
+/// and one that was cancelled only that it has no result of its own.
 pub(crate) fn check<'a>(on: String, runs: impl Iterator<Item = &'a Run>) -> Check {
-    let mut workflows = BTreeMap::<String, Option<bool>>::new();
+    let mut workflows = BTreeMap::<(String, &str), Option<bool>>::new();
     for run in runs {
         let file = run.path.rsplit('/').next().unwrap_or("").split('@').next().unwrap_or("");
         let passed = match run.conclusion.as_deref() {
@@ -76,10 +77,12 @@ pub(crate) fn check<'a>(on: String, runs: impl Iterator<Item = &'a Run>) -> Chec
             None | Some("cancelled" | "stale") => None,
             Some(conclusion) => Some(["success", "neutral"].contains(&conclusion)),
         };
-        let result = workflows.entry(plain_line(file)).or_default();
+        let result = workflows.entry((plain_line(file), run.event.as_str())).or_default();
         *result = result.or(passed);
     }
-    let failed: Vec<String> = workflows.iter().filter(|(_, passed)| **passed == Some(false)).map(|(file, _)| file.clone()).collect();
+    let mut failed: Vec<String> =
+        workflows.iter().filter(|(_, passed)| **passed == Some(false)).map(|((file, _), _)| file.clone()).collect();
+    failed.dedup();
     let state = if !failed.is_empty() {
         State::Red
     } else if !workflows.is_empty() && workflows.values().all(|passed| *passed == Some(true)) {

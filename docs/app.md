@@ -28,7 +28,7 @@ The squads of a repository are the page of [the phone](control-page.md), with th
 
 ## Board
 
-The screen Board shows what `pulsar board` shows, for one repository at a time: the two read it with the same function. Choose the repository at the top.
+The screen Board shows what `pulsar board` shows, for one repository at a time: the two read it with the same function. One part is missing on the screen: [the checks on GitHub](design.md), which `pulsar board` also shows. Choose the repository at the top.
 
 - **The order** is: who struggles, with the cause and whether more hands help. Then come what repeats, the questions for you, each goal with its tasks and who holds them, who works on what, what waits, the changes that share files, and the open changes. Each task, change and question leads to GitHub.
 - **When it is from.** The screen says its time. It asks GitHub when you open it, when you choose a repository, after a handover and when you press "Look again". It never asks by itself. GitHub can be slow: the rest of the app answers meanwhile.

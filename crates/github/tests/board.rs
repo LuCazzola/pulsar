@@ -820,6 +820,23 @@ fn the_newest_finished_run_of_a_workflow_counts() {
 }
 
 #[test]
+fn a_run_of_one_event_that_passed_hides_no_failure_of_another() {
+    // The two events test different code: the branch, and its merge into the base.
+    for (newer, older) in [("pull_request", "push"), ("push", "pull_request")] {
+        let found = checked(vec![
+            ci(4, TARGET, "t", newer, Some("success")),
+            ci(3, TARGET, "t", older, Some("failure")),
+            ci(2, "agents/pulsar/builder/issue-3", "a", newer, Some("success")),
+            ci(1, "agents/pulsar/builder/issue-3", "a", older, Some("failure")),
+        ]);
+        assert_eq!(found, [state(TARGET, "red", &["ci.yml"]), state("#10", "red", &["ci.yml"])], "{older}");
+    }
+    // A file that failed for both events is named once.
+    let both = checked(vec![ci(2, TARGET, "t", "push", Some("failure")), ci(1, TARGET, "t", "pull_request", Some("failure"))]);
+    assert_eq!(both[0], state(TARGET, "red", &["ci.yml"]));
+}
+
+#[test]
 fn a_branch_or_a_change_with_no_finished_run_is_not_known_and_never_green() {
     let unknown = [state(TARGET, "not known", &[]), state("#10", "not known", &[])];
     assert_eq!(checked(Vec::new()), unknown);
