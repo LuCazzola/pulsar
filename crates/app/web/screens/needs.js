@@ -4,7 +4,8 @@ const squadsOf = (repo) => control("Open squads", "Open the squads of " + repo, 
 // One thing: whose it is, what is wrong first, then its buttons, two at most.
 const entry = (title, sentences, acts, commands = []) => {
   const made = element("li");
-  made.append(element("strong", title), ...sentences.map((sentence) => prose("p", sentence)), ...commands.map(command));
+  made.append(element("strong", title), ...sentences.map((sentence) => prose("p", sentence)));
+  if (commands.length) made.append(element("p", "In a terminal:"), ...commands.map(command));
   if (acts.length > 2) acts = [acts[0], more("More for " + title, ...acts.slice(1))];
   if (acts.length) made.append(box("div", "act", ...acts));
   return made;
@@ -22,17 +23,42 @@ const TROUBLES = {
   "page-timer": "This computer does not look for the requests of the page.",
   state: "The page has nothing of this computer yet.",
 };
-const toRepositories = () => control("Repositories", "Open the screen Repositories", () => openScreen(screens.find((one) => one.title === "Repositories")));
+// The program names the screen of each command: a button only opens it. The squads have their own button.
+const toScreens = (repo, titles) => screens.filter((one) => one.title !== "Squads" && titles.includes(one.title))
+  .map((one) => control(one.title, one.title + " for " + repo + ": open the screen", () => openScreen(one)));
+const OUTCOMES = {success: "It worked", error: "It stopped on an error", blocked: "It is blocked",
+  budget: "It stopped at the budget", "preflight-failed": "It did not start"};
+// The last runs of a squad, in the place of the rows. All that a run says is text.
+async function whatHappened(place, repo, squad) {
+  const back = control("Back", "Back to what needs you", () => openScreen(screens[0]));
+  back.className = "single";
+  const out = element("div");
+  out.setAttribute("role", "status");
+  out.append(classed(element("p", "Reading the runs of this computer."), "state"));
+  place.replaceChildren(element("h2", "What happened"), box("section", "part", element("h3", "The " + squad.name + " squad of " + repo), back, out));
+  back.focus?.();
+  try {
+    const {runs} = await json(about("/runs", {repo, squad: squad.id}));
+    out.replaceChildren(list("", runs.map((run) => {
+      const made = element("li");
+      made.append(element("strong", run.started ? new Date(run.started).toLocaleString() : "Time not known"),
+        element("p", OUTCOMES[run.outcome] || run.outcome), element("pre", run.summary || "It left no summary."));
+      return made;
+    }), "This squad has not run yet."));
+  } catch (fault) {
+    out.replaceChildren(element("p", fault.message));
+  }
+}
 const request = async (repo, body) => {
   const made = {v: 1, id: crypto.randomUUID(), made: new Date().toISOString(), ...body};
   return json(about("/request", {repo}), {method: "POST", body: JSON.stringify(made)});
 };
 
 // What needs the person: a question is a row of its own. All else that is wrong with a repository is one row.
-function needRows(data, act) {
+function needRows(data, act, open) {
   const questions = [], troubles = new Map();
   const of = (repo) => {
-    if (!troubles.has(repo)) troubles.set(repo, {says: [], repairs: [], commands: new Set(), elsewhere: false});
+    if (!troubles.has(repo)) troubles.set(repo, {says: [], repairs: [], commands: new Set(), screens: new Set(), squads: []});
     return troubles.get(repo);
   };
   for (const repair of data.repairs) {
@@ -47,9 +73,9 @@ function needRows(data, act) {
     }
     const trouble = of(need.repo);
     trouble.says.push(need.text);
-    // A button of another screen does it, or the squads show it. Only the rest is left to a terminal.
-    if (/^pulsar (resume|accept) /.test(need.next)) trouble.elsewhere = true;
-    else if (!/^pulsar status /.test(need.next)) trouble.commands.add(need.next);
+    if (need.squad) trouble.squads.push(need.squad);
+    (need.screens ?? []).forEach((title) => trouble.screens.add(title));
+    (need.commands ?? []).forEach((text) => trouble.commands.add(text));
   }
   const rows = [...troubles].map(([repo, trouble]) => {
     const acts = [];
@@ -64,7 +90,10 @@ function needRows(data, act) {
         return end;
       })));
     }
-    if (trouble.elsewhere) acts.push(toRepositories());
+    const several = trouble.squads.length > 1;
+    acts.push(...trouble.squads.map((squad) => control(several ? "What happened: " + squad.name : "What happened",
+      "What happened with the " + squad.name + " squad of " + repo, () => open(repo, squad))));
+    acts.push(...toScreens(repo, [...trouble.screens]));
     acts.push(squadsOf(repo));
     return entry(repo, trouble.says, acts, [...trouble.commands]);
   });
@@ -109,12 +138,14 @@ addScreen("Needs you", (place) => {
       await look(false).catch(gone);
     };
     const news = data.news.map((n) => entry(n.repo, [n.text],
-      [control("Close", "Close the news of " + n.repo + ": " + n.text, () => act("Close", () => request(n.repo, {do: "news-close", news: n.news, since: n.since})))]));
+      [control("Close", "Close the news of " + n.repo + ": " + n.text, () => act("Close", () => request(n.repo, {do: "news-close", news: n.news, since: n.since}))),
+        ...toScreens(n.repo, n.screens ?? []), ...((n.screens ?? []).includes("Squads") ? [squadsOf(n.repo)] : [])], n.commands));
     const works = data.repos.map((r) => entry(r.name,
-      [[squadState(r), r.waits_until ? "waits for its usage limit" : "", ...r.faults].filter(Boolean).join(". ")], [squadsOf(r.name)]));
+      [[squadState(r), r.waits_until ? "waits for its usage limit" : "", ...r.faults].filter(Boolean).join(". ")],
+      [...toScreens(r.name, r.screens ?? []), squadsOf(r.name)], r.commands));
     const none = "No repository is linked. Link one on the screen Repositories.";
     out.replaceChildren(
-      list("", needRows(data, act), "Nothing waits for you."), // the screen's title says what this is
+      list("", needRows(data, act, (repo, squad) => whatHappened(place, repo, squad)), "Nothing waits for you."), // the screen's title says what this is
       list("News", news, "No news."),
       list("What works", works, none),
       ...data.unread.map((file) => element("p", "Cannot be read: " + file)));

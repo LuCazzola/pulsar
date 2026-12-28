@@ -15,6 +15,7 @@
 //!   The screens Places and Accounts call `jobs` and
 //!   `setup::account` themselves.
 mod accounts;
+mod commands;
 mod itself;
 mod places;
 mod serve;
@@ -30,6 +31,7 @@ use base::door::secret;
 use base::text::sha256;
 use base::{Computer, Fault, Result, fail, files};
 
+pub use commands::{Steps, mentioned, quoted, steps};
 pub use itself::{Act, Item};
 pub use serve::{Pulsar, serve};
 
