@@ -25,6 +25,7 @@ use session::agent;
 
 use crate::look::Wake;
 use crate::one::{self, Looked, Start};
+use crate::restless::teams;
 use crate::spend::{Budget, Ledger};
 use crate::{after, look, preflight, stop, waiting};
 
@@ -177,7 +178,7 @@ impl Drop for Running<'_> {
 }
 
 /// What a timer starts, with the id of a constellation or of an agent. Returns whether it went well.
-pub fn run(computer: &Computer, id: &str) -> Result<bool> {
+pub fn run(computer: &Computer, id: &str, again: Option<u64>) -> Result<bool> {
     let routine = routines::load(computer, id)?;
     let routine = match fresh(computer, &routine) {
         Ok(Some(routine)) => routine,
@@ -208,14 +209,25 @@ pub fn run(computer: &Computer, id: &str) -> Result<bool> {
     }
     let Some(running) = Running::begin(computer, id, false)? else {
         computer.tell(format!("{id}: skipped, this constellation is already running"));
+        if let Some(number) = again {
+            teams::again(computer, routine.repo(), number, None)?;
+        }
         return Ok(true);
     };
     stop::forget(computer, id)?;
+    // It names this run, also for the take-back of a start of the supervisor. After `forget`: a stop that comes now stays.
+    let since = runs::time(&Zoned::now());
+    if let Some(number) = again
+        && !teams::again(computer, routine.repo(), number, Some(&since))?
+    {
+        computer.tell(format!("{id}: nothing ran, because you took this start of the supervisor back"));
+        return Ok(true);
+    }
     if !preflight::may_start(computer, &routine)? {
         return Ok(false);
     }
     let repo = routine.repo().to_string();
-    let well = match in_a_row(computer, routine) {
+    let well = match in_a_row(computer, routine, &since) {
         Ok(well) => {
             running.end(&repo, None)?;
             well
@@ -293,13 +305,12 @@ fn budget(computer: &Computer, clone: &Clone) -> Result<Budget> {
 
 /// `runs` in the constellation's file: that many runs follow one another at each start. One that fails, or finds nothing to do,
 /// ends the row. The note of the run stays over all of them: the caller takes it away, and shows the end on the page.
-fn in_a_row(computer: &Computer, mut routine: Routine) -> Result<bool> {
+fn in_a_row(computer: &Computer, mut routine: Routine, since: &str) -> Result<bool> {
     let count = |key: &str| routine.0.get(key).and_then(serde_json::Value::as_u64).and_then(|count| u32::try_from(count).ok());
     let of = count("runs").unwrap_or(1).max(1);
-    let since = runs::time(&Zoned::now());
     for run in 1..=of {
         if run > 1 {
-            between(computer, &routine, run, of, &since)?;
+            between(computer, &routine, run, of, since)?;
             match fresh(computer, &routine)? {
                 Some(now) => routine = now,
                 None => break,
@@ -311,7 +322,7 @@ fn in_a_row(computer: &Computer, mut routine: Routine) -> Result<bool> {
         }
         let label = if of > 1 { format!("run {run} of {of} ") } else { String::new() };
         let preference = Preference::of(&routine.names("prefer"));
-        let way = Way::Start { run, of, since: since.clone() };
+        let way = Way::Start { run, of, since: since.into() };
         let started = Zoned::now();
         let passed = Pass { computer, routine: &routine, started, way, label, preference, deadline: None, only: None }.run()?;
         if passed.failed {

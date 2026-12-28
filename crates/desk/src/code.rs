@@ -1,6 +1,7 @@
 //! What a session asks about its own work: the lock of a task, a push, a pull request, and the end of a branch.
 use std::collections::BTreeMap;
 
+use base::supervisor::Acted;
 use base::tables::Table;
 use base::text::{one_spaced, pattern};
 use base::{Fault, Result, fail, files};
@@ -76,6 +77,10 @@ impl Desk<'_> {
             found.extend(begun.filter_map(|(issue, work)| Some((Name::Issue(issue).to_string(), work.into_iter().next()?.0))));
         }
         found.extend(self.locks.held(&now.hands)?.into_iter().filter_map(|held| Some((held.name?.to_string(), held.said))));
+        // The supervisor's orders are in the runner's record alone, so a session hears them here: `pulsar pulls` needs them.
+        let supervised = Acted::of(self.project.computer, self.project.routine.repo())?;
+        let orders = supervised.orders.iter().filter(|one| one.holds());
+        found.extend(orders.map(|one| (format!("after-{}-{}", one.task, one.first), "the supervisor's order".to_string())));
         Ok(json!(found).to_string())
     }
 

@@ -175,10 +175,7 @@ impl Team {
     /// The routine of its run, while that goes on. Another run under the same id is none of the supervisor's. A run that
     /// died is noted here as ended from outside, as at each other look.
     pub fn running(&self, computer: &Computer) -> Result<Option<Routine>> {
-        let Ok(routine) = routines::load(computer, &self.run) else { return Ok(None) };
-        let began = runs::active(computer, &routine)?.and_then(|note| runs::began(&note));
-        let same = runs::noted_since(computer, &self.run).is_some_and(|since| since == self.since);
-        Ok((began.is_some() && same).then_some(routine))
+        run_since(computer, &self.run, &self.since)
     }
 
     /// It has not said yet that it runs, and it still can.
@@ -252,7 +249,7 @@ impl Sent {
 
 /// One task that the supervisor made wait for another. The wait on GitHub is a `Blocked by` line under the agents' login,
 /// which any session could write. Only this record makes it the supervisor's order.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ordered {
     /// The task that waits.
     pub task: u64,
@@ -286,6 +283,9 @@ pub struct Started {
     /// The reason that was gone.
     pub why: String,
     pub at: i64,
+    /// When the run that this start began says that it runs: the [`crate::runs::time`] in its note. Empty until then.
+    #[serde(default)]
+    pub since: String,
     #[serde(default)]
     pub back: Option<i64>,
 }
@@ -300,6 +300,26 @@ pub struct Acted {
     pub orders: Vec<Ordered>,
     #[serde(default)]
     pub starts: Vec<Started>,
+}
+
+impl Started {
+    /// The routine of its run, while that goes on. A run that somebody else starts has another beginning.
+    pub fn running(&self, computer: &Computer) -> Result<Option<Routine>> {
+        run_since(computer, &self.run, &self.since)
+    }
+
+    /// Its run has not said yet that it runs, and it still can.
+    pub fn starting(&self) -> bool {
+        self.since.is_empty() && self.back.is_none() && Timestamp::now().as_second().saturating_sub(self.at) < STARTS_WITHIN
+    }
+}
+
+/// The routine `id`, while the run of it that began at `since` goes on.
+fn run_since(computer: &Computer, id: &str, since: &str) -> Result<Option<Routine>> {
+    let Ok(routine) = routines::load(computer, id) else { return Ok(None) };
+    let began = runs::active(computer, &routine)?.and_then(|note| runs::began(&note));
+    let same = runs::noted_since(computer, id).is_some_and(|noted| noted == since);
+    Ok((began.is_some() && same).then_some(routine))
 }
 
 impl Acted {

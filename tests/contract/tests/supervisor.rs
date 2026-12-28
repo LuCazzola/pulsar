@@ -3,7 +3,7 @@ use std::path::Path;
 
 use contract::github::{bot, stranger};
 use contract::page::{Page, QUESTION, comments};
-use contract::stage::{Act, Stage, TARGET, config};
+use contract::stage::{Act, Stage, TARGET, config, does};
 use contract::world::Running;
 use contract::{World, program, world, world_with_boxes};
 use serde_json::{Value, json};
@@ -1157,4 +1157,136 @@ fn a_flood_of_instructions_stops_it() {
     assert!(passed(&done[9]), "{done:#}");
     assert!(!passed(&done[10]) && said(&done[10]).contains("more than 10 acts in an hour"), "{}", said(&done[10]));
     assert_eq!(told_book(&stage).lines().count(), 10);
+}
+
+/// The supervisor's wait of #5 for #4, and GitHub as it is after it.
+fn supervisor_orders(stage: &Stage) {
+    stage.world.github.answer("POST /repos/acme/demo/issues/5/comments", 201, json!({"id": 1}));
+    let done = watch(stage, vec![order_of(5, 4)]);
+    assert!(passed(&done[0]), "{done:#?}");
+    waits(stage);
+    stage.comments(5, &[(bot(), WAITS)]);
+}
+
+const WAITS: &str = "Blocked by #4. Was: ready-for-agent.";
+
+fn waits(stage: &Stage) {
+    let open = [stage.issue(4, bot(), &["ready-for-agent"]), stage.issue(5, bot(), &["blocked"])];
+    stage.world.github.answer("GET /repos/acme/demo/issues", 200, json!(open));
+}
+
+fn by_person(stage: &Stage, args: &[&str]) -> String {
+    let ran = stage.world.pulsar(args);
+    assert_eq!(ran.code, Some(0), "{args:?}: {ran:?}");
+    ran.out
+}
+
+fn state_of_5(stage: &Stage) -> Option<Value> {
+    stage.sent("PATCH", "/issues/5").last().map(|one| one["labels"].clone())
+}
+
+/// Both gave the same order. In whatever order the person takes the two back, #5 gets its state back.
+#[test]
+fn an_order_that_both_gave_is_gone_once_both_are_taken_back() {
+    let free = Some(json!(["ready-for-agent"]));
+    for supervisors_first in [true, false] {
+        let stage = saying();
+        let owner = contract::github::owner;
+        supervisor_orders(&stage);
+        by_person(&stage, &["order", "5", "4"]);
+        let both = stage.sent("POST", "/issues/5/comments").pop().expect("a comment")["body"].as_str().expect("a text").to_string();
+        assert_eq!(both, format!("{WAITS}\nOrder: #4 goes first."), "the supervisor's wait is none from before");
+        stage.comments(5, &[(bot(), WAITS), (owner(), &both)]);
+
+        if supervisors_first {
+            let said = by_person(&stage, &["told", "--back", "s5-4"]);
+            assert!(said.contains("still waits for #4"), "{said}");
+            assert_eq!(state_of_5(&stage), Some(json!(["blocked"])));
+            let said = by_person(&stage, &["order", "5", "4", "--undo"]);
+            assert!(said.contains("is ready-for-agent again"), "{said}");
+        } else {
+            let said = by_person(&stage, &["order", "5", "4", "--undo"]);
+            assert!(said.contains("still waits for #4, by the supervisor's order"), "{said}");
+            assert_eq!(state_of_5(&stage), Some(json!(["blocked"])));
+            let undone = stage.sent("POST", "/issues/5/comments").pop().expect("a comment")["body"].as_str().expect("a text").to_string();
+            stage.comments(5, &[(bot(), WAITS), (owner(), &both), (owner(), &undone)]);
+            let said = by_person(&stage, &["told", "--back", "s5-4"]);
+            assert!(said.contains("is ready-for-agent again"), "{said}");
+        }
+        assert_eq!(state_of_5(&stage), free, "the supervisor's first: {supervisors_first}");
+    }
+}
+
+/// The person's order the other way round is refused, so the supervisor's order stays as it was.
+#[test]
+fn a_refused_order_of_the_person_takes_nothing_back() {
+    let stage = saying();
+    supervisor_orders(&stage);
+    stage.issue(4, bot(), &["ready-for-human"]);
+    let before = stage.seen();
+    let ran = stage.world.pulsar(&["order", "4", "5"]);
+    assert!(ran.code == Some(1) && ran.err.contains("#4 waits for your answer"), "{ran:?}");
+    assert_eq!(stage.seen(), before);
+    assert!(told_book(&stage).contains("s5-4 · #5 waits for #4"), "{}", told_book(&stage));
+}
+
+/// A session hears of the supervisor's order: its list offers no such change, no verdict passes and no reviewer starts.
+/// The order ends when the first task closes, with nobody's turn, and #5 has its state again.
+#[test]
+fn a_supervisors_order_holds_the_review_until_the_first_task_closes() {
+    let stage = saying();
+    stage.commit(TARGET, TARGET, "src/before.py", "x = 0\n");
+    let pull = stage.work(5);
+    stage.pulls(&[&pull]);
+    stage.world.github.answer("POST /repos/acme/demo/issues/5/comments", 201, json!({"id": 1}));
+    assert!(passed(&watch(&stage, vec![order_of(5, 4)])[0]));
+    waits(&stage);
+    stage.comments(5, &[(bot(), "Blocked by #4. Was: in-review.")]);
+
+    let ran = stage.world.pulsar(&["run", "demo-look"]);
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    assert!(!stage.world.sessions().iter().any(|one| one["agent"] == "reviewer"), "a reviewer started for a held change");
+    let says_so = stage.file(".pulsar-run/say.md", "I ran the checks: 41 tests pass.");
+    let approves = "pulsar verdict 5 --approve --text .pulsar-run/say.md";
+    let listed = does("pulsar pulls | grep -F \"it waits: #4 goes first by the supervisor's order\"");
+    stage.session("reviewer", vec![listed, stage.reads(&pull.sha), says_so, contract::stage::refused(approves)]);
+    assert!(stage.sent("PUT", "/pulls/5/merge").is_empty());
+
+    let mut closed = stage.issue(4, bot(), &[]);
+    closed["state"] = "closed".into();
+    stage.world.github.answer("GET /repos/acme/demo/issues/4", 200, closed);
+    let ran = stage.world.pulsar(&["run", "demo-look"]);
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    assert!(stage.sent("PATCH", "/issues/5").iter().any(|one| one["labels"] == json!(["in-review"])), "{ran:?}");
+}
+
+/// What is approved and only waits is held too.
+#[test]
+fn a_supervisors_order_holds_the_merge_of_an_approved_change() {
+    let stage = saying();
+    stage.commit(TARGET, TARGET, "src/before.py", "x = 0\n");
+    let pull = stage.work(5);
+    stage.pulls(&[&contract::stage::Pull { mergeable: false, ..pull.clone() }]);
+    let says_so = stage.file(".pulsar-run/say.md", "I ran the checks: 41 tests pass.");
+    let approves = does("pulsar verdict 5 --approve --text .pulsar-run/say.md");
+    stage.session("reviewer", vec![stage.reads(&pull.sha), says_so, approves]);
+    stage.world.github.answer("POST /repos/acme/demo/issues/5/comments", 201, json!({"id": 1}));
+    assert!(passed(&watch(&stage, vec![order_of(5, 4)])[0]));
+    waits(&stage);
+    stage.comments(5, &[(bot(), "Blocked by #4. Was: in-review.")]);
+    stage.pulls(&[&pull]);
+    let open = json!([{"number": 5, "node_id": "P_5", "title": "x", "user": bot(), "state": "open", "draft": false, "labels": [],
+        "html_url": "https://github.com/acme/demo/pull/5", "head": {"ref": pull.branch, "sha": pull.sha, "repo": {"id": 10}},
+        "base": {"ref": TARGET, "repo": {"id": 10}}}]);
+    stage.world.github.answer("GET /repos/acme/demo/pulls", 200, open);
+    let ran = stage.world.pulsar(&["run", "demo-look"]);
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    assert!(stage.sent("PUT", "/pulls/5/merge").is_empty(), "a held change merged");
+
+    let mut closed = stage.issue(4, bot(), &[]);
+    closed["state"] = "closed".into();
+    stage.world.github.answer("GET /repos/acme/demo/issues/4", 200, closed);
+    let ran = stage.world.pulsar(&["run", "demo-look"]);
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    assert!(!stage.sent("PUT", "/pulls/5/merge").is_empty(), "the same change merges once the first task is closed");
 }

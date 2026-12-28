@@ -276,20 +276,38 @@ impl Teams for Sender<'_> {
             };
             sent.started.push(key.clone());
             sent.keep(computer, repo)?;
-            if let Err(fault) = routines::start_apart(computer, &format!("again-{}", routine.id()), &["run", routine.id()]) {
-                sent.started.retain(|one| *one != key);
-                sent.keep(computer, repo)?;
-                return Err(fault);
-            }
-            Acted::change(computer, repo, |acted| {
+            // The record comes before the start: the run says in it when it began.
+            let number = Acted::change(computer, repo, |acted| {
                 let id = acted.starts.iter().map(|one| one.id).max().unwrap_or(0).saturating_add(1);
                 let (run, squad, why) = (routine.id().to_string(), name.clone(), gone.to_string());
-                acted.starts.push(Started { id, run, squad, why, at: Timestamp::now().as_second(), back: None });
-                Ok(())
+                let at = Timestamp::now().as_second();
+                acted.starts.push(Started { id, run, squad, why, at, since: String::new(), back: None });
+                Ok(id)
             })?;
+            let words = ["run", routine.id(), &format!("--again={number}")];
+            if let Err(fault) = routines::start_apart(computer, &format!("again-{}", routine.id()), &words) {
+                sent.started.retain(|one| *one != key);
+                sent.keep(computer, repo)?;
+                Acted::change(computer, repo, |acted| {
+                    acted.starts.retain(|one| one.id != number);
+                    Ok(())
+                })?;
+                return Err(fault);
+            }
             Ok(format!("{name} starts again: {gone}"))
         })
     }
+}
+
+/// The run of the start with this number begins at `since`: None when it does not, because one runs already. No when the
+/// person took the start back before that.
+pub(crate) fn again(computer: &Computer, repo: &str, number: u64, since: Option<&str>) -> Result<bool> {
+    Acted::change(computer, repo, |acted| {
+        let Some(start) = acted.starts.iter_mut().find(|one| one.id == number) else { return Ok(true) };
+        // A word that no run has: this start is over, and no other run counts as its.
+        start.since = since.unwrap_or("never").into();
+        Ok(start.back.is_none())
+    })
 }
 
 /// The team with this number runs now. No when it was called back before that.

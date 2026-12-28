@@ -3,7 +3,7 @@
 //! and only a person's comment counts.
 use std::collections::{BTreeMap, BTreeSet};
 
-use base::supervisor::{Acted, Filed, STARTS_WITHIN, Sent};
+use base::supervisor::{Acted, Filed, Sent};
 use base::text::plain_line;
 use base::told::{self, ENDED_SHOWN};
 use base::{Computer, Result, trouble};
@@ -16,7 +16,6 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::order::started_run;
 use crate::times::{iso, iso_or_empty, moment};
 
 /// What the last look found on GitHub, so that the next one reads the changed issues only.
@@ -27,11 +26,9 @@ pub(crate) struct Standing {
     seen: BTreeMap<u64, String>,
     /// The merged changes of the agents, for the tasks that the list names.
     changes: Vec<Change>,
-    /// The open issues of the last look, and whether there was one.
+    /// The filed tasks that GitHub said are closed, each with when. A task that the look did not list can be newer than it.
     #[serde(default)]
-    open: BTreeSet<u64>,
-    #[serde(default)]
-    looked: bool,
+    filed_closed: BTreeMap<u64, String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -147,6 +144,14 @@ pub(crate) fn read(
         github::order::close_supervised(gh, computer, repo)?;
     }
 
+    let mut filed_closed = BTreeMap::new();
+    for one in Filed::all(computer, repo).unwrap_or_default() {
+        let Some(number) = one.number.filter(|number| one.back.is_none() && !numbers.contains(number)) else { continue };
+        if let Some(when) = before.filed_closed.get(&number).cloned().or_else(|| closed_at(number)) {
+            filed_closed.insert(number, when);
+        }
+    }
+
     let named: Option<BTreeSet<u64>> = told.map(|told| {
         let ordered = acted.iter().flat_map(|acted| acted.orders.iter().map(|one| one.task));
         told.iter().map(|one| one.task).chain(ordered).collect()
@@ -159,7 +164,7 @@ pub(crate) fn read(
         }
     }
     changes.retain(|one| named.as_ref().is_none_or(|named| !one.tasks.is_disjoint(named)));
-    Ok(Standing { orders, seen, changes, open: numbers, looked: true })
+    Ok(Standing { orders, seen, changes, filed_closed })
 }
 
 /// A second since 1970, as the page reads a time. "" for none.
@@ -206,8 +211,8 @@ fn acts(computer: &Computer, repo: &str, standing: &Standing) -> Result<Vec<Line
     }
     for one in Filed::all(computer, repo)? {
         let Some(number) = one.number else { continue };
-        let open = standing.open.contains(&number);
-        let end = one.back.map(|when| (when, "back")).or_else(|| (!open && standing.looked).then_some((one.at, "closed")));
+        let closed = standing.filed_closed.get(&number).map(|when| moment(when).map_or(one.at, |when| when.as_second()));
+        let end = one.back.map(|when| (when, "back")).or_else(|| closed.map(|when| (when, "closed")));
         if end.is_some_and(|(when, _)| !fresh(when)) {
             continue;
         }
@@ -234,7 +239,7 @@ fn acts(computer: &Computer, repo: &str, standing: &Standing) -> Result<Vec<Line
         }
     }
     for one in &acted.starts {
-        let goes = started_run(computer, one)?.is_some() || (one.back.is_none() && now - one.at < STARTS_WITHIN);
+        let goes = one.starting() || one.running(computer)?.is_some();
         if !goes && !fresh(one.back.unwrap_or(one.at)) {
             continue;
         }
@@ -337,8 +342,7 @@ mod tests {
                 order(5, 3, "2026-01-01T00:00:00Z", Some("2026-01-02T00:00:00Z".into())),
             ],
             seen: BTreeMap::new(),
-            open: BTreeSet::new(),
-            looked: false,
+            filed_closed: BTreeMap::new(),
             changes: vec![
                 change(30, "2099-01-01T00:00:00Z", 7),
                 change(29, "2020-01-01T00:00:00Z", 7),
@@ -368,12 +372,19 @@ mod tests {
         Filed::keep(&computer, "demo", &[filed]).expect("kept");
         let change =
             |number, task| Change { number, url: String::new(), when: "2099-01-01T00:00:00Z".into(), tasks: BTreeSet::from([task]) };
-        let standing = Standing { open: BTreeSet::from([20]), looked: true, changes: vec![change(30, 7)], ..Standing::default() };
+        // #20 is in no look yet and GitHub said nothing of it, so its line holds.
+        let standing = Standing { changes: vec![change(30, 7)], ..Standing::default() };
         let lines = shown(&computer, "demo", &standing).expect("the list");
         let got: Vec<_> = lines.iter().map(|one| (one["id"].as_str().unwrap_or(""), one["why"].as_str().unwrap_or(""))).collect();
         assert_eq!(got, [("f20", "a cause"), ("s5-4", "one file"), ("s7-4", "one file")]);
         assert_eq!((&lines[2]["end"]["how"], &lines[2]["merged"]), (&json!("back"), &json!([{"number": 30, "url": ""}])));
         assert!(lines.iter().all(|one| one["by"] == "supervisor"));
+        assert_eq!(lines[0]["end"], Value::Null, "a task that is newer than the last look is not closed");
+
+        let closed = BTreeMap::from([(20, iso(&Timestamp::now().to_string()).expect("a time"))]);
+        let lines = shown(&computer, "demo", &Standing { filed_closed: closed, ..Standing::default() }).expect("the list");
+        let filed = lines.iter().find(|one| one["id"] == "f20").expect("its line");
+        assert_eq!(filed["end"]["how"], "closed");
     }
 
     #[test]

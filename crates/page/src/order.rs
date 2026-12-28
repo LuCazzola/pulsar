@@ -1,13 +1,13 @@
 //! Which of two tasks goes first, as a person says it: `pulsar order`, and the page's "Take it back" of such an order.
 use base::repository::Clone;
-use base::supervisor::{Acted, Filed, STARTS_WITHIN, Sent, Started};
+use base::supervisor::{Acted, Filed, Sent};
 use base::text::plain_line;
-use base::{Computer, Result, Routine, fail, lines, routines, runs};
+use base::{Computer, Result, fail, lines, routines, runs};
 use desk::Hands;
 use desk::desk::handover::at_work;
 use github::data::{Issue, Pull};
 use github::labels::Labels;
-use github::order::{lift_supervised, order as put, take_back, tasks_of};
+use github::order::{lift_supervised, may_order, order as put, take_back, tasks_of};
 use github::{Gh, Policy};
 use jiff::Timestamp;
 use serde_json::json;
@@ -27,10 +27,13 @@ pub fn order(computer: &Computer, repo: &str, task: u64, first: u64, undo: bool)
         return fail(format!("a session works on #{task} now, so nothing changed: {held}. Try again after it, or stop it"));
     }
     // The person's word holds: a supervisor's order the other way round goes before theirs comes.
-    if !undo && Acted::of(computer, repo)?.before(first).contains(&task) {
+    let mut supervised = Acted::of(computer, repo)?;
+    if !undo && supervised.before(first).contains(&task) {
+        may_order(&gh, &policy, &labels, task, first, &supervised)?;
         supervised_back(computer, repo, &gh, &policy, &labels, first, task)?;
+        supervised = Acted::of(computer, repo)?;
     }
-    if undo { take_back(&gh, &policy, &labels, task, first) } else { put(&gh, &policy, &labels, task, first) }
+    if undo { take_back(&gh, &policy, &labels, task, first, &supervised) } else { put(&gh, &policy, &labels, task, first, &supervised) }
 }
 
 /// The states in which somebody has a task already.
@@ -117,37 +120,23 @@ fn team_back(computer: &Computer, repo: &str, id: u64) -> Result<String> {
 
 /// Stop the run that the supervisor started. One that ended, or that somebody else started later, is none of its.
 fn start_back(computer: &Computer, repo: &str, id: u64) -> Result<String> {
-    let Some(start) = Acted::of(computer, repo)?.starts.into_iter().find(|one| one.id == id) else {
-        return fail(format!("the supervisor started nothing under {id}. Nothing changed"));
-    };
-    let squad = plain_line(&start.squad);
-    let Some(routine) = started_run(computer, &start)? else {
-        return Ok(format!("the run of {squad} that the supervisor started has ended, so nothing is stopped"));
-    };
-    runs::stop_for_person(computer, routine.id())?;
     Acted::change(computer, repo, |acted| {
-        for one in acted.starts.iter_mut().filter(|one| one.id == id) {
-            one.back = Some(Timestamp::now().as_second());
+        let Some(start) = acted.starts.iter_mut().find(|one| one.id == id) else {
+            return fail(format!("the supervisor started nothing under {id}. Nothing changed"));
+        };
+        let squad = plain_line(&start.squad);
+        let now = Timestamp::now().as_second();
+        if start.starting() {
+            start.back = Some(now);
+            return Ok(format!("the run of {squad} ends as soon as it starts"));
         }
-        Ok(())
-    })?;
-    Ok(format!("{squad} stops at its next safe point"))
-}
-
-/// The routine of a start, while the run that it began goes on: that run began soon after the act, and no other one did
-/// in between.
-pub(crate) fn started_run(computer: &Computer, start: &Started) -> Result<Option<Routine>> {
-    let Ok(routine) = routines::load(computer, &start.run) else { return Ok(None) };
-    let Some(began) = runs::active(computer, &routine)?.and_then(|note| runs::began_at(&note)) else { return Ok(None) };
-    let began = began.timestamp().as_second();
-    // Noted after the start was asked for, so its run can seem a little older.
-    let soon = began >= start.at - STARTS_WITHIN && began < start.at + STARTS_WITHIN;
-    let earlier = runs::of(computer, &start.run).iter().any(|folder| {
-        let name = folder.file_name().and_then(|name| name.to_str());
-        let second = name.and_then(runs::start_of).map(|then| then.timestamp().as_second());
-        second.is_some_and(|second| second >= start.at && second < began - 60)
-    });
-    Ok((soon && !earlier).then_some(routine))
+        let Some(routine) = start.running(computer)? else {
+            return Ok(format!("the run of {squad} that the supervisor started has ended, so nothing is stopped"));
+        };
+        runs::stop_for_person(computer, routine.id())?;
+        start.back = Some(now);
+        Ok(format!("{squad} stops at its next safe point"))
+    })
 }
 
 /// Take the supervisor's order back, with its wait. The record says so first, so that it does not give it again.

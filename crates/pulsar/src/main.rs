@@ -69,7 +69,12 @@ enum Command {
         path: PathBuf,
     },
     /// Run a constellation now, or one agent alone: what its timer starts
-    Run { id: String },
+    Run {
+        id: String,
+        /// The number of a start that a supervisor asked for: the runner gives it
+        #[arg(long, hide = true)]
+        again: Option<u64>,
+    },
     /// Run a constellation pass after pass, until its time is over or nothing is left to do
     Restless {
         #[arg(required_unless_present = "team")]
@@ -514,7 +519,7 @@ fn run(computer: &Arc<Computer>, command: Command) -> Result<ExitCode> {
         Command::Verify { path, login, plan } => verify::verify(computer, &path, login, &plan)?.ends(),
         Command::Doctor { path, plugin, repair } => doctor::doctor(computer, &path, plugin.as_deref(), repair)?.ends(),
         Command::Sync { path } => sync::in_checkout(computer, &path)?.ends(),
-        Command::Run { id } => passes::run(computer, &id)?.ends(),
+        Command::Run { id, again } => passes::run(computer, &id, again)?.ends(),
         Command::Restless { constellation, team, hours, another, stay, repo, goal, prefer, task, ends, until, cycle, sent } => {
             let repo = routines::named_or_here(computer, &repo)?;
             let going_on = (!until.is_empty()).then_some(GoingOn { until, passes: cycle });
