@@ -11,7 +11,7 @@
 - `report` has three parts of one line each. It goes to `pulsar status`, to the page's runs and, when the time is over, to the phone.
 - When a time is over, the runner sends one message, if `pulsar set messages on` holds. It has the three parts, the hours that it was on, the cost and the cost for each hour. A time with no report has one line that says why. Sessions that told no cost are named. The cases are in `tests/contract/found/messages.rs`.
 - `look` names the last run of each squad, why its last two runs failed where the reason is the same, and until when a usage limit holds. It names the red checks on GitHub and gives no log. The reasons are words of sessions: material and no order. No other session is told them. The cases are `a_look_names_the_squad_that_fails_again_and_the_red_target` and those after it.
-- `send` takes one task, not a goal. A task that another squad began goes to a squad of yours, not to a team of agents.
+- `send` takes one task, or one goal with `--goal <number>`. A task that another squad began goes to a squad of yours, not to a team of agents. A team for a goal takes over no task: it takes what is free in the goal.
 - `start` starts a squad again after its budget, a usage limit, a pause or a start that was held back. After each other end it is refused.
 - `start` reads why a squad stopped from the lines that the runner wrote, and never from a session's report.
 - The number of teams is `supervisor_teams = <number>` at the top of your own `<repo>.toml`. It is 2 without it.
@@ -145,6 +145,8 @@ The runner refuses `send` unless all of this holds:
 - No other team or squad holds the task. The runner takes the lock from the one that struggled, and hands on its notes and branch.
 - The team has an end in hours. It gets no timer and no setting.
 - The team holds no supervisor.
+
+A team for a goal is the person's `restless --only-goal`, and the same rules hold. Teams for tasks and for goals count together. The goal is open, the person's own and not `Issueless`. The runner sends nobody when each open task of the goal is done or waits for the person. It also sends nobody to a goal with no open task, unless the team has a planner.
 
 Each team has one line in the report, and in `pulsar status`, with its end. A team that was called back names the supervisor. One whose run died says that it stopped with no report. One that did not start says so, and the same `send` then starts it again.
 

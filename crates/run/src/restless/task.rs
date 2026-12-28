@@ -10,7 +10,7 @@ use base::{Computer, Result, Routine, consent, copies, fail};
 use desk::hands::Hands;
 use desk::locks::{Locks, Name};
 use github::data::{Issue, Pull};
-use github::milestones::Preference;
+use github::milestones::{Only, Preference};
 use github::reviews::{Checks, MergeRules, review_of};
 use github::{Gh, Policy};
 use serde_json::Value;
@@ -42,7 +42,7 @@ pub(super) fn preference(task: u64) -> Preference {
         "This run is for task #{task} alone. Take no other task, and decide no other pull request: the runner refuses each one. \
          A red target branch is not yours in this run. When #{task} needs nothing from you, report `nothing to do`."
     );
-    Preference { words, only: Some(task), ..Preference::default() }
+    Preference { words, only: Some(Only::Task(task)), ..Preference::default() }
 }
 
 struct Seen<'a> {
@@ -215,6 +215,11 @@ pub(super) fn look(computer: &Computer, clone: &Clone, routine: &Routine, task: 
 
 /// The task, how the run ended, and what its passes cost, on one line. An update keeps `since`, so the cost is the whole run's.
 pub(super) fn line(computer: &Computer, routine: &Routine, task: u64, since: &str, why: &str) -> String {
+    line_of(computer, routine, &format!("task #{task}"), since, why, "")
+}
+
+/// The same for a run for `what`, with what else it says before the cost.
+pub(super) fn line_of(computer: &Computer, routine: &Routine, what: &str, since: &str, why: &str, done: &str) -> String {
     let id = routine.id();
     let (mut usd, mut untold) = (0.0, 0);
     for record in runs::of(computer, id).iter().filter_map(|run| runs::record(run).ok().flatten()) {
@@ -230,9 +235,9 @@ pub(super) fn line(computer: &Computer, routine: &Routine, task: u64, since: &st
         let names: Vec<String> = routine.names("agents");
         let letter = format!("-{}", routine.copy().unwrap_or_default());
         let agents: Vec<&str> = names.iter().map(|name| name.strip_suffix(&letter).unwrap_or(name)).collect();
-        format!("the team {} ({}) for task #{task}", routine.constellation().unwrap_or_default(), agents.join(", "))
+        format!("the team {} ({}) for {what}", routine.constellation().unwrap_or_default(), agents.join(", "))
     } else {
-        format!("the restless run for task #{task}")
+        format!("the restless run for {what}")
     };
-    format!("{who} ended: {why}. It cost ${:.2}{more}", runs::cents(usd))
+    format!("{who} ended: {why}. {done}It cost ${:.2}{more}", runs::cents(usd))
 }

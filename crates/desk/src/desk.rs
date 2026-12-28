@@ -21,6 +21,7 @@ use github::Asks;
 use github::ask::MESSAGES;
 use github::asking::{ANSWERS, runner};
 use github::data::{Issue, Pull};
+use github::milestones::{self, Only};
 use guard::note::Role;
 use guard::{Refused, session::runner as memory};
 use jobs::asked;
@@ -56,8 +57,8 @@ pub struct Desk<'a> {
     asked_for: Option<u64>,
     /// The constellation that runs this session, whose texts of the person it hears.
     squad: Option<String>,
-    /// The one task that the run of this session is for. None: any task.
-    only: Option<u64>,
+    /// What the run of this session is for alone. None: any task.
+    only: Option<Only>,
     /// What starts and ends runs, for a supervisor.
     pub(crate) teams: Option<Box<dyn Teams + 'a>>,
     /// The login test of `pulsar verify`, and no session that works.
@@ -116,19 +117,34 @@ impl<'a> Desk<'a> {
         self
     }
 
-    /// The session is one of a run for this task alone.
-    pub fn only(mut self, task: u64) -> Desk<'a> {
-        self.only = Some(task);
+    /// The session is one of a run for this task or goal alone.
+    pub fn only(mut self, only: Only) -> Desk<'a> {
+        self.only = Some(only);
         self
     }
 
-    /// Refuse what is not of the one task of this run. `issue` is the task that the request is about, None for none.
+    /// Refuse what is not of the one task or goal of this run. `issue` is the task that the request is about, None for none.
+    /// The goal of a task is what GitHub says at this moment, and never what the session says.
     pub(crate) fn in_run(&self, issue: Option<u64>) -> Result<()> {
         match self.only {
-            Some(task) if issue != Some(task) => fail(format!(
+            None => Ok(()),
+            Some(Only::Task(task)) if issue == Some(task) => Ok(()),
+            Some(Only::Task(task)) => fail(format!(
                 "this run is for task #{task} alone, so nothing of another one is done. Go on with #{task}, or write your report and end"
             )),
-            _ => Ok(()),
+            Some(Only::Goal(goal)) => {
+                if let Some(number) = issue {
+                    let found: Issue = (self.project.hands)()?.github().get(&format!("/issues/{number}"))?;
+                    if milestones::of_goal(&found, goal) {
+                        return Ok(());
+                    }
+                }
+                fail(format!(
+                    "this run is for goal #{goal} alone, so nothing of another goal is done, and nothing with `{}`. Take a task that \
+                     `pulsar issues` lists for this goal, or write your report and end",
+                    milestones::CRITICAL
+                ))
+            }
         }
     }
 

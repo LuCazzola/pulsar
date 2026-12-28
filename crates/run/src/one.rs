@@ -220,7 +220,7 @@ fn record_the_stopped(computer: &Computer, id: &str) {
 }
 
 /// The folder with the notes of the session of `folder`: its own, or that of the copy that it went on in.
-fn worked_in(computer: &Computer, id: &str, folder: &Path) -> PathBuf {
+pub(crate) fn worked_in(computer: &Computer, id: &str, folder: &Path) -> PathBuf {
     let older = files::text(&folder.join(GOES_ON)).ok().flatten().filter(|name| runs::start_of(name).is_some());
     let older = older.map(|name| runs::folder(computer, id).join(name)).filter(|older| is_folder(older));
     older.unwrap_or_else(|| folder.into())
@@ -388,8 +388,8 @@ impl Attempt<'_> {
         }
         let team = self.start.of.as_ref().and_then(|(id, _)| routines::load(computer, id).ok());
         desk = desk.of_squad(team.and_then(|team| team.constellation().map(str::to_string)));
-        if let Some(task) = self.start.preference.only {
-            desk = desk.only(task);
+        if let Some(only) = self.start.preference.only {
+            desk = desk.only(only);
         }
         let scratch = Scratch::of(computer, repo, around, limits.scratch);
         let brought = scratch.clone();
@@ -515,7 +515,7 @@ impl Attempt<'_> {
         let planned = match role {
             Role::Plan => desk.plan(),
             Role::Supervise => desk.supervise(),
-            // A run for one task repairs no red branch: it takes no other work.
+            // A run for one task or goal repairs no red branch: it takes no other work.
             Role::Code
                 if self.start.preference.only.is_none()
                     && mark_of(routine, &lines_of(computer, repo)).is_empty()
