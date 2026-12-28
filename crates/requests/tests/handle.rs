@@ -1267,6 +1267,7 @@ fn each_kind() -> Vec<Value> {
         ("write-to-watch", json!({"text": "How is it going?"})),
         ("advice-back", json!({"number": 9, "head": "a".repeat(40)})),
         ("messages", json!({"on": true, "quiet": "22:00-07:00"})),
+        ("line-back", json!({"line": "t9"})),
     ]
     .into_iter()
     .map(|(kind, keys)| request(kind, keys))
@@ -1563,6 +1564,51 @@ fn a_merged_change_is_taken_back_and_its_task_opens_again_with_the_reason() {
     place.write("answers.json", &all.to_string());
     place.write("log", "");
     place.is_done("take-back", take_back(9, "again"), "#9 is taken back already: see #7.");
+    assert_eq!(place.writes(), []);
+}
+
+#[test]
+fn a_line_to_a_squad_is_taken_back_once_and_no_other_request_changes_the_book() {
+    let place = Place::new();
+    let computer = computer(&place.at("home"), place.0.path());
+    for text in ["use the old name", "look at the log"] {
+        base::told::add(&computer, "demo", "nightly", 7, text).expect("a text");
+    }
+    let book = || place.text("state/told/demo.json");
+    let before = book();
+    let line = |line: Value| json!({"line": line});
+    place.is_refused("line-back", line(json!("t9")), "No text `t9` holds here");
+    for bad in [json!("t1 "), json!("t01"), json!(format!("t{}", "9".repeat(60))), json!("o7"), json!(1), Value::Null, json!(["t1"])] {
+        place.is_refused("line-back", line(bad), "The request's line is not valid.");
+    }
+    // A session acts as the agents' app, and nothing of it is a request.
+    let agent = request("line-back", line(json!("t1")));
+    let from_a_session = letter(agent["id"].as_str().expect("an id"), &agent.to_string(), &account("pulsar-acme-demo[bot]", 69, "Bot"));
+    place.look(&[from_a_session]);
+    assert!(place.result(&agent).1.contains("not sent by a person who may control pulsar here"));
+    assert_eq!(book(), before);
+
+    let once = request("line-back", line(json!("t1")));
+    let said = "t1 about #7 is taken back: no new session gets it, and one that has it hears so".to_string();
+    assert_eq!(place.does(std::slice::from_ref(&once)), [(true, said.clone())]);
+    let after = book();
+    // The same request again, and one more for the same line.
+    place.look(&[sent(&once)]);
+    place.is_refused("line-back", line(json!("t1")), "it was taken back");
+    assert_eq!(book(), after);
+    let holds: Vec<String> = base::told::holding(&computer, "demo").expect("the book").into_iter().map(|one| one.id).collect();
+    assert_eq!(holds, ["t2"]);
+    assert_eq!(place.writes(), []);
+}
+
+/// The take-back itself needs the agents' app: `tests/contract/tests/order.rs` does it through the app.
+#[test]
+fn an_order_that_is_not_there_or_ended_by_itself_is_not_taken_back() {
+    let place = Place::new();
+    place.is_refused("line-back", json!({"line": "o7-9"}), "HTTP 404");
+    let closed = json!({"number": 8, "node_id": "I", "title": "x", "user": owner(), "state": "closed", "labels": []});
+    place.says(json!({"GET /repos/acme/demo/issues/8": closed}));
+    place.is_refused("line-back", json!({"line": "o7-8"}), "#8 is closed, so this order ended by itself. Nothing changed");
     assert_eq!(place.writes(), []);
 }
 

@@ -2,13 +2,41 @@
 const PAUSE = 5000, FRESH_EVERY = 12;
 const squadsOf = (repo) => control("Open squads", "Open the squads of " + repo, () => squads(repo));
 // One thing: whose it is, what is wrong first, then its buttons, two at most.
-const entry = (title, sentences, acts, commands = []) => {
+const entry = (key, title, sentences, acts, commands = []) => {
   const made = element("li");
+  made.key = key;
   made.append(element("strong", title), ...sentences.map((sentence) => prose("p", sentence)));
   if (commands.length) made.append(element("p", "In a terminal:"), ...commands.map(command));
   if (acts.length > 2) acts = [acts[0], more("More for " + title, ...acts.slice(1))];
   if (acts.length) made.append(box("div", "act", ...acts));
   return made;
+};
+// What a control of a row does: its name, or its words. A repair has other words from one look to the next.
+const deed = (made) => (made.textContent === "Repair" ? "Repair" : made.getAttribute("aria-label") || made.textContent);
+const controlsOf = (row) => [...row.querySelectorAll("button, summary, a")];
+// Draws the rows anew, and keeps what the person did with the old ones: the open "More", and the keyboard. Each row
+// has a `key` that names its thing. When that thing is gone, the row at its place gets the keyboard, or `said`.
+const redraw = (out, said, parts) => {
+  const old = [...out.querySelectorAll("li")], at = document.activeElement;
+  const open = new Set(old.filter((row) => [...row.querySelectorAll("details")].some((one) => one.open)).map((row) => row.key));
+  const number = old.findIndex((row) => row === at || controlsOf(row).includes(at));
+  const held = number < 0 ? null : {key: old[number].key, deed: at === old[number] ? "" : deed(at)};
+  out.replaceChildren(...parts);
+  const rows = [...out.querySelectorAll("li")];
+  for (const row of rows) if (open.has(row.key)) for (const one of row.querySelectorAll("details")) one.open = true;
+  if (!held) return; // the keyboard is elsewhere, and stays there
+  let row = rows.find((one) => one.key === held.key);
+  const again = row && controlsOf(row).find((one) => deed(one) === held.deed);
+  if (again) {
+    const closed = again.closest("details");
+    if (closed && again.tagName !== "SUMMARY") closed.open = true;
+    again.focus({preventScroll: true});
+    return;
+  }
+  // A row and not a button of it: Enter must not act on another thing than the person chose.
+  row = row || rows[Math.min(number, rows.length - 1)] || said;
+  row.setAttribute("tabindex", "-1");
+  row.focus();
 };
 // The words of one repository come first, so a person who reads by ear hears whose it is.
 const list = (title, rows, none) => {
@@ -68,7 +96,10 @@ function needRows(data, act, open) {
   }
   for (const need of data.needs) {
     if (need.next.startsWith("https://github.com/")) {
-      questions.push(entry(need.repo, [need.text], [githubLink("Open on GitHub", need.next), more("More for " + need.repo, squadsOf(need.repo))]));
+      // Two questions of one repository differ by their number, also for a person who hears only the names.
+      const of = need.repo + " #" + need.next.split("/").pop(), link = githubLink("Open on GitHub", need.next);
+      link.setAttribute("aria-label", "Open on GitHub, " + of);
+      questions.push(entry("question " + need.next, need.repo, [need.text], [link, more("More for " + of, squadsOf(need.repo))]));
       continue;
     }
     const trouble = of(need.repo);
@@ -95,7 +126,7 @@ function needRows(data, act, open) {
       "What happened with the " + squad.name + " squad of " + repo, () => open(repo, squad))));
     acts.push(...toScreens(repo, [...trouble.screens]));
     acts.push(squadsOf(repo));
-    return entry(repo, trouble.says, acts, [...trouble.commands]);
+    return entry("trouble " + repo, repo, trouble.says, acts, [...trouble.commands]);
   });
   return [...rows, ...questions];
 }
@@ -137,18 +168,18 @@ addScreen("Needs you", (place) => {
       }
       await look(false).catch(gone);
     };
-    const news = data.news.map((n) => entry(n.repo, [n.text],
+    const news = data.news.map((n) => entry(["news", n.repo, n.news, n.since].join(" "), n.repo, [n.text],
       [control("Close", "Close the news of " + n.repo + ": " + n.text, () => act("Close", () => request(n.repo, {do: "news-close", news: n.news, since: n.since}))),
         ...toScreens(n.repo, n.screens ?? []), ...((n.screens ?? []).includes("Squads") ? [squadsOf(n.repo)] : [])], n.commands));
-    const works = data.repos.map((r) => entry(r.name,
+    const works = data.repos.map((r) => entry("works " + r.name, r.name,
       [[squadState(r), r.waits_until ? "waits for its usage limit" : "", ...r.faults].filter(Boolean).join(". ")],
       [...toScreens(r.name, r.screens ?? []), squadsOf(r.name)], r.commands));
     const none = "No repository is linked. Link one on the screen Repositories.";
-    out.replaceChildren(
+    redraw(out, said, [
       list("", needRows(data, act, (repo, squad) => whatHappened(place, repo, squad)), "Nothing waits for you."), // the screen's title says what this is
       list("News", news, "No news."),
       list("What works", works, none),
-      ...data.unread.map((file) => element("p", "Cannot be read: " + file)));
+      ...data.unread.map((file) => element("p", "Cannot be read: " + file))]);
   };
   const look = async (fresh) => {
     if (!place.contains(out)) return; // another screen is shown
@@ -193,6 +224,6 @@ addScreen("Squads", async (place) => {
     holder.replaceChildren(said);
     return;
   }
-  holder.replaceChildren(list("Repositories", repositories.map(([full, short]) => entry(full, ["All that the phone page does, with no wait for GitHub."],
+  holder.replaceChildren(list("Repositories", repositories.map(([full, short]) => entry(full, full, ["All that the phone page does, with no wait for GitHub."],
     [control("Open", "Open the squads of " + full, () => squads(short))])), "No repository is linked. Link one on the screen Repositories."));
 });

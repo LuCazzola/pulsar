@@ -31,6 +31,11 @@ function element(tag, run) {
     replaceWith(other) { this.replaced = other; },
     contains(other) { return this === other || this.children.some(one => one.contains(other)); },
     addEventListener(_, act) { this.click = act; },
+    // Only names of elements, as the app asks for them.
+    querySelectorAll(words) {
+      const tags = words.split(', '), under = one => (one.children ?? []).flatMap(child => [...tags.includes(child.tag) ? [child] : [], ...under(child)]);
+      return under(this);
+    },
     setAttribute(name, value) { this.attributes[name] = value; },
     // As in a browser, the value of an input is always text.
     set value(given) { this.held = String(given); },
@@ -87,8 +92,8 @@ test('a code opens the app, with its version and a place for each screen', async
   const [top, menu, place] = page.app.children;
   assert.equal(page.title(), 'Pulsar');
   assert.equal(words(top), 'Pulsar version <b>9.9.9</b>', 'what the computer says is text');
-  assert.deepEqual(menu.children.map(one => one.textContent), ['Needs you', 'Squads', 'Repositories', 'Phones', 'Board', 'Places', 'Accounts', 'Pulsar', 'More']);
-  assert.deepEqual(menu.children.map(one => one.className === 'later'), [false, false, false, false, true, true, true, true, false], 'four places and More');
+  assert.deepEqual(menu.children.map(one => one.textContent), ['Needs you', 'Squads', 'Repositories', 'Phones', 'More', 'Board', 'Places', 'Accounts', 'Pulsar'], '"More" stands before what it opens');
+  assert.deepEqual(menu.children.map(one => one.className === 'later'), [false, false, false, false, false, true, true, true, true], 'four places and More');
   menu.children[2].click();
   assert.match(words(place), /^Repositories Link a repository /);
 });

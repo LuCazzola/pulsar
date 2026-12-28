@@ -6,6 +6,12 @@ The install ends with the next step: the app menu where this computer has a desk
 
 It runs in the background, and stops after 30 minutes without a request. A tab that you see on the start screen or on the squads asks by itself, so close the tabs or hide them. A second `pulsar open` opens one more tab, and the first tab goes on. With no screen, such as in a remote shell, the command says so and ends.
 
+## Keyboard and screen reader
+
+Each screen works with the keyboard alone. When "Needs you" draws new data, the keyboard stays on the button of the same thing, and an open "More" stays open. When that thing is gone, the keyboard goes to the row at its place.
+
+The CI checks the keyboard of each screen in a Chrome, with a stand-in for the program: Needs you, Squads, Repositories, Phones, Board, Places, Accounts and Pulsar. It does so at 320 and 1440 pixels. Tab and Shift+Tab reach each control in the order in which you see it, each shows its mark, and each has a name. The views inside a squad are the page of the phone, which has cases of its own. Not tried for real: no person has used the app by keyboard or with a screen reader.
+
 ## Needs you
 
 The first screen shows what needs you now, in all linked repositories. All that is wrong with one repository is one row, and a question of an agent is a row of its own.
@@ -133,9 +139,9 @@ A command for you is in the app, or stays in the terminal.
 | `pulsar pause` | In the app: the places Squads and Repositories. |
 | `pulsar resume` | In the app: the places Squads and Repositories. They do not end the wait for a usage limit: the place Accounts does. |
 | `pulsar stop` | In the app: the place Squads. |
-| `pulsar order` | Terminal only, so far: which of two tasks goes first. |
+| `pulsar order` | Terminal only, so far: which of two tasks goes first. The page lists each order under "Work", and takes one back. |
 | `pulsar tell` | Terminal only, so far: a line to a squad about a task. |
-| `pulsar told` | Terminal only, so far: it lists those lines, and takes one back. |
+| `pulsar told` | Terminal only in the app, so far. The page lists these lines under "Work", and takes one back. |
 | `pulsar set` | In the app: the place Squads. |
 | `pulsar accept` | Repositories: open each change, then say yes. |
 | `pulsar account` | The place Accounts. A folder that pulsar does not find stays in the terminal. |

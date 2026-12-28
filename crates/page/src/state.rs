@@ -25,6 +25,7 @@ use jobs::names::Leaving;
 use crate::known::{self, Known, Task};
 use crate::plain::{LINE, capital};
 use crate::report::{self, run_line};
+use crate::standing;
 use crate::store::{Kept, Store};
 use crate::times::{is_recent, iso, iso_or_empty};
 use crate::week;
@@ -116,6 +117,18 @@ pub fn build(computer: &Computer, repo: &str, full: &str, known: &Known, depth: 
         Depth::Bare => Vec::new(),
     };
     let report = report::build(computer, &history, &known.work, &media)?;
+    // A book of texts that cannot be read holds back only the list: the page has none then, and never an empty one.
+    let standing = match depth {
+        Depth::Whole => {
+            let (lines, why) = match standing::shown(computer, repo, &known.standing) {
+                Ok(lines) => (Some(lines), String::new()),
+                Err(fault) => (None, format!("Pulsar cannot show what the squads were told. {}", fault.first_line())),
+            };
+            trouble::note(computer, repo, "told", &why, Some(1))?;
+            lines
+        }
+        Depth::Bare => Some(Vec::new()),
+    };
     let results = files::text(&page.join("results.json"))?.and_then(|text| serde_json::from_str::<Vec<Value>>(&text).ok());
     let said_of = |job: &str| about_jobs.get(job).cloned().unwrap_or_default();
     let fit = |mut value: Value| {
@@ -148,6 +161,7 @@ pub fn build(computer: &Computer, repo: &str, full: &str, known: &Known, depth: 
         "milestones": known.milestones, "tasks": known.tasks, "merged": known.merged,
         "runs": fit(json!(runs_of(computer, &history)?)),
         "report": fit(json!(report)),
+        "standing": fit(json!(standing)),
         "talks": fit(json!(talks)),
         "results": fit(json!(results.unwrap_or_default())),
         "jobs": jobs, "places": jobs_view::places(computer, full)?,
@@ -192,7 +206,7 @@ pub fn small(computer: &Computer, repo: &str, full: &str, said: &str) -> Result<
         "troubles": timed(computer, repo, full, found),
         "available": {"agents": [], "accounts": []},
         "asks": [], "constellations": [], "teams": [], "crew": [], "removed": [], "milestones": [], "tasks": [], "merged": [], "runs": [],
-        "report": [], "talks": [], "results": [], "jobs": [], "places": [], "goal": null, "week": null,
+        "report": [], "standing": [], "talks": [], "results": [], "jobs": [], "places": [], "goal": null, "week": null,
     }))
 }
 

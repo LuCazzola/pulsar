@@ -19,6 +19,8 @@
 - `file` takes any open goal but `Issueless`, ranked or not. It is refused in a pause.
 - The id of a `file` act is its cause. To take it back, you close the issue. The list on the page comes later.
 
+- The list of "What you see" is on the page for your own lines and orders only, under "Work". The supervisor's acts come later.
+
 Two parts are there for you, the person: see [Your own order of two tasks](#your-own-order-of-two-tasks) and [Your own line to a squad](#your-own-line-to-a-squad).
 
 The supervisor is one session that stays while you are away. It sees all squads, coordinates them, and answers some of your questions.
@@ -39,7 +41,7 @@ The third point matters because every session comments under one login, the agen
 
 ## Your own order of two tasks
 
-`pulsar order <task> <first>` says that `<first>` goes first, and `--undo` takes that back. No agent session runs it.
+`pulsar order <task> <first>` says that `<first>` goes first, and `--undo` takes that back, as "Take it back" on the page does. No agent session runs it.
 
 - **The wait is on GitHub:** the label `blocked`, a `Blocked by` line, and a line `Order:`.
 - **Only your comment sets or lifts it.** A session comments as the agents' app, so it lifts no order. A label that it sets changes nothing.

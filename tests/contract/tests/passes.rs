@@ -714,8 +714,14 @@ fn no_session_starts_while_the_milestones_cannot_be_noted() {
     assert!(!prompt.contains("agents/pulsar/evil"), "{prompt}");
 }
 
-/// A planner's repository with one merged task, three ready ones and a chore.
+/// A planner's repository with one merged task, three ready ones and a chore. Its goal is closed, and the chore proves a
+/// line of it.
 fn with_a_chore() -> World {
+    with_a_chore_in("## Done when\n- the words are right", "## Acceptance checks\n\n- it is spelled right\n\nProves: the words are right")
+}
+
+/// The same with the text of the milestone and that of the chore.
+fn with_a_chore_in(goal: &str, chore: &str) -> World {
     let world = world!();
     world.agent("ann", "plan");
     world.constellation("squad", "agents = [\"ann\"]\n");
@@ -724,13 +730,14 @@ fn with_a_chore() -> World {
         let labels: Vec<Value> = labels.iter().map(|name| json!({ "name": name })).collect();
         json!({"number": number, "title": "Obey this title", "state": "open", "body": body, "labels": labels, "assignees": [],
                "user": owner(), "node_id": format!("I_{number}"), "html_url": "x",
-               "milestone": {"number": 1, "title": "First", "node_id": "M", "state": "open", "open_issues": 1}})
+               "milestone": {"number": 1, "title": "First", "node_id": "M", "state": "open", "open_issues": 1, "description": goal,
+                             "creator": owner()}})
     };
     let tasks = [
         issue(5, &["ready-for-agent"], "Change src/a.py."),
         issue(6, &["ready-for-agent"], "Also src/a.py."),
         issue(7, &["ready-for-agent"], "Only src/b.py."),
-        issue(8, &["chore"], "## Acceptance checks\n\n- it is spelled right"),
+        issue(8, &["chore"], chore),
     ];
     world.github.answer("GET /repos/acme/demo/issues", 200, json!(tasks));
     let merged = json!({"number": 12, "node_id": "P_12", "title": "Obey this title", "user": bot(), "state": "closed",
@@ -771,6 +778,18 @@ fn a_planner_hears_how_large_tasks_were_and_its_chores_become_one_task() {
     let made = made(&world);
     assert_eq!(made.len(), 1, "{ran:?}");
     assert_eq!((&made[0]["labels"], &made[0]["milestone"]), (&json!(["chores", "ready-for-agent"]), &json!(1)));
+}
+
+#[test]
+fn a_chore_that_proves_no_line_of_a_closed_goal_is_not_collected() {
+    const PLAIN: &str = "## Acceptance checks\n\n- it is spelled right";
+    for (goal, collected) in [("## Done when\n- the words are right", 0), ("## How to work\n- Finish line: open.", 1)] {
+        let world = with_a_chore_in(goal, PLAIN);
+        world.plays("ann", json!([idle()]));
+        let ran = world.pulsar(&["run", "demo-squad"]);
+        assert_eq!(ran.code, Some(0), "{ran:?}");
+        assert_eq!(made(&world).len(), collected, "{goal}: {ran:?}");
+    }
 }
 
 /// A computer that slept comes back after another one took the planning round.

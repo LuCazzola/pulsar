@@ -1065,13 +1065,13 @@ impl Session<'_> {
         if body.trim().is_empty() {
             return refuse(format!("#{number} has no text: whoever takes it knows nothing. Write it, then queue it"));
         }
-        let chores = found["labels"].as_array().into_iter().flatten().filter_map(|one| one["name"].as_str()).any(|one| one == CHORES);
+        // No label is an exception: a session can give one to its own task.
         match self.issue_milestone(&found) {
-            Some(named) if !chores => {
+            Some(named) => {
                 let goal = self.milestone(&named)?;
                 self.proves(&goal, body)
             }
-            _ => Ok(()),
+            None => Ok(()),
         }
     }
 

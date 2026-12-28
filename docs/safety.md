@@ -289,11 +289,11 @@ What it does not cover:
   **The runner reads what is in the queue.** A command can write the file of a new issue after the guard read it. So after each pass the runner reads each task of the agents that has `ready-for-agent`. It goes to `needs-triage`, and a comment says why, in these cases:
 
   - It has no text.
-  - The finish line of its milestone is closed, and its text proves no "Done when" line of it. A task with the label `chores` is not asked, and a session can give a task that label.
+  - The finish line of its milestone is closed, and its text proves no "Done when" line of it.
   - Its attack cases are no numbered list, and security work is listed for it.
   - A line under "How to work" of its milestone cannot be read, and the rules above need it.
 
-  A claim asks the same, so no session takes such a task before the runner sees it. A task that a person wrote is not looked at. The task with the label `chores` needs no `Proves:` line, because the runner makes it of small ones. A session can give its own task that label, and this line then does not hold for it.
+  A claim asks the same, so no session takes such a task before the runner sees it. A task that a person wrote is not looked at.
 
   Behind `env -S`, `watch`, `parallel`, `xargs`, `find -exec`, `ssh`, `su`, `runuser`, `sg`, `script`, `tmux` and `screen`, a text that names `gh` or one of the two scripts is refused, written out or not. The guard does not open these texts. It does read the text of `sh -c` and `flock -c`. `ssh`, `su`, `runuser`, `sg`, `script` and `tmux` also run their input. So a text that names `gh` or a script is refused when the call writes it into that input, by a pipe, `<<<` or a here-document. `ssh` and `watch` join their words, so a `gh` call behind them with a quoted blank or another sign of the shell is refused. Behind `xargs` and `find -exec`, a text that a reading program gets still passes, as in `xargs grep 'gh api'`.
 
