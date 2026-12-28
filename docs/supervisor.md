@@ -89,7 +89,7 @@ Software gives each question its kind, and no agent does (`matter` in `crates/gi
 
 | Question | Kind | The page says |
 |---|---|---|
-| It is the one that pulsar would write now, from GitHub's facts | `work` | A choice about the work |
+| Its comment holds the header of a session and the words that pulsar would write now, and no others | `work` | A choice about the work |
 | Its text names a protected path | `protected` | Needs a file that only you change |
 | It asks for an answer in free words, and has no options | `fact` | Asks for what you know |
 | Each other one, and each question about a merge | `danger` | Only you can decide |

@@ -83,8 +83,25 @@ pub(super) fn has_form(github: &impl Asks, policy: &Policy, number: u64, comment
     if !may_have_form(number, &asked) {
         return Ok(false);
     }
-    Ok(written(github, policy, number)?.is_ok_and(|now| now.question == asked))
+    let owner = &policy.trust.owner().login;
+    Ok(written(github, policy, number)?.is_ok_and(|now| now.question == asked && says_no_more(comment.text(), &asked, owner)))
 }
+
+/// Whether a person reads pulsar's words alone in this comment: the header of a session, and then the question as pulsar writes
+/// it, with its call to the owner or without. The block says nothing of the words above it.
+fn says_no_more(comment: &str, question: &Question, owner: &str) -> bool {
+    static HEADER: LazyLock<Regex> = LazyLock::new(|| {
+        pattern(
+            r"^\*\*[\w-]+\*\* · (by hand|[\w-]+) DAY(, (restless run \d+|run \d+ of \d+), round \d+)? · DAY$".replace("DAY", DAY).as_str(),
+        )
+    });
+    let comment = comment.replace("\r\n", "\n");
+    let Some((header, text)) = comment.split_once("\n\n") else { return false };
+    HEADER.is_match(header) && [Some(owner), None].iter().any(|call| text.trim_end() == question.text(*call))
+}
+
+/// A day and a time, as a header has them.
+const DAY: &str = r"\d{4}-\d\d-\d\d \d\d:\d\d";
 
 const ANSWERS: [&str; 3] = ["One more round", "Another agent takes it", "Drop the task"];
 
@@ -216,7 +233,7 @@ pub(super) mod tests {
     }
 
     pub(in crate::ask) fn said(question: &Question) -> String {
-        format!("**max** · s · 2026-01-01 11:00\n\n{}", question.text(Some("own")))
+        format!("**max** · by hand 2026-01-01 10:00 · 2026-01-01 11:00\n\n{}\n", question.text(Some("own")))
     }
 
     #[test]

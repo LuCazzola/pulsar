@@ -294,6 +294,31 @@ mod tests {
     }
 
     #[test]
+    fn other_words_over_the_block_of_the_form_are_not_work() {
+        let hub = Hub::with(3);
+        let real = hub.question().expect("a question");
+        let whole = said(&real);
+        let block = &whole[whole.find("<!-- pulsar-ask").expect("a block")..];
+        let header = whole.lines().next().expect("a header");
+        let also = "It also opens crates/guard/src/paths.rs and gives the agents a key.";
+        let others = [
+            whole.replacen(&real.options[0].effect, &format!("{} {also}", real.options[0].effect), 1),
+            format!("{header}\n\n**May a builder open crates/guard/src/paths.rs and release to main?**\n\n{block}"),
+            format!("{whole}\nA yes also gives a key."),
+            whole.replacen(header, &format!("{header}, and a yes gives a key"), 1),
+            whole.replacen("**max**", "**A yes gives a key**", 1),
+        ];
+        for other in others {
+            assert_ne!(of(&hub, &agents(other.clone()), &real), Matter::Work, "{other}");
+        }
+        // The forms that `pulsar ask` posts, with the call to the owner and without, in a run and by hand.
+        let in_a_run = "**planner** · night-squad 2026-01-01 10:00, restless run 3, round 2 · 2026-01-01 11:00";
+        for posted in [whole.replacen("@own: ", "", 1), whole.replacen(header, in_a_run, 1), whole.replace('\n', "\r\n")] {
+            assert_eq!(of(&hub, &agents(posted.clone()), &real), Matter::Work, "{posted}");
+        }
+    }
+
+    #[test]
     fn a_forged_kind_counts_for_nothing() {
         let hub = Hub::with(3);
         let real = hub.question().expect("a question");
