@@ -4,13 +4,13 @@ import assert from 'node:assert/strict';
 // What the Tab key can reach now, in the order of the document.
 const CONTROLS = `[...document.querySelectorAll('button, a[href], input, select, textarea, summary, [tabindex]:not([tabindex="-1"])')]
   .filter(e => !e.disabled && e.checkVisibility({visibilityProperty: true}))`;
-// Parts with a control that do not stand after the part before them: neither below it nor at its right. In a chart, the
-// parts are stars and their names, which overlap: there the middle of the next one is further to the right, or lower.
+// Parts with a control that do not stand after the part before them: neither below it nor at its right. In a chart, and
+// where one part is laid over another, they overlap: there the middle of the next one is further to the right, or lower.
 const ORDER = `[document.body, ...document.body.querySelectorAll('*')].flatMap(parent => {
   const parts = [...parent.children].filter(part => C.some(c => part.contains(c))).map(part => [part, part.getBoundingClientRect()]).filter(([, r]) => r.width && r.height);
-  const back = (a, b, part) => part.ownerSVGElement ? b.left + b.width / 2 <= a.left + a.width / 2 + 1 && b.top + b.height / 2 <= a.top + a.height / 2 + 1
+  const back = (a, b, part, before) => part.ownerSVGElement || [part, before].some(e => getComputedStyle(e).position === 'absolute') ? b.left + b.width / 2 <= a.left + a.width / 2 + 1 && b.top + b.height / 2 <= a.top + a.height / 2 + 1
     : b.top < a.bottom - 1 && b.left < a.right - 1;
-  return parts.slice(1).filter(([part, b], i) => back(parts[i][1], b, part)).map(([part]) => part.outerHTML.slice(0, 120));
+  return parts.slice(1).filter(([part, b], i) => back(parts[i][1], b, part, parts[i][0])).map(([part]) => part.outerHTML.slice(0, 120));
 })`;
 // An outline, or in a chart a line around the star.
 const MARKED = `(e => (s => s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) >= 2)(getComputedStyle(e))
@@ -26,6 +26,8 @@ export async function key(page, name, number, {text, shift} = {}) {
 export async function walk(page, at) {
   const count = await page.js(`(window.C = ${CONTROLS}).length`);
   const all = Array.from({length: count}, (_, number) => number);
+  // At the end of the page, a bar that sticks to the bottom of the window stands in its own place.
+  await page.js(`scrollTo(0, document.body.scrollHeight)`);
   const order = await page.js(ORDER);
   const unmarked = new Set();
   const go = async (shift, last) => {
