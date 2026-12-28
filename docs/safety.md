@@ -23,6 +23,7 @@ The short version: an agent can waste your plan and write a bad change on its ow
 - A private repo on GitHub's free plan has no branch protection. The first two locks hold it. `pulsar doctor` says for each branch which lock holds it.
 - Before each start and after each pass, the runner looks whether the agents' app changed your default branch. If it did, pulsar pauses and tells you. So it does for each other program that changed it, but those that you name in `[trust] bots`. After three looks in a row without an answer from GitHub, nothing starts.
 - A verdict of the reviewer counts only for a commit that the reviewer's own command named by its whole number.
+- A review session decides one pull request, because it ran that one's tests in its copy. The runner refuses a second verdict, and starts a new session, with a new copy, for the next one.
 - A task with work on another agent's branch stays that agent's. `git checkout <branch> -- <file>` takes single files from it once its issue is closed and no pull request of it is open. The runner asks GitHub at that moment, and no answer is a no. It takes no lock, and counts as no task.
 - That pause ends in a terminal only, with `pulsar resume`. The page and an agent cannot end it.
 - When GitHub names another default branch than this computer knows, nothing merges and nothing starts. `pulsar accept` asks you.
@@ -225,7 +226,7 @@ What it does not cover:
 - **A workflow that uses a secret** can run the agents' code, which can then read the secret. `pulsar doctor` names each one that can start on their branches. It reads the workflow files of the default branch, not the actions that they call.
 - **No answer from GitHub about the workflows** stops nothing. The other questions to GitHub do.
 - **A runner that is stopped** takes its session with it, but it ends at once and tidies nothing: the session's temp folder stays, and its token for GitHub lives on until it expires, within an hour.
-- **A program that starts its own session** (`setsid`) can outlive the agent's session. It stays in the sandbox, also when that session is resumed in the same copy. It can still change the files there while the new session works.
+- **A program that starts its own session** (`setsid`) can outlive the agent's session. It stays in the sandbox, also when that session is resumed in the same copy. It can still change the files there while the new session works. A review of another pull request gets a copy of its own, which the sandbox of the earlier session does not open. No test shows that for a real coding agent.
 - **Other repositories inside a folder that you open** in `setup_writes` are looked for four levels deep, and in the first 20,000 folders, only.
 - **Two people with pulsar on one repository** must name each other in `[trust] people`. Else each one's runner closes the other's pull request of the agents' work.
 - **Your own git filters.** A `.gitattributes` in the repository can choose one that you installed, such as git LFS. It runs as you when pulsar makes a copy.
