@@ -430,6 +430,24 @@ fn the_budget_holds_for_all_copies_together() {
     assert!(summaries(&world, "demo-squad").contains("this run reached its budget"));
 }
 
+/// Covers: `restless`
+#[test]
+fn a_copy_counts_from_the_start_of_the_oldest_run_and_not_from_its_present_pass() {
+    let world = team_in(world!(&format!("{}[budget]\nrun_usd = 1\n", contract::world::CONFIG)));
+    let session = |usd: f64| json!({"report": "Did it.", "cost": usd, "sleep": 1.1});
+    let mut second = held(&world, "go-zoe");
+    second["cost"] = 0.1.into();
+    // The first pass of the original spends $0.40. Its second goes on while the copy works, and counts as the dearest known one.
+    world.plays("zoe", json!([session(0.4), second, idle()]));
+    world.plays("zoe-b", json!([session(0.3), session(0.3), session(0.3), idle()]));
+    let mut first = started(&world, &[], "zoe");
+    first.until("the second pass", || (sessions_of(&world, "zoe").len() == 2).then_some(()));
+    let copy = world.pulsar(&["restless", "squad", "--hours", "1", "--another"]);
+    ends_well(&world, first, "zoe");
+    assert_eq!(sessions_of(&world, "zoe-b").len(), 1, "{copy:?}");
+    assert!(summaries(&world, "demo-squad-b").contains("this run reached its budget ($1.10 of $1)"), "{copy:?}");
+}
+
 // In a world of its own: the budget is asked first, and counts each session of the same second.
 #[test]
 fn a_pause_holds_for_a_copy_too() {

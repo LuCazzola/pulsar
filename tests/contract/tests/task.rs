@@ -170,6 +170,7 @@ fn a_task_with_nothing_to_do_starts_no_session_until_it_changes() {
 }
 
 /// A run for one task starts one session in each pass, also after a pass that had only failures: its budget counts them all.
+/// Covers: `restless`
 #[test]
 fn the_budget_of_a_run_for_one_task_holds_over_passes_that_failed() {
     let stage = squad(world!(&format!("{}[budget]\nrun_usd = 1\n", config())));

@@ -261,6 +261,7 @@ fn summaries_of(world: &World) -> String {
 }
 
 /// `[budget] run_usd` counts a run from its start, over all its passes. The next run starts at 0.
+/// Covers: `restless`
 #[test]
 fn the_budget_of_a_run_holds_over_all_its_passes() {
     let world = costly("");
@@ -273,6 +274,7 @@ fn the_budget_of_a_run_holds_over_all_its_passes() {
 }
 
 /// The runs that follow one another at a timer's start are one run.
+/// Covers: `run`
 #[test]
 fn the_budget_of_a_timers_start_holds_over_all_its_runs() {
     let world = costly("runs = 6\n");
@@ -282,6 +284,7 @@ fn the_budget_of_a_timers_start_holds_over_all_its_runs() {
 }
 
 /// An update of pulsar in the middle of a run gives it no new budget.
+/// Covers: `restless`
 #[test]
 fn the_budget_of_a_run_holds_after_an_update_of_the_program() {
     let world = costly("");
