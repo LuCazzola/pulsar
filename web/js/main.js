@@ -51,9 +51,10 @@ function follow() {
   const controls = at => [...at.querySelectorAll(CONTROLS)], was = all.indexOf(el), heading = root.querySelector('main h2');
   const next = location.hash !== hash ? [heading] : [...controls(root).filter(x => called(x) === name), ...around.filter(at => at.isConnected).flatMap(at => controls(at).sort((a, b) => (a.tagName === 'A') - (b.tagName === 'A'))),
     ...[...all.slice(was + 1), ...all.slice(0, was).reverse()].filter(x => x.isConnected), heading];
-  for (const to of next) {
-    to?.focus({preventScroll: true});
-    if (to && document.activeElement === to) { pressed = note(to, location.hash); return; }
+  // A browser can leave the keyboard on a button that was just switched off, for a moment: it is no place to stay.
+  for (const to of next.filter(x => x && !x.disabled)) {
+    to.focus({preventScroll: true});
+    if (document.activeElement === to) { pressed = note(to, location.hash); return; }
   }
 }
 
