@@ -10,7 +10,7 @@
 //!   to a session, and each other request gets one fixed refusal.
 //! - **The squads are the phone page.** The app serves the page's own files, and gives them a client that asks this
 //!   program instead of GitHub. So there is one set of views, and each request of the page is one of the app.
-//! - **The start screen, the squads, the phones, the repositories and the screen Pulsar reach pulsar through [`Pulsar`]
+//! - **The start screen, the squads, the phones, the repositories, the board and the screen Pulsar reach pulsar through [`Pulsar`]
 //!   alone.** So a test gives them its own.
 //!   The screens Places and Accounts call `jobs` and
 //!   `setup::account` themselves.

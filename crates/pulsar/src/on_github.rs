@@ -467,11 +467,8 @@ fn done(computer: &Computer, command: Command) -> Result<()> {
             if let Some(session) = &session {
                 planner_only(session)?;
             }
-            let squads = if session.is_none() { squads(computer)? } else { BTreeMap::new() };
-            let this = if session.is_none() { Some(this_computer(computer)?) } else { None };
-            let board = policy(session.as_ref())
-                .and_then(|policy| board::read(&gh, &policy, &Labels::of(here)?, &squads, this.as_ref(), Timestamp::now()))
-                .map_err(after("could not read the board and who wrote its texts".into()))?;
+            let repo = if session.is_none() { Some(routines::named_or_here(computer, "")?) } else { None };
+            let board = board_of(computer, here, repo.as_deref(), session.as_ref())?;
             if json {
                 let text = serde_json::to_string_pretty(&board).map_err(|error| Fault::new(format!("the board: {error}")))?;
                 computer.tell(text);
@@ -577,7 +574,7 @@ fn done(computer: &Computer, command: Command) -> Result<()> {
         }
         Command::Merge { number } => computer.tell(Session::needed("merge")?.ask("merge", json!({"number": number}))?),
         Command::Drop { branch } => computer.tell(Session::needed("drop")?.ask("drop", json!({"branch": branch}))?),
-        Command::Handover { task, to, why } => tell_all(computer, &handover(computer, task, &to, &why)?),
+        Command::Handover { task, to, why } => tell_all(computer, &handover(computer, "", task, &to, &why)?),
         Command::Waiting { repo } => {
             let repo = routines::named_or_here(computer, &repo)?;
             let all = routines::of(computer, &repo);
@@ -589,12 +586,13 @@ fn done(computer: &Computer, command: Command) -> Result<()> {
     Ok(())
 }
 
-/// The person's own act. The runner does it with the login of the agents' app, and no session gets a right from it.
-fn handover(computer: &Computer, issue: u64, squad: &str, why: &str) -> Result<Vec<String>> {
+/// The person's own act, by the command or by the app. The runner does it with the login of the agents' app, and no session
+/// gets a right from it. `repo`: the name here, or "" for that of the folder.
+pub fn handover(computer: &Computer, repo: &str, issue: u64, squad: &str, why: &str) -> Result<Vec<String>> {
     if base::computer::in_session_of_an_agent() {
         return fail("who works on a task is the owner's to change; an agent session hands none over");
     }
-    let repo = routines::named_or_here(computer, "")?;
+    let repo = routines::named_or_here(computer, repo)?;
     let constellation = routines::load(computer, &format!("{repo}-{}", base::text::slug(squad)))?;
     if constellation.constellation().is_none() {
         return fail(format!("`{squad}` is no squad: name a constellation (see `pulsar list`)"));
@@ -632,10 +630,29 @@ fn planner_only(session: &Session) -> Result<()> {
     fail("`pulsar board` is for a person and for a planner session. Your work is in `pulsar issues` and `pulsar pulls`")
 }
 
+/// What `pulsar board` shows, for the command and for the app. `checkout` is a folder of the repository. `repo` is its name
+/// here, for what this computer knows: a session has none, and is told nothing of it.
+pub fn board_of(computer: &Computer, checkout: &Path, repo: Option<&str>, session: Option<&Session>) -> Result<board::Board> {
+    let gh = Gh::at(checkout);
+    let squads = repo.map(|repo| squads(computer, repo)).unwrap_or_default();
+    let this = repo.map(|repo| this_computer(computer, repo));
+    // Without GitHub's word on who is trusted, nothing is shown.
+    let policy = || match session {
+        Some(_) => Policy::here(computer, &gh, session),
+        None => {
+            note_default_branch(computer, checkout)?;
+            Policy::accepted(computer, &gh, &Clone::of_checkout(computer, checkout)?)
+        }
+    };
+    policy()
+        .and_then(|policy| board::read(&gh, &policy, &Labels::of(checkout)?, &squads, this.as_ref(), Timestamp::now()))
+        .map_err(|fault| fault.after("could not read the board and who wrote its texts"))
+}
+
 /// The constellations of this computer that have each agent. They are the person's settings, so no session is told.
-fn squads(computer: &Computer) -> Result<BTreeMap<String, Vec<String>>> {
+fn squads(computer: &Computer, repo: &str) -> BTreeMap<String, Vec<String>> {
     let mut squads = BTreeMap::<String, Vec<String>>::new();
-    for routine in routines::of(computer, &routines::named_or_here(computer, "")?) {
+    for routine in routines::of(computer, repo) {
         let Some(constellation) = routine.constellation() else { continue };
         for member in routine.names("agents") {
             let of_it = squads.entry(routines::agent_in(&member).to_string()).or_default();
@@ -644,14 +661,13 @@ fn squads(computer: &Computer) -> Result<BTreeMap<String, Vec<String>>> {
             }
         }
     }
-    Ok(squads)
+    squads
 }
 
-/// What `pulsar board` needs of this computer to say who struggles. It is the person's, so no session is told.
-fn this_computer(computer: &Computer) -> Result<Here> {
-    let repo = routines::named_or_here(computer, "")?;
-    let (ran, mut damaged) = struggles::runs_of(computer, &routines::of(computer, &repo));
-    let account = agent::named("").and_then(|agent| agent.account(computer, &repo));
+/// What the board needs of this computer to say who struggles. It is the person's, so no session is told.
+fn this_computer(computer: &Computer, repo: &str) -> Here {
+    let (ran, mut damaged) = struggles::runs_of(computer, &routines::of(computer, repo));
+    let account = agent::named("").and_then(|agent| agent.account(computer, repo));
     let limited = match account.and_then(|account| limit::until(computer, &account)) {
         Ok(until) => until.is_some(),
         Err(fault) => {
@@ -659,7 +675,7 @@ fn this_computer(computer: &Computer) -> Result<Here> {
             false
         }
     };
-    Ok(Here { paused: pause::on(computer, &repo), limited, ran, damaged })
+    Here { paused: pause::on(computer, repo), limited, ran, damaged }
 }
 
 fn tell_all(computer: &Computer, lines: &[String]) {
