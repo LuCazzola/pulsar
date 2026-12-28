@@ -228,7 +228,8 @@ fn several_starts_after_a_killed_app_give_no_port_of_a_dead_one() {
     kill_the_app(&world);
 }
 
-/// End the app of this case as a crash does, and wait until it is gone. Its environment names the folder of the case.
+/// End the app of this case as a crash does, and wait until it is gone. Its environment names the folder of the case. A
+/// killed process loses its command line before it gives back its lock, and the next `open` takes a held lock for an app.
 fn kill_the_app(world: &World) {
     let ours = format!("PULSAR_HOME={}", world.path("state").display());
     let apps = || -> Vec<i32> {
@@ -244,8 +245,12 @@ fn kill_the_app(world: &World) {
         let id = rustix::process::Pid::from_raw(id).expect("a process");
         let _ = rustix::process::kill_process(id, rustix::process::Signal::KILL); // it can have ended by itself
     }
+    let lock = world.path(&format!("state/local-app/{}.lock", version(world)));
+    let lock = fs::File::options().write(true).open(lock).expect("the lock of the app");
+    // A lock that this look gets is given back at once.
+    let held = || lock.try_lock().map(|()| lock.unlock().expect("given back")).is_err();
     let end = Instant::now() + Duration::from_secs(10);
-    while !apps().is_empty() {
+    while !apps().is_empty() || held() {
         assert!(Instant::now() < end, "the app goes on");
         sleep(Duration::from_millis(5));
     }

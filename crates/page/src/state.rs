@@ -464,9 +464,9 @@ fn runs_of(computer: &Computer, routines: &[Routine]) -> Result<Vec<Value>> {
 /// The last time of the supervisor, as a run of the page: its report has a line for each part.
 fn supervised(computer: &Computer, routines: &[Routine]) -> Result<Option<(bool, String, Value)>> {
     let Some(repo) = routines.first().map(Routine::repo) else { return Ok(None) };
-    let Some(watch) = Watch::of(computer, repo)? else { return Ok(None) };
+    let (on, watch) = supervisor::seen(computer, repo, || Watch::of(computer, repo));
+    let Some(watch) = watch? else { return Ok(None) };
     let time = |second: i64| Timestamp::from_second(second).map(|moment| moment.to_string()).unwrap_or_default();
-    let on = supervisor::is_running(computer, repo);
     let ended = watch.ended.filter(|_| !on);
     let spent = watch.spent(computer, repo, None, on.then(|| Timestamp::now().as_second()));
     let parts = watch.report.map(|report| report.parts());

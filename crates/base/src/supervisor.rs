@@ -362,6 +362,15 @@ pub fn is_running(computer: &Computer, repo: &str) -> bool {
     matches!(files::lock(computer, &lock_name(repo), false), Ok(None))
 }
 
+/// Whether its program runs, together with what `read` finds in its notes. A program notes its end before it gives its
+/// lock back. So it is asked before the notes are read: "no program" then means that they have the end, unless it was
+/// killed. It is asked once more after that, so that a time which began meanwhile counts as running.
+pub fn seen<T>(computer: &Computer, repo: &str, read: impl FnOnce() -> T) -> (bool, T) {
+    let before = is_running(computer, repo);
+    let read = read();
+    (before || is_running(computer, repo), read)
+}
+
 /// Whether it is on: the program runs, and nobody switched it off.
 pub fn is_on(computer: &Computer, repo: &str) -> bool {
     !is_off(computer, repo) && is_running(computer, repo)

@@ -253,6 +253,31 @@ fn the_page_shows_when_it_really_ended() {
 }
 
 #[test]
+fn status_and_the_page_say_the_same_between_off_and_the_end() {
+    let mut stage = stage(world!(&config()));
+    let waits = format!("until [ -e '{}' ]; do sleep 0.05; done", stage.world.path("go").display());
+    stage.world.plays("supervisor", json!([{"calls": [call(waits.as_str())], "report": "Done."}]));
+    let page = stage.world.with_page();
+    let world = page.world;
+    let run = on(world);
+    world.wait_for("the session", || !supervisors(world).is_empty());
+    off(world);
+    // As if it had been on for 2 hours, so that no minute passes between the two looks.
+    let mut noted = kept(world);
+    noted["started"] = (noted["started"].as_i64().expect("its start") - 7200).into();
+    world.write("state/supervisor/demo.json", &noted.to_string());
+    let status = world.pulsar(&["status"]).out;
+    assert_eq!(page.publish().code, Some(0));
+    let runs = page.state()["runs"].clone();
+    let shown = runs.as_array().into_iter().flatten().find(|run| run["constellation"] == "supervisor").expect("its time is a run");
+    let cost = shown["line"].as_str().and_then(|line| line.strip_prefix("No report yet. ")).expect("its cost");
+    assert!(status.contains("supervisor: off") && cost.contains("On for 2.0 hours"), "{status}\n{cost}");
+    assert!(status.contains(cost), "{cost} in {status}");
+    world.write("go", "");
+    ends(run);
+}
+
+#[test]
 fn a_lost_conversation_starts_a_new_one_from_the_notes() {
     let mut world = world!(&config());
     world.set("PULSAR_BACKOFF", "1");
