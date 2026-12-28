@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use jiff::Zoned;
+use jiff::civil::DateTime;
+use jiff::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -252,11 +254,23 @@ pub fn write_alone(folder: &Path, record: &Alone) -> Result<()> {
     files::write_whole(&folder.join("meta.json"), &format!("{text}\n"))
 }
 
+/// The names of the folders of runs: when each started.
+const STARTED: &str = "%Y%m%d-%H%M%S";
+
+/// A record with one of these ends and no cost is of a start that the coding agent never saw, so it spent nothing.
+pub const NEVER_BEGAN: [&str; 5] = ["preflight-failed", "setup-failed", "budget", "busy", "paused"];
+
+/// When the run of the folder `name` started, by the clock of this computer. None for a name that no run has.
+pub fn start_of(name: &str) -> Option<Zoned> {
+    let moment = DateTime::strptime(STARTED, name.trim_end_matches('x')).ok()?;
+    moment.to_zoned(TimeZone::system()).ok()
+}
+
 /// Make the folder of one run. Two runs can start within the same second, and each gets its own.
 pub fn new_folder(computer: &Computer, id: &str, started: &Zoned) -> Result<PathBuf> {
     let all = folder(computer, id);
     fs::create_dir_all(&all).map_err(|error| Fault::at(&all, error))?;
-    let mut at = all.join(started.strftime("%Y%m%d-%H%M%S").to_string());
+    let mut at = all.join(started.strftime(STARTED).to_string());
     loop {
         match fs::create_dir(&at) {
             Ok(()) => {

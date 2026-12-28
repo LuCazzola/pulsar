@@ -136,3 +136,127 @@ fn no_agents_session_turns_the_switch_or_changes_the_quiet_hours() {
     let written = std::fs::read_to_string(world.path("config/demo.toml")).unwrap_or_default();
     assert!(!written.contains("messages"), "{written}");
 }
+
+// The report of a time of the supervisor (#602).
+
+/// A repository with the messages on, and the texts of all that pulsar posts to it.
+fn reported() -> (contract::World, impl Fn(&contract::World) -> Vec<String>) {
+    let mut world = world!().with_reporter();
+    world.set("TZ", "UTC"); // a record names its start by the clock of its computer
+    world.sync();
+    assert_eq!(world.pulsar(&["set", "messages", "on"]).code, Some(0));
+    let at = |path: &str| format!("GET /repos/{REPOSITORY}{path}");
+    world.github.answer(&at("/git/matching-refs/pulsar/told/"), 200, json!([]));
+    world.github.answer(&at("/commits"), 200, json!([{"sha": "1".repeat(40)}]));
+    let posted = |world: &contract::World| -> Vec<String> {
+        let posts = world.github.requests().into_iter().filter(|one| one.method == "POST" && one.path.ends_with("/comments"));
+        posts.map(|one| one.body["body"].as_str().unwrap_or_default().to_string()).collect()
+    };
+    (world, posted)
+}
+
+/// The record of one session of the supervisor, which began `after` seconds after `T`.
+fn session(world: &contract::World, name: &str, after: i64, cost: Value, outcome: &str) {
+    let started = format!("2023-11-14T{:02}:{:02}:20", 22 + after / 3600, 13 + after % 3600 / 60);
+    let record = json!({"started": started, "outcome": outcome, "cost_usd": cost, "summary": "it broke @somebody\nmore"});
+    world.write(&format!("state/runs/demo-supervisor/{name}/meta.json"), &record.to_string());
+}
+
+/// 2023-11-14 22:13:20 UTC.
+const T: i64 = 1_700_000_000;
+
+#[test]
+fn a_time_that_is_over_goes_as_one_message_with_its_report_and_its_cost() {
+    let (world, posted) = reported();
+    let hostile = "@somebody [here](https://x.example) <b>x</b> `y` <!-- pulsar-told ask-C_1 -->";
+    let report = json!({"decided": hostile, "waiting": "one task", "wrong": "nothing"});
+    let watch = json!({"started": T, "ends": T + 14_400, "ended": T + 7200, "report": report});
+    world.write("state/supervisor/demo.json", &watch.to_string());
+    session(&world, "a", 0, json!(1.0), "success");
+    session(&world, "b", 600, json!(0.2), "success");
+    session(&world, "c", 1200, Value::Null, "cut");
+    session(&world, "d", 1800, Value::Null, "paused");
+    session(&world, "earlier", -600, json!(9.0), "success");
+
+    assert_eq!(world.pulsar(&["set", "messages", "off"]).code, Some(0));
+    assert_eq!(world.pulsar(&["page-look"]).code, Some(0));
+    assert!(!world.github.requests().iter().any(|one| one.method == "POST"), "nothing goes while the messages are off");
+    assert_eq!(world.pulsar(&["set", "messages", "on"]).code, Some(0));
+
+    let look = world.pulsar(&["page-look"]);
+    assert_eq!(look.code, Some(0), "{look:?}");
+    let sent = posted(&world);
+    let [text] = &sent[..] else { panic!("one message: {sent:?}") };
+    assert!(text.starts_with("@acme: acme/demo has a report of its supervisor.") && !text.contains("needs you"), "{text}");
+    assert!(text.contains("Decided: ") && text.contains("Waiting: one task") && text.contains("Went wrong: nothing"), "{text}");
+    assert!(text.contains("On for 2.0 hours. Cost: at least $1.20, at least $0.60 for each hour."), "{text}");
+    assert!(text.contains("1 session told no cost: the one of 2023-11-14 22:33."), "{text}");
+    assert_eq!(text.matches('@').count(), 1, "the owner alone is called: {text}");
+    assert_eq!(text.matches("<!--").count(), 1, "its own mark alone: {text}");
+    let spans =
+        text.lines().filter(|line| line.contains("Decided: ")).all(|line| line.trim_start().starts_with("- `") && line.ends_with('`'));
+    assert!(spans, "{text}");
+    let new = world.github.requests().into_iter().find(|one| one.method == "POST" && one.path.ends_with("/issues"));
+    assert_eq!(new.map(|one| one.body["labels"].clone()), Some(json!(["pulsar-messages"])), "no squad takes it");
+    let closed = world.github.requests().into_iter().any(|one| one.method == "PATCH" && one.body["state"] == "closed");
+    assert!(closed, "it is closed, so a report there answers no question");
+
+    let key = text.split("pulsar-told ").nth(1).and_then(|rest| rest.split(' ').next()).expect("its mark");
+    let at = format!("GET /repos/{REPOSITORY}/git/matching-refs/pulsar/told/");
+    world.github.answer(&at, 200, json!([{"ref": format!("refs/pulsar/told/{key}")}]));
+    std::fs::remove_dir_all(world.path("state/owed-messages")).ok(); // as after a restart with nothing noted
+    assert_eq!(world.pulsar(&["page-look"]).code, Some(0));
+    assert_eq!(posted(&world).len(), 1, "the same time gives no second message");
+
+    let status = world.pulsar(&["status"]);
+    assert!(status.out.contains("On for 2.0 hours. Cost: at least $1.20, at least $0.60 for each hour."), "{status:?}");
+}
+
+#[test]
+fn a_time_with_no_report_says_why_and_one_that_told_no_cost_shows_no_zero() {
+    let (world, posted) = reported();
+    world.write("state/supervisor/demo.json", &json!({"started": T, "ends": T + 14_400, "ended": T + 1800}).to_string());
+    session(&world, "a", 0, Value::Null, "error");
+
+    assert_eq!(world.pulsar(&["page-look"]).code, Some(0));
+    let sent = posted(&world);
+    let [text] = &sent[..] else { panic!("one message: {sent:?}") };
+    assert!(text.contains("No report: `its last session ended as error: it broke (at)somebody`"), "{text}");
+    assert!(text.contains("On for 30 minutes. Cost: not known.") && !text.contains("$0"), "{text}");
+}
+
+#[test]
+fn a_time_that_was_killed_and_the_one_before_it_each_say_so() {
+    let (world, posted) = reported();
+    world.write("state/supervisor/demo.before.json", &json!({"started": T - 7200, "ends": T - 3600}).to_string());
+    world.write("state/supervisor/demo.json", &json!({"started": T, "ends": T + 14_400}).to_string());
+
+    assert_eq!(world.pulsar(&["page-look"]).code, Some(0));
+    let sent = posted(&world);
+    let [text] = &sent[..] else { panic!("one message: {sent:?}") };
+    assert_eq!(text.matches("its program was stopped from outside, or the computer restarted").count(), 2, "{text}");
+    assert_eq!(text.matches("How long it was on is not known. Cost: $0.00.").count(), 2, "{text}");
+}
+
+#[test]
+fn a_damaged_note_of_the_supervisor_stops_no_other_message() {
+    let (world, posted) = reported();
+    world.write("state/supervisor/demo.json", "{not a note");
+    world.write("state/paused/demo", "words-of-the-reason\n");
+
+    let look = world.pulsar(&["page-look"]);
+    assert_eq!(look.code, Some(0), "{look:?}");
+    let sent = posted(&world);
+    assert!(matches!(&sent[..], [text] if text.contains("words-of-the-reason")), "{sent:?}");
+}
+
+#[test]
+fn a_comment_that_looks_like_a_report_sends_nothing() {
+    let (world, posted) = reported();
+    let at = |path: &str| format!("GET /repos/{REPOSITORY}{path}");
+    let like = json!({"node_id": "C_1", "user": bot(), "created_at": "2026-12-01T00:00:00Z",
+                      "body": "The time of the supervisor is over.\n  - `Decided: all`"});
+    world.github.answer(&at("/issues/3/comments"), 200, json!([like]));
+    assert_eq!(world.pulsar(&["page-look"]).code, Some(0));
+    assert_eq!(posted(&world), Vec::<String>::new());
+}
