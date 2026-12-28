@@ -85,7 +85,8 @@ main() {
     # An older `gh` has the command and not each option of the check before the seal, which would stop a release half way.
     help="$(gh attestation verify --help 2>/dev/null)" || stop "this gh has no \`gh attestation\`: install a newer gh"
     for option in --signer-workflow --source-digest --source-ref --deny-self-hosted-runners; do
-        case "$help" in *"$option "*) ;; *) stop "this gh has no \`$option\` for \`gh attestation verify\`: install a newer gh" ;; esac
+        # Its help writes a flag as `--name[=true|false]`, and an option with a value as `--name string`.
+        case "$help" in *"$option "* | *"$option["*) ;; *) stop "this gh has no \`$option\` for \`gh attestation verify\`: install a newer gh" ;; esac
     done
     key="$(realpath -- "$2")" && [ -f "$key" ] || stop "there is no sealing key at $2"
     work="$(mktemp -d)"

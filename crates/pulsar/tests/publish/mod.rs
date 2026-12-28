@@ -56,7 +56,9 @@ case "$1 $2" in
 "attestation verify")
     [ ! -e "$at/no-command" ] || exit 1
     if [ "$3" = --help ]; then
-        printf '      %s string\n' --repo --signer-workflow --source-digest --source-ref --deny-self-hosted-runners | grep -vF -e " $(truth no-flag none) "
+        # The words of gh 2.108.
+        printf '      %s\n' '--repo string' '--signer-workflow string' '--source-digest string' '--source-ref string' '--deny-self-hosted-runners[=true|false] Fail' |
+            grep -vF -e " $(truth no-flag none)"
         exit 0
     fi
     [ ! -e "$at/no-attestation" ] || exit 1
