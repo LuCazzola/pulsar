@@ -17,14 +17,16 @@ pub struct Waiting {
     /// When it was asked, as GitHub writes a time.
     pub asked: String,
     pub url: String,
+    /// Which of the comments asks it, counted from 0. None where none does.
+    pub comment: Option<usize>,
 }
 
 /// The question of an issue in the state for people. None when a trusted person answered it already. The comments stand oldest
 /// first. Only the agents' own ask: a block that a stranger wrote is no question.
 pub fn question(issue: &Issue, comments: &[Comment], policy: &Policy) -> Option<Waiting> {
     let (mut open, mut has_form, mut answered) = (None, false, false);
-    for comment in comments {
-        let waiting = |question| Some(Waiting { question, asked: comment.when().into(), url: comment.html_url.clone() });
+    for (at, comment) in comments.iter().enumerate() {
+        let waiting = |question| Some(Waiting { question, asked: comment.when().into(), url: comment.html_url.clone(), comment: Some(at) });
         if policy.is_record(comment) {
             if has_text(REPLY, comment) {
                 continue; // it replies to a question of the person, and asks nothing
@@ -44,7 +46,7 @@ pub fn question(issue: &Issue, comments: &[Comment], policy: &Policy) -> Option<
     }
     let mut found = open.unwrap_or_else(|| {
         let asked = issue.updated_at.as_ref().or(issue.created_at.as_ref()).cloned().unwrap_or_default();
-        Waiting { question: in_words(issue, ""), asked, url: String::new() }
+        Waiting { question: in_words(issue, ""), asked, url: String::new(), comment: None }
     });
     if found.url.is_empty() {
         found.url.clone_from(&issue.html_url);

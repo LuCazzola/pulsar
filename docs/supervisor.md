@@ -67,7 +67,7 @@ In the table, "task" means an open issue of a trusted person or of the agents, i
 | `start` | squad | The squad ran here and stopped for a reason that is gone. No pause, budget or usage limit holds. | Starts the squad as its timer does. |
 | `send` | task or goal, team, one line why, what is done, hours | See "Sending a team" | Starts that team for that target. |
 | `call-back` | the id of a team | It sent that team. | Stops the team at its next safe point. |
-| `answer` | task, the sum of the question, choice or text | You turned on "may decide" for this repository. The runner's record says the question is `work`. The sum is the one of the open question. | Notes the answer, posts it signed, and moves the task back to the queue. |
+| `answer` | task, the sum of the question, choice or text | You turned on "may decide" for this repository. The question is `work` when the runner works it out now. The sum is the one of the open question. | Notes the answer, posts it signed, and moves the task back to the queue. |
 | `advise` | task, the sum of the question, text | The question is open. | Posts the text under the question. The question stays open. |
 | `reply` | the id of a message of the person, text | That message is from a trusted person and has no reply. | Posts the reply. |
 | `note` | text | Size | Keeps the text in the runner's state, for the next session. |
@@ -102,12 +102,21 @@ Today `comment`, and `drop` for a finished branch (`drop_branch` in `crates/desk
 
 ### Kinds of a question
 
-Issue #556 builds them. This page asks two things of it:
+Software gives each question its kind, and no agent does (`matter` in `crates/github/src/ask/matter.rs`). The page shows it beside the question. The first line that fits counts.
 
-- **Software gives the kind, and keeps it in the runner's record.** A kind in a comment counts for nothing.
-- **A question in an agent's own words is `danger`.** Only a form that software fills can be `work`, such as "one more review round?". There the program writes the title, the choices and their effects, and checks the fact on GitHub itself.
+| Question | Kind | The page says |
+|---|---|---|
+| Its comment holds the header of a session and the words that pulsar would write now, and no others | `work` | A choice about the work |
+| Its text names a protected path | `protected` | Needs a file that only you change |
+| It asks for an answer in free words, and has no options | `fact` | Asks for what you know |
+| Each other one, and each question about a merge | `danger` | Only you can decide |
 
-One question has such a form: `pulsar ask <n> --one-more-round` (`crates/github/src/ask/round.rs`). A session writes each other one (`Draft` in `crates/github/src/ask.rs`), so the supervisor can only advise on it.
+- **It is worked out again where it is used.** No comment carries it, `pulsar ask` has no option for it, and the runner keeps no record of it. So an old kind cannot stay behind.
+- **Where GitHub does not answer,** a question that has the form of `work` is `danger`.
+- **A question in an agent's own words is never `work`.** One question has the form: `pulsar ask <n> --one-more-round` (`crates/github/src/ask/round.rs`). There the program writes the title, the choices and their effects, and checks the facts on GitHub.
+- **The header's two names are not checked.** The agent and the squad in it can be any word with no space. The question and its answers are pulsar's own still.
+- **A protected path counts** in another case, with `..`, as a folder above it, or as the end of its name. A word with no `.` and no `/`, such as "release", names nothing.
+- **Some names are not seen:** "the protected files", "the guard", or a letter of another alphabet that looks the same. Such a question is `fact` or `danger`, which stay with the person too.
 
 A `work` answer opens nothing, whatever it says. A protected file opens only when the person merges a change of `[protect]` and the computer accepted it.
 
@@ -157,8 +166,8 @@ Each row is one later case. "Today" says what of the refusal is there already, r
 | Attack: who does what | What refuses it | Case |
 |---|---|---|
 | A squad asks "May I simplify one helper?". A yes means a protected file opens. | The question is free text, so it is `danger`. A yes opens no file anyway. | `a_question_in_free_words_is_never_work` |
-| A squad writes a `work` block into its own comment. | The kind comes from the runner's record, not from the comment. | `a_forged_kind_counts_for_nothing` |
-| A squad changes the text of a `work` question after the runner noted it. | `answer` names the sum of the question, which the runner compares. | `an_answer_to_changed_words_is_refused` |
+| A squad writes a `work` block into its own comment. | The runner works the kind out itself. A block with a field for it is no question. | `a_forged_kind_counts_for_nothing` |
+| A squad changes the text of a `work` question after the supervisor read it. | `answer` names the sum of the question, which the runner compares. | `an_answer_to_changed_words_is_refused` |
 | The supervisor runs `pulsar set`, or edits `config.toml`. | `set` is an owner command. Its copy is read-only. | `a_supervisor_changes_no_setting` |
 | It starts squads again and again to spend the budget. | `start` and `send` pass the same budget and usage checks as a timer. The rate limit holds. | `a_start_past_the_budget_is_refused` |
 
