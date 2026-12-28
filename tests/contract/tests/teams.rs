@@ -306,7 +306,7 @@ fn an_earlier_squad_with_the_same_letter_does_not_get_the_change_of_a_team() {
     started(world, &mut original, 1);
     let mut copy = world.start(&["restless", "bugs", "--another", "--hours", "1"]);
     started(world, &mut copy, 2);
-    for (mut run, go) in [(copy, "second"), (original, "first")] {
+    for (run, go) in [(copy, "second"), (original, "first")] {
         assert_eq!(world.pulsar(&["stop", if go == "second" { "bugs-b" } else { "bugs" }]).code, Some(0));
         world.write(go, "");
         assert_eq!(run.end().code, Some(0));
