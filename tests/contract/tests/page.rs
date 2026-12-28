@@ -534,6 +534,53 @@ fn calls_nobody(body: &str) {
 }
 
 #[test]
+fn one_more_round_is_asked_in_the_words_of_pulsar_alone() {
+    let mut world = world!();
+    world.with_work();
+    let page = world.with_page();
+    let world = page.world;
+    let sha = |digit: &str| digit.repeat(40);
+    let review = |digit: &str| {
+        let body = format!("**reviewer** · s · now\n\nIt drops a test.\n\n<!-- pulsar-sent-back {} -->", sha(digit));
+        (bot(), body)
+    };
+    let reviews = [review("1"), review("2"), review("3")];
+    let on_the_pull: Vec<(Value, &str)> = reviews.iter().map(|(who, body)| (who.clone(), body.as_str())).collect();
+    for (number, all) in [(5, &[][..]), (9, &on_the_pull[..])] {
+        world.github.answer(&format!("GET /repos/acme/demo/issues/{number}/comments"), 200, comments(all));
+    }
+    let side = |branch: &str| json!({"ref": branch, "sha": sha("3"), "repo": {"id": 1}});
+    let pull = json!({"number": 9, "node_id": "P_9", "title": "x", "state": "open", "user": bot(),
+        "head": side("agents/pulsar/builder/issue-5"), "base": side("agents/pulsar/main")});
+    world.github.answer("GET /repos/acme/demo/pulls", 200, json!([pull]));
+    for digit in ["1", "2", "3"] {
+        let failed = json!([{"context": "pulsar/review", "state": "failure"}]);
+        world.github.answer(&format!("GET /repos/acme/demo/commits/{}/statuses", sha(digit)), 200, failed);
+    }
+    let ask = |words: &str| bash(&format!("pulsar ask 5 --one-more-round {words}"));
+    world.plays("planner", json!([{"calls": [ask("--text 'May I?'"), ask("")]}]));
+    let ran = page.pulsar(&["run", "demo-planner"]);
+    assert_eq!(passed(world, "planner"), [false, true], "{ran:?} {:#?}", world.sessions());
+    let (who, question) = commented(world, 5).expect("the question");
+    assert_eq!(who, "session");
+    for part in ["**One more round**", "**Another agent takes it**", "**Drop the task**", "back 3 times", "“It drops a test.”"] {
+        assert!(question.contains(part), "{part}: {question}");
+    }
+
+    // The same question stands there once, and comes again after the person's answer.
+    let posted = || written(world).iter().filter(|(call, _)| call == "POST /issues/5/comments").count();
+    let asked_again = |all: &[(Value, &str)]| {
+        world.github.answer("GET /repos/acme/demo/issues/5/comments", 200, comments(all));
+        world.plays("planner", json!([{"calls": [ask("")]}]));
+        let ran = page.pulsar(&["run", "demo-planner"]);
+        assert_eq!(ran.code, Some(0), "{ran:?}");
+        posted()
+    };
+    assert_eq!(asked_again(&[(bot(), &question)]), 1);
+    assert_eq!(asked_again(&[(bot(), &question), (owner(), "One more round")]), 2);
+}
+
+#[test]
 fn a_question_goes_to_the_page_and_its_answer_comes_back() {
     let mut world = world!();
     world.with_work();
