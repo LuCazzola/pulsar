@@ -532,6 +532,8 @@ fn only_a_supervisor_sends_its_acts() {
         json!({"do": "advise", "number": 5, "sum": "x", "text": "x"}),
         json!({"do": "reply", "id": 1, "text": "x"}),
         json!({"do": "file", "goal": 6, "title": "a", "text": "b", "cause": "c"}),
+        json!({"do": "instruct", "squad": "night", "task": 5, "kind": "first", "text": "x", "why": "y"}),
+        json!({"do": "order", "task": 5, "first": 4, "why": "y"}),
     ];
     let steps = acts.map(|request| contract::stage::refused(stage.by_hand(request)));
     for said in stage.session("builder", steps.into()) {
@@ -1125,4 +1127,34 @@ fn a_filed_task_is_closed_when_nobody_claimed_it() {
     let free = stage.world.pulsar(&["told", "--back", "f8"]);
     assert!(free.code == Some(0) && free.out.contains("nobody had claimed it"), "{free:?}");
     assert_eq!(stage.sent("PATCH", "/issues/8"), [json!({"state": "closed", "state_reason": "not_planned"})]);
+}
+
+/// The second order comes after a cut: GitHub has the wait by then, so nothing is posted again and nothing counts.
+#[test]
+fn an_order_is_done_once() {
+    let stage = saying();
+    stage.world.github.answer("POST /repos/acme/demo/issues/5/comments", 201, json!({"id": 1}));
+    watch(&stage, vec![order_of(5, 4)]);
+    stage.issue(5, bot(), &["blocked"]);
+    stage.comments(5, &[(bot(), "Blocked by #4. Was: ready-for-agent.")]);
+    let done = watch(&stage, vec![order_of(5, 4)]);
+    assert!(said(&done[0]).contains("done already"), "{}", said(&done[0]));
+    assert_eq!(stage.sent("POST", "/issues/5/comments").len(), 1);
+    assert_eq!(kept(&stage.world)["acts"], json!([]));
+}
+
+/// Instructions count with each other act in one count of the hour.
+#[test]
+fn a_flood_of_instructions_stops_it() {
+    let stage = saying();
+    let world = &stage.world;
+    let calls: Vec<Value> = (0..11).map(|at| instruct("night", 5, "look", &format!("text {at}"))).collect();
+    world.plays("supervisor", json!([{"calls": calls, "report": "Done."}]));
+    let run = on(world);
+    world.wait_for("the calls of the supervisor", || made(world) == 11);
+    ends(run);
+    let done = supervisors(world)[0]["calls"].clone();
+    assert!(passed(&done[9]), "{done:#}");
+    assert!(!passed(&done[10]) && said(&done[10]).contains("more than 10 acts in an hour"), "{}", said(&done[10]));
+    assert_eq!(told_book(&stage).lines().count(), 10);
 }

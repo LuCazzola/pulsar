@@ -11,7 +11,7 @@ use github::data::{Comment, Issue, Pull};
 use github::labels::Labels;
 use github::takeback::{self, Asked};
 use github::trust::Whose;
-use github::unblock::{Waiting, release, release_with};
+use github::unblock::{Waiting, release_with};
 use github::{Asks, Policy};
 use github::{blocks, chores};
 use guard::session::Goal;
@@ -181,7 +181,9 @@ pub(crate) fn close(now: &Now, merged: &[Pull], just_now: bool) -> Result<Vec<St
             Err(fault) => lines.push(format!("#{number} was not closed: {}", cut(fault.first_line(), 160))),
         }
     }
-    let freed = release(github, &now.policy, &labels, &Waiting::For(&ended), |number, back, by| {
+    // A supervisor's order gives the very state back here too, so the record is read.
+    let supervised = Acted::of(now.project.computer, now.project.routine.repo())?;
+    let freed = release_with(github, &now.policy, &labels, &Waiting::For(&ended), &supervised, |number, back, by| {
         let by: Vec<String> = by.iter().map(|one| format!("#{one}")).collect();
         let is = if back == "ready-for-agent" { "ready" } else { back };
         lines.push(format!("#{number} is {is}: {} closed", by.join(", ")));
