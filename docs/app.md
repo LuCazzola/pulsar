@@ -118,7 +118,7 @@ A command for you is in the app, or stays in the terminal.
 | `pulsar update` | In the app: the place Pulsar, also `--back`. |
 | `pulsar sync` | Terminal only: pulsar runs it by itself. |
 | `pulsar run` | In the app: the place Squads. |
-| `pulsar restless` | In the app: the place Squads. |
+| `pulsar restless` | In the app: the place Squads. Under "Restless", also one task alone and a squad that stays. "Put a team together" is below the squads. |
 | `pulsar review` | Terminal only: you start it to check one pull request. |
 | `pulsar open` | It opens the app. |
 | `pulsar list` | In the app: the place Squads. |
@@ -156,7 +156,7 @@ A command for you is in the app, or stays in the terminal.
 | `pulsar board` | The place [Board](#board). |
 | `pulsar handover` | The place [Board](#board): "Hand over" at a task that a squad holds. |
 | `pulsar supervisor` | Terminal only, for now: the app gets the switch with the list of the acts. |
-| `pulsar supervise` | A supervisor session uses it. A person does not. |
+| `pulsar supervise` | A supervisor session uses it. A person does not. Its teams stop as each run does. |
 | `pulsar runs` | Terminal only: GitHub shows the same in your browser. |
 | `pulsar record` | Terminal only: for an agent session. |
 | `pulsar unblock` | Terminal only: pulsar runs it by itself. |

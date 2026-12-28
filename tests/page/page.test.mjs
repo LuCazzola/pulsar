@@ -93,6 +93,12 @@ async function tenTries(t, at) {
 
 const MARKUP = '<img src=x onerror="window.hacked=1"><script>window.hacked=1</script><svg onload=window.hacked=1>';
 const LINKS = ['https://evil.example/x', 'javascript:window.hacked=1', 'https://github.com@evil.example/', 'https://github.com.evil.example/', 'http://github.com/'];
+// Opens each fold that fits. A list makes its rows only then, and a fold among them comes with them: so it goes on until none is closed.
+async function openAll(page, fits) {
+  const closed = `[...document.querySelectorAll(${JSON.stringify(fits)})].filter(d => !d.open)`;
+  for (let turn = 0; turn < 3; turn++) await page.js(`${closed}.forEach(d => { d.open = true; }); new Promise(done => setTimeout(done, 100))`);
+  assert.equal(await page.js(`${closed}.length`), 0, `a fold stayed closed: ${fits}`);
+}
 // Each text of the state becomes markup, and each address a bad one. The kind and the status stay: they choose what is drawn.
 function poison(value, key = '', turn = {n: 0}) {
   if (Array.isArray(value)) return value.map(x => poison(x, '', turn));
@@ -104,7 +110,8 @@ async function everywhere(t, at, check) {
   for (const name of ['now', 'stars', 'report', 'work', 'work/7', 'work/jobs']) {
     await tab(page, name);
     await check(page, name);
-    await page.js(`document.querySelectorAll('details').forEach(d => { d.open = true; }); document.querySelectorAll('.map g[role], .dots button').forEach(e => e.dispatchEvent(new MouseEvent('click', {bubbles: true})))`);
+    await openAll(page, 'details');
+    await page.js(`document.querySelectorAll('.map g[role], .dots button').forEach(e => e.dispatchEvent(new MouseEvent('click', {bubbles: true})))`);
     await page.js('new Promise(done => setTimeout(done, 1000))');
     await check(page, name);
   }
@@ -490,7 +497,8 @@ function moreLocks() {
     github.change({results: [...others, {id: github.requests[0].id, ok: true, text: 'Resumed.', when, do: 'resume', by: 'me', sum: '0'.repeat(40)}]});
     await page.says('somebody put another one in its place');
     await tab(page, 'work');
-    await page.wait(`document.body.textContent.includes('Not this device: mallory')`);
+    await page.press('Last requests (3)');
+    await page.wait(`!!document.querySelector('.rest .row')`);
     const marks = await page.js(`[...document.querySelectorAll('.rest .row')].filter(r => r.textContent.includes('Resumed.')).map(r => r.lastChild.textContent)`);
     assert.ok(marks.includes('Not this device'), `the request from elsewhere is not marked: ${marks}`);
   });
@@ -523,7 +531,7 @@ function moreLocks() {
       line('t1', 'tell', 'Look at the log', {end: {when: '2026-12-27T06:00:00Z', how: 'back'}})]}));
     const page = await signed(t, {github});
     await tab(page, 'work');
-    await page.js(`document.querySelectorAll('.rest details').forEach(d => { d.open = true; }); 1`);
+    await page.press('Told to the squads (2)');
     for (const words of ['You told Nightly about #5', 'you set this order', 'A session has it already.', 'Merged since: #30', 'Taking it back undoes no code.', 'Taken back']) await page.says(words);
     // One button for each line that holds, with its own name, and none for one that ended.
     const names = () => page.js(`[...document.querySelectorAll('.told button')].map(b => b.getAttribute('aria-label'))`);
@@ -546,6 +554,11 @@ function moreLocks() {
     for (const [more, wanted] of [[{standing: []}, true], [{}, false]]) {
       const page = await signed(t, {github: new GitHub(state(more))});
       await tab(page, 'work');
+      // A closed list makes no line: it is opened first, where there is one.
+      if (wanted) {
+        await page.press('Told to the squads');
+        await page.wait(`document.body.textContent.includes('Nothing is told to a squad, and no order holds.')`);
+      }
       assert.equal((await page.js('document.body.textContent')).includes('Nothing is told to a squad, and no order holds.'), wanted);
       assert.deepEqual(page.errors, []);
     }
@@ -556,7 +569,7 @@ function moreLocks() {
     const line = (id, more) => ({id, kind: 'tell', by: '', when: '2026-12-27T05:00:00Z', squad: 'nightly', task: 5, text: long, heard: true, merged: [{number: 30, url}], end: null, ...more});
     const page = await signed(t, {github: new GitHub(state({standing: [line('t2'), line('t1', {end: {when: '2026-12-27T06:00:00Z', how: 'back'}})]}))});
     await tab(page, 'work');
-    await page.js(`document.querySelectorAll('.rest details').forEach(d => { d.open = true; }); 1`);
+    await page.press('Told to the squads (1)');
     await page.press(`Take it back: ${long}`);  // the two buttons of the second tap are measured too
     for (const width of [320, 1440]) {
       await page.call('Emulation.setDeviceMetricsOverride', {width, height: 800, deviceScaleFactor: 1, mobile: width < 500});
@@ -646,12 +659,64 @@ function moreLocks() {
     const fixed = await page.js(`(start => { for (let i = 0, x = 0; i < 1e7; i++) x = (x + i) % 1009; return performance.now() - start; })(performance.now())`);
     t.diagnostic(`${Math.round(read)} ms to read, ${Math.round(fixed)} ms for the fixed work, 4 times slower than here`);
     await page.js(`for (const name of ['createElement', 'createElementNS', 'createTextNode']) { const make = document[name].bind(document); document[name] = (...a) => { window.made++; return make(...a); }; }`);
-    for (const [name, drawn, most] of [['report', '.week', 2100], ['work', '.mrow', 6800]]) {
+    for (const [name, drawn, most] of [['report', '.week', 2100], ['work', '.mrow', 1000]]) {
       const [draw, made] = await page.js(`new Promise((done, fail) => { window.made = 0; const start = performance.now(); location.hash = '${name}';
         const look = () => { if (performance.now() - start > 10e3) return fail(new Error('never drawn')); if (!document.querySelector('${drawn}')) return setTimeout(look, 0); void document.body.offsetHeight; done([performance.now() - start, window.made]); }; look(); })`);
       t.diagnostic(`${name}: ${made} elements and texts, ${Math.round(draw)} ms to draw`);
       assert.ok(made > 0 && made <= most, `${name}: ${made} elements and texts made, ${most} at most`);
     }
+    assert.deepEqual(page.errors, []);
+  });
+
+  it('a list on the work view makes its rows only while it is open, and then it shows those of now', async t => {
+    const url = 'https://github.com/me/app/pull/5', when = stamp();
+    const merged = n => Array.from({length: n}, (_, i) => ({number: n - i, title: `Change ${n - i}`, when, url}));
+    const task = {number: 1, title: 'A task', state: 'in-progress', url}, run = {constellation: 'nightly', started: when, ended: when, outcome: 'ok', line: 'It ran.', cost_usd: 1, sessions: [{agent: 'builder', line: 'It built.', cost_usd: 1}]};
+    const results = [{id: 'o1', ok: true, text: 'Resumed.', when, do: 'resume', by: 'me'}];
+    const page = await signed(t, {github: new GitHub(state({tasks: [task], merged: merged(500), runs: [run], results}))}), {github} = page;
+    await tab(page, 'work');
+    const LISTS = ['Tasks in progress', 'Merged', 'Last requests', 'Runs'];
+    const list = name => `[...document.querySelectorAll('.rest > details')].find(d => d.firstChild.textContent.startsWith('${name}'))`;
+    const rows = (name, n) => page.wait(`[...${list(name)}.children].filter(e => e.className === 'row').length === ${n}`);
+    const said = () => page.js(`[...document.querySelectorAll('.rest > details > summary')].map(s => s.textContent)`);
+    assert.deepEqual(await said(), ['Tasks in progress (1)', 'Merged (500)', 'Last requests (1)', 'Runs (1)']);
+    assert.equal(await page.js(`document.querySelectorAll('.rest .row').length`), 0, 'a closed list has rows');
+    await page.press('Merged (500)');
+    await rows('Merged', 500);
+    for (const name of ['Tasks in progress (1)', 'Last requests (1)', 'Runs (1)']) await page.press(name);
+    for (const name of ['Tasks in progress', 'Last requests', 'Runs']) await rows(name, 1);
+    // A new state while the list is open: it stays open, with the focus, and its first row is the new one. A state holds 500 at most.
+    const first = change => page.wait(`${list('Merged')}.querySelector('.row b')?.textContent === '${change}'`);
+    await page.js(`${list('Merged')}.firstChild.focus()`);
+    github.change({merged: merged(501)});
+    await later(page, 1);
+    await first('Change 501');
+    await rows('Merged', 500);
+    assert.deepEqual(await page.js(`[${list('Merged')}.open, document.activeElement === ${list('Merged')}.firstChild]`), [true, true]);
+    for (const name of LISTS) await page.js(`${list(name)}.firstChild.click()`);
+    await page.wait(`!document.querySelector('.rest .row')`);
+    github.change({merged: merged(502), tasks: [], runs: [], results: []});
+    await later(page, 1);
+    await page.wait(`${list('Runs')}.firstChild.textContent === 'Runs'`);
+    await page.press('Merged (500)');
+    await first('Change 502');
+    await page.press('Runs');
+    await page.says('No runs yet.');
+    // Another view and back: each list is closed again, and makes nothing.
+    await tab(page, 'report');
+    await tab(page, 'work');
+    assert.equal(await page.js(`document.querySelectorAll('.rest > details[open], .rest .row').length`), 0);
+    assert.deepEqual(page.errors, []);
+  });
+
+  it('the Enter key opens a list on the work view, which has its rows then', async t => {
+    const merged = [{number: 1, title: 'A change', when: stamp(), url: 'https://github.com/me/app/pull/1'}];
+    const page = await signed(t, {github: new GitHub(state({merged}))});
+    await tab(page, 'work');
+    await page.wait(`!!document.querySelector('.rest summary')`);
+    await page.js(`[...document.querySelectorAll('.rest summary')].find(s => s.textContent === 'Merged (1)').focus()`);
+    for (const type of ['keyDown', 'keyUp']) await page.call('Input.dispatchKeyEvent', {type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, ...(type === 'keyDown' && {text: '\r'})});
+    await page.wait(`document.querySelectorAll('.rest .row').length === 1`);
     assert.deepEqual(page.errors, []);
   });
 
@@ -821,6 +886,71 @@ function cardCases() {
     assert.equal(asked.do, 'restless');
   });
 
+  const open_tasks = [{number: 5, title: 'The list', state: 'ready-for-agent', url: ''}, {number: 6, title: 'The map', state: 'blocked', url: ''}];
+  const squad = [{id: 'builder', can: 'code', does: 'Build.'}, {id: 'reviewer', can: 'review', does: 'Decide.'}];
+  const form = async (page, label, value) => page.js(`{const e = [...document.querySelectorAll('.pan label')].find(l => l.textContent.startsWith(${JSON.stringify(label)})).querySelector('select, input');
+    if (e.type === 'checkbox') e.checked = ${JSON.stringify(value)}; else e.value = ${JSON.stringify(value)}; e.dispatchEvent(new Event('change', {bubbles: true}));}`);
+  const forms = page => page.js(`[...document.querySelectorAll('.pan')].map(p => p.textContent).join()`);
+
+  it('the form of restless sends a squad to one task, or lets it stay', async t => {
+    const one = await cards(t, night(), {teams: [], tasks: open_tasks});
+    await one.press('Nightly restless');
+    assert.ok((await forms(one)).includes('#5 The list') && !(await forms(one)).includes('The map'), 'only a task that can be taken');
+    await form(one, 'What it works on', '5');
+    assert.ok(!(await forms(one)).includes('What goes first'));
+    await one.press('Start restless run');
+    const {until, ...asked} = await sent(one);
+    assert.ok(Date.parse(until) > Date.now());
+    assert.deepEqual(asked, {do: 'restless-task', constellation: 'nightly', task: 5});
+    const stays = await cards(t, night(), {teams: [], tasks: open_tasks});
+    await stays.press('Nightly restless');
+    await form(stays, 'Stay until', true);
+    await stays.press('Start restless run');
+    const {until: end, ...stay} = await sent(stays);
+    assert.deepEqual(stay, {do: 'restless-stay', constellation: 'nightly', prefer: null});
+  });
+
+  it('a computer with an older pulsar is offered no new way to start, and the page says to update', async t => {
+    const page = await cards(t, night(), {tasks: open_tasks, crew: squad});
+    await page.press('Nightly restless');
+    assert.ok((await forms(page)).includes('Update Pulsar'));
+    assert.ok(!(await forms(page)).includes('What it works on'));
+    assert.ok(!(await page.text()).includes('Put a team together'));
+  });
+
+  it('a team is put together for one task, says when it has no reviewer, and has its own stop', async t => {
+    const page = await cards(t, night(), {teams: [], tasks: open_tasks, crew: squad});
+    await page.press('Put a team together');
+    await form(page, 'Builder', true);
+    assert.ok((await forms(page)).includes('no reviewer'));
+    await form(page, 'Task', '5');
+    await page.press('Start the team');
+    const {until, ...asked} = await sent(page);
+    assert.deepEqual(asked, {do: 'team', agents: ['builder'], task: 5});
+    const running = await cards(t, night(), {teams: [{id: 'team-b', agents: ['builder', 'reviewer'], running: busy({task: 5, restless_until: later_on()})}], crew: squad});
+    for (const words of ['Team-B', 'Builder, Reviewer', 'For task #5 alone']) await running.says(words);
+    await running.press('Stop Team-B');
+    assert.deepEqual(await sent(running), {do: 'copy-stop', constellation: 'team-b', started: '2026-12-27T05:00:00Z', undo: false});
+    await running.wait(`(c => c.textContent.includes('Stops after') && !c.querySelector('button.halt'))(document.querySelector('.team'))`);
+  });
+
+  it('one form is open at a time, so that the task of a team never becomes the task of a squad', async t => {
+    const page = await cards(t, night(), {teams: [], tasks: open_tasks, crew: squad});
+    await page.press('Nightly restless');
+    await page.press('Put a team together');
+    assert.ok(!(await forms(page)).includes('What it works on'), 'the form of restless is closed');
+    await page.press('Nightly restless');
+    assert.ok(!(await forms(page)).includes('Choose one task'), 'the form of a team is closed');
+    await page.press('Put a team together');
+    await form(page, 'Builder', true);
+    await form(page, 'Task', '5');
+    await page.press('Start the team');
+    await page.press('Nightly restless');
+    await page.press('Start restless run');
+    const [, second] = await sentAll(page, 2);
+    assert.equal(second.do, 'restless');
+  });
+
   it('a card says when it runs, and leaves out what an older state does not have', async t => {
     const task = {number: 1, title: 'x', state: 'ready-for-agent', url: ''}, crew = [{id: 'builder', can: 'code', does: 'Build.'}];
     const full = night({next: '2027-01-02T22:30:00Z', last: {ended: '2026-12-26T12:00:00Z', outcome: 'failed', line: 'The login had ended.'}, today: {sessions: 4, merged: 1}});
@@ -905,7 +1035,8 @@ function cardCases() {
     await page.wait(`!!document.querySelector('nav')`);
     for (const name of SCREENS) {
       await tab(page, name);
-      await page.js(`document.querySelectorAll('main details:not(.more)').forEach(d => { d.open = true; }); new Promise(done => setTimeout(done, 1000))`);
+      await openAll(page, 'main details:not(.more)');
+      await page.js('new Promise(done => setTimeout(done, 1000))');
       await check(page, `${name} at ${width}`);
     }
     assert.deepEqual(page.errors, []);
@@ -967,6 +1098,61 @@ function cardCases() {
     await tab(page, 'work/2');
     await enter('.mile .more summary');
     await page.wait(`document.querySelector('.mile .more').open`);
+  });
+  // What is wrong with an open form: a part that leaves the screen, has no name or is faint, and buttons on two lines.
+  const unread = (page, width) => page.js(`{const light = rgb => rgb.match(/[0-9.]+/g).slice(0, 3).map(v => v / 255).map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+    const ratio = (a, b) => (Math.max(light(a), light(b)) + 0.05) / (Math.min(light(a), light(b)) + 0.05);
+    const behind = e => { while (e && getComputedStyle(e).backgroundColor === 'rgba(0, 0, 0, 0)') e = e.parentElement; return getComputedStyle(e ?? document.body).backgroundColor; };
+    const name = e => (e.getAttribute('aria-label') || e.closest('label')?.textContent || e.textContent).trim();
+    const all = [...document.querySelectorAll('.pan, .pan *')].filter(e => e.getBoundingClientRect().width);
+    [...all.filter(e => e.getBoundingClientRect().left < -0.5 || e.getBoundingClientRect().right > ${width}.5).map(e => 'leaves the screen: ' + e.outerHTML.slice(0, 80)),
+     ...all.filter(e => e.matches('button, input, select') && !name(e)).map(e => 'no name: ' + e.outerHTML.slice(0, 80)),
+     ...all.filter(e => e.matches('button:not(:disabled), label, small, b, p') && !(ratio(getComputedStyle(e).color, behind(e)) >= 4.5)).map(e => 'too faint: ' + name(e).slice(0, 40)),
+     ...[...document.querySelectorAll('.pan .act')].filter(a => new Set([...a.children].map(e => Math.round(e.getBoundingClientRect().top))).size > 1).map(a => 'two lines: ' + a.textContent)];}`);
+  const key = async (page, name, code, text) => {
+    for (const type of ['keyDown', 'keyUp']) await page.call('Input.dispatchKeyEvent', {type, key: name, code: name === ' ' ? 'Space' : name, windowsVirtualKeyCode: code, ...(type === 'keyDown' && text && {text})});
+  };
+  // Go on with the Tab key to the control whose name starts like this.
+  const reach = async (page, words) => {
+    for (let i = 0; i < 80; i++) {
+      // The focus can be there already, as on the first box of a form that just opened.
+      if (await page.js(`(e => !!e && e !== document.body && (e.getAttribute('aria-label') || e.closest('label')?.textContent || e.textContent).trim().startsWith(${JSON.stringify(words)}))(document.activeElement)`)) return;
+      await key(page, 'Tab', 9);
+    }
+    assert.fail(`the Tab key never reaches “${words}”`);
+  };
+  it('the forms of restless and of a team read at 320 and at 1440 pixels, by day and by night, and start with the keyboard alone', async t => {
+    for (const width of [320, 1440]) for (const scheme of ['light', 'dark']) {
+      const page = await cards(t, night(), {teams: [], tasks: open_tasks, crew: squad}), where = `${scheme} at ${width}`;
+      await page.call('Emulation.setDeviceMetricsOverride', {width, height: 900, deviceScaleFactor: 1, mobile: width < 700});
+      await page.call('Emulation.setEmulatedMedia', {features: [{name: 'prefers-color-scheme', value: scheme}]});
+      await reach(page, 'Nightly restless');
+      await key(page, ' ', 32, ' ');
+      await page.wait(`!!document.querySelector('.pan')`);
+      assert.deepEqual(await unread(page, width), [], `the form of restless, ${where}`);
+      await reach(page, 'Put a team together');
+      await key(page, 'Enter', 13, '\r');
+      await page.wait(`document.body.innerText.includes('Choose one task')`);
+      assert.deepEqual(await unread(page, width), [], `the form of a team, ${where}`);
+      const onBox = `document.activeElement?.type === 'checkbox' && document.activeElement.closest('label').textContent === 'Builder'`;
+      assert.ok(await page.js(onBox), `the keyboard goes into the form of a team, ${where}`);
+      await reach(page, 'Cancel');
+      await key(page, 'Enter', 13, '\r');
+      await page.wait(`document.activeElement?.textContent === 'Put a team together'`);
+      await key(page, 'Enter', 13, '\r');
+      await page.wait(onBox);
+      await reach(page, 'Builder');
+      await key(page, ' ', 32, ' ');
+      await page.wait(`document.activeElement?.type === 'checkbox' ? document.activeElement.checked : !!document.querySelector('.pan input[type=checkbox]:checked')`);
+      // A closed list takes the option whose first letter is typed.
+      await reach(page, 'Task');
+      await key(page, '#', 51, '#');
+      await page.wait(`[...document.querySelectorAll('.pan select')].some(e => e.value === '5' && e.closest('label').textContent.startsWith('Task'))`);
+      await reach(page, 'Start the team');
+      await key(page, 'Enter', 13, '\r');
+      const {until, ...asked} = await sent(page);
+      assert.deepEqual(asked, {do: 'team', agents: ['builder'], task: 5}, where);
+    }
   });
 }
 

@@ -1,6 +1,6 @@
 //! What a question is about, which software says and no agent: `work`, `protected`, `fact` or `danger`. It is worked out
 //! again wherever it is used, from the question's words and GitHub's facts, and no comment and no session names it.
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::sync::LazyLock;
 
 use base::text::pattern;
@@ -8,7 +8,7 @@ use guard::role::touches;
 use regex::Regex;
 use serde::Serialize;
 
-use super::{Kind, Question, round};
+use super::{EFFECT_CHARS, Kind, OPTION_CHARS, OPTIONS_MOST, PARAGRAPH_CHARS, PARAGRAPHS_MOST, Question, TITLE_CHARS, round};
 use crate::data::Comment;
 use crate::{Asks, Policy};
 
@@ -22,9 +22,12 @@ pub enum Matter {
     Protected,
     /// It asks in free words for what the person knows.
     Fact,
-    /// Each other one.
+    /// Each other one, and a text with more in it than `pulsar ask` can write.
     Danger,
 }
+
+/// The most signs that `pulsar ask` can write in one question.
+const SIGNS_MOST: usize = TITLE_CHARS + PARAGRAPHS_MOST * PARAGRAPH_CHARS + OPTIONS_MOST * (OPTION_CHARS + EFFECT_CHARS);
 
 /// The first that fits. `comment` is the one that asks `question`, None where no comment does. `protected` has the paths that
 /// only the person changes. Where GitHub does not answer, it is `Danger`.
@@ -42,44 +45,84 @@ pub fn matter(
     match form {
         Some(Ok(true)) => Matter::Work,
         Some(Err(_)) => Matter::Danger,
-        _ if names_protected(question, protected) => Matter::Protected,
-        _ if question.kind == Kind::Text && question.options.is_empty() => Matter::Fact,
-        _ => Matter::Danger,
+        _ => match Words::of(question) {
+            None => Matter::Danger,
+            Some(words) if words.names(protected) => Matter::Protected,
+            Some(_) if question.kind == Kind::Text && question.options.is_empty() => Matter::Fact,
+            Some(_) => Matter::Danger,
+        },
     }
 }
 
-fn names_protected(question: &Question, protected: &[String]) -> bool {
-    let options = question.options.iter().flat_map(|option| [&option.text, &option.effect]);
-    let mut texts = [&question.title].into_iter().chain(&question.context).chain(options);
-    texts.any(|text| paths_in(text).iter().any(|path| protected.iter().any(|rule| reads_as(path, rule))))
+/// The words of a question that can be a name, each one time and in small letters. There are never more of them than a
+/// question of `pulsar ask` can hold, so the work to compare them has a limit, whoever wrote the text.
+struct Words(BTreeSet<String>);
+
+impl Words {
+    /// None when the words have more signs than `pulsar ask` can write. A comment in other words can be that long.
+    fn of(question: &Question) -> Option<Words> {
+        let options = question.options.iter().flat_map(|option| [&option.text, &option.effect]);
+        let texts = [&question.title].into_iter().chain(&question.context).chain(options);
+        let (mut all, mut signs) = (BTreeSet::new(), 0);
+        for word in texts.flat_map(|text| words_in(text)) {
+            let length = word.chars().count();
+            if all.insert(word) {
+                signs += length;
+            }
+            if signs > SIGNS_MOST {
+                return None;
+            }
+        }
+        Some(Words(all))
+    }
+
+    /// Whether one of them reads as a protected path, a file of it, or a folder above it.
+    fn names(&self, protected: &[String]) -> bool {
+        // As `touches` reads two letters that differ in their case only.
+        let folded = |text: &str| text.to_uppercase().to_lowercase();
+        // A word reads as a path only where one part of it is a part of that path, or its file name without the end. Most
+        // words share none, and are not compared with each path.
+        let mut parts = HashSet::new();
+        for rule in protected {
+            let rule = folded(&rule.to_lowercase());
+            parts.extend(rule.split('/').map(String::from));
+            parts.extend(stem(rule.trim_end_matches('/')).rsplit('/').next().map(String::from));
+        }
+        let paths: BTreeSet<String> = self.0.iter().flat_map(|word| readings(word)).filter_map(tidy).collect();
+        let near = paths.iter().filter(|path| folded(path).split('/').any(|part| parts.contains(part)));
+        near.into_iter().any(|path| protected.iter().any(|rule| reads_as(path, rule)))
+    }
 }
 
-/// The words of a text that can be a path, in small letters and with no `.` or `..` in them.
-fn paths_in(text: &str) -> BTreeSet<String> {
+/// The words of a text that have a name in them, not marks alone.
+fn words_in(text: &str) -> Vec<String> {
     static UNSEEN: LazyLock<Regex> = LazyLock::new(|| pattern(r"[\p{Cf}\p{Default_Ignorable_Code_Point}]"));
     static BETWEEN: LazyLock<Regex> = LazyLock::new(|| pattern(r#"[\s\p{Cc},;:!?()\[\]{}<>"'`*|=#“”‘’«»…‒–—―]+"#));
     let seen = UNSEEN.replace_all(text, "").to_lowercase().replace(['\\', '／', '∕', '⁄'], "/").replace(['．', '․'], ".");
-    let tidy = |word: &str| {
-        let mut parts = Vec::new();
-        for part in word.split('/') {
-            match part {
-                "" | "." => {}
-                ".." => drop(parts.pop()),
-                part => parts.push(part),
-            }
+    BETWEEN.split(&seen).filter(|word| !word.trim_matches(MARKS).is_empty()).map(String::from).collect()
+}
+
+/// A word as a path, with no `.` or `..` in it. None when nothing is left.
+fn tidy(word: &str) -> Option<String> {
+    let word = word.trim_end_matches(['.', '-']);
+    let mut parts = Vec::new();
+    for part in word.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => drop(parts.pop()),
+            part => parts.push(part),
         }
-        // A `/` at the end says that it is a folder.
-        let folder = if word.ends_with('/') { "/" } else { "" };
-        (!parts.is_empty()).then(|| format!("{}{folder}", parts.join("/")))
-    };
-    BETWEEN.split(&seen).flat_map(readings).filter_map(|word| tidy(word.trim_end_matches(['.', '-']))).collect()
+    }
+    // A `/` at the end says that it is a folder.
+    let folder = if word.ends_with('/') { "/" } else { "" };
+    (!parts.is_empty()).then(|| format!("{}{folder}", parts.join("/")))
 }
 
 /// The signs at an end of a word that may mark it, on GitHub or in a sentence, or be a part of the name in it.
 const MARKS: [char; 5] = ['_', '~', '@', '.', '-'];
 
 /// A word without the marks around it, and with up to three of them on each side: `__init__.py` keeps its own, and
-/// `__paths.rs__` loses them. A word of marks alone is no name.
+/// `__paths.rs__` loses them.
 fn readings(word: &str) -> impl Iterator<Item = &str> {
     let name = word.trim_matches(MARKS);
     let from = word.len() - word.trim_start_matches(MARKS).len();
@@ -87,13 +130,14 @@ fn readings(word: &str) -> impl Iterator<Item = &str> {
     // Each mark is one byte, so each of these places is between two signs.
     let starts = from - from.min(3)..=from;
     let ends = to..=word.len().min(to + 3);
-    let all = starts.flat_map(move |start| ends.clone().map(move |end| &word[start..end]));
-    all.filter(move |_| !name.is_empty())
+    starts.flat_map(move |start| ends.clone().map(move |end| &word[start..end]))
 }
 
 /// Whether a person would read this word as the protected `rule`, a file of it, or a folder above it. A word with no `.` and no
 /// `/` is a word of the language, such as "release" or "docs", and names nothing.
 fn reads_as(path: &str, rule: &str) -> bool {
+    #[cfg(test)]
+    COMPARED.with(|count| count.set(count.get() + 1));
     if !path.contains(['.', '/']) {
         // A name such as `claude_code` is no word of the language: it is the file without its end.
         return path.contains('_') && stem(rule).rsplit('/').next() == Some(path);
@@ -118,6 +162,12 @@ fn stem(path: &str) -> String {
 }
 
 #[cfg(test)]
+thread_local! {
+    /// The pairs of a word and a protected path that this test compared. A count holds the work, and no clock.
+    static COMPARED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
 mod tests {
     use std::cell::Cell;
 
@@ -127,7 +177,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::super::round::tests::{Hub, comment, said, sha};
-    use super::super::{Choice, PARAGRAPHS_MOST};
+    use super::super::{Choice, EFFECT_CHARS, OPTION_CHARS, OPTIONS_MOST, PARAGRAPH_CHARS, PARAGRAPHS_MOST, TITLE_CHARS};
     use super::*;
     use crate::data::{self, Issue};
     use crate::trust::sample;
@@ -172,6 +222,10 @@ mod tests {
 
     fn agents(body: String) -> Comment {
         read(comment("pulsar-x[bot]", 7, body))
+    }
+
+    fn names_protected(question: &Question, protected: &[String]) -> bool {
+        Words::of(question).is_some_and(|words| words.names(protected))
     }
 
     /// The kind of what a comment asks, or of `question` where the comment has no form.
@@ -351,6 +405,56 @@ mod tests {
             assert_eq!(asking(&Down, &free(&row)), Matter::Fact);
             assert!(began.elapsed().as_secs() < 1, "{:?}", &row[..8]);
         }
+    }
+
+    /// The kind of a question in free words, and how many pairs it took.
+    fn counted(question: &Question) -> (Matter, usize) {
+        COMPARED.set(0);
+        let kind = asking(&Down, question);
+        (kind, COMPARED.get())
+    }
+
+    /// Words with a mark around them, each with another number, up to `signs`.
+    fn marked(signs: usize) -> String {
+        let words: Vec<String> = (0..signs / 10).map(|n| format!("___{n}.a___")).collect();
+        words.join(" ").chars().take(signs).collect()
+    }
+
+    #[test]
+    fn a_text_that_is_longer_than_a_question_is_compared_with_nothing() {
+        let long = marked(60_000);
+        for text in [long.clone(), long.replace(' ', ","), format!("paths.rs {long}"), "a/".repeat(30_000)] {
+            assert_eq!(counted(&free(&text)), (Matter::Danger, 0), "{:?}", &text[..20]);
+        }
+    }
+
+    #[test]
+    fn the_longest_question_that_can_be_asked_keeps_its_kind() {
+        // Each part is as long as `pulsar ask` takes it, and no word in it is the same as another.
+        let mut next = 0..;
+        let mut text = |signs: usize| {
+            let mut out = String::new();
+            while out.len() < signs {
+                out += &format!("w{},", next.next().expect("a number"));
+            }
+            out.truncate(signs);
+            out
+        };
+        let option = |text: &mut dyn FnMut(usize) -> String| Choice { text: text(OPTION_CHARS), effect: text(EFFECT_CHARS) };
+        let mut long = Question::free("May I go on?", Vec::new());
+        long.title = text(TITLE_CHARS);
+        long.context = (0..PARAGRAPHS_MOST).map(|_| text(PARAGRAPH_CHARS)).collect();
+        long.options = (0..OPTIONS_MOST).map(|_| option(&mut text)).collect();
+        assert_eq!(counted(&long).0, Matter::Danger);
+        long.context[0].replace_range(..10, "paths.rs, ");
+        assert_eq!(counted(&long).0, Matter::Protected);
+    }
+
+    /// A word that shares no part with a protected path cannot read as one, whatever marks are around it.
+    #[test]
+    fn a_word_with_no_part_of_a_protected_path_is_compared_with_nothing() {
+        let text: Vec<String> = (0..400).map(|n| format!("___{n}.a___")).collect();
+        assert_eq!(counted(&free(&text.join(" "))), (Matter::Fact, 0));
     }
 
     #[test]

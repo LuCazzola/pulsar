@@ -5,15 +5,15 @@ use base::{Computer, Result, Routine, fail, routines};
 use crate::passes;
 use crate::spend::{Budget, Ledger};
 
-/// Refuse a team that would start no session: the day's money is spent, or a usage limit holds.
-pub(super) fn limits(computer: &Computer, routine: &Routine) -> Result<()> {
+/// Refuse a run that would start no session: the day's money is spent, or a usage limit holds.
+pub(super) fn limits(computer: &Computer, routine: &Routine, none: &str) -> Result<()> {
     let repo = routine.repo();
     let config = Clone::open(computer, repo, routine.text("url"))?.config()?.unwrap_or_default();
     if let Err(why) = Budget::of(&config)?.allows(&Ledger::of(computer, repo), None) {
-        return fail(format!("no team starts: {why}"));
+        return fail(format!("{none} starts: {why}"));
     }
     if let Some(until) = passes::held(computer, routine)? {
-        return fail(format!("no team starts: {}", passes::Over::Limited(until)));
+        return fail(format!("{none} starts: {}", passes::Over::Limited(until)));
     }
     Ok(())
 }

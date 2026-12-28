@@ -58,6 +58,26 @@ impl<'a> Seen<'a> {
         Ok(Seen { gh, policy, clone })
     }
 
+    fn fit(&self, task: u64) -> Result<()> {
+        let seen = self;
+        let issue = seen.issue(task)?;
+        if issue.pull_request.is_some() {
+            return fail(format!("#{task} is a pull request: name the issue that it is for"));
+        }
+        if issue.state == "closed" {
+            return fail(format!("#{task} is closed: open it again on GitHub, or name another one"));
+        }
+        if !seen.policy.trusts(issue.user.as_ref()) {
+            return fail(format!(
+                "#{task} is a stranger's, so no agent works on it: open an issue of your own that says what you want done, and name that one"
+            ));
+        }
+        if seen.is(&issue, "ready-for-human")? {
+            return fail(format!("#{task} waits for your answer: answer the question on the issue first, then start again"));
+        }
+        Ok(())
+    }
+
     fn issue(&self, task: u64) -> Result<Issue> {
         self.gh.get(&format!("/issues/{task}"))
     }
@@ -83,26 +103,18 @@ fn task_of(branch: &str) -> Option<u64> {
     name.split(|sign: char| !sign.is_ascii_digit()).next()?.parse().ok()
 }
 
+/// Refuse what is no open task of a trusted person, or waits for the person.
+pub(super) fn is_fit(computer: &Computer, routine: &Routine, task: u64) -> Result<()> {
+    let clone = Clone::open(computer, routine.repo(), routine.text("url"))?;
+    Seen::of(computer, &clone)?.fit(task)
+}
+
 /// Refuse a task that the run could not work on. Each refusal says what to do.
 pub(super) fn may_start(computer: &Computer, routine: &Routine, task: u64) -> Result<()> {
     let (repo, url) = (routine.repo(), routine.text("url"));
     let clone = Clone::open(computer, repo, url)?;
     let seen = Seen::of(computer, &clone)?;
-    let issue = seen.issue(task)?;
-    if issue.pull_request.is_some() {
-        return fail(format!("#{task} is a pull request: name the issue that it is for"));
-    }
-    if issue.state == "closed" {
-        return fail(format!("#{task} is closed: open it again on GitHub, or name another one"));
-    }
-    if !seen.policy.trusts(issue.user.as_ref()) {
-        return fail(format!(
-            "#{task} is a stranger's, so no agent works on it: open an issue of your own that says what you want done, and name that one"
-        ));
-    }
-    if seen.is(&issue, "ready-for-human")? {
-        return fail(format!("#{task} waits for your answer: answer the question on the issue first, then start again"));
-    }
+    seen.fit(task)?;
 
     // Another squad: one of its agents holds the task or its pull request now, or has a branch with work for it.
     let members: Vec<String> = routine.names("agents").iter().map(|member| slug(agent_in(member))).collect();

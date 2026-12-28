@@ -1,7 +1,7 @@
 // The page's life: signing in, the password, reading the state, holding and sending requests, and drawing.
 import {h, show} from './dom.js';
 import {connect, counts, release} from './github.js';
-import {ahead, cap, copiesOf, cut, date, HOLD, IDLE, join, MERGE, moment, morning, named, opposite, pendingSwitch, preferred, proper, pull, read, reply, request, schedule, settle, slot, sum, switchKey, timer} from './logic.js';
+import {ahead, cap, copiesOf, cut, date, HOLD, IDLE, join, MERGE, moment, morning, named, opposite, pendingSwitch, preferred, proper, pull, read, reply, request, schedule, settle, slot, sum, switchKey, takable, timer} from './logic.js';
 import {tend} from './media.js';
 import {space} from './sky.js';
 import * as vault from './vault.js';
@@ -16,7 +16,7 @@ const params = new URLSearchParams(location.search), root = document.getElementB
 const nobody = () => ({client: null, sealed: '', fresh: null, key: null, ends: '', state: null, parts: [], answered: [], mine: {}, refused: [], newcomers: [], repo: '', wanted: '', places: {}, repos: [], waiting: [], merging: [], sent: [],
   looked: 0, unread: [], release: '', trouble: '', busy: false, sure: false, copied: false, lost: 0});
 // What is open on the screen of one project.
-const closed = () => ({cur: 0, write: null, pick: null, agent: null, rest: null, closing: null, date: null, order: null, sure: false, made: null, draft: [], until: '', prefer: '', about: null, undoing: null, job: null});
+const closed = () => ({cur: 0, write: null, pick: null, agent: null, rest: null, closing: null, date: null, order: null, sure: false, made: null, draft: [], until: '', prefer: '', task: '', stay: false, team: null, about: null, undoing: null, job: null, folds: []});
 const app = {
   ...nobody(), phase: 'load', said: '', demo: params.has('demo'), width: 320, route: {tab: 'now', rest: []}, ui: {...closed(), text: {}},
   // Pages of one origin share the browser's storage. These addresses often hold other pages too, so nothing is kept there.
@@ -265,6 +265,7 @@ setInterval(idle, 5e3);
 // --- What the person can do.
 const act = app.act = {
   redo: to => draw(to),
+  fold(name, open) { app.ui.folds = app.ui.folds.filter(x => x !== name).concat(open ? name : []); draw(); },
   start() { app.client.start(); },
   go(to) { location.hash = to; },
   retry() { app.looked = 0; app.phase = 'load'; draw(); if (app.client) poll(); else retry?.(); },
@@ -383,8 +384,16 @@ const act = app.act = {
   },
   restless(c) {
     const until = new Date(app.ui.until).toISOString(); app.ui.rest = null;
-    ask('restless', {constellation: c.id, until, prefer: Number(app.ui.prefer) || app.ui.prefer || null}, `${proper(c.id)} is restless until ${moment(until)}`, {at: c.at, moves: [switchKey('restless', c), switchKey('top', c)], to: true});
+    const can = app.state.computers.find(m => m.at === c.at)?.can, task = can && takable(app.state.tasks).some(t => String(t.number) === app.ui.task) ? Number(app.ui.task) : 0;
+    const how = {at: c.at, moves: [switchKey('restless', c), switchKey('top', c)], to: true}, prefer = Number(app.ui.prefer) || app.ui.prefer || null;
+    if (task) ask('restless-task', {constellation: c.id, task, until}, `${proper(c.id)} starts on #${task}`, how);
+    else ask(can && app.ui.stay ? 'restless-stay' : 'restless', {constellation: c.id, until, prefer}, `${proper(c.id)} is restless until ${moment(until)}`, how);
   },
+  team(m, agents, task) {
+    const until = new Date(app.ui.until).toISOString(); app.ui.team = null;
+    ask('team', {agents, task, until}, `A team starts on #${task}`, {at: m.at});
+  },
+  stopTeam: t => ask('copy-stop', {constellation: t.id, started: t.running.run, undo: false}, `${proper(t.id)} stops after this session`, {at: t.at}),
   // One more like the first: its end and what goes first. A run with no end gets the one that the form proposes.
   another(c) {
     const all = copiesOf(c), end = Date.parse(all[0].running.restless_until), until = new Date(end > Date.now() ? end : morning()).toISOString();
@@ -478,7 +487,8 @@ const act = app.act = {
 addEventListener('hashchange', () => {
   const came = pulsarSignIn();  // the code was scanned while the page was open
   if (came && !app.demo && window.top === window.self) { if (app.client) { save(); flush(); } return scanned(came); }
-  app.ui.write = app.ui.pick = app.ui.closing = app.ui.date = null; if (location.hash.includes('/')) scrollTo(0, 0); draw(location.hash.includes('/') ? 'h2' : '');
+  app.ui.write = app.ui.pick = app.ui.closing = app.ui.date = null; app.ui.folds = [];  // a list is closed when the person comes back, so it makes no rows
+  if (location.hash.includes('/')) scrollTo(0, 0); draw(location.hash.includes('/') ? 'h2' : '');
 });
 addEventListener('resize', () => draw());
 addEventListener('online', () => { if (app.client) poll(); });

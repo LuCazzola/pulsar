@@ -71,6 +71,10 @@ fn needs_github(act: &Act) -> bool {
         | Act::MilestoneWay { .. }
         | Act::TakeBack { .. }
         | Act::TalkCreate { .. }
+        // A start for one task, or one that stays, is looked at before it begins.
+        | Act::RestlessStay { .. }
+        | Act::RestlessTask { .. }
+        | Act::Team { .. }
         | Act::AdviceBack { .. } => true,
         // A text of `tell` is of this computer alone, and an order is on GitHub.
         Act::LineBack { line } => line.starts_with('o'),

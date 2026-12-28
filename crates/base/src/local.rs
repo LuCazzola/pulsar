@@ -40,6 +40,8 @@ pub struct Local {
     pub constellations: BTreeMap<String, OfConstellation>,
     /// How many of one constellation run at once at most.
     pub copies: Option<u64>,
+    /// How many teams of the supervisor run at once at most.
+    pub supervisor_teams: Option<u64>,
     pub messages: Messages,
 }
 
@@ -77,11 +79,13 @@ pub fn read(computer: &Computer, repo: &str) -> Result<Local> {
         let fault = table.iter().find_map(|(key, value)| problem(keys, key, value));
         fault.map_or(Ok(()), |fault| Err(Fault::at(&path, format!("[{place}] {fault}"))))
     };
-    if let Some(kind) = given.keys().find(|kind| !["agents", "constellations", "copies", "messages"].contains(&kind.as_str())) {
+    if let Some(kind) =
+        given.keys().find(|kind| !["agents", "constellations", "copies", "messages", "supervisor_teams"].contains(&kind.as_str()))
+    {
         return Err(Fault::at(
             &path,
             format!(
-                "`{kind}` cannot be set on one machine. It holds `copies`, [messages], [agents.<name>] and [constellations.<name>] only; \
+                "`{kind}` cannot be set on one machine. It holds `copies`, `supervisor_teams`, [messages], [agents.<name>] and [constellations.<name>] only; \
                  any other setting is the repository's, in .skills/pulsar/config.toml"
             ),
         ));
@@ -90,6 +94,10 @@ pub fn read(computer: &Computer, repo: &str) -> Result<Local> {
     if let Some(value) = given.get("copies") {
         let number = value.as_u64().filter(|number| *number >= 1);
         out.copies = Some(number.ok_or_else(|| Fault::at(&path, format!("`copies` is a whole number, 1 or more, not {value}")))?);
+    }
+    if let Some(value) = given.get("supervisor_teams") {
+        let wrong = || Fault::at(&path, format!("`supervisor_teams` is a whole number, 0 or more, not {value}"));
+        out.supervisor_teams = Some(value.as_u64().ok_or_else(wrong)?);
     }
     if let Some(value) = given.get("messages") {
         let wrong = || Fault::at(&path, "[messages] holds `on = true` or `on = false`, and `quiet = \"22:00-07:00\"`, and nothing else");
