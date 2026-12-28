@@ -286,7 +286,9 @@ fn the_budget_of_a_timers_start_holds_over_all_its_runs() {
 fn the_budget_of_a_run_holds_after_an_update_of_the_program() {
     let world = costly("");
     let session = json!({"report": "Did it.", "cost": 0.4, "sleep": 1.1});
-    world.plays("zoe", json!([held(&world, "Did it."), session, session, session, idle()]));
+    let mut first = held(&world, "Did it.");
+    first["cost"] = 0.4.into();
+    world.plays("zoe", json!([first, session, session, session, idle()]));
     let installed = world.pulsar(&["install"]);
     assert_eq!(installed.code, Some(0), "{installed:?}");
     let run = world.start_installed(&["restless", "squad", "--hours", "1"]);
@@ -296,9 +298,8 @@ fn the_budget_of_a_run_holds_after_an_update_of_the_program() {
     world.write("go", "");
     let ran = run.end();
     assert!(world.path("new").exists(), "the new program never started: {ran:?}");
-    // The held session tells no cost of its own, so three more are the limit.
-    assert!(summaries_of(&world).contains("this run reached its budget"), "{}", summaries_of(&world));
-    assert!(world.sessions().len() <= 4, "{}: {ran:?}", world.sessions().len());
+    assert_eq!(world.sessions().len(), 3, "{ran:?}");
+    assert!(summaries_of(&world).contains(SPENT), "{}", summaries_of(&world));
 }
 
 /// The planner puts a task on a line with its label, so the label is there before the planner works.
