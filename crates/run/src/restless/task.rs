@@ -6,7 +6,7 @@ use base::repository::Clone;
 use base::routines::agent_in;
 use base::runs;
 use base::text::slug;
-use base::{Computer, Result, Routine, consent, fail};
+use base::{Computer, Result, Routine, consent, copies, fail};
 use desk::hands::Hands;
 use desk::locks::{Locks, Name};
 use github::data::{Issue, Pull};
@@ -202,7 +202,8 @@ pub(super) fn look(computer: &Computer, clone: &Clone, routine: &Routine, task: 
 }
 
 /// The task, how the run ended, and what its passes cost, on one line. An update keeps `since`, so the cost is the whole run's.
-pub(super) fn line(computer: &Computer, id: &str, task: u64, since: &str, why: &str) -> String {
+pub(super) fn line(computer: &Computer, routine: &Routine, task: u64, since: &str, why: &str) -> String {
+    let id = routine.id();
     let (mut usd, mut untold) = (0.0, 0);
     for record in runs::of(computer, id).iter().filter_map(|run| runs::record(run).ok().flatten()) {
         if record.text("started") < since {
@@ -213,5 +214,13 @@ pub(super) fn line(computer: &Computer, id: &str, task: u64, since: &str, why: &
         usd += record.table().get("cost_usd").and_then(Value::as_f64).unwrap_or_default();
     }
     let more = if untold > 0 { format!(", and {untold} of its sessions told no cost") } else { String::new() };
-    format!("the restless run for task #{task} ended: {why}. It cost ${:.2}{more}", runs::cents(usd))
+    let who = if copies::is_team(routine) {
+        let names: Vec<String> = routine.names("agents");
+        let letter = format!("-{}", routine.copy().unwrap_or_default());
+        let agents: Vec<&str> = names.iter().map(|name| name.strip_suffix(&letter).unwrap_or(name)).collect();
+        format!("the team {} ({}) for task #{task}", routine.constellation().unwrap_or_default(), agents.join(", "))
+    } else {
+        format!("the restless run for task #{task}")
+    };
+    format!("{who} ended: {why}. It cost ${:.2}{more}", runs::cents(usd))
 }

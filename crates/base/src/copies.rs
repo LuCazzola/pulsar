@@ -3,12 +3,17 @@
 //! A copy is there only as long as the restless run that a person started for it. It has a note, and routines that are
 //! rebuilt from those of the original at each sync, with no timer. So it has the rights and the settings of its original
 //! from one source, and its names give it its own locks, branches and history.
+//!
+//! A team is made the same way out of single agents: `team-b` with the agents `scientist-b` and `builder-b`. Its note names
+//! them, so no constellation is its original.
 use std::fs::File;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
 use crate::lines::Line;
+use crate::repository::COLLECT;
 use crate::routines::{self, Routine, agent_in};
 use crate::runs::Process;
 use crate::text::slug;
@@ -22,6 +27,9 @@ struct Note {
     /// The name of the original constellation.
     constellation: String,
     letter: char,
+    /// The agents of a team, in the order that the person named. Empty for a copy of a constellation.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    team: Vec<String>,
     /// The process of its run. An update keeps it, and gives the lock back for a moment.
     #[serde(flatten)]
     process: Option<Process>,
@@ -31,6 +39,14 @@ struct Note {
 pub struct Begun {
     pub routine: Routine,
     pub lock: File,
+}
+
+/// The name that each team has in place of a constellation's: `team-b`, and `demo-team` counts what all of them cost.
+const TEAM: &str = "team";
+
+/// Whether a routine is that of a team.
+pub fn is_team(routine: &Routine) -> bool {
+    routine.0.get(TEAM).and_then(serde_json::Value::as_bool).unwrap_or(false)
 }
 
 fn folder(computer: &Computer, repo: &str) -> PathBuf {
@@ -85,8 +101,61 @@ pub fn ended(computer: &Computer, original: &Routine) -> Vec<Routine> {
     ('b'..='z').filter_map(gone).collect()
 }
 
+/// An agent's routine under the name it has in the copy or team with this letter.
+fn renamed_copy(repo: &str, routine: &Routine, key: &str, name: &str, letter: char) -> Routine {
+    let mut table = routine.0.clone();
+    let new = format!("{name}-{letter}");
+    table.insert("id".into(), id(repo, &new).into());
+    table.insert(key.into(), new.into());
+    table.insert("of".into(), name.into());
+    table.insert("copy".into(), letter.to_string().into());
+    table.insert("schedule".into(), "".into());
+    Routine(table)
+}
+
+/// The constellation of a team, which no file makes. The agents go round in the named order while one finds work.
+fn team_whole(repo: &str, url: &str, letter: char, agents: &[String]) -> Routine {
+    let members: Vec<String> = agents.iter().map(|name| format!("{name}-{letter}")).collect();
+    let name = format!("{TEAM}-{letter}");
+    let whole = json!({
+        "id": id(repo, &name), "repo": repo, "url": url, "constellation": name, "of": TEAM, "copy": letter.to_string(),
+        "description": format!("A team of {}", agents.join(", ")), "agents": members, "loop": members, "max_rounds": 3,
+        "target": COLLECT, "runs": 1, "prefer": [], "schedule": "", TEAM: true,
+    });
+    let Value::Object(table) = whole else { return Routine::default() };
+    Routine(table)
+}
+
+/// The routines of a team. Empty when one of its agents is gone.
+fn made_team(computer: &Computer, repo: &str, note: &Note) -> Vec<Routine> {
+    let (mut all, mut url) = (Vec::new(), String::new());
+    for name in &note.team {
+        let Ok(agent) = routines::load(computer, &id(repo, name)) else { return Vec::new() };
+        url = agent.text("url").to_string();
+        all.push(renamed_copy(repo, &agent, "agent", name, note.letter));
+    }
+    all.insert(0, team_whole(repo, &url, note.letter, &note.team));
+    all
+}
+
+/// The teams that ran here and are gone, as routines by which their history is read.
+pub fn ended_teams(computer: &Computer, repo: &str) -> Vec<Routine> {
+    if routines::path_of(computer, &id(repo, TEAM)).exists() {
+        return Vec::new();
+    }
+    let gone = |letter: char| {
+        let id = id(repo, &format!("{TEAM}-{letter}"));
+        let is_gone = !routines::path_of(computer, &id).exists() && runs::folder(computer, &id).is_dir();
+        is_gone.then(|| team_whole(repo, "", letter, &[]))
+    };
+    ('b'..='z').filter_map(gone).collect()
+}
+
 /// The routines of a copy, made out of those of its original. Empty when the original is gone.
 fn made(computer: &Computer, repo: &str, note: &Note) -> Vec<Routine> {
+    if !note.team.is_empty() {
+        return made_team(computer, repo, note);
+    }
     let Ok(original) = routines::load(computer, &id(repo, &note.constellation)) else { return Vec::new() };
     let Some(constellation) = original.constellation().map(str::to_string) else { return Vec::new() };
     let letter = note.letter;
@@ -94,16 +163,7 @@ fn made(computer: &Computer, repo: &str, note: &Note) -> Vec<Routine> {
         let name = agent_in(member);
         format!("{name}-{letter}{}", &member[name.len()..])
     };
-    let copy = |routine: &Routine, key: &str, name: &str| {
-        let mut table = routine.0.clone();
-        let new = format!("{name}-{letter}");
-        table.insert("id".into(), id(repo, &new).into());
-        table.insert(key.into(), new.into());
-        table.insert("of".into(), name.into());
-        table.insert("copy".into(), letter.to_string().into());
-        table.insert("schedule".into(), "".into());
-        Routine(table)
-    };
+    let copy = |routine: &Routine, key: &str, name: &str| renamed_copy(repo, routine, key, name, letter);
     let mut whole = copy(&original, "constellation", &constellation);
     for key in ["agents", "first", "loop"] {
         if whole.0.contains_key(key) {
@@ -207,10 +267,13 @@ pub fn begin(computer: &Computer, original: &Routine) -> Result<Begun> {
         if names.into_iter().any(|one| routines::path_of(computer, &id(repo, &format!("{one}-{letter}"))).exists()) {
             continue;
         }
+        if notes(computer, repo).iter().any(|note| !note.team.is_empty() && note.letter == letter) {
+            continue;
+        }
         let Some(lock) = files::lock(computer, &format!("{}.lock", id(repo, &format!("{name}-{letter}"))), false)? else {
             continue;
         };
-        let note = Note { constellation: name.into(), letter, process: Process::this() };
+        let note = Note { constellation: name.into(), letter, team: Vec::new(), process: Process::this() };
         files::write_whole(&note_path(computer, repo, name, letter), &text::json(&note))?;
         let routine = write(computer, repo, &note)?.into_iter().next();
         let Some(routine) = routine else {
@@ -222,13 +285,68 @@ pub fn begin(computer: &Computer, original: &Routine) -> Result<Begun> {
     Err(Fault::new(format!("no letter is free for a copy of {name}")))
 }
 
-/// The run of a copy is over.
+/// Put these agents of the repository together for one run, under a letter that nobody else has.
+pub fn begin_team(computer: &Computer, repo: &str, agents: &[String]) -> Result<Begun> {
+    let there: Vec<String> = routines::of(computer, repo)
+        .iter()
+        .filter(|routine| routine.copy().is_none())
+        .filter_map(|routine| routine.agent().map(str::to_string))
+        .collect();
+    let listed = || if there.is_empty() { "none".to_string() } else { there.join(", ") };
+    if agents.is_empty() {
+        return fail(format!("a team needs an agent: name some of {}", listed()));
+    }
+    for (at, name) in agents.iter().enumerate() {
+        if !there.contains(name) {
+            return fail(format!("there is no agent {name:?} of '{repo}' on this computer, only {}", listed()));
+        }
+        if agents[..at].contains(name) {
+            return fail(format!("{name} is named twice: name each agent of the team once"));
+        }
+    }
+    let _alone = alone(computer, repo)?;
+    refresh_alone(computer, repo)?;
+    if routines::path_of(computer, &id(repo, TEAM)).exists() {
+        return fail(format!("'{TEAM}' is a name of yours in '{repo}', and a team takes it: rename that constellation or agent"));
+    }
+    let most = most(computer, repo)?;
+    let running = notes(computer, repo).iter().filter(|note| !note.team.is_empty()).count() as u64;
+    if running >= most {
+        return fail(format!(
+            "{most} teams run at once at most, so no further one starts. To change that, set `copies = <number>` at the top of {}",
+            local::path(computer, repo).display()
+        ));
+    }
+    let taken: Vec<Routine> = routines::of(computer, repo);
+    for letter in 'b'..='z' {
+        let name = format!("{TEAM}-{letter}");
+        let names = std::iter::once(TEAM).chain(agents.iter().map(String::as_str));
+        let is_taken = names.into_iter().any(|one| routines::path_of(computer, &id(repo, &format!("{one}-{letter}"))).exists())
+            || taken.iter().any(|routine| routine.copy() == Some(letter.to_string().as_str()))
+            || notes(computer, repo).iter().any(|note| note.letter == letter);
+        if is_taken {
+            continue;
+        }
+        let Some(lock) = files::lock(computer, &format!("{}.lock", id(repo, &name)), false)? else { continue };
+        let note = Note { constellation: TEAM.into(), letter, team: agents.to_vec(), process: Process::this() };
+        files::write_whole(&note_path(computer, repo, TEAM, letter), &text::json(&note))?;
+        let routine = write(computer, repo, &note)?.into_iter().next();
+        let Some(routine) = routine else {
+            take_away(computer, repo, &note)?;
+            return fail("an agent of the team is not there any more: run `pulsar sync`");
+        };
+        return Ok(Begun { routine, lock });
+    }
+    Err(Fault::new("no letter is free for a team"))
+}
+
+/// The run of a copy or a team is over.
 pub fn end(computer: &Computer, routine: &Routine) -> Result<()> {
     let repo = routine.repo();
     let Some(letter) = routine.copy().and_then(|letter| letter.chars().next()) else { return Ok(()) };
     let _alone = alone(computer, repo)?;
     let constellation = routine.original().to_string();
-    take_away(computer, repo, &Note { constellation, letter, process: None })
+    take_away(computer, repo, &Note { constellation, letter, team: Vec::new(), process: None })
 }
 
 /// The id of the original of the constellation with the id `id`, which counts what all its copies cost.

@@ -15,6 +15,7 @@ Arguments: $ARGUMENTS. First the constellation, then the hours (72 is fine), the
 - Match each milestone the user names to an open one (`gh api "repos/{owner}/{repo}/milestones?state=open" --jq '.[].title'`). Pass its exact title with `--prefer`, once for each. Say that it is a preference: the agents take other work when those have nothing ready.
 - A goal in free words goes in `--goal`.
 - When the user names one task alone, pass the number of its issue with `--task`, and no `--goal` or `--prefer`. The run takes no other task and ends with it.
+- When the user wants agents of their choice for one task, such as a scientist and a builder, give no constellation: `pulsar restless --team <agent>,<agent> --task <number> --hours <hours>`. Only agents of `pulsar list` join, in the named order. Say that the team is gone after the run, and that without a reviewer its pull request waits for another squad's reviewer.
 
 1. `pulsar list` must show the constellation. Otherwise run `pulsar sync .`. If it still is not there, its file is not on the default branch yet.
 2. Tell the user that the run uses the plan of their own sessions, so those may meet the limit. When the limit is spent, the run tries again after 5, 10, then every 15 minutes, and goes on where it stopped.

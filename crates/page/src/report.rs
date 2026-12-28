@@ -7,7 +7,7 @@ use std::sync::LazyLock;
 
 use base::routines::members;
 use base::text::{line_of, pattern, slug};
-use base::{Computer, Result, Routine, Table, runs, tables};
+use base::{Computer, Result, Routine, Table, copies, runs, tables};
 use github::Policy;
 use github::blocks::Said;
 use github::data::{Comment, Issue, Pull};
@@ -228,6 +228,8 @@ struct Part {
     agents: Vec<String>,
     /// None when it did not run.
     run: Option<Option<Table>>,
+    /// A team's line is the last record of its run: its name, its task, its end and its cost.
+    team: bool,
     states: Vec<End>,
     items: Vec<Value>,
 }
@@ -247,7 +249,7 @@ pub fn build(computer: &Computer, routines: &[Routine], work: &[Item], media: &[
         });
         let agents = agents.collect();
         let run = ran.last.iter().find(|(one, _)| *one == name).map(|(_, run)| run.clone());
-        parts.push(Part { name, agents, run, states: Vec::new(), items: Vec::new() });
+        parts.push(Part { name, agents, run, team: copies::is_team(routine), states: Vec::new(), items: Vec::new() });
     }
     parts.sort_by_key(|part| ran.last.iter().position(|(name, _)| *name == part.name).unwrap_or(usize::MAX));
     let of_task = |task: u64| media.iter().rev().map(|(_, kept)| kept).find(|kept| kept.item.task() == task);
@@ -270,6 +272,7 @@ pub fn build(computer: &Computer, routines: &[Routine], work: &[Item], media: &[
     let shown = parts.into_iter().filter(|part| part.run.is_some() || !part.items.is_empty());
     let told = |part: Part| {
         let line = match part.run {
+            Some(Some(run)) if part.team => line_of(tables::text(&run, "summary"), LINE),
             _ if !part.items.is_empty() => in_words(&part.states),
             Some(Some(run)) => run_line(&run, LINE),
             _ => "It runs now.".into(),
