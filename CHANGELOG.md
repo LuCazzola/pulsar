@@ -55,6 +55,7 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 
 **Fixed**
 
+- A squad that waits reads the open tasks once in each look. Before, a task that appeared at that moment could start a second session for nothing.
 - The runner's log says that GitHub refused a push only when git or GitHub said so. A push that had no time, had no end or could not start git now names that cause.
 - A constellation with `runs` above 1 stays at work between two runs of one start. Before, the page called it idle there, a Stop was refused, and a stop after a run could leave it shown at work.
 - A planner reads what another copy prefers as the wish of that copy, and no longer as an order for its own run. So a copy with `*fast`, `*any` or `*even` does not switch off your ranking in the others.

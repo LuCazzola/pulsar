@@ -1,3 +1,5 @@
 # The public keys of the owner, one a line: `ssh-ed25519 <base64> <comment>`. The build puts them into the program, and
 # `release/installer.sh` has the same lines. A release is taken only with a seal of one of them. Without a key, every release
 # is refused.
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMejuBTRUCha8mdn2cHNm2P/98/DSyihNwbX4dFxACY3 pulsar seal 1
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA58MLixgT6yEM9JuZTNetf1cysEi9WRjXdT/WU7zImt pulsar seal 2
