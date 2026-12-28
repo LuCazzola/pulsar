@@ -98,7 +98,7 @@ mark{background:var(--amber);color:var(--ink);border-radius:4px}
 .phones svg{display:block;width:100%;max-width:22rem}
 .letters{font:600 1.4rem ui-monospace,Menlo,Consolas,monospace;letter-spacing:.05em}
 .phones ul{list-style:none;padding:0;display:grid;gap:12px}
-.phones li{display:grid;gap:4px;border-top:1px solid var(--line);padding-top:12px}
+.phones li{display:grid;gap:10px;border-top:1px solid var(--line);padding-top:12px}
 .phones form{display:grid;gap:12px}
 
 @media(max-width:360px){
