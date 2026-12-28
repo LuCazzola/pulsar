@@ -278,22 +278,30 @@ pub fn ask(gh: &Gh, session: &Session, policy: impl FnOnce() -> Result<Policy>, 
     left_to_the_person(gh, number)
 }
 
-/// Ask for one more review round on a task, in pulsar's own words. With too few rounds on GitHub it asks nothing.
+/// Ask for one more review round on a task, in pulsar's own words. With too few rounds on GitHub it asks nothing, and
+/// neither after an answer with no send-back since.
 pub fn ask_for_a_round(gh: &Gh, session: &Session, policy: impl FnOnce() -> Result<Policy>, number: u64) -> Result<()> {
     let not_asked = |fault: Fault| fault.after(format!("could not ask on #{number}"));
     let policy = policy().map_err(not_asked)?;
-    let question = match round::written(gh, &policy, number).map_err(not_asked)? {
-        Ok(question) => question,
+    let written = match round::written(gh, &policy, number).map_err(not_asked)? {
+        Ok(written) => written,
         Err(why) => return fail(format!("nothing was asked: {why}")),
     };
     let comments = comments_of(gh, number).map_err(not_asked)?;
+    if written.is_answered(&policy, &comments) {
+        let pull = written.pull;
+        return fail(format!(
+            "nothing was asked: the human answered this on #{number}, and #{pull} was not sent back since. Read the answer \
+             with `pulsar issue {number}` and do what it says. For one more round, rework #{pull} now"
+        ));
+    }
     let asks = comments.iter().rev().find(|one| policy.is_record(one) && Question::of(one).is_some());
     let stands = match asks.filter(|_| open_question(&comments, &policy).is_some()) {
         Some(comment) => round::has_form(gh, &policy, number, comment).map_err(not_asked)?,
         None => false,
     };
     if !stands {
-        post(gh, session, &policy, number, &question).map_err(not_asked)?;
+        post(gh, session, &policy, number, &written.question).map_err(not_asked)?;
     }
     left_to_the_person(gh, number)
 }

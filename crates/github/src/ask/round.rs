@@ -8,6 +8,7 @@ use guard::trust::Standing;
 use regex::Regex;
 
 use super::{Choice, Kind, Question};
+use crate::blocks;
 use crate::data::{Comment, Issue, Pull};
 use crate::reviews::{Rounds, is_send_back, rounds};
 use crate::trust::Whose;
@@ -18,8 +19,29 @@ use crate::{Asks, Policy};
 const QUOTE_WORDS: usize = 30;
 const QUOTE_CHARS: usize = 160;
 
+/// The question as GitHub's facts give it now, and two facts that its words do not have.
+pub(super) struct Written {
+    pub(super) question: Question,
+    /// The task's pull request.
+    pub(super) pull: u64,
+    /// When that was last sent back, by GitHub's clock.
+    sent_back: Option<String>,
+}
+
+impl Written {
+    /// Whether the person answered this question where it stands last on the task, and no send-back came since.
+    pub(super) fn is_answered(&self, policy: &Policy, comments: &[Comment]) -> bool {
+        let same = |asked: Question| asked.title == self.question.title && asked.options == self.question.options;
+        let Some(at) = comments.iter().rposition(|one| policy.is_record(one) && Question::of(one).is_some_and(same)) else {
+            return false;
+        };
+        let answers = |one: &&Comment| policy.may_answer(one.user.as_ref()) && !blocks::is_persons_question(one, policy);
+        comments[at + 1..].iter().find(answers).is_some_and(|answer| answer.created_at > self.sent_back)
+    }
+}
+
 /// The question as GitHub's facts give it now, or why there is none to ask.
-pub(super) fn written(github: &impl Asks, policy: &Policy, number: u64) -> Result<std::result::Result<Question, String>> {
+pub(super) fn written(github: &impl Asks, policy: &Policy, number: u64) -> Result<std::result::Result<Written, String>> {
     let issue: Issue = github.get(&format!("/issues/{number}"))?;
     if issue.pull_request.is_some() {
         return Ok(Err(format!("#{number} is a pull request: give the number of its task")));
@@ -44,8 +66,10 @@ pub(super) fn written(github: &impl Asks, policy: &Policy, number: u64) -> Resul
     }
     let comments: Vec<Comment> = github.all(&format!("/issues/{}/comments", pull.number))?;
     let mut ours = comments.iter().filter(|one| policy.standing(one.user.as_ref()) == Some(Standing::Agents));
-    let last = ours.rfind(|one| is_send_back(one.text())).map_or_else(String::new, |one| quoted(one.text()));
-    Ok(Ok(form(number, pull, &count, &last)))
+    let last = ours.rfind(|one| is_send_back(one.text()));
+    let quote = last.map_or_else(String::new, |one| quoted(one.text()));
+    let question = form(number, pull, &count, &quote);
+    Ok(Ok(Written { question, pull: pull.number, sent_back: last.and_then(|one| one.created_at.clone()) }))
 }
 
 /// Whether this comment asks the question that pulsar would write now. One that only looks alike does not, and neither does
@@ -55,7 +79,7 @@ pub(super) fn has_form(github: &impl Asks, policy: &Policy, number: u64, comment
         return Ok(false);
     }
     let Some(asked) = Question::of(comment) else { return Ok(false) };
-    Ok(written(github, policy, number)?.is_ok_and(|now| now == asked))
+    Ok(written(github, policy, number)?.is_ok_and(|now| now.question == asked))
 }
 
 /// Whether a branch is of this task, as `.../issue-5` and `.../issue-5-again` are.
@@ -149,7 +173,7 @@ mod tests {
         }
 
         fn question(&self) -> std::result::Result<Question, String> {
-            written(self, &sample(), 5).expect("GitHub answered")
+            written(self, &sample(), 5).expect("GitHub answered").map(|written| written.question)
         }
 
         fn passes(&self, login: &str, id: u64, text: String) -> bool {
@@ -216,6 +240,41 @@ mod tests {
         hub.state = "closed";
         assert!(!hub.passes("pulsar-x[bot]", 7, asked));
         assert!(hub.question().expect_err("closed").contains("is closed"));
+    }
+
+    #[test]
+    fn an_answer_holds_until_the_next_send_back() {
+        let dated = |login: &str, id: u64, body: String, day: u32| {
+            let mut one = comment(login, id, body);
+            one["created_at"] = json!(format!("2026-01-{day:02}T00:00:00Z"));
+            if !login.ends_with("[bot]") {
+                one["user"]["type"] = json!("User");
+            }
+            one
+        };
+        let back = |day, is_round| {
+            let body = format!("**reviewer** · s\n\nIt drops a test.\n\n{}", sent_back_mark(&sha(day), is_round));
+            dated("pulsar-x[bot]", 7, body, day as u32)
+        };
+        // Three review rounds, and five send-backs that are none.
+        for (count, is_round) in [(3, true), (5, false)] {
+            let hub = Hub::with(0);
+            hub.comments.borrow_mut().extend((1..=count).map(|day| back(day, is_round)));
+            let written = || written(&hub, &sample(), 5).expect("GitHub answered").expect("a question");
+            let asked = dated("pulsar-x[bot]", 7, said(&written().question), 7);
+            let answered = |more: Vec<Value>| {
+                let task: Vec<Value> = [vec![asked.clone()], more].concat();
+                let task: Vec<Comment> = task.into_iter().map(|one| data::read(one, "a test").expect("a comment")).collect();
+                written().is_answered(&sample(), &task)
+            };
+            let answer = dated("own", 1, "One more round".into(), 8);
+            assert!(!answered(vec![]), "{count}: nobody answered");
+            assert!(!answered(vec![dated("eve", 3, "One more round".into(), 8)]), "{count}: a stranger");
+            assert!(answered(vec![answer.clone()]), "{count}");
+            // One more send-back, which is newer than the answer. A later word of the person is no answer to the question.
+            hub.comments.borrow_mut().push(back(9, is_round));
+            assert!(!answered(vec![answer, dated("own", 1, "Thanks".into(), 10)]), "{count}: a new send-back");
+        }
     }
 
     #[test]

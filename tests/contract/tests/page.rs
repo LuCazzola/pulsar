@@ -567,17 +567,31 @@ fn one_more_round_is_asked_in_the_words_of_pulsar_alone() {
         assert!(question.contains(part), "{part}: {question}");
     }
 
-    // The same question stands there once, and comes again after the person's answer.
+    // The same question stands there once. The person's answer holds until the next send-back.
     let posted = || written(world).iter().filter(|(call, _)| call == "POST /issues/5/comments").count();
-    let asked_again = |all: &[(Value, &str)]| {
-        world.github.answer("GET /repos/acme/demo/issues/5/comments", 200, comments(all));
+    let dated = |who: Value, body: &str, day: u32| {
+        let at = format!("2026-01-{day:02}T00:00:00Z");
+        json!({"node_id": format!("C_{day}"), "user": who, "body": body, "created_at": at})
+    };
+    let said = json!([dated(bot(), &question, 4), dated(owner(), "One more round", 5)]);
+    let fourth = review("4");
+    let asked_again = |task: &Value, back: &[(Value, &str)]| {
+        world.github.answer("GET /repos/acme/demo/issues/5/comments", 200, task.clone());
+        // The send-backs are of days 1 to 3, and a fourth one is of day 6.
+        let back: Vec<Value> = (1..).zip(back).map(|(n, (who, body))| dated(who.clone(), body, if n < 4 { n } else { 6 })).collect();
+        world.github.answer("GET /repos/acme/demo/issues/9/comments", 200, json!(back));
         world.plays("planner", json!([{"calls": [ask("")]}]));
         let ran = page.pulsar(&["run", "demo-planner"]);
         assert_eq!(ran.code, Some(0), "{ran:?}");
-        posted()
+        (passed(world, "planner"), posted())
     };
-    assert_eq!(asked_again(&[(bot(), &question)]), 1);
-    assert_eq!(asked_again(&[(bot(), &question), (owner(), "One more round")]), 2);
+    assert_eq!(asked_again(&json!([dated(bot(), &question, 4)]), &on_the_pull), (vec![true], 1));
+    assert_eq!(asked_again(&said, &on_the_pull), (vec![false], 1));
+    // A fourth send-back, after the answer.
+    let failed = json!([{"context": "pulsar/review", "state": "failure"}]);
+    world.github.answer(&format!("GET /repos/acme/demo/commits/{}/statuses", sha("4")), 200, failed);
+    let more = [on_the_pull.clone(), vec![(fourth.0.clone(), fourth.1.as_str())]].concat();
+    assert_eq!(asked_again(&said, &more), (vec![true], 2));
 }
 
 #[test]
