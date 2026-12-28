@@ -231,7 +231,12 @@ pub fn run(computer: &Computer, id: &str, again: Option<u64>) -> Result<bool> {
         running.end(&repo, None)?;
         return Ok(false);
     }
-    let well = match in_a_row(computer, routine, &since) {
+    let ran = in_a_row(computer, routine, &since);
+    // The start is over while the lock is still held: a run that begins in the same second has the same `since`.
+    if let Some(number) = again {
+        teams::again(computer, &repo, number, None)?;
+    }
+    let well = match ran {
         Ok(well) => {
             running.end(&repo, None)?;
             well
