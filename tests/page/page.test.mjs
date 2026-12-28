@@ -683,8 +683,11 @@ function moreLocks() {
     assert.equal(await page.js(`document.querySelectorAll('.rest .row').length`), 0, 'a closed list has rows');
     await page.press('Merged (500)');
     await rows('Merged', 500);
-    for (const name of ['Tasks in progress (1)', 'Last requests (1)', 'Runs (1)']) await page.press(name);
-    for (const name of ['Tasks in progress', 'Last requests', 'Runs']) await rows(name, 1);
+    // The rows of a list move the lists below down: the next press waits for them.
+    for (const name of ['Tasks in progress', 'Last requests', 'Runs']) {
+      await page.press(`${name} (1)`);
+      await rows(name, 1);
+    }
     // A new state while the list is open: it stays open, with the focus, and its first row is the new one. A state holds 500 at most.
     const first = change => page.wait(`${list('Merged')}.querySelector('.row b')?.textContent === '${change}'`);
     await page.js(`${list('Merged')}.firstChild.focus()`);
