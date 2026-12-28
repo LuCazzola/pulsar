@@ -317,6 +317,11 @@ fn a_look_in_a_process_of_its_own() {
             let millis = u64::try_from(begun.elapsed().as_millis()).unwrap_or(u64::MAX);
             json!([end.is_ok(), end.unwrap_or_else(|no| no.0), millis])
         };
+        std::thread::spawn(|| {
+            std::thread::sleep(NEVER);
+            eprintln!("a request did not end: it waits for what the case holds");
+            std::process::exit(1);
+        });
         let ends: Vec<Value> = if wish["at_once"] == true {
             std::thread::scope(|scope| {
                 let calls: Vec<_> = bodies.iter().map(|body| scope.spawn(|| one(body))).collect();
@@ -1170,6 +1175,22 @@ fn branches_that_cannot_be_chosen_are_refused_and_nothing_is_written() {
 /// Whether it was done, the words, and how many milliseconds it took.
 type Ended = (bool, String, u64);
 
+/// A request that does not wait ends in a second or two, also on a busy computer. A wait for a lock that the case holds has no
+/// end, so this one ends the process of the requests.
+const NEVER: Duration = Duration::from_secs(120);
+
+/// What tells whether somebody asked the silent GitHub. A request that did so waited for it, however fast the computer is.
+struct Silent {
+    git: std::net::TcpListener,
+    gh: std::path::PathBuf,
+}
+
+impl Silent {
+    fn was_asked(&self) -> bool {
+        self.gh.exists() || self.git.accept().is_ok()
+    }
+}
+
 impl Place {
     fn local_with(&self, wish: Value) -> Vec<Ended> {
         let said = self.child(&wish);
@@ -1182,7 +1203,7 @@ impl Place {
 
     /// A GitHub that takes each connection and never answers: `git` gets a listener that reads nothing, and `gh` sleeps. With
     /// `hello`, `gh` still says who its login is.
-    fn silent_github(&self, hello: bool) -> std::net::TcpListener {
+    fn silent_github(&self, hello: bool) -> Silent {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
         let port = listener.local_addr().expect("its number").port();
         let config = format!("[url \"http://127.0.0.1:{port}/demo.git\"]\n\tinsteadOf = {URL}\n");
@@ -1190,8 +1211,10 @@ impl Place {
         let cache = self.at("state/repos/demo/base").display().to_string();
         said(self.command("git").args(["-C", &cache, "remote", "set-url", "origin", URL]).output().expect("git starts"));
         let hello = if hello { "case \"$*\" in \"api user\") echo '{\"login\": \"acme\"}'; exit 0 ;; esac\n" } else { "" };
-        self.program("bin/gh", &format!("#!/bin/sh\n{hello}exec sleep 20\n"));
-        listener
+        let asked = self.at("gh-asked");
+        self.program("bin/gh", &format!("#!/bin/sh\n: >> '{}'\n{hello}exec sleep 20\n", asked.display()));
+        listener.set_nonblocking(true).expect("a look without a wait");
+        Silent { git: listener, gh: asked }
     }
 
     /// A talk that waits for its turn.
@@ -1263,7 +1286,7 @@ fn each_request_of_the_list_can_be_made_at_this_computer_and_stands_in_the_resul
 #[test]
 fn a_silent_github_a_long_look_and_an_open_talk_hold_up_no_act_that_stays_here() {
     let place = Place::new();
-    let _silent = place.silent_github(false);
+    let silent = place.silent_github(false);
     place.talk_waits();
     // What the page's loop holds for a whole look.
     let computer = computer(&place.at("home"), place.0.path());
@@ -1279,8 +1302,9 @@ fn a_silent_github_a_long_look_and_an_open_talk_hold_up_no_act_that_stays_here()
     ];
     for (one, (ok, said, millis)) in requests.iter().zip(place.local(&requests)) {
         assert!(ok || one["do"] == "stop", "{one}: {said}");
-        assert!(millis <= 1000, "{one}: {millis} ms: {said}");
+        assert!(millis <= 10_000, "{one}: {millis} ms: {said}");
     }
+    assert!(!silent.was_asked(), "a request asked GitHub");
     let times: Vec<u64> = (0..20).map(|_| place.local(&[request("pause", json!({}))])[0].2).collect();
     println!("20 pauses, in ms: {times:?}");
 }
@@ -1295,11 +1319,12 @@ fn a_setting_is_refused_while_the_fetched_settings_of_the_repository_wait_for_gi
     }
     let cache = place.at("state/repos/demo/base");
     said(place.command("git").args(["fetch", "-q", "origin"]).current_dir(cache).output().expect("git starts"));
-    let _silent = place.silent_github(false);
+    let silent = place.silent_github(false);
     let set = request("set", json!({"constellation": "nightly", "agent": null, "key": "on", "value": false}));
     let (ok, said, millis) = place.local(&[set]).remove(0);
     assert!(!ok && said.contains("the next look at GitHub says by whom"), "{said}");
-    assert!(millis <= 1000, "{millis} ms");
+    assert!(millis <= 10_000, "{millis} ms");
+    assert!(!silent.was_asked(), "the request asked GitHub");
 }
 
 /// The default branch moved and was fetched, so a sync has a push to make. No act here makes it, or waits for it.
@@ -1312,15 +1337,16 @@ fn a_collection_branch_that_is_behind_is_left_for_the_next_look_at_github() {
     }
     let cache = place.at("state/repos/demo/base");
     said(place.command("git").args(["fetch", "-q", "origin"]).current_dir(cache).output().expect("git starts"));
-    let _silent = place.silent_github(false);
+    let silent = place.silent_github(false);
     let requests = [
         request("set", json!({"constellation": "nightly", "agent": null, "key": "on", "value": false})),
         request("constellation-add", json!({"constellation": "weekly", "does": "Works.", "schedule": "", "agents": ["planner"]})),
     ];
     for (one, (ok, said, millis)) in requests.iter().zip(place.local(&requests)) {
         assert!(ok, "{one}: {said}");
-        assert!(millis <= 1000, "{one}: {millis} ms: {said}");
+        assert!(millis <= 10_000, "{one}: {millis} ms: {said}");
     }
+    assert!(!silent.was_asked(), "a request asked GitHub");
 }
 
 /// A `set` of the phone or of a terminal holds this lock while it waits for GitHub.
@@ -1329,14 +1355,16 @@ fn another_change_of_the_settings_holds_up_no_request_at_this_computer() {
     let place = Place::new();
     let computer = computer(&place.at("home"), place.0.path());
     let _other = files::lock(&computer, "demo.settings.lock", true).expect("the lock");
+    let silent = place.silent_github(false);
     let requests = [
         request("set", json!({"constellation": "nightly", "agent": null, "key": "on", "value": false})),
         request("constellation-add", json!({"constellation": "weekly", "does": "Works.", "schedule": "", "agents": ["planner"]})),
     ];
     for (one, (ok, said, millis)) in requests.iter().zip(place.local(&requests)) {
         assert!(!ok && said.contains("Another change of the settings is under way"), "{one}: {said}");
-        assert!(millis <= 1000, "{one}: {millis} ms: {said}");
+        assert!(millis <= 10_000, "{one}: {millis} ms: {said}");
     }
+    assert!(!silent.was_asked(), "a request asked GitHub");
 }
 
 #[test]
