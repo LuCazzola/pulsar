@@ -3,6 +3,7 @@ use std::cell::Cell;
 use std::collections::BTreeMap;
 
 use base::routines::Routine;
+use base::runs::{self, Alone, Around, Ended, How, Outcome, Way};
 use base::systemd::Systemd;
 use base::{Computer, Fault, Result, Table};
 use github::board::{Board, Pair, Reads, read};
@@ -10,7 +11,7 @@ use github::data::Comment;
 use github::labels::Labels;
 use github::struggles::{Here, Ran, Run, runs_of, same};
 use github::{Asks, Policy};
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
@@ -618,18 +619,146 @@ fn the_records_on_disk_are_read_up_to_the_last_run_that_passed() {
     let record = |outcome: &str, summary: &str| json!({"started": "x", "outcome": outcome, "summary": summary});
     write("demo-night", 20, record("error", "before"));
     write("demo-night", 21, record("success", "done"));
-    write("demo-night", 22, json!({"started": "x", "outcome": "error", "summary": "a", "sessions": [{}]}));
+    write(
+        "demo-night",
+        22,
+        json!({"started": "x", "outcome": "error", "summary": "a", "sessions": [{"agent": "builder", "outcome": "cut", "line": "c"}]}),
+    );
     write("demo-night", 23, record("paused", ""));
     write("demo-builder", 22, json!({"started": "x", "outcome": "cut", "summary": "b", "limit": true, "tasks": [4]}));
 
     let (ran, damaged) = runs_of(&computer, &routines);
-    assert!(damaged.is_empty(), "{damaged:?}");
-    let night: Vec<_> = ran[0].runs.iter().map(|run| (run.summary.as_str(), run.told_by_sessions)).collect();
-    assert_eq!((ran[0].name.as_str(), night), ("night", vec![("a", true)]));
+    assert!(damaged.len() == 1 && damaged[0].contains("a session of builder"), "it has no record of its own: {damaged:?}");
+    let night: Vec<_> = ran[0].runs.iter().map(|run| (run.summary.as_str(), run.failed.clone())).collect();
+    assert_eq!((ran[0].name.as_str(), night), ("night", vec![("a", vec!["c".to_string()])]));
     let one = &ran[1].runs[0];
     assert_eq!((ran[1].name.as_str(), one.limit, one.tasks.as_slice()), ("builder", true, &[4][..]));
 
     write("demo-night", 24, json!({"broken": true}));
     let (ran, damaged) = runs_of(&computer, &routines);
     assert!(ran[0].runs.is_empty() && damaged.len() == 1 && damaged[0].contains("night is damaged"), "{damaged:?}");
+}
+
+/// The records of the squad `night`, written as the runner writes them: one of each session under its agent, and one of the
+/// run with a line for each session.
+struct Night {
+    folder: tempfile::TempDir,
+    computer: Computer,
+    routines: [Routine; 3],
+}
+
+/// The agent, how its session ended, the first line of its report, the tasks that it worked on, and whether the usage limit
+/// ended it.
+type Ran1 = (&'static str, How, &'static str, &'static [u64], bool);
+
+impl Night {
+    fn new() -> Night {
+        let folder = tempfile::tempdir().expect("a folder");
+        let at = |name: &str| folder.path().join(name);
+        let computer = Computer::at(&at("home"), at("state"), at("config"), Systemd { units: at("units"), live: false }, Vec::new());
+        let routine = |id: &str, key: &str, name: &str| Routine(serde_json::from_value(json!({"id": id, key: name})).expect("a table"));
+        let routines = [
+            routine("demo-night", "constellation", "night"),
+            routine("demo-planner", "agent", "planner"),
+            routine("demo-builder", "agent", "builder"),
+        ];
+        Night { folder, computer, routines }
+    }
+
+    fn run(&self, hour: i8, sessions: &[Ran1]) {
+        let started = jiff::civil::date(2026, 12, 27).at(hour, 0, 0, 0).to_zoned(jiff::tz::TimeZone::UTC).expect("a time");
+        let mut listed = Vec::new();
+        for (minute, &(agent, how, line, tasks, limit)) in (0..).zip(sessions) {
+            let id = format!("demo-{agent}");
+            let at = started.checked_add(SignedDuration::from_mins(minute)).expect("a time");
+            let time = runs::time(&at);
+            let record = Alone {
+                id: id.clone(),
+                started: time.clone(),
+                ended: time.clone(),
+                how,
+                tag: String::new(),
+                by: Some("demo-night".into()),
+                summary: line.into(),
+                told: None,
+                around: Around { tasks: tasks.to_vec(), ..Around::default() },
+                limit,
+            };
+            let folder = runs::new_folder(&self.computer, &id, &at).expect("a folder");
+            runs::write_alone(&folder, &record).expect("a record");
+            listed.push(runs::Session {
+                agent: agent.into(),
+                outcome: how.to_string(),
+                line: line.into(),
+                started: Some(time),
+                ended: None,
+                cost_usd: None,
+            });
+        }
+        let lines: Vec<String> = sessions.iter().map(|(agent, how, line, ..)| format!("{agent}: {how} ({line})")).collect();
+        let way = Way::Start { run: 1, of: 1, since: String::new() };
+        let ended = Ended { started: &started, outcome: Outcome::Error, lines: &lines, way: Some(&way), sessions: &listed };
+        runs::write(&self.computer, "demo-night", &ended).expect("a record");
+    }
+
+    fn here(&self) -> Here {
+        let (ran, damaged) = runs_of(&self.computer, &self.routines);
+        Here { ran, damaged, ..Here::default() }
+    }
+
+    /// What the board says of the squad, with #4 waiting for an answer.
+    fn squad(&self) -> Option<String> {
+        let (hub, _) = struggling();
+        let text = text_of(&hub, Some(&self.here()));
+        text.lines().find(|line| line.starts_with("  night: ")).map(str::to_string)
+    }
+}
+
+const PLANNED: Ran1 = ("planner", How::Success, "nothing to do", &[], false);
+const NO_ROOM: Ran1 = ("builder", How::Error, "no room on the disk", &[], false);
+
+#[test]
+fn a_squads_reason_is_that_of_the_session_that_failed() {
+    let night = Night::new();
+    night.run(1, &[PLANNED, NO_ROOM]);
+    night.run(2, &[PLANNED, ("builder", How::Timeout, "stopped after 90 min", &[], false)]);
+    assert_eq!(night.squad(), None, "a planner that passed is no reason");
+
+    let night = Night::new();
+    night.run(1, &[("planner", How::Success, "cut three tasks", &[], false), NO_ROOM]);
+    night.run(2, &[PLANNED, NO_ROOM]);
+    let says = "  night: its last two runs failed for the same reason: no room on the disk. More hands: can help.";
+    assert_eq!(night.squad().as_deref(), Some(says));
+}
+
+#[test]
+fn a_squads_line_knows_the_causes_of_its_sessions() {
+    for (tasks, limit, cause) in [(&[4][..], false, "an open question"), (&[], true, "a usage limit")] {
+        let night = Night::new();
+        for hour in [1, 2] {
+            night.run(hour, &[PLANNED, ("builder", How::Blocked, "blocked: no key", tasks, limit)]);
+        }
+        let line = night.squad().expect("the squad struggles");
+        assert!(line.ends_with(&format!("More hands: no help, because of {cause}.")), "{line}");
+    }
+}
+
+#[test]
+fn a_session_without_a_record_leaves_the_help_of_more_hands_unknown() {
+    let night = Night::new();
+    night.run(1, &[NO_ROOM]);
+    night.run(2, &[NO_ROOM]);
+    std::fs::remove_dir_all(night.folder.path().join("state/runs/demo-builder")).expect("removed");
+    assert!(night.squad().expect("the squad struggles").ends_with("More hands: not known."));
+    assert!(night.here().damaged.iter().any(|line| line.contains("a session of builder")), "{:?}", night.here().damaged);
+}
+
+#[test]
+fn a_long_repeated_reason_is_shown_cut() {
+    let (hub, mut here) = struggling();
+    for run in here.ran.iter_mut().flat_map(|one| &mut one.runs) {
+        run.summary = "a word ".repeat(40);
+    }
+    let says = &board_of(&hub, Some(&here)).repeats[0].says;
+    assert!(says.starts_with("runs failed: a word") && says.ends_with("..."), "{says}");
 }

@@ -77,11 +77,11 @@ The branch that carries the merged work to the default branch is in no pair. A p
 | Line | Rule |
 |---|---|
 | A task | Verdicts sent its open change back 3 times or more for the work, and its present commit did not pass. Only the agents' comments name the commits, and only a failed `pulsar/review` status counts. The 10 newest are asked for. |
-| A squad or agent | Its last two runs that ended failed for the same reason: the first line of the report. A paused run is passed over. |
+| A squad or agent | Its last two runs that ended failed for the same reason: the first line of the report. A paused run is passed over. For a squad, it is the report of a session that failed, and the causes are those of its sessions. Where no session failed, it is what the watch found, or what ended the run. |
 | A question | It waits for you longer than 12 hours. |
 | A ready task | No work branch and no open change names it, no person took it, and nothing changed on it for 6 hours. One line for each goal. |
 
-Each line says whether more hands can help. They cannot with a pause, a usage limit, a protected file or an open question, and the line names the first of these that holds. A question or a reason that says "protected file" counts as about one. What repeats stands once with its count: a reason of the runs that failed since the last one that passed, and a title of open questions on different tasks. Titles are equal without their spaces and capitals. Two reasons are equal without their numbers, times, commit ids, folders of runs and folders under `/tmp`.
+Each line says whether more hands can help. They cannot with a pause, a usage limit, a protected file or an open question, and the line names the first of these that holds. When the record of a failed session is missing and no other cause holds, the line says "not known". A question or a reason that says "protected file" counts as about one. What repeats stands once with its count: a reason of the runs that failed since the last one that passed, and a title of open questions on different tasks. Titles are equal without their spaces and capitals. Two reasons are equal without their numbers, times, commit ids, folders of runs and folders under `/tmp`.
 
 The records of the runs are files of one computer. So only a person's board reads them, with the pause and the usage limit, and it says that the runs of another computer are not known. A session's board says that it is not told them.
 

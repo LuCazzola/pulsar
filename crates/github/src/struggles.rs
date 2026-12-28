@@ -45,12 +45,15 @@ pub struct Ran {
 pub struct Run {
     /// The word of the record, such as `success` or `error`.
     pub outcome: String,
+    /// What its own record says. For a squad whose sessions all passed, the line that is about the run.
     pub summary: String,
+    /// For a run of a squad: why each of its sessions failed. Their records count them under "What repeats".
+    pub failed: Vec<String>,
     /// The usage limit ended it.
     pub limit: bool,
     pub tasks: Vec<u64>,
-    /// A run of a squad whose sessions have records of their own, so it counts no reason a second time.
-    pub told_by_sessions: bool,
+    /// The record of a session that failed is not there, so not all causes are known.
+    pub unknown: bool,
 }
 
 /// The records of these squads and agents. A damaged one is named, and what comes before it is not read: whether the runs
@@ -78,13 +81,35 @@ pub fn runs_of(computer: &Computer, routines: &[Routine]) -> (Vec<Ran>, Vec<Stri
                 continue;
             }
             let table = record.table();
-            ran.runs.push(Run {
+            let mut run = Run {
                 outcome: outcome.into(),
-                summary: record.text("summary").into(),
+                // A run of a squad says which of its runs it was. Its summary has a line for each session, also those that passed.
+                summary: if table.contains_key("run") { about_the_run(record.text("summary")) } else { record.text("summary") }.into(),
                 limit: tables::says(table.get("limit")),
-                tasks: table.get("tasks").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_u64).collect(),
-                told_by_sessions: table.get("sessions").and_then(Value::as_array).is_some_and(|all| !all.is_empty()),
-            });
+                tasks: numbers(table.get("tasks")),
+                ..Run::default()
+            };
+            let sessions = table.get("sessions").and_then(Value::as_array).into_iter().flatten();
+            for session in sessions.filter(|one| !["success", "paused", "busy"].contains(&text(one, "outcome"))) {
+                let mut line = text(session, "line");
+                // Only the two newest runs are compared, so only their sessions are looked up.
+                let own = if ran.runs.len() < 2 { session_record(computer, routines, routine.id(), session) } else { None };
+                if let Some(own) = &own {
+                    line = own.text("summary");
+                    run.limit |= tables::says(own.table().get("limit"));
+                    run.tasks.extend(numbers(own.table().get("tasks")));
+                } else if ran.runs.len() < 2 {
+                    run.unknown = true;
+                    let agent = plain_line(text(session, "agent"));
+                    damaged.push(format!(
+                        "The record of a session of {agent} in a run of {} is not there or is damaged: what held it back is not known.",
+                        ran.name
+                    ));
+                }
+                let line = if line.trim().is_empty() { text(session, "outcome") } else { line };
+                run.failed.push(line.into());
+            }
+            ran.runs.push(run);
         }
         ran.runs.reverse();
         all.push(ran);
@@ -92,11 +117,40 @@ pub fn runs_of(computer: &Computer, routines: &[Routine]) -> (Vec<Ran>, Vec<Stri
     (all, damaged)
 }
 
+fn text<'a>(table: &'a Value, key: &str) -> &'a str {
+    table.get(key).and_then(Value::as_str).unwrap_or_default()
+}
+
+fn numbers(list: Option<&Value>) -> Vec<u64> {
+    list.and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_u64).collect()
+}
+
+/// The line of a squad's summary that is about the run itself, where no session failed: what the watch found, else what ended
+/// it, which comes after the sessions and before what was merged.
+fn about_the_run(summary: &str) -> &str {
+    let lines = || summary.lines().filter(|line| !line.trim().is_empty() && !line.starts_with("merge: "));
+    lines().find(|line| line.starts_with("watch: ")).or_else(|| lines().next_back()).unwrap_or_default()
+}
+
+/// The record that an agent wrote of one session in a run of the squad with the id `squad`.
+fn session_record(computer: &Computer, routines: &[Routine], squad: &str, session: &Value) -> Option<runs::Record> {
+    let started = text(session, "started");
+    let agents = routines.iter().filter(|one| one.agent() == Some(text(session, "agent")));
+    agents.flat_map(|one| runs::of(computer, one.id()).into_iter().rev()).find_map(|folder| {
+        // A damaged one of another run is named where the runs of the agent are read.
+        let record = runs::record(&folder).ok().flatten()?;
+        (record.text("by") == squad && record.text("started") == started).then_some(record)
+    })
+}
+
 impl Run {
-    /// The first line of its report, or its outcome where it has none. Reasons are compared whole, and cut only to be shown.
-    fn reason(&self) -> String {
-        let line = self.summary.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or(&self.outcome);
-        plain_line(line)
+    /// Why it failed: the first line of the report of each session that did, else of its own. Its outcome where there is none.
+    /// Reasons are compared whole, and cut only to be shown.
+    fn reasons(&self) -> Vec<String> {
+        let own = std::slice::from_ref(&self.summary);
+        let all = if self.failed.is_empty() { own } else { &self.failed };
+        let first = |text: &String| plain_line(text.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or(&self.outcome));
+        all.iter().map(first).collect()
     }
 }
 
@@ -122,8 +176,10 @@ pub struct Struggle {
     pub task: Option<u64>,
     pub name: Option<String>,
     pub says: String,
-    /// Why more hands do not help. None: they can.
+    /// Why more hands do not help. None: they can, unless `unknown`.
     pub no_help: Option<String>,
+    /// No cause is known, and not all records that could name one were read.
+    pub unknown: bool,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -215,34 +271,36 @@ pub(crate) fn find(
             name: None,
             says: format!("its change #{} was sent back {} times{more}", one.change, one.times),
             no_help: no_help(here, false, protected(one.task), asks(one.task)),
+            unknown: false,
         });
     }
 
     let ran = here.map_or(&[][..], |here| &here.ran);
     let mut reasons = BTreeMap::<String, (String, usize, BTreeSet<String>)>::new();
     for one in ran {
-        for run in one.runs.iter().filter(|run| !run.told_by_sessions) {
-            let reason = run.reason();
-            let all = reasons.entry(same(&reason)).or_insert_with(|| (reason, 0, BTreeSet::new()));
-            all.1 += 1;
-            all.2.insert(one.name.clone());
+        for run in one.runs.iter().filter(|run| run.failed.is_empty()) {
+            for reason in run.reasons() {
+                let all = reasons.entry(same(&reason)).or_insert_with(|| (reason, 0, BTreeSet::new()));
+                all.1 += 1;
+                all.2.insert(one.name.clone());
+            }
         }
         let [.., before, last] = &one.runs[..] else { continue };
-        let reason = last.reason();
-        if same(&before.reason()) != same(&reason) {
-            continue;
-        }
+        let earlier: BTreeSet<String> = before.reasons().iter().map(|reason| same(reason)).collect();
+        let Some(reason) = last.reasons().into_iter().find(|reason| earlier.contains(&same(reason))) else { continue };
         let waits = last.tasks.iter().copied().find(|&task| asks(task));
         let limit = last.limit || last.outcome == "budget";
+        let no_help = no_help(here, limit, about_protected(&reason) || waits.is_some_and(protected), waits.is_some());
         found.struggles.push(Struggle {
             task: None,
             name: Some(one.name.clone()),
             says: format!("its last two runs failed for the same reason: {}", cut(&reason, REASON_CHARS)),
-            no_help: no_help(here, limit, about_protected(&reason) || waits.is_some_and(protected), waits.is_some()),
+            unknown: no_help.is_none() && last.unknown,
+            no_help,
         });
     }
     found.repeats.extend(reasons.into_values().filter(|(_, times, _)| *times > 1).map(|(reason, times, by)| Repeat {
-        says: format!("runs failed: {reason}"),
+        says: format!("runs failed: {}", cut(&reason, REASON_CHARS)),
         times,
         by: by.into_iter().collect(),
     }));
@@ -257,6 +315,7 @@ pub(crate) fn find(
             name: None,
             says: format!("its question waits for you for {}: {}", hours(waited), one.title),
             no_help: no_help(here, false, one.protected, true),
+            unknown: false,
         });
     }
     found.repeats.extend(titles.into_values().filter(|(_, by)| by.len() > 1).map(|(title, by)| Repeat {
@@ -279,6 +338,7 @@ pub(crate) fn find(
             name: None,
             says: format!("it is ready for {}, and no squad took it. Its goal: {}", hours(waited), plain_line(&goal.title)),
             no_help: no_help(here, false, false, false),
+            unknown: false,
         });
     }
     found
@@ -287,7 +347,8 @@ pub(crate) fn find(
 impl Struggle {
     pub(crate) fn line(&self) -> String {
         let who = self.task.map_or_else(|| self.name.clone().unwrap_or_default(), |task| format!("#{task}"));
-        let help = self.no_help.as_ref().map_or_else(|| "can help".into(), |cause| format!("no help, because of {cause}"));
+        let none = if self.unknown { "not known" } else { "can help" };
+        let help = self.no_help.as_ref().map_or_else(|| none.into(), |cause| format!("no help, because of {cause}"));
         format!("  {who}: {}. More hands: {help}.", self.says.trim_end_matches('.'))
     }
 }
