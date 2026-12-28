@@ -153,12 +153,19 @@ fn a_team_stands_on_the_page_with_its_task_and_stop_and_leaves_a_line_with_the_c
     let one = &state["teams"][0];
     assert_eq!((&one["id"], &one["agents"], &one["running"]["task"]), (&json!("team-b"), &json!(["builder"]), &json!(5)), "{state:#}");
     // The run publishes by itself too, so a look of the case can find the page busy: it looks until the stop has its answer.
-    let id = page.asks("stop", json!({"constellation": "team-b"}));
-    world.wait_for("the stop", || {
-        page.look();
-        page.publish();
-        page.result(&id).is_some_and(|said| said.0)
-    });
+    // The stop of an earlier team under this letter comes late, and leaves this run alone. Its own stop ends it.
+    for (started, done, words) in
+        [(json!("2000-01-01T00:00:00Z"), false, "has ended"), (one["running"]["run"].clone(), true, "stops after")]
+    {
+        let id = page.asks("copy-stop", json!({"constellation": "team-b", "started": started, "undo": false}));
+        world.wait_for("the answer to the stop", || {
+            page.look();
+            page.publish();
+            page.result(&id).is_some()
+        });
+        let said = page.result(&id).expect("a result");
+        assert!(said.0 == done && said.1.contains(words), "{said:?}");
+    }
     world.write("go", "");
     assert_eq!(run.end().code, Some(0));
     assert_eq!(page.publish().code, Some(0));

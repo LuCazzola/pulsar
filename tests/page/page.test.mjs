@@ -797,7 +797,8 @@ function cardCases() {
     const running = await cards(t, night(), {teams: [{id: 'team-b', agents: ['builder', 'reviewer'], running: busy({task: 5, restless_until: later_on()})}], crew: squad});
     for (const words of ['Team-B', 'Builder, Reviewer', 'For task #5 alone']) await running.says(words);
     await running.press('Stop Team-B');
-    assert.deepEqual(await sent(running), {do: 'stop', constellation: 'team-b'});
+    assert.deepEqual(await sent(running), {do: 'copy-stop', constellation: 'team-b', started: '2026-12-27T05:00:00Z', undo: false});
+    await running.wait(`(c => c.textContent.includes('Stops after') && !c.querySelector('button.halt'))(document.querySelector('.team'))`);
   });
 
   it('a card says when it runs, and leaves out what an older state does not have', async t => {
@@ -946,6 +947,50 @@ function cardCases() {
     await tab(page, 'work/2');
     await enter('.mile .more summary');
     await page.wait(`document.querySelector('.mile .more').open`);
+  });
+  // What is wrong with an open form: a part that leaves the screen, has no name or is faint, and buttons on two lines.
+  const unread = (page, width) => page.js(`{const light = rgb => rgb.match(/[0-9.]+/g).slice(0, 3).map(v => v / 255).map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+    const ratio = (a, b) => (Math.max(light(a), light(b)) + 0.05) / (Math.min(light(a), light(b)) + 0.05);
+    const behind = e => { while (e && getComputedStyle(e).backgroundColor === 'rgba(0, 0, 0, 0)') e = e.parentElement; return getComputedStyle(e ?? document.body).backgroundColor; };
+    const name = e => (e.getAttribute('aria-label') || e.closest('label')?.textContent || e.textContent).trim();
+    const all = [...document.querySelectorAll('.pan, .pan *')].filter(e => e.getBoundingClientRect().width);
+    [...all.filter(e => e.getBoundingClientRect().left < -0.5 || e.getBoundingClientRect().right > ${width}.5).map(e => 'leaves the screen: ' + e.outerHTML.slice(0, 80)),
+     ...all.filter(e => e.matches('button, input, select') && !name(e)).map(e => 'no name: ' + e.outerHTML.slice(0, 80)),
+     ...all.filter(e => e.matches('button:not(:disabled), label, small, b, p') && !(ratio(getComputedStyle(e).color, behind(e)) >= 4.5)).map(e => 'too faint: ' + name(e).slice(0, 40)),
+     ...[...document.querySelectorAll('.pan .act')].filter(a => new Set([...a.children].map(e => Math.round(e.getBoundingClientRect().top))).size > 1).map(a => 'two lines: ' + a.textContent)];}`);
+  const key = async (page, name, code, text) => {
+    for (const type of ['keyDown', 'keyUp']) await page.call('Input.dispatchKeyEvent', {type, key: name, code: name === ' ' ? 'Space' : name, windowsVirtualKeyCode: code, ...(type === 'keyDown' && text && {text})});
+  };
+  // Go on with the Tab key to the control whose name starts like this.
+  const reach = async (page, words) => {
+    for (let i = 0; i < 80; i++) {
+      await key(page, 'Tab', 9);
+      if (await page.js(`(e => !!e && (e.getAttribute('aria-label') || e.closest('label')?.textContent || e.textContent).trim().startsWith(${JSON.stringify(words)}))(document.activeElement)`)) return;
+    }
+    assert.fail(`the Tab key never reaches “${words}”`);
+  };
+  it('the forms of restless and of a team read at 320 and at 1440 pixels, by day and by night, and start with the keyboard alone', async t => {
+    for (const width of [320, 1440]) for (const scheme of ['light', 'dark']) {
+      const page = await cards(t, night(), {teams: [], tasks: open_tasks, crew: squad}), where = `${scheme} at ${width}`;
+      await page.call('Emulation.setDeviceMetricsOverride', {width, height: 900, deviceScaleFactor: 1, mobile: width < 700});
+      await page.call('Emulation.setEmulatedMedia', {features: [{name: 'prefers-color-scheme', value: scheme}]});
+      await reach(page, 'Nightly restless');
+      await key(page, ' ', 32, ' ');
+      await page.wait(`!!document.querySelector('.pan')`);
+      assert.deepEqual(await unread(page, width), [], `the form of restless, ${where}`);
+      await reach(page, 'Put a team together');
+      await key(page, 'Enter', 13, '\r');
+      await page.wait(`document.body.innerText.includes('Choose one task')`);
+      assert.deepEqual(await unread(page, width), [], `the form of a team, ${where}`);
+      await reach(page, 'Builder');
+      await key(page, ' ', 32, ' ');
+      await reach(page, 'Task');
+      await key(page, 'ArrowDown', 40);
+      await reach(page, 'Start the team');
+      await key(page, 'Enter', 13, '\r');
+      const {until, ...asked} = await sent(page);
+      assert.deepEqual(asked, {do: 'team', agents: ['builder'], task: 5}, where);
+    }
   });
 }
 

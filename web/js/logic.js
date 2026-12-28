@@ -251,7 +251,7 @@ export function ahead(state, waiting) {
     if ((b.do === 'restless' || b.do === 'restless-stay') && c) { c.soon = `Restless until ${moment(b.until)}`; c.rest = true; }
     if (b.do === 'restless-task' && c) { c.soon = `Starts on #${b.task}, until ${moment(b.until)}`; c.rest = true; }
     if (b.do === 'another' && c) c.starting = true;
-    if (b.do === 'copy-stop') s.constellations.filter(x => x.at === p.at).flatMap(x => [{id: x.id, running: x.running}, ...x.copies])
+    if (b.do === 'copy-stop') [...s.teams.filter(x => x.at === p.at), ...s.constellations.filter(x => x.at === p.at).flatMap(x => [{id: x.id, running: x.running}, ...x.copies])]
       .filter(x => x.id === b.constellation && x.running?.run === b.started && x.running.stops !== 'now').forEach(x => Object.assign(x.running, {stops: b.undo ? '' : 'session', asked: true}));
     if (Object.hasOwn(STOPS, b.do) && c?.running && c.running.stops !== 'now') Object.assign(c.running, {stops: STOPS[b.do], asked: true});
     if (b.do === 'constellation-add' && !c) s.constellations.push({id: b.constellation, at: p.at, key: `${p.at} ${b.constellation}`, computer: here?.name, own: true, does: b.does, on: true, by_hand: !b.schedule, schedule: b.schedule,

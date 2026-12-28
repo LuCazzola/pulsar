@@ -388,7 +388,7 @@ const act = app.act = {
     const until = new Date(app.ui.until).toISOString(); app.ui.team = null;
     ask('team', {agents, task, until}, `A team starts on #${task}`, {at: m.at});
   },
-  stopTeam: t => ask('stop', {constellation: t.id}, `${proper(t.id)} stops after this session`, {at: t.at}),
+  stopTeam: t => ask('copy-stop', {constellation: t.id, started: t.running.run, undo: false}, `${proper(t.id)} stops after this session`, {at: t.at}),
   // One more like the first: its end and what goes first. A run with no end gets the one that the form proposes.
   another(c) {
     const all = copiesOf(c), end = Date.parse(all[0].running.restless_until), until = new Date(end > Date.now() ? end : morning()).toISOString();

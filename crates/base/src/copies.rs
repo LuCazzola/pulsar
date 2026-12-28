@@ -287,7 +287,6 @@ pub fn begin(computer: &Computer, original: &Routine) -> Result<Begun> {
     Err(Fault::new(format!("no letter is free for a copy of {name}")))
 }
 
-/// Put these agents of the repository together for one run, under a letter that nobody else has.
 /// Refuse a team that could not be put together. The caller holds [`alone`].
 fn may_team(computer: &Computer, repo: &str, agents: &[String]) -> Result<()> {
     let there: Vec<String> = routines::of(computer, repo)
@@ -342,6 +341,7 @@ pub fn team_as_asked(computer: &Computer, repo: &str, agents: &[String]) -> Resu
     Ok(team_whole(repo, &url, letter, agents))
 }
 
+/// Put these agents of the repository together for one run, under a letter that nobody else has.
 pub fn begin_team(computer: &Computer, repo: &str, agents: &[String]) -> Result<Begun> {
     let _alone = alone(computer, repo)?;
     may_team(computer, repo, agents)?;

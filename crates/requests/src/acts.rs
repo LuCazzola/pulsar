@@ -291,14 +291,9 @@ impl<'a> Actions<'a> {
         }
         let mut words = self.restless_words(name, until, prefer)?;
         words.push("--another".into());
-        let words: Vec<&str> = words.iter().map(String::as_str).collect();
-        // Its name says what the person saw: systemd refuses a second unit of this name, so two taps start one copy.
+        // Its name says what the person saw: two taps find it taken, and start one copy.
         let seen: String = after.chars().filter(char::is_ascii_digit).collect();
-        if let Err(fault) = routines::start_apart(computer, &format!("another-{}-{seen}", routine.id()), &words) {
-            // What systemd says of a unit that is there, newer and older. Each other fault keeps its own words.
-            let there = ["was already loaded", "already exists"].iter().any(|said| fault.to_string().contains(said));
-            return if there { No::because(format!("A copy of {name} is starting already.")) } else { Err(fault.into()) };
-        }
+        self.start_once(&format!("another-{}-{seen}", routine.id()), &words, &format!("A copy of {name}"))?;
         Ok(format!("One more of {name} starts, until {}.", local(until)))
     }
 
