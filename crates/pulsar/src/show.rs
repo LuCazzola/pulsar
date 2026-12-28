@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use base::repository::Clone;
 use base::routines::{self, Routine};
-use base::supervisor::{self, Filed, Watch};
+use base::supervisor::{self, Filed, Sent, Watch};
 use base::text::{cut, json, plain_line};
 use base::{Computer, Fault, Result, Table, files, limit, local, pause, programs, runs, set, tables, trouble};
 use github::branches::{self, Look};
@@ -96,6 +96,9 @@ fn supervised(computer: &Computer, repo: &str) -> Result<()> {
     }
     for part in watch.report.iter().flat_map(|report| report.parts()) {
         computer.tell(format!("  {}", plain_line(&part)));
+    }
+    for team in Sent::of(computer, repo)?.teams.iter().filter(|team| team.watch == watch.started) {
+        computer.tell(format!("  {}", plain_line(&team.line())));
     }
     Ok(())
 }

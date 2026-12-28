@@ -91,7 +91,7 @@ impl Desk<'_> {
     }
 
     /// Past the limit the supervisor ends, and the person hears why.
-    fn too_many(&self, watch: &mut Watch) -> Result<String> {
+    pub(super) fn too_many(&self, watch: &mut Watch) -> Result<String> {
         let (computer, repo) = (self.project.computer, self.project.routine.repo());
         let why = format!("the runner ended the supervisor: it asked for more than {ACTS_AN_HOUR} acts in an hour");
         watch.stopped = Some(why.clone());

@@ -1,12 +1,16 @@
 # The supervisor: what it may do, and what stops it
 
-**Only a part is built:** the switches `pulsar supervisor on` and `off`, the gate, and the acts `look`, `wait`, `note`, `report` and `file`. All other acts and both pages' switches are the plan for milestone 15. A case name here is the name of a test that is there for the built part, and of a later one for the rest.
+**Built are:** the switches `pulsar supervisor on` and `off`, the gate, and the acts `look`, `wait`, `note`, `report`, `file`, `send`, `call-back` and `start`. All other acts and both pages' switches are the plan for milestone 15. A case name here is the name of a test that is there for the built part, and of a later one for the rest.
 
 **Where the built part differs from the plan:**
 
 - `wait` takes no field. The runner keeps what the supervisor saw last.
 - `report` has three parts of one line each. It goes to `pulsar status` and the page's runs. It is not posted on GitHub, and not sent to the phone.
 - `look` names the last run of each squad, and not the log of a failed one.
+- `send` takes one task, not a goal. A task that another squad began goes to a squad of yours, not to a team of agents.
+- `start` starts a squad again after its budget, a usage limit, a pause or a start that was held back. After each other end it is refused.
+- `start` reads why a squad stopped from the lines that the runner wrote, and never from a session's report.
+- The number of teams is `supervisor_teams = <number>` at the top of your own `<repo>.toml`. It is 2 without it.
 - `off` ends a session at its next wait. One that goes on for 2 minutes more ends with the program.
 - `file` takes any open goal but `Issueless`, ranked or not. It is refused in a pause.
 - The id of a `file` act is its cause. To take it back, you close the issue. The list on the page comes later.

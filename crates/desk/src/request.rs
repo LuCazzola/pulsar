@@ -60,8 +60,26 @@ pub enum Request {
     Goes {},
     /// Whether pulsar sends the person a message of its own, so that a question does not call them itself. It only reads.
     Calls {},
-    /// The overview, for a supervisor. This and the three below are its acts, and no other role has them.
+    /// The overview, for a supervisor. This and the six below are its acts, and no other role has them.
     Look {},
+    /// A team for one task: a squad, or agents by name.
+    Send {
+        task: u64,
+        squad: String,
+        agents: Vec<String>,
+        why: String,
+        done: String,
+        hours: u32,
+    },
+    /// The end of a team that it sent.
+    #[serde(rename = "call-back")]
+    CallBack {
+        id: u64,
+    },
+    /// A squad that stopped for a reason that is gone.
+    Start {
+        squad: String,
+    },
     /// Whether something new is there since it looked last.
     Wait {},
     /// A text that the runner keeps for the next session of the supervisor.

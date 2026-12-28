@@ -6,6 +6,7 @@
 mod file;
 pub mod handover;
 mod supervise;
+pub use supervise::{Order, Teams};
 
 use std::collections::BTreeSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -57,6 +58,8 @@ pub struct Desk<'a> {
     squad: Option<String>,
     /// The one task that the run of this session is for. None: any task.
     only: Option<u64>,
+    /// What starts and ends runs, for a supervisor.
+    pub(crate) teams: Option<Box<dyn Teams + 'a>>,
     /// The login test of `pulsar verify`, and no session that works.
     trial: bool,
     seen: BTreeSet<String>,
@@ -91,6 +94,7 @@ impl<'a> Desk<'a> {
             asked_for: None,
             squad: None,
             only: None,
+            teams: None,
             trial: false,
             seen,
             scratch: None,
@@ -103,6 +107,12 @@ impl<'a> Desk<'a> {
     /// `pulsar review <n>`: it works in the person's own pause too, but it merges nothing then.
     pub fn asked_for(mut self, pull: u64) -> Desk<'a> {
         self.asked_for = Some(pull);
+        self
+    }
+
+    /// A supervisor sends its teams through this.
+    pub fn with_teams(mut self, teams: Box<dyn Teams + 'a>) -> Desk<'a> {
+        self.teams = Some(teams);
         self
     }
 
@@ -280,7 +290,17 @@ impl<'a> Desk<'a> {
         if self.can == Role::Supervise {
             return self.supervises(&request);
         }
-        if matches!(request, Request::Look {} | Request::Wait {} | Request::Note { .. } | Request::Report { .. } | Request::File { .. }) {
+        if matches!(
+            request,
+            Request::Look {}
+                | Request::Wait {}
+                | Request::Note { .. }
+                | Request::Report { .. }
+                | Request::File { .. }
+                | Request::Send { .. }
+                | Request::CallBack { .. }
+                | Request::Start { .. }
+        ) {
             return fail("only a `supervise` session does this");
         }
         // It asks nothing of GitHub, so each role may ask it, and in a pause too.
@@ -328,9 +348,14 @@ impl<'a> Desk<'a> {
             Request::Jobs { act, id } => self.jobs(&act, &id),
             Request::Goes {} => self.goes(),
             Request::Calls {} => self.calls(),
-            Request::Look {} | Request::Wait {} | Request::Note { .. } | Request::Report { .. } | Request::File { .. } => {
-                fail("only a `supervise` session does this")
-            }
+            Request::Look {}
+            | Request::Wait {}
+            | Request::Note { .. }
+            | Request::Report { .. }
+            | Request::File { .. }
+            | Request::Send { .. }
+            | Request::CallBack { .. }
+            | Request::Start { .. } => fail("only a `supervise` session does this"),
             Request::Heard {} => self.heard(false),
         }
     }

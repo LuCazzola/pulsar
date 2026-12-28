@@ -387,6 +387,9 @@ impl Attempt<'_> {
         let project = Project { computer, routine, settings: &settings, protected: &protected, bot, me, hands };
         let bot = &project.bot;
         let mut desk = Desk::open(&project, work.folder(), locks)?;
+        if role == Role::Supervise {
+            desk = desk.with_teams(Box::new(crate::restless::teams::Sender::new(computer, repo)));
+        }
         if let Some(pull) = self.start.asked_for {
             desk = desk.asked_for(pull);
         }
