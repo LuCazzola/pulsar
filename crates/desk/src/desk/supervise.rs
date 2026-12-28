@@ -45,8 +45,8 @@ impl Desk<'_> {
                 serde_json::to_string_pretty(&seen).map_err(|error| base::Fault::new(format!("the overview: {error}")))
             }
             Request::Wait {} => {
-                let before: Value = serde_json::from_str(&watch.seen).unwrap_or_default();
-                let before = &before["board"];
+                let before = watch.seen_board();
+                let before = &before;
                 let had = |part: &str| before["missing"].as_array().is_some_and(|parts| parts.iter().any(|one| one == part));
                 // A part that GitHub gave then and does not give now is a fault, and no news: else each short one gave
                 // the model two turns. What this computer knows is compared all the same.
