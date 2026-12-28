@@ -575,7 +575,7 @@ mod tests {
         let of_supervisor: Vec<&str> = kinds().filter(|kind| kind.contains("supervis")).collect();
         assert_eq!(of_supervisor, ["supervisor-off"]);
         let id = Id::of("01234567-89ab-cdef-0123-456789abcdef").expect("an id");
-        let now = Timestamp::now();
+        let now = Timestamp::UNIX_EPOCH;
         let read = |kind: &str, keys: serde_json::Value| {
             let mut asked = serde_json::json!({"v": 1, "id": "01234567-89ab-cdef-0123-456789abcdef", "made": now.to_string(), "do": kind});
             asked.as_object_mut().expect("an object").extend(keys.as_object().expect("an object").clone());

@@ -1262,6 +1262,7 @@ fn each_kind() -> Vec<Value> {
         ("news-close", json!({"news": "settings-taken", "since": since})),
         ("take-back", json!({"number": 9, "reason": "No."})),
         ("messages", json!({"on": true, "quiet": "22:00-07:00"})),
+        ("supervisor-off", json!({"started": since})),
     ]
     .into_iter()
     .map(|(kind, keys)| request(kind, keys))
