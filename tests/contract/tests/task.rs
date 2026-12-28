@@ -170,6 +170,45 @@ fn a_task_with_nothing_to_do_starts_no_session_until_it_changes() {
 }
 
 #[test]
+fn the_end_of_a_check_wakes_the_reviewer_of_the_run_again() {
+    let stage = squad(world!(&config()));
+    let world = &stage.world;
+    let mut five = stage.work(5);
+    five.check = "pending";
+    stage.pulls(&[&five]);
+    let idle = json!({"report": "nothing to do"});
+    world.plays("reviewer", json!([idle, held(world, "go", "nothing to do")]));
+    let mut run = run(world, "5");
+    let note = world.path("state/active/demo-one.json");
+    run.until("the run to wait", || std::fs::read_to_string(&note).unwrap_or_default().contains("found nothing to do").then_some(()));
+    assert_eq!(world.sessions().len(), 1);
+    five.check = "success";
+    stage.pulls(&[&five]);
+    run.until("the end of the check", || (world.sessions().len() == 2).then_some(()));
+    close(&stage, 5);
+    world.write("go", "");
+    ends(world, run, "it is closed");
+    assert_eq!(agents(world), ["reviewer", "reviewer"]);
+}
+
+#[test]
+fn a_research_result_in_review_gets_its_challenger() {
+    let stage = squad(world!(&config()));
+    let world = &stage.world;
+    let lines = "first = [\"planner\"]\n[branches.research]\nmark = \"explore\"\nagents = [\"scientist\", \"reviewer-2\"]\n";
+    world.constellation("one", lines);
+    world.sync();
+    stage.issue(5, bot(), &["in-review", "explore"]);
+    world.plays("reviewer-2", json!([held(world, "go", "Did it.")]));
+    let mut run = run(world, "5");
+    run.until("the session of the challenger", || (!world.sessions().is_empty()).then_some(()));
+    close(&stage, 5);
+    world.write("go", "");
+    ends(world, run, "it is closed");
+    assert_eq!(agents(world), ["reviewer-2"]);
+}
+
+#[test]
 fn the_start_refuses_a_task_that_the_run_could_not_work_on() {
     let stage = squad(world!(&config()));
     let world = &stage.world;

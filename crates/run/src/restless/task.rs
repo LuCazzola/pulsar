@@ -148,9 +148,13 @@ pub(super) fn look(computer: &Computer, clone: &Clone, routine: &Routine, task: 
     if seen.is(&issue, "blocked")? {
         return Ok(Next::End("it is blocked: it waits for another task, or for a job".into()));
     }
+    let mark = routine.lines().into_iter().map(|line| line.mark).find(|mark| issue.label_names().contains(&mark.as_str()));
+    let mark = mark.unwrap_or_default();
+    // All that can end a wait is in these words: the labels, and of a pull request its commit, verdict and checks.
     let mut stands = issue.label_names().join(" ");
-    // A pull request that has no decision waits for the reviewer. One that was sent back, or failed a check, for its builder.
-    let mut review = false;
+    // The roles that the task waits for. A pull request with no decision waits for the reviewer, one that was sent back or
+    // failed a check for its builder. A result of a line with a mark has no pull request: in review, its challenger is next.
+    let mut roles: &[&str] = &["code", "research"];
     let pulls = seen.pulls(task)?;
     if let Some(pull) = pulls.first() {
         let (verdict, checks) = review_of(&seen.gh, &pull.head.sha, &seen.policy)?;
@@ -163,24 +167,26 @@ pub(super) fn look(computer: &Computer, clone: &Clone, routine: &Routine, task: 
                 Next::Wait(format!("the merge of #{number}, which is approved"))
             });
         }
-        review = verdict.is_empty();
-        stands = format!("{stands} {} {verdict}", pull.head.sha);
+        if verdict.is_empty() {
+            roles = &["review"];
+        }
+        stands = format!("{stands} {} {verdict} {checks:?}", pull.head.sha);
     } else if seen.is(&issue, "in-review")? {
-        return Ok(Next::Wait(format!("the pull request of #{task}, which is in review")));
+        if mark.is_empty() {
+            return Ok(Next::Wait(format!("the pull request of #{task}, which is in review")));
+        }
+        roles = &["challenge"];
     }
 
-    let mark = routine.lines().into_iter().map(|line| line.mark).find(|mark| issue.label_names().contains(&mark.as_str()));
-    let mark = mark.unwrap_or_default();
     let parts = passes::only(passes::parts(computer, routine)?, |step, line| {
-        let does = match step.text("can") {
-            "review" => review,
-            "code" | "research" => !review,
-            _ => false,
-        };
-        does && line.is_none_or(|line| line.mark == mark)
+        roles.contains(&step.text("can")) && line.is_none_or(|line| line.mark == mark)
     });
     if parts.iter().all(|part| part.steps.is_empty()) {
-        let who = if review { "review it" } else { "build it" };
+        let who = match roles {
+            ["review"] => "review it",
+            ["challenge"] => "try to break its result",
+            _ => "build it",
+        };
         return Ok(Next::End(format!("no agent of this squad can {who}")));
     }
     Ok(Next::Start(Wake { parts, ..Wake::default() }, stands))
