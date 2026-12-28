@@ -294,6 +294,8 @@ impl<'a> Desk<'a> {
             request,
             Request::Look {}
                 | Request::Wait {}
+                | Request::Advise { .. }
+                | Request::Reply { .. }
                 | Request::Note { .. }
                 | Request::Report { .. }
                 | Request::File { .. }
@@ -350,6 +352,8 @@ impl<'a> Desk<'a> {
             Request::Calls {} => self.calls(),
             Request::Look {}
             | Request::Wait {}
+            | Request::Advise { .. }
+            | Request::Reply { .. }
             | Request::Note { .. }
             | Request::Report { .. }
             | Request::File { .. }

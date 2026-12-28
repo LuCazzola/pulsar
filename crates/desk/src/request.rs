@@ -60,7 +60,7 @@ pub enum Request {
     Goes {},
     /// Whether pulsar sends the person a message of its own, so that a question does not call them itself. It only reads.
     Calls {},
-    /// The overview, for a supervisor. This and the six below are its acts, and no other role has them.
+    /// The overview, for a supervisor. This and the nine below are its acts, and no other role has them.
     Look {},
     /// A team for one task: a squad, or agents by name.
     Send {
@@ -82,6 +82,17 @@ pub enum Request {
     },
     /// Whether something new is there since it looked last.
     Wait {},
+    /// Advice on the open question of a task. `sum` names the words that it is about.
+    Advise {
+        number: u64,
+        sum: String,
+        text: String,
+    },
+    /// The reply to a message that the person wrote to the supervisor.
+    Reply {
+        id: u64,
+        text: String,
+    },
     /// A text that the runner keeps for the next session of the supervisor.
     Note {
         text: String,
@@ -207,6 +218,8 @@ mod tests {
             "{}",
             r#"{"do": "merge"}"#,
             r#"{"do": "delete", "branch": "main"}"#,
+            // `no_answer_while_it_may_only_advise`: there is no act that answers.
+            r#"{"do": "answer", "number": 5, "sum": "x", "text": "yes"}"#,
             r#"{"do": "Merge", "number": 9}"#,
             r#"{"do": ["merge"], "number": 9}"#,
             r#"{"do": "merge", "number": 9, "base": "main"}"#,
