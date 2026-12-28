@@ -31,6 +31,7 @@ mod kept_teams;
 mod killed;
 mod limits;
 mod loops;
+mod only_goal;
 mod order;
 mod overview;
 mod page;

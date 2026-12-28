@@ -39,6 +39,13 @@ pub enum Sight {
     Done,
 }
 
+/// The one goal of a run that is for one goal alone.
+pub struct Goal {
+    pub number: u64,
+    /// What wakes its planner at the start of the run, to cut the first tasks. None where nothing should start for it.
+    pub begins: Option<String>,
+}
+
 /// What a pass of a waiting copy starts.
 #[derive(Debug, Default)]
 pub struct Wake {
@@ -90,16 +97,29 @@ pub fn planned_lately(computer: &Computer, repo: &str) -> bool {
 }
 
 /// A planner's session ended. `news` is what it was woken for, and empty when a pass started it anyway.
-pub fn planned(computer: &Computer, repo: &str, news: Option<&BTreeSet<String>>) -> Result<()> {
-    let mut seen = seen(computer, repo);
+///
+/// The note of what was seen is one for the repository, and each round replaces it. So a run for one goal, `alone` by its id,
+/// has a note of its own too, which only that run writes, and in the shared one it takes nothing away.
+pub fn planned(computer: &Computer, repo: &str, news: Option<&BTreeSet<String>>, alone: Option<&str>) -> Result<()> {
+    let mut shared = seen(&note_path(computer, repo));
     if let Some(news) = news {
-        seen.clone_from(news);
+        match alone {
+            Some(run) => {
+                files::write_whole(&own_note_path(computer, repo, run), &json!({"seen": news}).to_string())?;
+                shared.extend(news.iter().cloned());
+            }
+            None => shared.clone_from(news),
+        }
     }
-    files::write_whole(&note_path(computer, repo), &json!({"at": now(), "seen": seen}).to_string())
+    files::write_whole(&note_path(computer, repo), &json!({"at": now(), "seen": shared}).to_string())
 }
 
-fn seen(computer: &Computer, repo: &str) -> BTreeSet<String> {
-    base::tables::get(&files::note(&note_path(computer, repo)), "seen")
+fn own_note_path(computer: &Computer, repo: &str, run: &str) -> std::path::PathBuf {
+    computer.state.join("planned").join(run).join(format!("{repo}.json"))
+}
+
+fn seen(note: &std::path::Path) -> BTreeSet<String> {
+    base::tables::get(&files::note(note), "seen")
 }
 
 /// The comments of a task, which one look reads once.
@@ -119,7 +139,15 @@ pub(crate) fn named(pull: &Pull) -> String {
 ///
 /// `idle` has, by line, the work for which its agents found nothing to do: it wakes nobody a second time. Work with a change
 /// that is held now is forgotten: nobody looked at that change.
-pub fn look(computer: &Computer, clone: &Clone, routine: &Routine, idle: &mut BTreeMap<String, String>) -> Result<Sight> {
+///
+/// `goal` narrows the look to one goal: its tasks and their changes, no `Prio:CRITICAL` one and no red target branch.
+pub fn look(
+    computer: &Computer,
+    clone: &Clone,
+    routine: &Routine,
+    idle: &mut BTreeMap<String, String>,
+    goal: Option<&Goal>,
+) -> Result<Sight> {
     let gh = Gh::at(&clone.folder);
     let policy = Policy::accepted(computer, &gh, clone)?;
     let (repo, url) = (routine.repo(), routine.text("url"));
@@ -130,7 +158,8 @@ pub fn look(computer: &Computer, clone: &Clone, routine: &Routine, idle: &mut BT
 
     let all: Vec<Issue> = gh.all("/issues?state=open")?;
     let open: BTreeMap<u64, &Issue> = all.iter().filter(|issue| issue.pull_request.is_none()).map(|issue| (issue.number, issue)).collect();
-    let trusted: Vec<&Issue> = open.values().copied().filter(|issue| policy.trusts(issue.user.as_ref())).collect();
+    let in_scope = |issue: &Issue| goal.is_none_or(|goal| milestones::of_goal(issue, goal.number));
+    let trusted: Vec<&Issue> = open.values().copied().filter(|issue| policy.trusts(issue.user.as_ref()) && in_scope(issue)).collect();
 
     // Who holds what. A sibling's task and another computer's one wake nobody.
     let hands = Hands::open(computer, repo, url)?;
@@ -148,6 +177,10 @@ pub fn look(computer: &Computer, clone: &Clone, routine: &Routine, idle: &mut BT
     let mut unchecked = false;
     for pull in gh.all::<Pull>("/pulls?state=open")?.iter().filter(|pull| policy.is_reviewed(policy.whose(pull))) {
         a_repair |= pull.head.branch.ends_with("/repair");
+        let task = pull.head.branch.rsplit_once("/issue-").and_then(|(_, number)| number.parse::<u64>().ok());
+        if goal.is_some() && !task.is_some_and(|task| open.get(&task).is_some_and(|issue| in_scope(issue))) {
+            continue;
+        }
         let (review, checks) = review_of(&gh, &pull.head.sha, &policy)?;
         if review != "success" || checks == Checks::Failure {
             // A sent-back one waits for its author.
@@ -158,18 +191,20 @@ pub fn look(computer: &Computer, clone: &Clone, routine: &Routine, idle: &mut BT
                 ordered.push(format!("#{}", pull.number));
                 continue;
             }
-            let issue = pull.head.branch.rsplit_once("/issue-").and_then(|(_, number)| number.parse().ok());
-            let taken = elsewhere(Name::Pull(pull.number)) || issue.is_some_and(|issue| elsewhere(Name::Issue(issue)));
+            let taken = elsewhere(Name::Pull(pull.number)) || task.is_some_and(|task| elsewhere(Name::Issue(task)));
             // With its checks: when they end, it is new work for a reviewer that found nothing to do.
             pulls.push((taken, format!("#{} {} {review} {checks:?}", pull.number, pull.head.sha)));
         } else {
             unchecked |= checks == Checks::Pending;
         }
     }
-    let red = waiting::target_is_red(clone, routine, &gh, &policy)?;
+    let red = goal.is_none() && waiting::target_is_red(clone, routine, &gh, &policy)?;
 
     let tasks = Tasks { computer, clone, repo, url, gh: &gh, policy: &policy };
-    let numbers = tasks.takeable(&all, routine.copy(), |_| true)?;
+    let mut numbers = tasks.takeable(&all, routine.copy(), |_| true)?;
+    for found in numbers.values_mut() {
+        found.retain(|number| open.get(number).is_some_and(|issue| in_scope(issue)));
+    }
     let mut found_work = BTreeMap::new();
     let mut lines = routine.lines();
     if lines.is_empty() {
@@ -235,7 +270,10 @@ pub fn look(computer: &Computer, clone: &Clone, routine: &Routine, idle: &mut BT
             blocked.push((number, by));
         }
     }
-    news.extend(page::open_questions(computer, repo).iter().map(|number| format!("question #{number}")));
+    match goal {
+        None => news.extend(page::open_questions(computer, repo).iter().map(|number| format!("question #{number}"))),
+        Some(goal) => news.extend(goal.begins.clone()),
+    }
     // A task that waits for one which waits for the person waits for the person too.
     loop {
         let more: Vec<u64> = blocked
@@ -252,9 +290,14 @@ pub fn look(computer: &Computer, clone: &Clone, routine: &Routine, idle: &mut BT
 
     let parts = passes::parts(computer, routine)?;
     let plans = parts.iter().any(|part| part.steps.iter().any(|step| step.text("can") == "plan"));
-    let unseen = !news.is_subset(&seen(computer, repo));
+    let mut before = seen(&note_path(computer, repo));
+    if goal.is_some() {
+        before.extend(seen(&own_note_path(computer, repo, routine.id())));
+    }
+    let unseen = !news.is_subset(&before);
     // While another one has the round, its planner would only find it taken. The same holds for a coder and a repair.
-    let planner = unseen && !planned_lately(computer, repo) && !elsewhere(Name::PlanRound);
+    // A run for one goal starts its own planner: another round on this computer a short time ago cut nothing for it.
+    let planner = unseen && (goal.is_some() || !planned_lately(computer, repo)) && !elsewhere(Name::PlanRound);
     let wake = to_start(parts, found_work, planner, red && elsewhere(Name::Repair), news);
     if wake.parts.iter().any(|part| !part.steps.is_empty()) {
         return Ok(Sight::Wake(wake));
@@ -295,9 +338,10 @@ pub fn look(computer: &Computer, clone: &Clone, routine: &Routine, idle: &mut BT
 pub fn prefer(computer: &Computer, id: &str, wish: Option<(&Preference, &str)>) -> Result<()> {
     let path = computer.state.join("prefers").join(format!("{id}.json"));
     match wish.filter(|(of, goal)| of.order.is_some() || of.only.is_some() || !of.names.is_empty() || !goal.is_empty()) {
-        Some((of, goal)) => {
-            files::write_whole(&path, &json!({"names": of.names, "order": of.order, "goal": goal, "task": of.only}).to_string())
-        }
+        Some((of, goal)) => files::write_whole(
+            &path,
+            &json!({"names": of.names, "order": of.order, "goal": goal, "task": of.only.and_then(milestones::Only::task)}).to_string(),
+        ),
         None => files::remove(&path),
     }
 }

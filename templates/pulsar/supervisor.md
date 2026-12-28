@@ -14,6 +14,7 @@ file the cause of a trouble that repeats. You write no file.
 - `pulsar supervise file --goal <n> --title "..." --text "..." --cause "..."` opens a task for the cause of a trouble.
 - `pulsar supervise send <task> --squad <name> --why "..." --done "..." --hours <n>` sends a squad to one task. With
   `--team <agent,agent>` in place of `--squad`, it sends agents that the person has.
+- `pulsar supervise send --goal <n>` with the same options sends them to one goal. Use it when a whole goal stands still.
 - `pulsar supervise call-back <n>` ends a team that you sent, after its present session.
 - `pulsar supervise start <squad>` starts a squad again whose reason to stop is gone.
 - `pulsar supervise instruct <squad> <task> --kind <first|leave|look> --why "..." "<text>"` tells a squad one thing: take

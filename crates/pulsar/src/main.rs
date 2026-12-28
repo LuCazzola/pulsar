@@ -76,6 +76,7 @@ enum Command {
         again: Option<u64>,
     },
     /// Run a constellation pass after pass, until its time is over or nothing is left to do
+    #[command(group = clap::ArgGroup::new("alone").multiple(false))]
     Restless {
         #[arg(required_unless_present = "team")]
         constellation: Option<String>,
@@ -85,7 +86,7 @@ enum Command {
             value_name = "AGENTS",
             value_delimiter = ',',
             allow_hyphen_values = true,
-            requires = "task",
+            requires = "alone",
             conflicts_with_all = ["constellation", "another"]
         )]
         team: Vec<String>,
@@ -110,8 +111,11 @@ enum Command {
         #[arg(long, value_name = "MILESTONE", allow_hyphen_values = true)]
         prefer: Vec<String>,
         /// One task alone, by the number of its issue: the run takes no other, and ends with it
-        #[arg(long, value_name = "NUMBER", conflicts_with_all = ["prefer", "goal"])]
+        #[arg(long, value_name = "NUMBER", group = "alone", conflicts_with_all = ["prefer", "goal"])]
         task: Option<u64>,
+        /// One goal alone, by the number or title of its milestone: the run takes no task of another one
+        #[arg(long, value_name = "MILESTONE", group = "alone", allow_hyphen_values = true, conflicts_with_all = ["prefer", "goal"])]
+        only_goal: Option<String>,
         /// The control page sets this: an end by a time of day, in place of `--hours`
         #[arg(long, hide = true, default_value = "", conflicts_with = "hours")]
         ends: String,
@@ -520,13 +524,13 @@ fn run(computer: &Arc<Computer>, command: Command) -> Result<ExitCode> {
         Command::Doctor { path, plugin, repair } => doctor::doctor(computer, &path, plugin.as_deref(), repair)?.ends(),
         Command::Sync { path } => sync::in_checkout(computer, &path)?.ends(),
         Command::Run { id, again } => passes::run(computer, &id, again)?.ends(),
-        Command::Restless { constellation, team, hours, another, stay, repo, goal, prefer, task, ends, until, cycle, sent } => {
+        Command::Restless { constellation, team, hours, another, stay, repo, goal, prefer, task, only_goal, ends, until, cycle, sent } => {
             let repo = routines::named_or_here(computer, &repo)?;
             let going_on = (!until.is_empty()).then_some(GoingOn { until, passes: cycle });
             let constellation = constellation.unwrap_or_default();
             restless::restless(
                 computer,
-                &Asked { repo, constellation, hours, ends, goal, prefer, task, going_on, another, team, stay, sent },
+                &Asked { repo, constellation, hours, ends, goal, prefer, task, only_goal, going_on, another, team, stay, sent },
             )?
             .ends()
         }

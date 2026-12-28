@@ -16,6 +16,7 @@ Arguments: $ARGUMENTS. First the constellation, then the hours (72 is fine), the
 - A goal in free words goes in `--goal`.
 - When the user wants the squad to wait for their answers or for new work until the time is over, add `--stay`. With `--task`, the run ends with the task all the same.
 - When the user names one task alone, pass the number of its issue with `--task`, and no `--goal` or `--prefer`. The run takes no other task and ends with it.
+- When the user names one goal alone, pass its milestone with `--only-goal`, and no `--task` or `--prefer`. The run takes no task of another goal.
 - When the user wants agents of their choice for one task, such as a scientist and a builder, give no constellation: `pulsar restless --team <agent>,<agent> --task <number> --hours <hours>`. Only agents of `pulsar list` join, in the named order. Say that the team is gone after the run, and that without a reviewer its pull request waits for another squad's reviewer.
 
 1. `pulsar list` must show the constellation. Otherwise run `pulsar sync .`. If it still is not there, its file is not on the default branch yet.
@@ -24,7 +25,7 @@ Arguments: $ARGUMENTS. First the constellation, then the hours (72 is fine), the
 
    ```bash
    systemd-run --user --unit "pulsar-restless-<repo>-<constellation>" --working-directory="$PWD" --setenv=PATH="$PATH" \
-     ~/.local/share/pulsar/bin/pulsar restless <constellation> --hours <hours> [--stay] [--goal "<goal>"] [--prefer "<milestone title>" ...] [--task <number>]
+     ~/.local/share/pulsar/bin/pulsar restless <constellation> --hours <hours> [--stay] [--goal "<goal>"] [--prefer "<milestone title>" ...] [--task <number> | --only-goal "<milestone title>"]
    ```
 
 4. A constellation that runs already refuses a second start. When the user wants one more beside it, add `--another`, and give the unit a name of its own, such as `pulsar-restless-<repo>-<constellation>-2`. The copy tells its name, such as `dev-squad-b`, which `pulsar stop` takes.

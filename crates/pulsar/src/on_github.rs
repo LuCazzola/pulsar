@@ -70,9 +70,13 @@ pub enum Supervise {
         #[arg(long)]
         text: String,
     },
-    /// Send a team to one task: a squad, or agents by name
+    /// Send a team to one task or goal: a squad, or agents by name
     Send {
-        task: u64,
+        #[arg(required_unless_present = "goal", conflicts_with = "goal")]
+        task: Option<u64>,
+        /// In place of a task: a goal, by the number of its milestone
+        #[arg(long, value_name = "NUMBER")]
+        goal: Option<u64>,
         #[arg(long, default_value = "", conflicts_with = "team", required_unless_present = "team")]
         squad: String,
         /// In place of a squad: agents of this repository
@@ -141,8 +145,9 @@ fn supervise(computer: &Computer, act: Supervise) -> Result<()> {
         Supervise::Reply { id, text } => ("reply", json!({"id": id, "text": text})),
         Supervise::File { goal, title, text, cause } => ("file", json!({"goal": goal, "title": title, "text": text, "cause": cause})),
         Supervise::Note { text } => ("note", json!({"text": text})),
-        Supervise::Send { task, squad, team, why, done, hours } => {
-            ("send", json!({"task": task, "squad": squad, "agents": team, "why": why, "done": done, "hours": hours}))
+        Supervise::Send { task, goal, squad, team, why, done, hours } => {
+            let (task, goal) = (task.unwrap_or(0), goal.unwrap_or(0));
+            ("send", json!({"task": task, "goal": goal, "squad": squad, "agents": team, "why": why, "done": done, "hours": hours}))
         }
         Supervise::CallBack { id } => ("call-back", json!({"id": id})),
         Supervise::Start { squad } => ("start", json!({"squad": squad})),

@@ -144,7 +144,11 @@ const KEPT_TEAMS: usize = 40;
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Team {
     pub id: u64,
+    /// 0 for a team that was sent to a goal.
     pub task: u64,
+    /// The number of the milestone of a team that was sent to a goal, else 0.
+    #[serde(default)]
+    pub goal: u64,
     /// The squad, or the names of the agents.
     pub who: String,
     /// One line each: why, and what is done at the end.
@@ -188,6 +192,11 @@ impl Team {
         self.run.is_empty() && !self.starting()
     }
 
+    /// What it was sent to, as a person reads it.
+    pub fn target(&self) -> String {
+        if self.goal > 0 { format!("goal #{}", self.goal) } else { format!("#{}", self.task) }
+    }
+
     /// Whether it still counts: it starts, or its run goes on.
     pub fn goes(&self, computer: &Computer) -> Result<bool> {
         Ok(self.ended.is_none() && (self.starting() || self.running(computer)?.is_some()))
@@ -201,7 +210,7 @@ impl Team {
             None if self.run.is_empty() => "it never started: `pulsar logs` says why",
             None => "it stopped with no report: `pulsar logs` says why",
         };
-        Ok(format!("team {} for #{}: {} (done when: {}). {end}", self.id, self.task, self.why, self.done))
+        Ok(format!("team {} for {}: {} (done when: {}). {end}", self.id, self.target(), self.why, self.done))
     }
 }
 

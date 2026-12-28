@@ -78,7 +78,11 @@ pub enum Request {
     },
     /// A team for one task: a squad, or agents by name.
     Send {
+        /// 0 with a goal.
         task: u64,
+        /// The number of a milestone, 0 with a task.
+        #[serde(default)]
+        goal: u64,
         squad: String,
         agents: Vec<String>,
         why: String,
