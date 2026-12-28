@@ -291,8 +291,10 @@ pub fn look(computer: &Computer, clone: &Clone, routine: &Routine, idle: &mut BT
 /// for that run is false for any other.
 pub fn prefer(computer: &Computer, id: &str, wish: Option<(&Preference, &str)>) -> Result<()> {
     let path = computer.state.join("prefers").join(format!("{id}.json"));
-    match wish.filter(|(of, goal)| of.order.is_some() || !of.names.is_empty() || !goal.is_empty()) {
-        Some((of, goal)) => files::write_whole(&path, &json!({"names": of.names, "order": of.order, "goal": goal}).to_string()),
+    match wish.filter(|(of, goal)| of.order.is_some() || of.only.is_some() || !of.names.is_empty() || !goal.is_empty()) {
+        Some((of, goal)) => {
+            files::write_whole(&path, &json!({"names": of.names, "order": of.order, "goal": goal, "task": of.only}).to_string())
+        }
         None => files::remove(&path),
     }
 }

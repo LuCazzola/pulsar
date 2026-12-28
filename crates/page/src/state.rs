@@ -97,6 +97,15 @@ pub fn build(computer: &Computer, repo: &str, full: &str, known: &Known, depth: 
         one["most"] = copies::most(computer, repo)?.into();
         constellations.push(one);
     }
+    // A team stands by itself: no constellation is its original.
+    let mut teams = Vec::new();
+    for team in routines.iter().filter(|routine| copies::is_team(routine) && routine.constellation().is_some()) {
+        let steps: Vec<Routine> = members(computer, team)?;
+        if let Some(running) = running(computer, team, &steps, &known.tasks, &here.name)? {
+            let agents: Vec<String> = steps.iter().map(|step| slug(step.text("of"))).collect();
+            teams.push(json!({"id": slug(team.constellation().unwrap_or_default()), "agents": agents, "running": running}));
+        }
+    }
     let mut history = routines.clone();
     history.extend(wholes().flat_map(|routine| copies::ended(computer, routine)));
     history.extend(copies::ended_teams(computer, repo));
@@ -133,6 +142,7 @@ pub fn build(computer: &Computer, repo: &str, full: &str, known: &Known, depth: 
         "available": available(computer, repo)?,
         "asks": known.asks.iter().map(ask).collect::<Vec<_>>(),
         "constellations": constellations,
+        "teams": teams,
         "crew": routines.iter().filter(|routine| routine.copy().is_none()).filter_map(crew).collect::<Vec<_>>(),
         "removed": removed,
         "milestones": known.milestones, "tasks": known.tasks, "merged": known.merged,
@@ -181,7 +191,7 @@ pub fn small(computer: &Computer, repo: &str, full: &str, said: &str) -> Result<
         "computers": [{"id": here.id, "name": here.name, "serves": true}],
         "troubles": timed(computer, repo, full, found),
         "available": {"agents": [], "accounts": []},
-        "asks": [], "constellations": [], "crew": [], "removed": [], "milestones": [], "tasks": [], "merged": [], "runs": [],
+        "asks": [], "constellations": [], "teams": [], "crew": [], "removed": [], "milestones": [], "tasks": [], "merged": [], "runs": [],
         "report": [], "talks": [], "results": [], "jobs": [], "places": [], "goal": null, "week": null,
     }))
 }
@@ -391,6 +401,8 @@ fn running(computer: &Computer, routine: &Routine, steps: &[Routine], tasks: &[T
         "agent": agent, "since": iso_or_empty(since), "does": does, "url": url, "restless_until": until, "branch": branch,
         "stopping": stops.is_some(), "stops": stops.unwrap_or(""), // a page from before 0.3.18 reads the first one
         "run": runs::began(&active), "prefer": prefer,
+        // The one task of the run, or null for a run that takes what comes.
+        "task": files::note(&computer.state.join("prefers").join(format!("{}.json", routine.id()))).get("task").and_then(Value::as_u64),
     })))
 }
 
