@@ -55,8 +55,9 @@ impl Back<'_> {
         self.gh.patch(&format!("/issues/{task}"), &json!({"state": "open", "labels": labels}))?;
         let reason = plain(reason);
         let body = format!(
-            "Take back #{number}. The reason:\n\n~~~text\n{reason}\n~~~\n\n<sub>Asked by `{}` on pulsar's control page.</sub>\n\n{}",
+            "Take back #{number}. The reason:\n\n~~~text\n{reason}\n~~~\n\n<sub>Asked by `{}` on pulsar's control page.</sub>\n\n{}\n\n{}",
             self.login,
+            takeback::HOLDS,
             blocks::write(takeback::ASKED, &Asked { pull: number.get(), reason: reason.clone() })
         );
         self.gh.post(&format!("/issues/{task}/comments"), &json!({"body": body}))?;

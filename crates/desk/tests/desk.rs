@@ -2999,7 +2999,7 @@ impl TakenBack {
 
     fn asks(&self, who: Value) {
         let block = github::blocks::write("takeback", &json!({"pull": 9, "reason": "It is too slow."}));
-        self.stage.answers("/issues/7/comments", json!([comment_of(who, &format!("Take back #9.\n\n{block}"))]));
+        self.stage.answers("/issues/7/comments", json!([comment_of(who, &asked_with(&block))]));
     }
 
     fn pull(&self, number: u64, branch: &str, state: &str, merged: bool) -> Value {
@@ -3053,7 +3053,7 @@ fn what_a_person_takes_back_gets_a_pull_request_that_undoes_that_change_alone() 
     let undo = taken.pull(20, UNDOES, "open", false);
     taken.pulls(std::slice::from_ref(&undo));
     let heard = taken.said().pop().expect("a comment");
-    taken.stage.answers("/issues/7/comments", json!([comment_of(owner(), &ask_block()), comment_of(bot(), &heard)]));
+    taken.stage.answers("/issues/7/comments", json!([comment_of(owner(), &asked_with(&ask_block())), comment_of(bot(), &heard)]));
     assert!(taken.pass().is_empty());
     assert_eq!((taken.stage.sent("POST", "/pulls").len(), taken.said().len()), (1, 1));
 
@@ -3068,7 +3068,7 @@ fn what_a_person_takes_back_gets_a_pull_request_that_undoes_that_change_alone() 
 
     // Somebody blocks the task again, for another reason: the old request lifts nothing.
     let before = taken.stage.sent("PATCH", "/issues/7").len();
-    taken.stage.answers("/issues/7/comments", json!([comment_of(owner(), &ask_block()), comment_of(bot(), &end)]));
+    taken.stage.answers("/issues/7/comments", json!([comment_of(owner(), &asked_with(&ask_block())), comment_of(bot(), &end)]));
     assert!(taken.pass().is_empty());
     assert_eq!(taken.stage.sent("PATCH", "/issues/7").len(), before);
 }
@@ -3092,6 +3092,25 @@ fn a_take_back_that_the_reviewer_sends_back_is_closed() {
 
 fn ask_block() -> String {
     github::blocks::write("takeback", &json!({"pull": 9, "reason": "It is too slow."}))
+}
+
+fn asked_with(block: &str) -> String {
+    format!("Take back #9.\n\n{}\n\n{block}", github::takeback::HOLDS)
+}
+
+/// Somebody freed the task by hand once, so its old `Blocked by` line has no release after it. That blocker is closed by a
+/// merge, which the same pass closes: the request holds the task all the same.
+#[test]
+fn an_old_blocker_does_not_free_a_task_whose_take_back_waits() {
+    let taken = TakenBack::new("src/7.py");
+    let old = comment_of(bot(), "Blocked by #5. Was: ready-for-agent.");
+    taken.stage.answers("/issues/7/comments", json!([old, comment_of(owner(), &asked_with(&ask_block()))]));
+    let mut blocker = taken.pull(8, &format!("{MINE}/issue-5"), "closed", true);
+    blocker["body"] = json!("Fixes #5: the blocker");
+    taken.pulls(&[blocker]);
+    taken.stage.answers("/issues/5", issue_of(5, owner(), &[], "closed"));
+    assert_eq!(taken.pass(), ["#20 undoes #9, and #7 waits for it"]);
+    assert_eq!(taken.moved(), None, "the task stays blocked");
 }
 
 /// A run that was cut after its push left the branch, and no pull request.
@@ -3184,7 +3203,8 @@ fn a_task_that_unblock_freed_first_still_hears_how_the_take_back_ended() {
         let waits = taken.said().pop().expect("a comment");
         assert!(waits.starts_with("Blocked by #20. Was: ready-for-agent."), "{waits}");
         taken.pulls(&[taken.pull(20, UNDOES, "closed", merged)]);
-        let comments = json!([comment_of(owner(), &ask_block()), comment_of(bot(), &waits), comment_of(bot(), "Unblocked: #20 closed.")]);
+        let comments =
+            json!([comment_of(owner(), &asked_with(&ask_block())), comment_of(bot(), &waits), comment_of(bot(), "Unblocked: #20 closed.")]);
         taken.stage.answers("/issues/7/comments", comments);
         taken.stage.answers("/issues", json!([issue_of(7, owner(), &["ready-for-agent"], "open")]));
         assert_eq!(taken.pass(), ["#7 is ready: the pull request that undoes #9 ended"]);

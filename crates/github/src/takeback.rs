@@ -17,6 +17,10 @@ use crate::trust::Whose;
 pub const ASKED: &str = "takeback";
 pub const HEARD: &str = "tookback";
 
+/// The line of that comment that holds the task, so that no older `Blocked by` line frees it. It names no issue, as the line
+/// of a job does: neither the runner nor `pulsar unblock` releases such a task. Only the take-back step of the runner does.
+pub const HOLDS: &str = "Blocked by job takeback.";
+
 /// What a person asked for.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Asked {

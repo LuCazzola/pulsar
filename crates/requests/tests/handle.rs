@@ -1519,6 +1519,8 @@ fn a_merged_change_is_taken_back_and_its_task_opens_again_with_the_reason() {
     }
     let asked = github::blocks::read::<github::takeback::Asked>(github::takeback::ASKED, &body).expect("a block");
     assert_eq!(asked.pull, 9);
+    // The line that holds the task comes last, so it wins over one in the reason.
+    assert_eq!(github::records::blockers(&body), Some((None, String::new())), "{body}");
 
     // Sent again, also from another device: nothing more is written.
     let mut all = place.json("answers.json");
