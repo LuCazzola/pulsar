@@ -5,8 +5,12 @@ use std::path::{Path, PathBuf};
 
 use base::computer::PersonsUmask;
 use base::repository::Clone;
-use base::{Computer, Fault, Result, fail, files, limit, pause, programs, routines};
+use base::{Computer, Fault, Result, consent, fail, files, limit, pause, programs, routines};
 use clap::{ArgAction, ArgGroup, ArgMatches, Args, FromArgMatches, Subcommand, ValueEnum};
+use desk::desk::handover::{Handover, hand_over};
+use desk::{Hands, Project};
+use github::api::Api;
+use github::app::{App, Role};
 use github::ask::{Draft, Kind};
 use github::board;
 use github::branches;
@@ -183,6 +187,16 @@ pub enum Command {
     Merge { number: u64 },
     /// Delete a work branch that is yours, finished or empty (for an agent session)
     Drop { branch: String },
+    /// Give a stuck task to another squad, with its branch, its pull request and its review rounds (for you)
+    Handover {
+        task: u64,
+        /// The squad whose builder goes on with it
+        #[arg(long, value_name = "SQUAD")]
+        to: String,
+        /// Why, for the comment on the task
+        #[arg(long, default_value = "you handed it over")]
+        why: String,
+    },
     /// The pull requests that only you or the reviewer can move
     Waiting {
         #[arg(default_value = "")]
@@ -434,6 +448,7 @@ pub fn run(computer: &Computer, command: Command) -> Result<()> {
         }
         Command::Merge { number } => computer.tell(Session::needed("merge")?.ask("merge", json!({"number": number}))?),
         Command::Drop { branch } => computer.tell(Session::needed("drop")?.ask("drop", json!({"branch": branch}))?),
+        Command::Handover { task, to, why } => tell_all(computer, &handover(computer, task, &to, &why)?),
         Command::Waiting { repo } => {
             let repo = routines::named_or_here(computer, &repo)?;
             let all = routines::of(computer, &repo);
@@ -443,6 +458,37 @@ pub fn run(computer: &Computer, command: Command) -> Result<()> {
         Command::Approve { number, commit } => computer.tell(reviews::approve(&gh, number, commit.as_deref())?),
     }
     Ok(())
+}
+
+/// The person's own act. The runner does it with the login of the agents' app, and no session gets a right from it.
+fn handover(computer: &Computer, issue: u64, squad: &str, why: &str) -> Result<Vec<String>> {
+    if base::computer::in_session_of_an_agent() {
+        return fail("who works on a task is the owner's to change; an agent session hands none over");
+    }
+    let repo = routines::named_or_here(computer, "")?;
+    let constellation = routines::load(computer, &format!("{repo}-{}", base::text::slug(squad)))?;
+    if constellation.constellation().is_none() {
+        return fail(format!("`{squad}` is no squad: name a constellation (see `pulsar list`)"));
+    }
+    let members = routines::members(computer, &constellation)?;
+    let Some(builder) = members.iter().find(|member| member.text("can") == "code") else {
+        return fail(format!("the squad `{squad}` has no builder, which is an agent with `can: code`"));
+    };
+    let url = builder.text("url");
+    let clone = Clone::open(computer, &repo, url)?;
+    let settings = consent::accepted_config(computer, &clone)?;
+    let app = App::of(computer, &repo)?;
+    let bot = app.bot(computer, &repo, &app.token(Api::here(), url, Role::Code)?)?;
+    let project = Project {
+        computer,
+        routine: builder,
+        settings: &settings,
+        protected: &[],
+        bot,
+        me: base::github::me(&clone.folder),
+        hands: Box::new(|| Hands::open(computer, &repo, url)),
+    };
+    hand_over(&project, &Handover { issue, squad, why })
 }
 
 /// A session that does the work, or judges it, has its own task and its own list. The planner alone looks at the whole.

@@ -162,6 +162,9 @@ The page never merges. "OK" opens the pull request on GitHub, in a new tab, and 
 | You stop a job | The page asks once, then the request goes out. No agent takes part, and it works in a pause too. |
 | You ask about a job | An agent reads its record and the end of its log, and answers in a few sentences. This uses your plan, so it does not work in a pause or over the budget. When your message clearly tells it to stop the job, Pulsar stops it. |
 | You connected a place | "Jobs" shows its nickname, and whether it is free, busy or needs a login. Without a place and a job, the page shows nothing of this. |
+| You tap "Take it back" at a merged change of the report | The page says what follows and asks for your reason. The second tap sends it. The task opens again with your reason, and waits. At the next pass the runner opens a pull request that undoes that one change, for the usual review. |
+| Later work stands on the change | The page lists it before the second tap. No pull request opens: a builder undoes the change by hand. So it is too when the reviewer sends the undoing one back. |
+| The change is in your main branch | Pulsar never changes it there. A link leads to GitHub. The computer refuses a request for it, whatever the page showed. |
 | You ask about a result | The next planner session answers, on GitHub and in the report. For a video, the question keeps the moment. |
 | A result has a picture or a video | It loads when it comes into view. Videos have no sound, and do not start alone if your device asks for less motion. |
 | The computer is off | The request waits on GitHub for 24 hours, and runs when the computer is back. After 3 minutes the page says that nobody answered. |

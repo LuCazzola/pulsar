@@ -11,7 +11,7 @@ use base::computer::seconds_now;
 use base::repository::Clone;
 use base::text::{cut, json};
 use base::version::Version;
-use base::{Computer, Fault, Result, Routine, Table, files, lines, routines, runs, tables, team, trouble};
+use base::{Computer, Fault, Result, Routine, Table, consent, files, lines, routines, runs, tables, team, trouble};
 use desk::hands::Hands;
 use desk::locks::{Locks, Name};
 use github::blocks::{a_question_waits, said};
@@ -20,10 +20,12 @@ use github::collection::Collected;
 use github::data::{Issue, Milestone, Pull};
 use github::labels::Labels;
 use github::milestones::{is_bucket, rank_of};
+use github::takeback;
 use github::trust::Whose;
 use github::waiting::{self, Waiting};
 use github::writers::{Writers, comments_of};
 use github::{Gh, Policy};
+use guard::role::PROTECTED;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -249,7 +251,7 @@ fn read(computer: &Computer, repo: &str, url: &str) -> Result<Known> {
     trouble::note(computer, repo, "merge-question", &unsaid.join(" "), Some(1))?;
     open.asks.sort_by(|one, other| tables::text(one, "asked").cmp(tables::text(other, "asked")));
     let (closed, cut_short) = week::closed(&gh)?;
-    let merged = merged(&gh, &policy, &closed)?;
+    let merged = merged(computer, &clone, &gh, &policy, &closed)?;
     let open_pulls = pulls.len();
     pulls.extend(closed);
     let asked = Asked::of(computer, repo);
@@ -499,22 +501,43 @@ fn milestones(all: Vec<Milestone>) -> Vec<Value> {
     all.iter().map(shown).collect()
 }
 
-fn merged(gh: &Gh, policy: &Policy, closed: &[Pull]) -> Result<Vec<Value>> {
+fn merged(computer: &Computer, clone: &Clone, gh: &Gh, policy: &Policy, closed: &[Pull]) -> Result<Vec<Value>> {
     let mut merged: Vec<(String, &Pull)> = closed.iter().filter_map(|pull| Some((iso(pull.merged_at.as_deref()?)?, pull))).collect();
     merged.sort_by(|(one, _), (other, _)| other.cmp(one));
     merged.truncate(MERGED_SHOWN);
     // The page never shows the words of somebody who is not trusted. A fork's author can change a title after the merge.
     let trusted = |pull: &Pull| policy.trusts(pull.user.as_ref()) || pull.user.as_ref().is_some_and(|user| policy.trust.is_me(user));
     let writers = Writers::of_pulls(gh, policy, merged.iter().map(|(_, pull)| *pull).filter(|pull| trusted(pull)))?;
-    let shown = |(when, pull): &(String, &Pull)| {
+    let theirs = tables::protect_paths(&consent::accepted_config(computer, clone)?)?;
+    let protected: Vec<String> = PROTECTED.iter().map(ToString::to_string).chain(theirs).collect();
+    let title_of = |pull: &Pull| {
         let strange = match (trusted(pull), writers.stranger(pull.number)) {
             (false, _) => Some("opened"),
             (true, Some(_)) => Some("changed"),
             (true, None) => None,
         };
-        let title = strange.map_or_else(|| cut(&pull.title, LINE), |what| format!("({what} by somebody who is not trusted)"));
-        json!({"number": pull.number, "title": title, "when": when, "url": pull.html_url})
+        strange.map_or_else(|| cut(&pull.title, LINE), |what| format!("({what} by somebody who is not trusted)"))
     };
+    // What the person reads before they take a change back: whether git can undo it, and if not, what stands on it.
+    let back = |pull: &Pull| -> Value {
+        if policy.whose(pull) != Whose::Agent {
+            return Value::Null;
+        }
+        if takeback::is_shipped(pull, clone) {
+            return json!({"shipped": true});
+        }
+        let Ok((sha, _)) = takeback::of(pull, policy, clone, &protected) else { return Value::Null };
+        let git = |args: &[&str]| clone.git(args);
+        let tip = format!("origin/{}", pull.base.branch);
+        if takeback::undone(git, &sha, &tip).is_some() {
+            return json!({"conflict": false, "later": []});
+        }
+        let commits = takeback::later(git, &sha, &tip);
+        let made = |one: &&Pull| one.merge_commit_sha.as_ref().is_some_and(|sha| commits.contains(sha));
+        let later: Vec<Value> = closed.iter().filter(made).map(|one| json!({"number": one.number, "title": title_of(one)})).collect();
+        json!({"conflict": true, "later": later})
+    };
+    let shown = |(when, pull): &(String, &Pull)| json!({"number": pull.number, "title": title_of(pull), "when": when, "url": pull.html_url, "back": back(pull)});
     Ok(merged.iter().map(shown).collect())
 }
 

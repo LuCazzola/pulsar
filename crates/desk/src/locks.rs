@@ -41,6 +41,8 @@ pub enum Name {
     PlanRound,
     /// The repair of a red target branch: one agent does it, on all computers together.
     Repair,
+    /// One session watches the others, on all computers together.
+    Supervisor,
     /// No task: the computer whose id begins so looks whether GitHub takes locks.
     Trial(u32),
 }
@@ -53,6 +55,7 @@ impl fmt::Display for Name {
             Name::Pull(number) => write!(to, "pull-{number}"),
             Name::PlanRound => to.write_str("plan-round"),
             Name::Repair => to.write_str("repair"),
+            Name::Supervisor => to.write_str("supervisor"),
             Name::Trial(computer) => write!(to, "doctor-{computer:08x}"),
         }
     }
@@ -66,7 +69,8 @@ impl FromStr for Name {
         let name = number("issue-").map(Name::Issue).or_else(|| number("pull-").map(Name::Pull));
         let trial = || u32::from_str_radix(text.strip_prefix("doctor-")?, 16).ok().map(Name::Trial);
         let repair = || (text == "repair").then_some(Name::Repair);
-        let name = name.or_else(trial).or_else(repair).unwrap_or(Name::PlanRound);
+        let supervisor = || (text == "supervisor").then_some(Name::Supervisor);
+        let name = name.or_else(trial).or_else(repair).or_else(supervisor).unwrap_or(Name::PlanRound);
         // `issue-05` is another reference than `issue-5`.
         if name.to_string() == text { Ok(name) } else { Err(Fault::new(format!("`{}` names no lock", shown(text)))) }
     }
@@ -79,6 +83,7 @@ impl Name {
             Name::Issue(number) | Name::Pull(number) => format!("#{number}"),
             Name::PlanRound => "the planning round".into(),
             Name::Repair => "the repair of the target branch".into(),
+            Name::Supervisor => "the supervisor of this repository".into(),
             Name::Trial(_) => "the trial of `pulsar doctor`".into(),
         }
     }
@@ -430,4 +435,19 @@ fn is_plain(name: &str) -> bool {
 /// The name of a reference that anybody can have made.
 fn shown(name: &str) -> String {
     plain_line(name).replace('`', "?").chars().take(60).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_name_is_read_as_it_is_written() {
+        for name in [Name::Issue(5), Name::Pull(7), Name::PlanRound, Name::Repair, Name::Supervisor, Name::Trial(0xab)] {
+            assert_eq!(name.to_string().parse::<Name>().ok(), Some(name));
+        }
+        for wrong in ["", "supervisor-2", "Supervisor", "issue-05", "x"] {
+            assert!(wrong.parse::<Name>().is_err(), "{wrong}");
+        }
+    }
 }

@@ -1397,6 +1397,32 @@ fn nothing_goes_to_github_in_a_pause_but_a_review_that_a_person_started() {
     [verdict(&good, true), comment(9), json!({"do": "held"})].iter().for_each(|request| reviewer.refused(request, "is paused"));
 }
 
+/// Also those that each other role may ask. Its own acts get a list of their own, and what is not in it stays refused.
+#[test]
+fn a_supervisor_asks_for_nothing_that_another_role_has() {
+    let stage = Stage::new();
+    let work = stage.finished(9);
+    stage.pulls(&[&work]);
+    stage.issue(5, bot(), &["bug", "ready-for-agent"]);
+    let supervisor = stage.session("overseer", "supervise");
+    let asked = [
+        json!({"do": "held"}),
+        json!({"do": "goes"}),
+        json!({"do": "jobs", "act": "list"}),
+        json!({"do": "log", "run": 1}),
+        json!({"do": "take", "what": "issue-5"}),
+        json!({"do": "comment", "number": 5, "body": "**overseer** · night 1 · now\n\nx"}),
+        json!({"do": "challenge", "number": 5, "body": "- With seed 2 it gives 0.61"}),
+        json!({"do": "drop", "branch": work.branch}),
+        json!({"do": "merge", "number": 9}),
+        verdict(&work, true),
+    ];
+    for request in &asked {
+        supervisor.refused(request, "a supervisor session does not do this");
+    }
+    assert!(stage.sent("POST", "").is_empty() && stage.sent("PUT", "").is_empty() && stage.sent("PATCH", "").is_empty());
+}
+
 #[test]
 fn the_one_who_challenges_writes_points_once_and_nothing_else() {
     let stage = Stage::new();
@@ -2966,6 +2992,252 @@ fn a_stalled_remote_keeps_no_request_waiting_and_each_lock_still_gets_its_sign()
     assert!(now.iter().all(|(name, sign)| signs[name] != *sign), "{now:?}");
     let lost = desk.locks.take(Name::Issue(2), &session.hands().expect("a token")).expect_err("it is lost");
     assert!(lost.to_string().contains("#2 went to another agent"), "{lost}");
+}
+
+/// Task #7 was built by #9, which merged into the target with a squash. The person took it back: the task is open again, as
+/// `blocked`, with their comment.
+struct TakenBack {
+    stage: Stage,
+    /// The commit of the merge.
+    merged: String,
+}
+
+const UNDOES: &str = "agents/pulsar/takeback/issue-7-pull-9";
+
+impl TakenBack {
+    fn new(file: &str) -> TakenBack {
+        let stage = Stage::new();
+        stage.git("run/work", &["checkout", "-q", "-B", "squash", &format!("origin/{TARGET}")]);
+        stage.write(file, "of the task\n");
+        stage.git("run/work", &["add", "-f", file]);
+        stage.git("run/work", &["commit", "-q", "-m", "the list (#9)"]);
+        stage.git("run/work", &["push", "-q", "origin", &format!("HEAD:refs/heads/{TARGET}")]);
+        let merged = stage.git("run/work", &["rev-parse", "HEAD"]);
+        let taken = TakenBack { stage, merged };
+        taken.stage.answers("/issues", json!([issue_of(7, owner(), &["blocked"], "open")]));
+        let after_the_merge = json!([{"event": "reopened", "created_at": "2026-01-04T00:00:00Z"}]);
+        taken.stage.answers("/issues/7/events", after_the_merge);
+        taken.asks(owner());
+        taken.pulls(&[]);
+        taken.stage.github.answer("POST /repos/acme/demo/pulls", 201, json!({"number": 20}));
+        taken
+    }
+
+    fn asks(&self, who: Value) {
+        let block = github::blocks::write("takeback", &json!({"pull": 9, "reason": "It is too slow."}));
+        self.stage.answers("/issues/7/comments", json!([comment_of(who, &asked_with(&block))]));
+    }
+
+    fn pull(&self, number: u64, branch: &str, state: &str, merged: bool) -> Value {
+        json!({"number": number, "node_id": format!("P_{number}"), "title": "the list", "user": bot(), "state": state, "draft": false,
+               "body": "Fixes #7: the list",
+               "merged_at": merged.then_some("2026-01-03T00:00:00Z"), "merge_commit_sha": self.merged,
+               "head": {"ref": branch, "sha": self.merged, "repo": {"id": 10}}, "base": {"ref": TARGET, "repo": {"id": 10}}})
+    }
+
+    /// GitHub has the merged #9, and these.
+    fn pulls(&self, more: &[Value]) {
+        let first = self.pull(9, &format!("{MINE}/issue-7"), "closed", true);
+        self.stage.answers("/pulls/9", first.clone());
+        let all: Vec<Value> = std::iter::once(first).chain(more.iter().cloned()).collect();
+        self.stage.answers("/pulls", json!(all));
+    }
+
+    fn pass(&self) -> Vec<String> {
+        after::close_merged(&self.stage.session("builder", "code").project())
+    }
+
+    fn said(&self) -> Vec<String> {
+        let said = self.stage.sent("POST", "/issues/7/comments");
+        said.iter().map(|one| one["body"].as_str().expect("a text").to_string()).collect()
+    }
+
+    /// The labels that the task got last.
+    fn moved(&self) -> Option<Value> {
+        self.stage.sent("PATCH", "/issues/7").pop().map(|sent| sent["labels"].clone())
+    }
+
+    fn files(&self, branch: &str) -> String {
+        self.stage.git("github.git", &["ls-tree", "-r", "--name-only", branch])
+    }
+}
+
+#[test]
+fn what_a_person_takes_back_gets_a_pull_request_that_undoes_that_change_alone() {
+    let taken = TakenBack::new("src/7.py");
+    let lines = taken.pass();
+    assert_eq!(lines, ["#20 undoes #9, and #7 waits for it"]);
+    let opened = taken.stage.sent("POST", "/pulls");
+    assert_eq!((opened.len(), &opened[0]["head"], &opened[0]["base"]), (1, &json!(UNDOES), &json!(TARGET)));
+    let body = opened[0]["body"].as_str().expect("a text");
+    assert!(body.starts_with("Takes back #9.") && body.contains("It is too slow."), "{body}");
+    assert_eq!(taken.files(UNDOES), "GOALS.md\nsrc/base.py");
+    assert!(taken.said()[0].starts_with("Blocked by #20. Was: ready-for-agent."), "{:?}", taken.said());
+    assert_eq!(taken.moved(), None, "the task stays blocked");
+
+    // The pull request is open, and the runner said so: a later pass does nothing more.
+    let undo = taken.pull(20, UNDOES, "open", false);
+    taken.pulls(std::slice::from_ref(&undo));
+    let heard = taken.said().pop().expect("a comment");
+    taken.stage.answers("/issues/7/comments", json!([comment_of(owner(), &asked_with(&ask_block())), comment_of(bot(), &heard)]));
+    assert!(taken.pass().is_empty());
+    assert_eq!((taken.stage.sent("POST", "/pulls").len(), taken.said().len()), (1, 1));
+
+    // It ends, and the task is free.
+    for merged in [true, false] {
+        taken.pulls(&[taken.pull(20, UNDOES, "closed", merged)]);
+        assert_eq!(taken.pass(), ["#7 is ready: the pull request that undoes #9 ended"]);
+        assert_eq!(taken.moved(), Some(json!(["ready-for-agent"])));
+    }
+    let end = taken.said().pop().expect("a comment");
+    assert!(end.contains("by hand"), "{end}");
+
+    // Somebody blocks the task again, for another reason: the old request lifts nothing.
+    let before = taken.stage.sent("PATCH", "/issues/7").len();
+    taken.stage.answers("/issues/7/comments", json!([comment_of(owner(), &asked_with(&ask_block())), comment_of(bot(), &end)]));
+    assert!(taken.pass().is_empty());
+    assert_eq!(taken.stage.sent("PATCH", "/issues/7").len(), before);
+}
+
+/// Nobody reworks a change that is taken back: a send-back closes it, and the task stays with the runner.
+#[test]
+fn a_take_back_that_the_reviewer_sends_back_is_closed() {
+    let stage = Stage::new();
+    let sha = stage.on_github(UNDOES, "src/base.py");
+    let undo =
+        Work { number: 9, branch: UNDOES.into(), sha, base: TARGET.into(), user: bot(), from: 10, mergeable: true, check: "success" };
+    stage.issue(7, owner(), &["blocked"]);
+    stage.pulls(&[&undo]);
+    stage.github.answer("PATCH /repos/acme/demo/pulls/9", 200, json!({}));
+    let reviewer = stage.session("reviewer", "review");
+    reviewer.types("verdict", 9, false, &[&undo.sha]);
+    assert_eq!(reviewer.does(&verdict(&undo, false)), "#9 is closed. A builder undoes the change by hand");
+    assert_eq!(stage.sent("PATCH", "/pulls/9"), [json!({"state": "closed"})]);
+    assert!(stage.sent("PATCH", "/issues/7").is_empty());
+}
+
+fn ask_block() -> String {
+    github::blocks::write("takeback", &json!({"pull": 9, "reason": "It is too slow."}))
+}
+
+fn asked_with(block: &str) -> String {
+    format!("Take back #9.\n\n{}\n\n{block}", github::takeback::HOLDS)
+}
+
+/// Somebody freed the task by hand once, so its old `Blocked by` line has no release after it. That blocker is closed by a
+/// merge, which the same pass closes: the request holds the task all the same.
+#[test]
+fn an_old_blocker_does_not_free_a_task_whose_take_back_waits() {
+    let taken = TakenBack::new("src/7.py");
+    let old = comment_of(bot(), "Blocked by #5. Was: ready-for-agent.");
+    taken.stage.answers("/issues/7/comments", json!([old, comment_of(owner(), &asked_with(&ask_block()))]));
+    let mut blocker = taken.pull(8, &format!("{MINE}/issue-5"), "closed", true);
+    blocker["body"] = json!("Fixes #5: the blocker");
+    taken.pulls(&[blocker]);
+    taken.stage.answers("/issues/5", issue_of(5, owner(), &[], "closed"));
+    assert_eq!(taken.pass(), ["#20 undoes #9, and #7 waits for it"]);
+    assert_eq!(taken.moved(), None, "the task stays blocked");
+}
+
+/// A run that was cut after its push left the branch, and no pull request.
+#[test]
+fn a_cut_run_that_left_the_branch_opens_its_pull_request_at_the_next_pass() {
+    let taken = TakenBack::new("src/7.py");
+    taken.stage.git("run/work", &["push", "-q", "origin", &format!("origin/main:refs/heads/{UNDOES}")]);
+    let before = taken.stage.tip(UNDOES);
+    assert_eq!(taken.pass(), ["#20 undoes #9, and #7 waits for it"]);
+    assert_eq!(taken.stage.tip(UNDOES), before);
+}
+
+#[test]
+fn a_change_with_later_work_on_its_lines_goes_to_a_builder() {
+    let taken = TakenBack::new("src/7.py");
+    taken.stage.write("src/7.py", "and more\n");
+    taken.stage.git("run/work", &["commit", "-q", "-am", "later"]);
+    taken.stage.git("run/work", &["push", "-q", "origin", &format!("HEAD:refs/heads/{TARGET}")]);
+    assert_eq!(taken.pass(), ["#7 is ready: #9 cannot be undone without a conflict"]);
+    assert_eq!(taken.moved(), Some(json!(["ready-for-agent"])));
+    assert!(taken.said()[0].contains("by hand"), "{:?}", taken.said());
+    assert!(taken.stage.sent("POST", "/pulls").is_empty() && taken.stage.tip(UNDOES).is_empty());
+}
+
+/// Each is refused: what is in the default branch, what would undo a protected file, and a number that is no change of the
+/// agents. A comment of a session, which GitHub has as the app's, asks for nothing.
+#[test]
+fn the_runner_undoes_only_what_a_person_may_take_back() {
+    let refused = |taken: &TakenBack, why: &str| {
+        let lines = taken.pass();
+        assert!(lines.len() == 1 && lines[0].contains(why), "{why}: {lines:?}");
+        assert!(taken.stage.sent("POST", "/pulls").is_empty() && taken.stage.tip(UNDOES).is_empty(), "{why}");
+        assert_eq!(taken.moved(), Some(json!(["needs-triage"])), "{why}");
+    };
+    let in_main = TakenBack::new("src/7.py");
+    in_main.stage.git("run/work", &["push", "-q", "origin", &format!("{}:refs/heads/main", in_main.merged)]);
+    refused(&in_main, "is in main already");
+
+    refused(&TakenBack::new("GOALS.md"), "protected files");
+
+    for user in [owner(), stranger()] {
+        let persons = TakenBack::new("src/7.py");
+        let mut pull = persons.pull(9, &format!("{MINE}/issue-7"), "closed", true);
+        pull["user"] = user;
+        persons.stage.answers("/pulls/9", pull);
+        persons.stage.answers("/pulls", json!([]));
+        refused(&persons, "no merged change of the agents");
+    }
+
+    for who in [bot(), stranger()] {
+        let taken = TakenBack::new("src/7.py");
+        taken.asks(who);
+        assert!(taken.pass().is_empty());
+        assert!(taken.said().is_empty() && taken.moved().is_none() && taken.stage.tip(UNDOES).is_empty());
+    }
+}
+
+/// It goes through the usual review, and merges into the branch of its task. No task is closed by that.
+#[test]
+fn a_take_back_that_is_approved_merges_and_closes_no_task() {
+    let stage = Stage::new();
+    let sha = stage.on_github(UNDOES, "src/base.py");
+    let undo =
+        Work { number: 9, branch: UNDOES.into(), sha, base: TARGET.into(), user: bot(), from: 10, mergeable: true, check: "success" };
+    stage.issue(7, owner(), &["blocked"]);
+    stage.pulls(&[&undo]);
+    stage.github.answer("PUT /repos/acme/demo/pulls/9/merge", 200, json!({"merged": true, "sha": "1".repeat(40)}));
+    let said = stage.session("reviewer", "review").approves(&undo).expect("an approval");
+    assert!(said.starts_with("#9 merged"), "{said}");
+    assert_eq!(stage.sent("PUT", "/pulls/9/merge").len(), 1);
+    assert!(stage.sent("PATCH", "/issues/7").is_empty());
+}
+
+/// The task was still open at the tap, so GitHub has no `reopened` event of it. The merged change closes it no more.
+#[test]
+fn a_task_that_was_taken_back_before_it_was_closed_stays_open() {
+    let taken = TakenBack::new("src/7.py");
+    taken.stage.answers("/issues/7/events", json!([]));
+    assert_eq!(taken.pass(), ["#20 undoes #9, and #7 waits for it"]);
+    assert!(taken.stage.sent("PATCH", "/issues/7").is_empty());
+}
+
+/// `pulsar unblock` can come before the runner's pass, once the undoing pull request has ended. The task ends as ready all
+/// the same, and the person hears how it ended.
+#[test]
+fn a_task_that_unblock_freed_first_still_hears_how_the_take_back_ended() {
+    for (merged, says) in [(true, "is undone"), (false, "by hand")] {
+        let taken = TakenBack::new("src/7.py");
+        assert_eq!(taken.pass().len(), 1);
+        let waits = taken.said().pop().expect("a comment");
+        assert!(waits.starts_with("Blocked by #20. Was: ready-for-agent."), "{waits}");
+        taken.pulls(&[taken.pull(20, UNDOES, "closed", merged)]);
+        let comments =
+            json!([comment_of(owner(), &asked_with(&ask_block())), comment_of(bot(), &waits), comment_of(bot(), "Unblocked: #20 closed.")]);
+        taken.stage.answers("/issues/7/comments", comments);
+        taken.stage.answers("/issues", json!([issue_of(7, owner(), &["ready-for-agent"], "open")]));
+        assert_eq!(taken.pass(), ["#7 is ready: the pull request that undoes #9 ended"]);
+        assert!(taken.stage.sent("PATCH", "/issues/7").is_empty(), "it is ready already");
+        let end = taken.said().pop().expect("a comment");
+        assert!(end.contains(says), "{end}");
+    }
 }
 
 /// What the tests of the first pull request left in the working copy can then disturb no second review.

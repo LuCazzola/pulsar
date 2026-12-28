@@ -108,6 +108,7 @@ fn requests_of_the_page() -> Vec<String> {
         json!({"do": "milestone-way", "number": 4, "branch": "", "next": "", "ask": "never"}),
         json!({"do": "talk-answer", "talk": talk, "count": 1, "value": "the second"}),
         json!({"do": "ask-about", "item": "pull-9", "text": "why?", "at": 2.5}),
+        json!({"do": "take-back", "number": 9, "reason": "it is too slow"}),
         json!({"do": "news-close", "news": "refused", "since": since, "device": "a1b2c3d4a1b2c3d4"}),
         json!({"do": "messages", "on": true, "quiet": "22:00-07:00"}),
     ];

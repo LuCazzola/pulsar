@@ -3,6 +3,8 @@
 //! A session's token writes no code, so no command of a session puts code on GitHub, however it is written. The runner takes
 //! each request outside the sandbox, checks it against GitHub and its own clone, and acts with a token that lives for this one
 //! request. Whatever goes wrong is an answer: a doubt does nothing.
+pub mod handover;
+
 use std::collections::BTreeSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
@@ -226,6 +228,10 @@ impl<'a> Desk<'a> {
         let request = Request::read(&words)?;
         if self.trial && !is_trial(&request) {
             return fail("this is the login test of `pulsar verify`, which changes nothing");
+        }
+        // First of all, because some requests below pass for each role. The acts of a supervisor get a list of their own here.
+        if self.can == Role::Supervise {
+            return fail("a supervisor session does not do this");
         }
         // It asks nothing of GitHub, so each role may ask it, and in a pause too.
         if let Request::Jobs { act, id } = &request {

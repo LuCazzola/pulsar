@@ -25,6 +25,7 @@ The short version: an agent can waste your plan and write a bad change on its ow
 - A verdict of the reviewer counts only for a commit that the reviewer's own command named by its whole number.
 - A review session decides one pull request, because it ran that one's tests in its copy. The runner refuses a second verdict, and starts a new session, with a new copy, for the next one.
 - A task with work on another agent's branch stays that agent's. `git checkout <branch> -- <file>` takes single files from it once its issue is closed and no pull request of it is open. The runner asks GitHub at that moment, and no answer is a no. It takes no lock, and counts as no task.
+- Only you give a task to another squad, with `pulsar handover`. A session that calls it is refused, and a comment that says it was handed over gives nothing. The pull request of a stranger on the branch of the task stops it.
 - That pause ends in a terminal only, with `pulsar resume`. The page and an agent cannot end it.
 - When GitHub names another default branch than this computer knows, nothing merges and nothing starts. `pulsar accept` asks you.
 - A pause and a spent budget hold everything that costs: runs, single agents and interviews. A pause also holds the merges and statuses of a session that runs now. A spent budget does not. `pulsar review`, which you start yourself, works in your own pause and merges nothing. A session that told no cost counts at the highest cost of its agent in 14 days.
