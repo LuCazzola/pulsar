@@ -83,6 +83,16 @@ impl Watch {
     }
 }
 
+/// The lock of this computer that the program holds while it runs the supervisor.
+pub fn lock_name(repo: &str) -> String {
+    format!("supervisor-{repo}.lock")
+}
+
+/// Whether it is on: the program runs, and nobody switched it off. A computer that was restarted has none.
+pub fn is_on(computer: &Computer, repo: &str) -> bool {
+    !is_off(computer, repo) && matches!(files::lock(computer, &lock_name(repo), false), Ok(None))
+}
+
 /// The wish to end it, while it is there.
 pub fn off_file(computer: &Computer, repo: &str) -> PathBuf {
     path(computer, repo, "off")

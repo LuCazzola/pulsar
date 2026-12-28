@@ -84,7 +84,7 @@ pub fn status(computer: &Computer, repo: &str) -> Result<()> {
 fn supervised(computer: &Computer, repo: &str) -> Result<()> {
     let Some(watch) = Watch::of(computer, repo)? else { return Ok(()) };
     let until = Timestamp::from_second(watch.ends).map(limit::words).unwrap_or_default();
-    let over = supervisor::is_off(computer, repo) || Timestamp::now().as_second() >= watch.ends;
+    let over = !supervisor::is_on(computer, repo);
     computer.tell(if over {
         "
 supervisor: off"

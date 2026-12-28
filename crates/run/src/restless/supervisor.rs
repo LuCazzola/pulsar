@@ -30,7 +30,7 @@ pub fn on(computer: &Computer, repo: &str, hours: u32) -> Result<bool> {
     if !HOURS.contains(&hours) {
         return fail(format!("--hours is one of {}, not {hours}", HOURS.map(|hours| hours.to_string()).join(", ")));
     }
-    let Some(_one) = files::lock(computer, &lock_of(repo), false)? else {
+    let Some(alone) = files::lock(computer, &supervisor::lock_name(repo), false)? else {
         return fail(format!("the supervisor of {repo} is on already: `pulsar supervisor off` ends it"));
     };
     let routine = routine(computer, repo, hours)?;
@@ -62,22 +62,20 @@ pub fn on(computer: &Computer, repo: &str, hours: u32) -> Result<bool> {
         preflight::show_on_the_page(computer, repo);
         pause_before_the_next(computer, repo, &deadline, failures)?;
     }
+    drop(alone); // before the page, which shows whether it is on
+    preflight::show_on_the_page(computer, repo);
     computer.tell(format!("the supervisor of {repo} is off"));
     Ok(ran)
 }
 
 /// End the present time. The session hears it at its next wait, and is ended after [`GRACE`] seconds else.
 pub fn off(computer: &Computer, repo: &str) -> Result<()> {
-    if files::lock(computer, &lock_of(repo), false)?.is_some() {
+    if files::lock(computer, &supervisor::lock_name(repo), false)?.is_some() {
         return fail(format!("no supervisor of {repo} is on at this computer"));
     }
     supervisor::switch_off(computer, repo)?;
     computer.tell(format!("the supervisor of {repo} ends now"));
     Ok(())
-}
-
-fn lock_of(repo: &str) -> String {
-    format!("supervisor-{repo}.lock")
 }
 
 /// The routine that no team file and no timer has. It runs with the model of the planner.

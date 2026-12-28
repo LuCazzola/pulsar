@@ -426,7 +426,7 @@ fn supervised(computer: &Computer, routines: &[Routine]) -> Result<Option<(bool,
     let Some(repo) = routines.first().map(Routine::repo) else { return Ok(None) };
     let Some(watch) = Watch::of(computer, repo)? else { return Ok(None) };
     let time = |second: i64| Timestamp::from_second(second).map(|moment| moment.to_string()).unwrap_or_default();
-    let on = !supervisor::is_off(computer, repo) && Timestamp::now().as_second() < watch.ends;
+    let on = supervisor::is_on(computer, repo);
     let parts = watch.report.map(|report| report.parts());
     let said = |line: &String| json!({"agent": "supervisor", "line": line_of(line, LINE), "cost_usd": null});
     let sessions: Vec<Value> = parts.iter().flatten().map(said).collect();

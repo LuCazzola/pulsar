@@ -425,7 +425,10 @@ impl Attempt<'_> {
         }
         .grant(computer, work)?;
         if supervises {
-            policy.deny_write.extend(read_only(work)?);
+            let closed = read_only(work)?;
+            // What lies in a closed folder is closed with it: a sandbox cannot make a mount point there.
+            policy.deny_write.retain(|path| !closed.iter().any(|folder| Path::new(path).starts_with(folder)));
+            policy.deny_write.extend(closed);
         }
         login::act_as_the_app(work.folder(), url)?;
         if !place.goes_on() {
