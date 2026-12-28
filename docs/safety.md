@@ -187,6 +187,9 @@ What is not covered:
 - **No answer from GitHub about the workflows** stops nothing. The other questions to GitHub do.
 - **A runner that is stopped** takes its session with it, but it ends at once and tidies nothing: the session's temp folder stays, and its token for GitHub lives on until it expires, within an hour.
 - **A program that starts its own session** (`setsid`) can outlive the agent's session. It stays in the sandbox, also when that session is resumed in the same copy. It can still change the files there while the new session works.
+- **One reviewer reviews several pull requests in one copy.** The code of the first one ran there with its tests, and can have changed files of the copy. Git shows each commit as it is, also after a `git replace`. A program that such a test left can still change a file while the reviewer reads the next one. The CI checks the real commit.
+- **A link that changes at the right moment.** A program of the session can swap a folder for a link between the guard's look and the coding agent's own file tool. The coding agent has its own rules for your SSH keys, pulsar's settings and the logins. Another file of your home folder can be read that way. This was not tried in a real session.
+- **The secrets of your CI.** A workflow that starts on the agents' branches runs their code before a review. When it has repository secrets, that code can read them. Give such a workflow none.
 - **Other repositories inside a folder that you open** in `setup_writes` are looked for four levels deep only.
 - **Two people with pulsar on one repository** must name each other in `[trust] people`. Else each one's runner closes the other's pull request of the agents' work.
 - **Your own git filters.** A `.gitattributes` in the repository can choose one that you installed, such as git LFS. It runs as you when pulsar makes a copy.
