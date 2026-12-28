@@ -267,6 +267,7 @@ impl Desk<'_> {
             return fail(format!("each point needs a number or a run, or it is an opinion: {}", weak.join("; ")));
         }
         calls_nobody(points)?;
+        self.in_run(Some(number))?;
         let github = now.hands.github();
         memory::trusted_issue(self.work, github, number, false).map_err(no)?;
         let (note, issue) = (Note::of(self.work).map_err(no)?, github.get::<Issue>(&format!("/issues/{number}"))?);
@@ -294,6 +295,7 @@ impl Desk<'_> {
         calls_nobody(body)?;
         let github = now.hands.github();
         now.is_no_strangers(&github.get(&format!("/pulls/{number}"))?, "a comment")?;
+        self.pull_in_run(now, number)?;
         if !self.said(now, number, body.split_once('\n').map_or("", |(_, text)| text))? {
             github.post(&format!("/issues/{number}/comments"), &json!({"body": body}))?;
         }

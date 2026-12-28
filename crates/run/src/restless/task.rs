@@ -1,0 +1,202 @@
+//! A run for one task: what its start refuses, what the program looks at before each pass, and the one line at its end.
+use std::collections::BTreeSet;
+
+use base::lines;
+use base::repository::Clone;
+use base::routines::agent_in;
+use base::runs;
+use base::text::slug;
+use base::{Computer, Result, Routine, consent, fail};
+use desk::hands::Hands;
+use desk::locks::{Locks, Name};
+use github::data::{Issue, Pull};
+use github::milestones::Preference;
+use github::reviews::{Checks, MergeRules, review_of};
+use github::{Gh, Policy};
+use serde_json::Value;
+
+use crate::look::Wake;
+use crate::passes;
+use crate::waiting::AZIMUTH;
+
+/// What comes next in the run.
+pub(super) enum Next {
+    /// The run is over, with the reason.
+    End(String),
+    /// Nothing for an agent now: what it waits for, in words.
+    Wait(String),
+    /// Sessions for the task, and how it stands. The same words again say that nothing changed.
+    Start(Wake, String),
+}
+
+pub(super) fn is_a_number(task: u64) -> Result<()> {
+    if (1..1_000_000_000).contains(&task) {
+        return Ok(());
+    }
+    fail(format!("--task is the number of an issue, not {task}"))
+}
+
+/// What the sessions of the run hear. The runner holds them to it, and not these words.
+pub(super) fn preference(task: u64) -> Preference {
+    let words = format!(
+        "This run is for task #{task} alone. Take no other task, and decide no other pull request: the runner refuses each one. \
+         A red target branch is not yours in this run. When #{task} needs nothing from you, report `nothing to do`."
+    );
+    Preference { words, only: Some(task), ..Preference::default() }
+}
+
+struct Seen<'a> {
+    gh: Gh,
+    policy: Policy,
+    clone: &'a Clone,
+}
+
+impl<'a> Seen<'a> {
+    fn of(computer: &Computer, clone: &'a Clone) -> Result<Seen<'a>> {
+        let gh = Gh::at(&clone.folder);
+        let policy = Policy::accepted(computer, &gh, clone)?;
+        Ok(Seen { gh, policy, clone })
+    }
+
+    fn issue(&self, task: u64) -> Result<Issue> {
+        self.gh.get(&format!("/issues/{task}"))
+    }
+
+    /// Whether the task has the label of this work state.
+    fn is(&self, issue: &Issue, state: &str) -> Result<bool> {
+        let labels = lines::labels(self.clone.text(AZIMUTH)?.as_deref());
+        let label = labels.get(state).map_or(state, String::as_str);
+        Ok(issue.label_names().contains(&label))
+    }
+
+    /// The open pull requests of the task that the reviewer decides.
+    fn pulls(&self, task: u64) -> Result<Vec<Pull>> {
+        let mut pulls: Vec<Pull> = self.gh.all("/pulls?state=open")?;
+        pulls.retain(|pull| self.policy.is_reviewed(self.policy.whose(pull)) && task_of(&pull.head.branch) == Some(task));
+        Ok(pulls)
+    }
+}
+
+/// The task of a work branch, `agents/pulsar/<agent>/issue-<n>`, also with words after the number.
+fn task_of(branch: &str) -> Option<u64> {
+    let name = branch.rsplit_once("/issue-")?.1;
+    name.split(|sign: char| !sign.is_ascii_digit()).next()?.parse().ok()
+}
+
+/// Refuse a task that the run could not work on. Each refusal says what to do.
+pub(super) fn may_start(computer: &Computer, routine: &Routine, task: u64) -> Result<()> {
+    let (repo, url) = (routine.repo(), routine.text("url"));
+    let clone = Clone::open(computer, repo, url)?;
+    let seen = Seen::of(computer, &clone)?;
+    let issue = seen.issue(task)?;
+    if issue.pull_request.is_some() {
+        return fail(format!("#{task} is a pull request: name the issue that it is for"));
+    }
+    if issue.state == "closed" {
+        return fail(format!("#{task} is closed: open it again on GitHub, or name another one"));
+    }
+    if !seen.policy.trusts(issue.user.as_ref()) {
+        return fail(format!(
+            "#{task} is a stranger's, so no agent works on it: open an issue of your own that says what you want done, and name that one"
+        ));
+    }
+    if seen.is(&issue, "ready-for-human")? {
+        return fail(format!("#{task} waits for your answer: answer the question on the issue first, then start again"));
+    }
+
+    // Another squad: one of its agents holds the task or its pull request now, or has a branch with work for it.
+    let members: Vec<String> = routine.names("agents").iter().map(|member| slug(agent_in(member))).collect();
+    let pulls = seen.pulls(task)?;
+    let of_the_task = |name: Name| name == Name::Issue(task) || pulls.iter().any(|pull| name == Name::Pull(pull.number));
+    let ours = |agent: &str| members.iter().any(|member| format!("{repo}-{member}") == agent);
+    let hands = Hands::open(computer, repo, url)?;
+    for held in Locks::of(computer, repo, "")?.held(&hands)? {
+        if held.name.is_some_and(of_the_task) && !(held.here && ours(&held.agent)) {
+            return fail(format!("{}: wait until it is free, or stop that run first", held.said));
+        }
+    }
+    let format = "--format=%(refname:lstrip=3)";
+    let branches = clone.git(&["for-each-ref", format, "refs/remotes/origin/agents/pulsar/"]);
+    if !branches.ok {
+        return fail(format!("the branches of the agents are not known: {}", branches.err));
+    }
+    let text = branches.text();
+    let theirs: BTreeSet<&str> = text
+        .lines()
+        .chain(pulls.iter().map(|pull| pull.head.branch.as_str()))
+        .filter(|branch| task_of(branch) == Some(task))
+        .filter(|branch| !branch.split('/').nth(2).is_some_and(|agent| members.iter().any(|member| member == agent)))
+        .collect();
+    match theirs.first() {
+        Some(branch) => fail(format!(
+            "#{task} was begun by another squad, on `{branch}`: run that squad for it, or delete the branch when its work is not wanted"
+        )),
+        None => Ok(()),
+    }
+}
+
+/// One look at the task. It asks GitHub and starts no session.
+pub(super) fn look(computer: &Computer, clone: &Clone, routine: &Routine, task: u64) -> Result<Next> {
+    let seen = Seen::of(computer, clone)?;
+    let issue = seen.issue(task)?;
+    if issue.state == "closed" {
+        return Ok(Next::End("it is closed".into()));
+    }
+    if seen.is(&issue, "ready-for-human")? {
+        return Ok(Next::End("it waits for the person".into()));
+    }
+    if seen.is(&issue, "blocked")? {
+        return Ok(Next::End("it is blocked: it waits for another task, or for a job".into()));
+    }
+    let mut stands = issue.label_names().join(" ");
+    // A pull request that has no decision waits for the reviewer. One that was sent back, or failed a check, for its builder.
+    let mut review = false;
+    let pulls = seen.pulls(task)?;
+    if let Some(pull) = pulls.first() {
+        let (verdict, checks) = review_of(&seen.gh, &pull.head.sha, &seen.policy)?;
+        let number = pull.number;
+        if verdict == "success" && checks != Checks::Failure {
+            let rules = MergeRules::of(&consent::accepted_config(computer, clone)?)?;
+            return Ok(if rules.are_the_owners(&seen.gh, pull)? {
+                Next::End(format!("it waits for the person: #{number} is approved and is theirs to merge"))
+            } else {
+                Next::Wait(format!("the merge of #{number}, which is approved"))
+            });
+        }
+        review = verdict.is_empty();
+        stands = format!("{stands} {} {verdict}", pull.head.sha);
+    } else if seen.is(&issue, "in-review")? {
+        return Ok(Next::Wait(format!("the pull request of #{task}, which is in review")));
+    }
+
+    let mark = routine.lines().into_iter().map(|line| line.mark).find(|mark| issue.label_names().contains(&mark.as_str()));
+    let mark = mark.unwrap_or_default();
+    let parts = passes::only(passes::parts(computer, routine)?, |step, line| {
+        let does = match step.text("can") {
+            "review" => review,
+            "code" | "research" => !review,
+            _ => false,
+        };
+        does && line.is_none_or(|line| line.mark == mark)
+    });
+    if parts.iter().all(|part| part.steps.is_empty()) {
+        let who = if review { "review it" } else { "build it" };
+        return Ok(Next::End(format!("no agent of this squad can {who}")));
+    }
+    Ok(Next::Start(Wake { parts, ..Wake::default() }, stands))
+}
+
+/// The task, how the run ended, and what its passes cost, on one line. An update keeps `since`, so the cost is the whole run's.
+pub(super) fn line(computer: &Computer, id: &str, task: u64, since: &str, why: &str) -> String {
+    let (mut usd, mut untold) = (0.0, 0);
+    for record in runs::of(computer, id).iter().filter_map(|run| runs::record(run).ok().flatten()) {
+        if record.text("started") < since {
+            continue;
+        }
+        let sessions = record.table().get("sessions").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+        untold += sessions.iter().filter(|session| session["cost_usd"].is_null()).count();
+        usd += record.table().get("cost_usd").and_then(Value::as_f64).unwrap_or_default();
+    }
+    let more = if untold > 0 { format!(", and {untold} of its sessions told no cost") } else { String::new() };
+    format!("the restless run for task #{task} ended: {why}. It cost ${:.2}{more}", runs::cents(usd))
+}

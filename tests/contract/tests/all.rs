@@ -41,6 +41,7 @@ mod runs;
 mod setup;
 mod state;
 mod stops;
+mod task;
 mod unreadable;
 mod update;
 

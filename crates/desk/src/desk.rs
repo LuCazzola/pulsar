@@ -15,14 +15,14 @@ use base::{Fault, Result, fail, pause, routines, runs};
 use github::Asks;
 use github::ask::MESSAGES;
 use github::asking::{ANSWERS, runner};
-use github::data::Issue;
+use github::data::{Issue, Pull};
 use guard::note::Role;
 use guard::{Refused, session::runner as memory};
 use jobs::asked;
 use jobs::names::Leaving;
 use serde_json::Value;
 
-use crate::project::{Now, PREFIX, Project};
+use crate::project::{Now, PREFIX, Project, whole_task};
 use crate::request::Request;
 use crate::{Locks, Name, NotTaken};
 
@@ -47,6 +47,8 @@ pub struct Desk<'a> {
     pub locks: Locks<'a>,
     /// The pull request for which a person started this session.
     asked_for: Option<u64>,
+    /// The one task that the run of this session is for. None: any task.
+    only: Option<u64>,
     /// The login test of `pulsar verify`, and no session that works.
     trial: bool,
     seen: BTreeSet<String>,
@@ -79,6 +81,7 @@ impl<'a> Desk<'a> {
             mine,
             locks,
             asked_for: None,
+            only: None,
             trial: false,
             seen,
             scratch: None,
@@ -92,6 +95,31 @@ impl<'a> Desk<'a> {
     pub fn asked_for(mut self, pull: u64) -> Desk<'a> {
         self.asked_for = Some(pull);
         self
+    }
+
+    /// The session is one of a run for this task alone.
+    pub fn only(mut self, task: u64) -> Desk<'a> {
+        self.only = Some(task);
+        self
+    }
+
+    /// Refuse what is not of the one task of this run. `issue` is the task that the request is about, None for none.
+    pub(crate) fn in_run(&self, issue: Option<u64>) -> Result<()> {
+        match self.only {
+            Some(task) if issue != Some(task) => fail(format!(
+                "this run is for task #{task} alone, so nothing of another one is done. Go on with #{task}, or write your report and end"
+            )),
+            _ => Ok(()),
+        }
+    }
+
+    /// The same for a pull request, by its number. Without a task of its own, GitHub is not asked.
+    pub(crate) fn pull_in_run(&self, now: &Now, number: u64) -> Result<()> {
+        if self.only.is_none() {
+            return Ok(());
+        }
+        let pull: Pull = now.hands.github().get(&format!("/pulls/{number}"))?;
+        self.in_run(whole_task(&pull.head.branch))
     }
 
     /// The session has a scratch folder for each task.
@@ -336,6 +364,11 @@ impl<'a> Desk<'a> {
 
     /// Take the lock. Another one has it, or nobody knows: both are a no.
     pub(crate) fn lock(&mut self, now: &Now, name: Name) -> Result<()> {
+        match name {
+            Name::Issue(issue) => self.in_run(Some(issue))?,
+            Name::Pull(number) => self.pull_in_run(now, number)?,
+            _ => {}
+        }
         self.locks.take(name, &now.hands).map_err(|why| match why {
             NotTaken::Taken(why) => Fault::new(why),
             NotTaken::Unknown(fault) => Fault::new(format!("it is not known who works on it, so leave it for now. {fault}")),

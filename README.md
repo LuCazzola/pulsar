@@ -102,6 +102,7 @@ the agents' app: `pulsar app` says how.
 In a hurry? `/pulsar:restless dev-squad 8 "prefer the login milestone"` runs the team `dev-squad`
 for 8 hours without pause. One more squad beside it, with tasks and priorities of its own:
 `pulsar restless dev-squad --another --hours 8`.
+One squad for one task alone, which ends with it: `pulsar restless dev-squad --another --hours 4 --task 42`.
 
 ## Why the page is safe
 
