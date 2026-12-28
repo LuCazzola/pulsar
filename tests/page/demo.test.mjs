@@ -36,6 +36,15 @@ describe('the example page', () => {
     assert.equal((await on()).on, false);
   });
 
+  it('stops a team', async () => {
+    const {page, place} = await open('');
+    const team = async () => read((await page.read(place)).raw).teams[0];
+    const {id, running} = await team();
+    await page.send(place, 'one', await page.seal(place, {id: 'one', do: 'copy-stop', constellation: id, started: running.run, undo: false}));
+    await new Promise(done => setTimeout(done, 1000));
+    assert.equal((await team()).running.stops, 'session');
+  });
+
   it('closes a news of the trouble kind', async () => {
     const {page, place} = await open('trouble');
     const news = async () => (await page.read(place)).raw.troubles.map(x => x.news);

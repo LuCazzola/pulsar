@@ -10,7 +10,7 @@ It runs in the background, and stops after 30 minutes without a request. A tab t
 
 Each screen works with the keyboard alone. When "Needs you" draws new data, the keyboard stays on the button of the same thing, and an open "More" stays open. When that thing is gone, the keyboard goes to the row at its place.
 
-The CI checks the keyboard of each screen in a Chrome, with a stand-in for the program: Needs you, Squads, Repositories, Phones, Board, Places, Accounts and Pulsar. It does so at 320 and 1440 pixels. Tab and Shift+Tab reach each control in the order in which you see it, each shows its mark, and each has a name. The views inside a squad are the page of the phone, which has cases of its own. Not tried for real: no person has used the app by keyboard or with a screen reader.
+The CI checks the keyboard of each screen in a Chrome, with a stand-in for the program: Needs you, Squads, Repositories, Phones, Board, Places, Accounts and Pulsar. It does so at 320 and 1440 pixels. Tab and Shift+Tab reach each control in the order in which you see it, each shows its mark, and each has a name. The views inside a squad are [the page of the phone](control-page.md#with-the-keyboard), and the CI checks them too. Not tried for real: no person has used the app by keyboard or with a screen reader.
 
 ## Needs you
 

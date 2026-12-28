@@ -121,6 +121,12 @@ In a terminal, `pulsar status` prints the same for each goal, and `pulsar milest
 - Under "Constellations", each computer has a row for its [supervisor](supervisor.md). While it is on, the row says until when, and "Turn off" ends it. The page cannot switch it on: you do that at that computer, in the [local app](app.md#repositories) or with `pulsar supervisor on`.
 - "Turn off" goes to the one computer of its row. It names the time that you saw, so a late or doubled request never ends one that you switched on since. A computer with an older pulsar sends no row.
 
+## With the keyboard
+
+Each view works with the keyboard alone. A press can take its own button away, such as "Stop" or "Remove". The keyboard then goes to what took its place, to the next thing of the list, or to the heading of the new view. New data that arrives by itself never moves it.
+
+The CI checks the views of the example page in a Chrome, at 320 and 1440 pixels. Tab and Shift+Tab reach each control in the order in which you see it, each shows its mark, and each has a name. Nothing leaves the screen, and text has a contrast of 4.5 to 1, by day and by night. Not tried for real: no person has used the page by keyboard or with a screen reader.
+
 ## A card of a constellation
 
 A card says when it runs: the next start, how the last run ended, how many tasks are ready for it, and the sessions and merged changes of the last 24 hours. A row with nothing to say is left out. With a computer on an older pulsar, "Last" and "Today" are left out.

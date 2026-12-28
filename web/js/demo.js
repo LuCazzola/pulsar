@@ -96,7 +96,7 @@ function apply(s, b) {
     }
     case 'another': c.copies.push({id: `${c.id}-c${c.copies.length}`, letter: 'bcd'[c.copies.length] ?? 'e', running: {...c.running, run: ago(0), restless_until: b.until, stops: ''}}); return 'One more starts.';
     case 'copy-stop': {
-      const copy = s.constellations.flatMap(x => [x, ...x.copies]).find(x => x.id === b.constellation);
+      const copy = [...s.teams, ...s.constellations.flatMap(x => [x, ...x.copies])].find(x => x.id === b.constellation);
       copy.running.stops = b.undo ? '' : 'session';
       return b.undo ? 'It goes on.' : 'It stops after this session.';
     }

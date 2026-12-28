@@ -1,5 +1,5 @@
 // An earlier look at the control page's browser cases, where no Chrome starts: node tests/page/quick.mjs. Node alone.
-// It runs page.test.mjs with the stand-in (standin.mjs). It is no proof: the CI runs each case in a real Chrome.
+// It runs page.test.mjs and keyboard.test.mjs with the stand-in (standin.mjs). It is no proof: the CI runs each case in a real Chrome.
 // It ends with 0 only when the cases in LEFT fail, and each other case passes.
 import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -23,6 +23,7 @@ const LEFT = [
   'the forms of restless and of a team read at 320 and at 1440 pixels, by day and by night, and start with the keyboard alone',
   'the Enter key opens a list on the work view, which has its rows then',
   'a press waits until its button stands still, and names a button that never does',
+  'each view of the demo works by keyboard alone and reads, at 320 and 1440 pixels, by day and by night',
 ];
 
 const folder = mkdtempSync(join(tmpdir(), 'pulsar-quick-'));
@@ -34,7 +35,7 @@ process.env.PULSAR_STANDIN_UNKNOWN = unknown;
 process.exitCode = 1;
 const passed = new Set(), failed = new Map(), wrong = [];
 let printed = '';
-const cases = run({files: [fileURLToPath(new URL('page.test.mjs', import.meta.url))]});
+const cases = run({files: ['page.test.mjs', 'keyboard.test.mjs'].map(name => fileURLToPath(new URL(name, import.meta.url)))});
 for (const kind of ['test:pass', 'test:fail']) cases.on(kind, ({name, details, skip, todo}) => {
   const error = details.error, why = String(error?.cause?.message ?? error?.cause ?? error?.message ?? '');
   // A suite fails when a case in it fails. It says more only when its own start or end fails.

@@ -345,7 +345,7 @@ function constellation(app, view, act, c, ci) {
         ...view.milestones.map(m => [String(m.number), `First: ${m.short}`])], ui.prefer, v => { ui.prefer = v; })),
       can && !task && h('label', {class: 'tick'}, h('input', {type: 'checkbox', checked: ui.stay, onchange: e => { ui.stay = e.target.checked; }}), 'Stay until the time is over'),
       !can && h('small', null, 'Update Pulsar on that computer to send a squad to one task, or to let it stay.'),
-      acts(press('Start', () => act.restless(c), 'hot', {'aria-label': 'Start restless run', disabled: !ends(ui)}), press('Cancel', () => { ui.rest = null; act.redo(); })),
+      acts(press('Start', () => { act.restless(c); act.redo(`#star-${ci} .rl`); }, 'hot', {'aria-label': 'Start restless run', disabled: !ends(ui)}), press('Cancel', () => { ui.rest = null; act.redo(`#star-${ci} .rl`); })),
       h('small', null, 'It uses your plan until then, for 7 days at most. The checks and the review stay the same with each choice.'));
   };
   return h('article', {class: all.length ? 'map now' : checked || c.by_hand ? 'map' : 'map off', key: c.key, id: `star-${ci}`},
@@ -441,6 +441,7 @@ function week(view) {
     h('p', {class: 'dim', key: 'of'}, `Costs are of the sessions of ${whose} only.`, ' A goal has the cost of the sessions that noted its tasks.', otherCost(view.week) && ` ${otherCost(view.week)}`, view.week.partial && ' The week was too large to read whole, so its numbers are too low.')];
 }
 
+const labelled = name => `[aria-label=${JSON.stringify(name)}]`;
 const SHOWS = {image: 'picture', compare: 'picture', video: 'video', chart: 'chart'};
 // A merged change of the agents can be taken back. What follows stands there before the second tap.
 function undo(app, act, i, merged) {
@@ -452,7 +453,7 @@ function undo(app, act, i, merged) {
     : 'A pull request that undoes this change goes through the usual review. Its task opens again with your reason.'),
   back.later.length > 0 && h('ul', null, back.later.map(l => h('li', null, `#${l.number} ${l.title}`))),
   field(app, id, 'Why do you take it back?', 2),
-  acts(press('Take it back', () => written(app.ui.text[id], v => act.undoChange(i, v, id)), 'go'), press('Keep it', () => { app.ui.undoing = null; act.redo(); }))];
+  acts(press('Take it back', () => written(app.ui.text[id], v => act.undoChange(i, v, id)), 'go'), press('Keep it', () => { app.ui.undoing = null; act.redo(labelled(`Take it back: ${i.title}`)); }))];
 }
 
 function result(app, act, i, merged) {
@@ -464,7 +465,7 @@ function result(app, act, i, merged) {
     talked(i.say, 'The agent answers at its next session.'),
     !open && undo(app, act, i, merged),
     open ? [field(app, id, 'Your question', 2, open.at != null && {placeholder: `What about this moment, at ${second(open.at)}?`}),
-      acts(press('Send', () => written(ui.text[id], v => act.about(i, v, id)), 'go'), press('Cancel', () => { ui.about = null; act.redo(); }))]
+      acts(press('Send', () => written(ui.text[id], v => act.about(i, v, id)), 'go'), press('Cancel', () => { ui.about = null; act.redo(labelled(`Ask about it: ${i.title}`)); }))]
       : h('div', null, press('Ask about it', e => act.wonder(i, e.target), 'txt', {'aria-label': `Ask about it: ${i.title}`}))));
 }
 
@@ -479,7 +480,7 @@ export function work(app, view, act) {
   const {order, sure} = app.ui, many = view.milestones.length > 1, now = ranks(view.milestones), groups = order ? arranged(view.milestones, order) : now;
   const numbers = groups.map(g => g.map(x => x.number)), said = g => JSON.stringify(g.map(x => x.map(m => m.number).sort())), same = said(groups) === said(now);
   return [
-    h('div', {class: 'hd', key: 'hd'}, order && back(act.stay, 'Milestones'), head(order ? 'Change the order' : 'Milestones'), !order && many && press('Change order', () => act.move(numbers)), !order && press('New', () => act.go('work/new'), 'hot')),
+    h('div', {class: 'hd', key: 'hd'}, order && back(() => { act.stay(); act.redo('h2'); }, 'Milestones'), head(order ? 'Change the order' : 'Milestones'), !order && many && press('Change order', () => { act.move(numbers); act.redo('h2'); }), !order && press('New', () => act.go('work/new'), 'hot')),
     view.talks.filter(t => t.status !== 'done').map(t => h('button', {type: 'button', class: 'mrow', key: t.id, onclick: () => act.go(`work/talk/${t.id}`)}, h('b', null, cut(t.wish || 'Interview', 90)),
       live(word({asking: 'The planner has a question', draft: 'The draft waits for your yes', failed: 'The interview stopped', saving: 'The planner writes it'}, t.status) ?? 'The planner thinks'))),
     many && h('p', {class: 'dim', key: 'how'}, 'The agents work on number 1 first. Two with the same number are equally important.'),
@@ -490,7 +491,7 @@ export function work(app, view, act) {
         h('button', {type: 'button', 'aria-label': `${x.short}: ${word}`, disabled: group.length < 2 && !all[n + by], onclick: () => act.move(moved(groups, x, by))}, h('svg', {viewBox: '0 0 18 16', 'aria-hidden': 'true'}, h('path', {d}))))),
       bar(x.done, x.total)))),
     order && h('div', {class: 'save', key: 'save'}, sure ? [h('b', null, 'Use this order from now on?'), acts(press('Yes, use it', () => act.rank(numbers), 'hot'), press('Not yet', () => act.sure(false)))]
-      : acts(press('Save', () => act.sure(true), 'go', {disabled: same, 'aria-label': 'Save the order'}), press('Cancel', act.stay))),
+      : acts(press('Save', () => act.sure(true), 'go', {disabled: same, 'aria-label': 'Save the order'}), press('Cancel', () => { act.stay(); act.redo('h2'); }))),
     !view.milestones.length && h('p', {class: 'dim', key: 'no'}, 'No milestones yet. Make one with the planner.'),
     !order && jobs.entry(view, act),
     lists(app, view, act)];
@@ -516,6 +517,7 @@ function due(app, act, m) {
     press(open ? 'Cancel' : 'Change', () => { app.ui.date = open ? null : m.number; act.redo(); }, null, {'aria-label': open ? 'Keep the due date' : 'Change the due date'}));
 }
 
+const CHANGE_BRANCH = '[aria-label="Change the branch"]';
 function branches(app, act, m) {
   const w = m.way, {ui} = app;
   if (!w) return h('dl', {class: 'facts rows', key: 'branch'}, due(app, act, m));
@@ -531,7 +533,7 @@ function branches(app, act, m) {
   const changed = open && (w.fault || Object.keys(now).some(k => to[k] !== now[k]));
   return h('section', {class: 'way-of', key: 'branch'},
     h('dl', {class: 'facts rows', key: 'rows'},
-      h('div', {key: 'branch'}, h('dt', null, 'Branch'), h('dd', null, w.fault ? 'It cannot be read' : w.branch), !open && press('Change', () => { ui.way = {number: m.number, to: {}}; act.redo(); }, null, {'aria-label': 'Change the branch'})),
+      h('div', {key: 'branch'}, h('dt', null, 'Branch'), h('dd', null, w.fault ? 'It cannot be read' : w.branch), !open && press('Change', () => { ui.way = {number: m.number, to: {}}; act.redo('#way-branch'); }, null, {'aria-label': 'Change the branch'})),
       due(app, act, m)),
     w.fault ? h('p', {class: 'bad', role: 'alert'}, `Its tasks wait: ${w.fault}`)
       : [path(w), h('p', null, `${typeof w.ahead === 'number' ? `${cap(count(w.ahead))} of ${w.next}` : `How far it is ahead of ${w.next} is not known`}. You are asked ${word(WHEN, w.ask) ?? w.ask}.`)],
@@ -541,7 +543,7 @@ function branches(app, act, m) {
         h('label', null, 'Ask me to merge', select(Object.entries(WHEN), to.ask, v => set('ask', v), {'aria-label': 'Ask me to merge'})),
         long && h('p', {class: 'bad', role: 'alert'}, `A branch name has at most ${LONGEST_BRANCH} signs.`),
         changed && !long && h('p', {role: 'status'}, `New tasks will be collected on ${to.branch || 'the usual branch'}, and go into ${own ? to.next || 'the usual branch' : w.main}. You are asked ${WHEN[to.ask]}. Tasks at work keep their branch.`),
-        acts(press('Save', () => { ui.way = null; act.way(m, to); }, 'go', {disabled: !changed || long}), press('Cancel', () => { ui.way = null; act.redo(); }))));
+        acts(press('Save', () => { ui.way = null; act.way(m, to); act.redo(CHANGE_BRANCH); }, 'go', {disabled: !changed || long}), press('Cancel', () => { ui.way = null; act.redo(CHANGE_BRANCH); }))));
 }
 
 function milestone(app, view, act, m) {
@@ -552,7 +554,7 @@ function milestone(app, view, act, m) {
     h('div', {class: 'far'}, bar(m.done, m.total), h('small', null, far(m)), m.ends && h('small', null, doneBy(m.ends))),
     m.done_when.length > 0 && [h('h3', null, 'Done when'), h('ul', null, m.done_when.map(x => h('li', null, x)))],
     branches(app, act, m),
-    acts(press(open ? 'Go on' : 'Change it', () => act.go(open ? `work/talk/${open.id}` : `work/${m.number}/change`), null, {'aria-label': open ? 'Go on with the planner' : 'Change with the planner'}), link(m.url, 'GitHub', {class: 'btn'})));
+    acts(press(open ? 'Go on' : 'Change it', () => act.go(open ? `work/talk/${open.id}` : `work/${m.number}/change`), null, {'aria-label': open ? 'Go on with the planner' : 'Change with the planner'}), link(m.url, 'GitHub', {class: 'btn', 'aria-label': `GitHub: ${m.short}`})));
 }
 
 const line = (title, small, side, cls) => h('div', {class: 'row'}, h('div', null, h('b', null, title), small && h('small', null, small)), h('span', {class: cls}, side));

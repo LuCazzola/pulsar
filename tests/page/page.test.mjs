@@ -8,6 +8,7 @@ import {join} from 'node:path';
 import {after, before, describe, it} from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {Browser, Page, serve} from './browser.mjs';
+import {openAll} from './keys.mjs';
 import {CODE, full, GitHub, question, seal, sealFile, sealLink, SECRET, state, TOKEN} from './github.mjs';
 const stamp = () => new Date().toISOString().replace(/\.\d+/, '');
 
@@ -93,12 +94,6 @@ async function tenTries(t, at) {
 
 const MARKUP = '<img src=x onerror="window.hacked=1"><script>window.hacked=1</script><svg onload=window.hacked=1>';
 const LINKS = ['https://evil.example/x', 'javascript:window.hacked=1', 'https://github.com@evil.example/', 'https://github.com.evil.example/', 'http://github.com/'];
-// Opens each fold that fits. A list makes its rows only then, and a fold among them comes with them: so it goes on until none is closed.
-async function openAll(page, fits) {
-  const closed = `[...document.querySelectorAll(${JSON.stringify(fits)})].filter(d => !d.open)`;
-  for (let turn = 0; turn < 3; turn++) await page.js(`${closed}.forEach(d => { d.open = true; }); new Promise(done => setTimeout(done, 100))`);
-  assert.equal(await page.js(`${closed}.length`), 0, `a fold stayed closed: ${fits}`);
-}
 // Each text of the state becomes markup, and each address a bad one. The kind and the status stay: they choose what is drawn.
 function poison(value, key = '', turn = {n: 0}) {
   if (Array.isArray(value)) return value.map(x => poison(x, '', turn));
@@ -1541,6 +1536,35 @@ describe('the control page', {concurrency: 6, timeout: 120e3}, () => {
     page.github.result(false, 'The issue is closed.');
     await page.says('The issue is closed.');
     await page.says('May we?');
+  });
+
+  // Where the keyboard goes when the pressed button is gone: to what took its place, the next thing of the list, or the heading.
+  it('after a press that takes its button away, the keyboard stands at what took its place', async t => {
+    const HERE = `(e => e.getAttribute('aria-label') || (e.matches('input') ? e.id : e.textContent))(document.activeElement)`;
+    const rows = [['now', 'Question 2 of 4', 'Question 2 of 4'], ['stars', 'Stop Code-Gardeners A', 'Undo the stop of Code-Gardeners A'], ['stars', 'Stop Team-B', 'See it'],
+      ['stars/edit', 'Remove Task-Radar', 'Keep Task-Radar'], ['stars/edit', 'Cancel', 'Constellations'], ['work', 'Change order', 'Change the order'],
+      ['work/2', 'Change the branch', 'way-branch'], ['work/2', 'Change the branch', 'Cancel', 'Change the branch'], ['stars', 'Task-Radar restless', 'Cancel', 'Task-Radar restless']];
+    for (const [n, [view, ...names]] of rows.entries()) {
+      const want = names.pop(), page = await open(t, {path: `/?demo&row=${n}#${view}`});
+      for (const name of names) {
+        const find = `[...document.querySelectorAll('main button')].find(e => (e.getAttribute('aria-label') || e.textContent) === ${JSON.stringify(name)})`;
+        await page.wait(`!!${find}`);
+        await page.js(`{const e = ${find}; e.focus(); e.click();}`);
+      }
+      await page.wait(`${HERE}.startsWith(${JSON.stringify(want)})`);
+    }
+  });
+
+  // New data removes a button too, here a question that is answered elsewhere: nothing moves the keyboard for that.
+  it('new data that arrives by itself never moves the keyboard', async t => {
+    const page = await signed(t);
+    await page.says('May we?');
+    // A tap on a choice selects it, and the button stays. The news that takes it away comes later.
+    await page.js(`{const e = document.querySelector('main .pick button'); e.focus(); e.click();}`);
+    page.github.change({asks: []});
+    await later(page, 1);
+    await page.says('You are done.');
+    assert.equal(await page.js(`document.activeElement === document.body`), true);
   });
 
   moreLocks();
