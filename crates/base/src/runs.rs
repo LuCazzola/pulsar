@@ -532,6 +532,15 @@ pub fn call_back(computer: &Computer, id: &str) -> Result<()> {
     files::write_whole(&wish_path(computer, id), &text::json(&json!({"after": "session", "by": "supervisor"})))
 }
 
+/// Plan the same end as the person's own stop: it takes the place of a call-back, and a stop that they planned already
+/// stays as it is.
+pub fn stop_for_person(computer: &Computer, id: &str) -> Result<()> {
+    if (wish(computer, id)?.is_none() && !taken_path(computer, id).exists()) || called_back(computer, id) {
+        files::write_whole(&wish_path(computer, id), &text::json(&json!({"after": "session"})))?;
+    }
+    Ok(())
+}
+
 /// Whether the end that this run takes is such a call-back. A wish of the person that came later counts.
 pub fn called_back(computer: &Computer, id: &str) -> bool {
     let wish = files::object(&wish_path(computer, id)).and_then(|wish| match wish {

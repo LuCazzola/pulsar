@@ -305,7 +305,9 @@ pub(super) fn began(computer: &Computer, repo: &str, id: u64, run: &str, since: 
 pub(super) fn ended(computer: &Computer, repo: &str, id: u64, line: &str) -> Result<()> {
     Sent::change(computer, repo, |sent| {
         if let Some(team) = sent.team(id) {
-            team.ended = Some(plain_line(line));
+            // One that the person took back before it began ran nothing, and it was not the supervisor that ended it.
+            let line = if team.back.is_some() { line.replace("the supervisor called it back", "you took it back") } else { line.into() };
+            team.ended = Some(plain_line(&line));
         }
         Ok(())
     })

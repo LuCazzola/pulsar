@@ -109,18 +109,10 @@ fn team_back(computer: &Computer, repo: &str, id: u64) -> Result<String> {
             return Ok(format!("team {id} ends as soon as it starts"));
         }
         let Some(routine) = team.running(computer)? else { return Ok(format!("team {id} has ended already, so nothing is stopped")) };
-        stop(computer, routine.id())?;
+        runs::stop_for_person(computer, routine.id())?;
         team.back = Some(now);
         Ok(format!("team {id} stops at its next safe point"))
     })
-}
-
-/// A stop that is planned already stays as it is.
-fn stop(computer: &Computer, run: &str) -> Result<()> {
-    if runs::wish(computer, run)?.is_none() && !runs::taken_path(computer, run).exists() {
-        runs::call_back(computer, run)?;
-    }
-    Ok(())
 }
 
 /// Stop the run that the supervisor started. One that ended, or that somebody else started later, is none of its.
@@ -132,7 +124,7 @@ fn start_back(computer: &Computer, repo: &str, id: u64) -> Result<String> {
     let Some(routine) = started_run(computer, &start)? else {
         return Ok(format!("the run of {squad} that the supervisor started has ended, so nothing is stopped"));
     };
-    stop(computer, routine.id())?;
+    runs::stop_for_person(computer, routine.id())?;
     Acted::change(computer, repo, |acted| {
         for one in acted.starts.iter_mut().filter(|one| one.id == id) {
             one.back = Some(Timestamp::now().as_second());
