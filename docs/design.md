@@ -63,6 +63,15 @@ The last three versions stay. A session keeps the version that it started with. 
 
 **No stop is silent.** A run that does not start, breaks, or ends with the computer is recorded. The page shows it with its reason. When GitHub itself is out of reach, `pulsar doctor` tells it.
 
+**The board** (`github::board`, `pulsar board`) is one repository at a look. It only reads, with no model: the goals and their open tasks, who has a work branch, the open changes, the questions, what each blocked task waits for, and which open changes touch the same files. A renamed file counts under both names. For two such changes it names which to merge first, by the first rule that tells them apart:
+
+1. A change that the other is built on goes first.
+2. A change that is no draft goes before a draft.
+3. The change that touches fewer files goes first, so the larger one takes it in once.
+4. Else the older one goes first.
+
+The branch that carries the merged work to the default branch is in no pair. A part that GitHub did not give, or cut, is named first, and then the board never says that no files are shared. It takes four lists, the files of each open change, the comments of each blocked task, and one question about who changed each 50 texts. A person and a planner session can call it. A session gets nothing of this computer: not the constellations that have each agent, which a person sees.
+
 ## The crates
 
 The program reads and writes the files of 0.3, so an update keeps everything. It is one file, made of a few crates with one subject each. Cargo refuses a circle between crates, so imports go in one direction. No crate has `unsafe` code or an async runtime, and `deny.toml` names each crate from outside.
