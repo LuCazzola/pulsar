@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use base::told::{self, ENDED_SHOWN};
-use base::{Computer, Result};
+use base::{Computer, Result, trouble};
 use github::data::{Issue, Pull};
 use github::order::{history, tasks_of};
 use github::trust::Whose;
@@ -120,13 +120,20 @@ pub(crate) fn read(
     };
     close(&mut orders, &numbers, closed_at, Timestamp::now());
 
-    // A text of `tell` ends with its task, also where no session looked since.
-    let told = told::all(computer, repo)?;
-    let holds = told.iter().filter(|one| one.ended.is_none() && !numbers.contains(&one.task));
-    let ended: Vec<u64> = holds.map(|one| one.task).filter(|task| closed_at(*task).is_some()).collect();
-    told::close(computer, repo, &ended)?;
+    // A text of `tell` ends with its task, also where no session looked since. A book that cannot be read holds back only
+    // itself: [`shown`] fails then, and the state says why.
+    let told = told::all(computer, repo).ok();
+    let mut unended = String::new();
+    if let Some(told) = &told {
+        let holds = told.iter().filter(|one| one.ended.is_none() && !numbers.contains(&one.task));
+        let ended: Vec<u64> = holds.map(|one| one.task).filter(|task| closed_at(*task).is_some()).collect();
+        if let Err(fault) = told::close(computer, repo, &ended) {
+            unended = format!("Pulsar cannot end the texts of closed tasks. {}", fault.first_line());
+        }
+    }
+    trouble::note(computer, repo, "told-end", &unended, Some(1))?;
 
-    let named: BTreeSet<u64> = told.iter().map(|one| one.task).collect();
+    let named: Option<BTreeSet<u64>> = told.map(|told| told.iter().map(|one| one.task).collect());
     let mut changes: Vec<Change> = before.changes;
     for pull in closed.iter().filter(|pull| policy.whose(pull) == Whose::Agent) {
         let Some(when) = pull.merged_at.as_deref().and_then(iso) else { continue };
@@ -134,7 +141,7 @@ pub(crate) fn read(
             changes.push(Change { number: pull.number, url: pull.html_url.clone(), when, tasks: tasks_of(pull) });
         }
     }
-    changes.retain(|one| !one.tasks.is_disjoint(&named));
+    changes.retain(|one| named.as_ref().is_none_or(|named| !one.tasks.is_disjoint(named)));
     Ok(Standing { orders, seen, changes })
 }
 
@@ -232,5 +239,18 @@ mod tests {
         assert_eq!(told, [("t1", ""), ("o5-4", ""), ("t2", "back")]);
         assert_eq!(lines[0]["merged"], json!([{"number": 30, "url": ""}]));
         assert_eq!(lines[1]["text"], "#5 waits for #4");
+    }
+
+    #[test]
+    fn signs_that_cannot_be_seen_do_not_reach_the_list() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let at = folder.path();
+        let computer = Computer::at(at, at.join("state"), at.join("config"), Systemd { units: at.join("units"), live: false }, vec![]);
+        // A turn of the reading direction, and a space of no width.
+        told::add(&computer, "demo", "dev-squad", 7, "keep\u{202e}the\u{200b}name").expect("a text");
+        let lines = shown(&computer, "demo", &Standing::default()).expect("the list");
+        let text = lines[0]["text"].as_str().expect("the text");
+        assert!(text.starts_with("keep") && text.ends_with("name"), "{text:?}");
+        assert!(!text.contains(['\u{202e}', '\u{200b}']), "{text:?}");
     }
 }

@@ -93,9 +93,17 @@ pub fn build(computer: &Computer, repo: &str, full: &str, known: &Known, depth: 
         Depth::Bare => Vec::new(),
     };
     let report = report::build(computer, &history, &known.work, &media)?;
+    // A book of texts that cannot be read holds back only the list: the page has none then, and never an empty one.
     let standing = match depth {
-        Depth::Whole => standing::shown(computer, repo, &known.standing)?,
-        Depth::Bare => Vec::new(),
+        Depth::Whole => {
+            let (lines, why) = match standing::shown(computer, repo, &known.standing) {
+                Ok(lines) => (Some(lines), String::new()),
+                Err(fault) => (None, format!("Pulsar cannot show what the squads were told. {}", fault.first_line())),
+            };
+            trouble::note(computer, repo, "told", &why, Some(1))?;
+            lines
+        }
+        Depth::Bare => Some(Vec::new()),
     };
     let results = files::text(&page.join("results.json"))?.and_then(|text| serde_json::from_str::<Vec<Value>>(&text).ok());
     let said = |job: &str| about_jobs.get(job).cloned().unwrap_or_default();

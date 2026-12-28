@@ -410,3 +410,27 @@ fn the_app_lists_each_line_and_order_and_takes_one_back_as_the_terminal_does() {
     assert_eq!(last(&stage, "POST", "/issues/5/comments")["body"], "Order taken back: #4.");
     assert_eq!(last(&stage, "PATCH", "/issues/5")["labels"], json!(["in-review"]));
 }
+
+/// Covers: open
+#[test]
+fn a_book_that_cannot_be_read_hides_the_list_alone_and_the_app_says_why() {
+    let mut stage = two("in-review");
+    says(&stage, &["tell", "look", "5", "use the old name"]);
+    let book = stage.world.path("state/told/demo.json");
+    let text = std::fs::read_to_string(&book).expect("the book");
+    std::fs::write(&book, &text[..text.len() / 2]).expect("a cut book");
+    let app = App::open(&mut stage.world);
+    let length = [("X-Session", app.session.as_str()), ("Content-Length", "0")];
+    app.post("/refresh?repo=demo", &length, "");
+
+    let (status, body) = app.request("GET", "/look?repo=demo", &[("X-Session", &app.session)]);
+    assert_eq!(status, 200, "{body}");
+    let state: Value = serde_json::from_str(&body).expect("the state");
+    // No empty list: that would say that nothing is told to a squad.
+    assert_eq!(state["standing"], Value::Null, "{state}");
+    let troubles = state["troubles"].to_string();
+    assert!(troubles.contains("cannot show what the squads were told") && troubles.contains("demo.json"), "{troubles}");
+    // The look at GitHub went on.
+    assert_eq!(state["tasks"][0]["number"], 5, "{state}");
+    assert!(!troubles.contains("cannot read acme/demo"), "{troubles}");
+}

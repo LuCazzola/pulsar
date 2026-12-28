@@ -531,8 +531,15 @@ function moreLocks() {
     await page.press('Take it back: #5 waits for #4');
     assert.deepEqual(await names(), ['Take it back: Keep the old name', 'Yes, take it back: #5 waits for #4', 'Keep it: #5 waits for #4']);
     assert.equal(page.github.requests.length, 0, 'the first tap sends nothing');
+    // The keyboard keeps its place: back to the button, or to the line whose buttons are gone.
+    const at = () => page.js(`(e => e.getAttribute('aria-label') ?? e.closest('.told')?.querySelector('b').textContent ?? e.tagName)(document.activeElement)`);
+    await page.press('Keep it: #5 waits for #4');
+    assert.equal(await at(), 'Take it back: #5 waits for #4');
+    await page.press('Take it back: #5 waits for #4');
+    assert.equal(await at(), 'Yes, take it back: #5 waits for #4');
     await page.press('Yes, take it back: #5 waits for #4');
     assert.deepEqual(await sent(page), {do: 'line-back', line: 'o5-4'});
+    assert.equal(await at(), '#5 waits for #4');
   });
 
   it('with nothing told one line says so, and an older computer has no such list', async t => {
@@ -542,6 +549,32 @@ function moreLocks() {
       assert.equal((await page.js('document.body.textContent')).includes('Nothing is told to a squad, and no order holds.'), wanted);
       assert.deepEqual(page.errors, []);
     }
+  });
+
+  it('the list of what the squads were told reads at 320 and at 1440 pixels, by day and by night', async t => {
+    const long = 'longword'.repeat(40), url = 'https://github.com/me/app/pull/30';
+    const line = (id, more) => ({id, kind: 'tell', by: '', when: '2026-12-27T05:00:00Z', squad: 'nightly', task: 5, text: long, heard: true, merged: [{number: 30, url}], end: null, ...more});
+    const page = await signed(t, {github: new GitHub(state({standing: [line('t2'), line('t1', {end: {when: '2026-12-27T06:00:00Z', how: 'back'}})]}))});
+    await tab(page, 'work');
+    await page.js(`document.querySelectorAll('.rest details').forEach(d => { d.open = true; }); 1`);
+    await page.press(`Take it back: ${long}`);  // the two buttons of the second tap are measured too
+    for (const width of [320, 1440]) {
+      await page.call('Emulation.setDeviceMetricsOverride', {width, height: 800, deviceScaleFactor: 1, mobile: width < 500});
+      for (const scheme of ['light', 'dark']) {
+        await page.call('Emulation.setEmulatedMedia', {features: [{name: 'prefers-color-scheme', value: scheme}]});
+        // On the screen, not cut, and with the contrast that WCAG asks for against the colour behind it.
+        const [count, wrong] = await page.js(`{const light = rgb => rgb.match(/[0-9.]+/g).slice(0, 3).map(v => v / 255).map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+          const ratio = (a, b) => (Math.max(light(a), light(b)) + 0.05) / (Math.min(light(a), light(b)) + 0.05);
+          const behind = e => { while (e && getComputedStyle(e).backgroundColor === 'rgba(0, 0, 0, 0)') e = e.parentElement; return getComputedStyle(e ?? document.body).backgroundColor; };
+          const all = [...document.querySelectorAll('.told b, .told small, .told a, .told button')];
+          [all.length, all.filter(e => { const r = e.getBoundingClientRect();
+            return !(r.width > 0 && r.height > 0 && r.left >= -0.5 && r.right <= ${width}.5 && e.scrollWidth <= e.clientWidth + 1 && ratio(getComputedStyle(e).color, behind(e)) >= 4.5); })
+            .map(e => e.textContent.trim().slice(0, 40))];}`);
+        assert.ok(count > 6, `the list is not there: ${count}`);
+        assert.deepEqual(wrong, [], `not to read at ${width} pixels, ${scheme}`);
+      }
+    }
+    assert.deepEqual(page.errors, []);
   });
 
   it('a picture that is not what its name says, or too large, is not shown', async t => {

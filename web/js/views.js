@@ -530,14 +530,14 @@ function told(app, view, act) {
     const order = x.kind === 'order', who = !order ? 'You' : x.by || 'A person', what = order ? `${who} set this order` : `${who} told ${proper(x.squad)} about #${x.task}`;
     // One that was refused leaves the button, and the note on top says why.
     const sent = app.waiting.some(p => p.body.do === 'line-back' && p.body.line === x.id && p.at === x.at && p.phase !== 'failed');
-    return h('div', {class: 'row told', key: x.key}, h('div', null,
+    return h('div', {class: 'row told', key: x.key, 'data-line': x.key, tabindex: -1}, h('div', null,
       h('b', null, x.text),
       h('small', null, [what, moment(x.when)].filter(Boolean).join(', ') + on(view, x)),
       !x.end && x.heard && h('small', null, 'A session has it already.'),
       x.merged.length > 0 && h('small', null, 'Merged since: ', x.merged.map((p, i) => [i > 0 && ', ', link(p.url, `#${p.number}`) || `#${p.number}`]), '. Taking it back undoes no code.'),
       x.end && h('small', null, [word(ENDED, x.end.how) ?? 'Ended', moment(x.end.when)].filter(Boolean).join(', ')),
       !x.end && !sent && (app.ui.lifting === x.key
-        ? acts(press('Take it back', () => act.takeLine(x), 'go', {'aria-label': `Yes, take it back: ${x.text}`}), press('Keep it', () => act.lifting(null), null, {'aria-label': `Keep it: ${x.text}`}))
+        ? acts(press('Take it back', () => act.takeLine(x), 'go', {'aria-label': `Yes, take it back: ${x.text}`}), press('Keep it', () => act.keepLine(x), null, {'aria-label': `Keep it: ${x.text}`}))
         : h('div', null, press('Take it back', () => act.lifting(x), 'txt', {'aria-label': `Take it back: ${x.text}`}))),
       !x.end && sent && h('small', {role: 'status'}, 'You asked to take it back.')));
   });

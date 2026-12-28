@@ -29,6 +29,8 @@ const left = p => p.unread || ['held', 'sending', 'unsent'].includes(p.phase);
 const save = () => app.key && vault.tally(app.waiting.filter(left).length) && vault.keep(app.key, {repo: app.repo, waiting: app.waiting.map(({timer, back, filing, ...p}) => p), merging: app.merging, sent: app.sent, mine: app.mine, refused: app.refused, text: app.ui.text});
 
 // --- Drawing.
+// The line of the list of what the squads were told, for the focus.
+const row = line => `[data-line=${JSON.stringify(line.key)}]`;
 let focus = '', queued = false;
 function draw(to) {
   if (typeof to === 'string') focus = to;
@@ -449,11 +451,12 @@ const act = app.act = {
     ask('take-back', {number: item.number, reason}, `Take back #${item.number}`, {at: item.at, back: () => { app.ui.undoing = item.id; app.ui.text[id] = reason; }});
     draw('h2');
   },
-  lifting(line) { app.ui.lifting = line?.key ?? null; draw(); },
+  lifting(line) { app.ui.lifting = line.key; draw(); },
+  keepLine(line) { app.ui.lifting = null; draw(`${row(line)} button`); },
   takeLine(line) {
     app.ui.lifting = null;
     ask('line-back', {line: line.id}, `Take back: ${cut(line.text, 60)}`, {at: line.at, back: () => { app.ui.lifting = line.key; }});
-    draw();
+    draw(row(line));  // its buttons are gone
   },
   stopJob(j) { app.ui.job = null; ask('job-stop', {job: j.id}, `Stop ${cut(j.name, 60)}`, {at: j.at, now: true}); draw('h2'); },
   askJob(j, text, id) { app.ui.job = null; delete app.ui.text[id]; ask('job-ask', {job: j.id, text}, `Your question: ${cut(text, 60)}`, {at: j.at, quiet: true}); draw('h2'); },
