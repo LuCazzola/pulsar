@@ -56,7 +56,7 @@ const wayOf = (w, at) => some(w) ? {branch: str(w.branch, LONGEST_BRANCH), next:
 
 // What a run does now, or null.
 const work = (r, at) => some(r) ? {agent: str(r.agent), since: str(r.since), does: str(r.does), url: at(r.url), restless_until: str(r.restless_until),
-  stops: typeof r.stops === 'string' ? r.stops : r.stopping === true ? 'session' : '', undo: typeof r.stops === 'string', branch: str(r.branch, LONGEST_BRANCH), run: str(r.run, 40), prefer: str(r.prefer, 300)} : null;
+  stops: typeof r.stops === 'string' ? r.stops : r.stopping === true ? 'session' : '', undo: typeof r.stops === 'string', branch: str(r.branch, LONGEST_BRANCH), run: str(r.run, 40), prefer: str(r.prefer, 300), task: num(r.task)} : null;
 
 // About when the open tasks of a goal end. Nothing for a finished one, or from an older pulsar.
 const endsOf = e => some(e) ? {waits: num(e.waits), few: e.few === true, low: num(e.low), high: num(e.high)} : null;
@@ -96,6 +96,8 @@ export function read(raw, repo) {
         // A computer that knows no copies says no `most`.
         most: num(c.most), copies: rows(c.copies, x => ({id: str(x.id, 90), letter: str(x.letter, 1), running: work(x.running, at)})).filter(x => x.id && x.letter && x.running)};
     }).filter(c => c.id),
+    // None from a computer that cannot start one task, a team or a squad that stays: it writes no `teams`.
+    teams: Array.isArray(raw.teams) ? rows(raw.teams, t => ({id: str(t.id, 90), agents: strs(t.agents), running: work(t.running, at)})).filter(t => t.id && t.running) : null,
     crew: rows(raw.crew, a => ({id: str(a.id), can: str(a.can), does: str(a.does)})).filter(a => a.id), removed: strs(raw.removed),
     milestones: rows(raw.milestones, m => ({number: num(m.number), short: str(m.short) || str(m.title), title: str(m.title), plain: str(m.plain),
       done_when: strs(m.done_when), done: num(m.done), total: num(m.total), due: str(m.due, 10), rank: num(m.rank), url: at(m.url), way: wayOf(m.way, at), ends: endsOf(m.ends)})),
@@ -149,8 +151,8 @@ export function join(parts, now = Date.now()) {
   // A pause or a limit is one computer's own: another one that goes on tells more.
   const mine = g => g && ['paused', 'limit'].includes(g.cause);
   const goal = mine(top.goal) ? newest.find(p => all.includes(p) && p.state.goal && !mine(p.state.goal))?.state.goal ?? top.goal : top.goal;
-  return {...top, goal, week: weeks(top.week, all.map(p => p.state.week)), asks, at: newest[0].at, computers: all.map(p => ({at: p.at, name: p.state.computer || 'A computer', written: p.state.written, runner: p.state.runner, paused: p.state.paused, waits_until: p.state.waits_until, messages: p.state.messages, supervisor: p.state.supervisor, agents: p.state.agents, crew: p.state.crew, removed: p.state.removed})),
-    paused: all.every(p => p.state.paused), constellations: many('constellations'), troubles: many('troubles'), talks: many('talks'), results: many('results'), jobs: many('jobs'), places: many('places'),
+  return {...top, goal, week: weeks(top.week, all.map(p => p.state.week)), asks, at: newest[0].at, computers: all.map(p => ({at: p.at, name: p.state.computer || 'A computer', written: p.state.written, runner: p.state.runner, paused: p.state.paused, waits_until: p.state.waits_until, messages: p.state.messages, supervisor: p.state.supervisor, can: !!p.state.teams, agents: p.state.agents, crew: p.state.crew, removed: p.state.removed})),
+    paused: all.every(p => p.state.paused), teams: all.flatMap(p => (p.state.teams ?? []).map(t => ({...t, at: p.at, key: `${p.at} ${t.id}`}))), constellations: many('constellations'), troubles: many('troubles'), talks: many('talks'), results: many('results'), jobs: many('jobs'), places: many('places'),
     runs: many('runs').sort((a, b) => a.started < b.started ? 1 : -1),
     report: many('report').map(r => ({...r, items: r.items.filter(i => !seen.has(i.id) && seen.add(i.id)).map(i => ({...i, at: r.at}))}))};
 }
@@ -189,7 +191,7 @@ export const reply = (a, value, runner) => ({ask: a.id, value, ...(since(runner,
 
 // Two requests about the same thing have one slot: the later one takes the place of one that still waits.
 const ABOUT = {resume: 'pause', 'stop-round': 'stop', 'stop-undo': 'stop'};
-export const slot = b => [word(ABOUT, b.do) ?? b.do, b.do === 'ask-about' || b.do === 'write-to-watch' ? b.id : '', b.constellation, b.agent, b.key, b.ask, b.number, b.talk, b.job, b.news].join(' ');
+export const slot = b => [word(ABOUT, b.do) ?? b.do, b.do === 'ask-about' || b.do === 'write-to-watch' ? b.id : '', b.constellation, b.agent, b.key, b.ask, b.number, b.task, b.talk, b.job, b.news].join(' ');
 
 const answered = (state, p) => {
   const b = p.body, t = state.talks.find(x => x.id === b.talk);
@@ -256,9 +258,10 @@ export function ahead(state, waiting) {
       }
     }
     if (b.do === 'run-once' && c) c.soon = 'Starts soon';
-    if (b.do === 'restless' && c) { c.soon = `Restless until ${moment(b.until)}`; c.rest = true; }
+    if ((b.do === 'restless' || b.do === 'restless-stay') && c) { c.soon = `Restless until ${moment(b.until)}`; c.rest = true; }
+    if (b.do === 'restless-task' && c) { c.soon = `Starts on #${b.task}, until ${moment(b.until)}`; c.rest = true; }
     if (b.do === 'another' && c) c.starting = true;
-    if (b.do === 'copy-stop') s.constellations.filter(x => x.at === p.at).flatMap(x => [{id: x.id, running: x.running}, ...x.copies])
+    if (b.do === 'copy-stop') [...s.teams.filter(x => x.at === p.at), ...s.constellations.filter(x => x.at === p.at).flatMap(x => [{id: x.id, running: x.running}, ...x.copies])]
       .filter(x => x.id === b.constellation && x.running?.run === b.started && x.running.stops !== 'now').forEach(x => Object.assign(x.running, {stops: b.undo ? '' : 'session', asked: true}));
     if (Object.hasOwn(STOPS, b.do) && c?.running && c.running.stops !== 'now') Object.assign(c.running, {stops: STOPS[b.do], asked: true});
     if (b.do === 'constellation-add' && !c) s.constellations.push({id: b.constellation, at: p.at, key: `${p.at} ${b.constellation}`, computer: here?.name, own: true, does: b.does, on: true, by_hand: !b.schedule, schedule: b.schedule,
@@ -302,6 +305,10 @@ export function moved(ranked, m, by) {
 // What ends a run by the person's wish, in the words of the runner (`Plan` in crates/base/src/runs.rs). `asked`: the computer did not answer yet.
 export const plan = r => word({session: `Stops after ${r.agent ? `the ${r.agent}’s` : 'this'} session`, round: 'Ends after this round', now: 'Ends now'}, r.stops) ?? '';
 
+// The open tasks that a squad or a team can take: none that waits for the person or for another task.
+const TAKEN_UP = ['ready-for-agent', 'changes-requested', 'in-progress', 'in-review'];
+export const takable = tasks => tasks.filter(t => TAKEN_UP.includes(t.state));
+
 // The runs of a constellation that go on: the original as A, then its copies. `id` is the name that a request takes.
 export const copiesOf = c => [c.running && {id: c.id, letter: 'A', running: c.running}, ...c.copies].filter(Boolean).map(x => ({...x, letter: x.letter.toUpperCase()}));
 
@@ -319,7 +326,7 @@ export function pendingSwitch(waiting, key) {
 export function opposite(b) {
   const stop = {do: 'stop', constellation: b.constellation};
   if (b.do === 'set') return {do: 'set', constellation: b.constellation, agent: null, key: b.key, value: !b.value};
-  if (b.do === 'run-once' || b.do === 'restless' || b.do === 'stop-undo') return stop;
+  if (['run-once', 'restless', 'restless-stay', 'restless-task', 'stop-undo'].includes(b.do)) return stop;
   if (b.do === 'copy-stop') return {do: 'copy-stop', constellation: b.constellation, started: b.started, undo: !b.undo};
   return {do: 'stop-undo', constellation: b.constellation};
 }

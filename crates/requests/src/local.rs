@@ -71,6 +71,10 @@ fn needs_github(act: &Act) -> bool {
         | Act::MilestoneWay { .. }
         | Act::TakeBack { .. }
         | Act::TalkCreate { .. }
+        // A start for one task, or one that stays, is looked at before it begins.
+        | Act::RestlessStay { .. }
+        | Act::RestlessTask { .. }
+        | Act::Team { .. }
         | Act::AdviceBack { .. } => true,
         Act::Restless { prefer, .. } | Act::Another { prefer, .. } => matches!(prefer, Prefer::Milestone(_)),
         Act::Pause
