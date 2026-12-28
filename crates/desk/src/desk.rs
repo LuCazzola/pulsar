@@ -3,6 +3,7 @@
 //! A session's token writes no code, so no command of a session puts code on GitHub, however it is written. The runner takes
 //! each request outside the sandbox, checks it against GitHub and its own clone, and acts with a token that lives for this one
 //! request. Whatever goes wrong is an answer: a doubt does nothing.
+mod file;
 pub mod handover;
 mod supervise;
 
@@ -279,7 +280,7 @@ impl<'a> Desk<'a> {
         if self.can == Role::Supervise {
             return self.supervises(&request);
         }
-        if matches!(request, Request::Look {} | Request::Wait {} | Request::Note { .. } | Request::Report { .. }) {
+        if matches!(request, Request::Look {} | Request::Wait {} | Request::Note { .. } | Request::Report { .. } | Request::File { .. }) {
             return fail("only a `supervise` session does this");
         }
         // It asks nothing of GitHub, so each role may ask it, and in a pause too.
@@ -327,7 +328,7 @@ impl<'a> Desk<'a> {
             Request::Jobs { act, id } => self.jobs(&act, &id),
             Request::Goes {} => self.goes(),
             Request::Calls {} => self.calls(),
-            Request::Look {} | Request::Wait {} | Request::Note { .. } | Request::Report { .. } => {
+            Request::Look {} | Request::Wait {} | Request::Note { .. } | Request::Report { .. } | Request::File { .. } => {
                 fail("only a `supervise` session does this")
             }
             Request::Heard {} => self.heard(false),
