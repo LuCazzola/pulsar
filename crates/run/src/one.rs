@@ -388,8 +388,8 @@ impl Attempt<'_> {
         }
         let team = self.start.of.as_ref().and_then(|(id, _)| routines::load(computer, id).ok());
         desk = desk.of_squad(team.and_then(|team| team.constellation().map(str::to_string)));
-        if let Some(task) = self.start.preference.only {
-            desk = desk.only(task);
+        if let Some(only) = self.start.preference.only {
+            desk = desk.only(only);
         }
         let scratch = Scratch::of(computer, repo, around, limits.scratch);
         let brought = scratch.clone();
@@ -515,7 +515,7 @@ impl Attempt<'_> {
         let planned = match role {
             Role::Plan => desk.plan(),
             Role::Supervise => desk.supervise(),
-            // A run for one task repairs no red branch: it takes no other work.
+            // A run for one task or goal repairs no red branch: it takes no other work.
             Role::Code
                 if self.start.preference.only.is_none()
                     && mark_of(routine, &lines_of(computer, repo)).is_empty()

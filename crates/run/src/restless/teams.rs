@@ -14,11 +14,12 @@ use github::api::Api;
 use github::app::{App, Role};
 use github::board;
 use github::labels::Labels;
+use github::milestones::Only;
 use github::struggles::{self, Here};
 use github::{Gh, Policy};
 use jiff::Timestamp;
 
-use super::{task, team};
+use super::{goal, task, team};
 use crate::preflight;
 
 /// How many teams run at once, where the person set no other number.
@@ -89,7 +90,9 @@ impl<'a> Sender<'a> {
 
     /// A task that another squad began goes to the builder of `squad` first: two squads never hold one task.
     fn take_over(&self, squad: &Routine, order: &Order) -> Result<()> {
-        let (computer, repo, issue) = (self.computer, self.repo.as_str(), order.task);
+        let (computer, repo) = (self.computer, self.repo.as_str());
+        // A goal has no task to hand over: a team for it takes what is free.
+        let Some(issue) = order.target.task() else { return Ok(()) };
         let members = routines::members(computer, squad)?;
         let clone = Clone::open(computer, repo, squad.text("url"))?;
         let branches = clone.git(&["for-each-ref", "--format=%(refname:lstrip=3)", "refs/remotes/origin/agents/pulsar/"]);
@@ -141,12 +144,18 @@ fn noted(summary: &str, end: &str) -> bool {
 
 impl Teams for Sender<'_> {
     fn send(&self, order: &Order) -> Result<String> {
-        let (computer, repo, number) = (self.computer, self.repo.as_str(), order.task);
-        task::is_a_number(number)?;
+        let (computer, repo) = (self.computer, self.repo.as_str());
+        let (number, goal) = match order.target {
+            Only::Task(task) => (task, 0),
+            Only::Goal(goal) => (0, goal),
+        };
+        if goal == 0 {
+            task::is_a_number(number)?;
+        }
         let who = if order.squad.is_empty() { order.agents.join(",") } else { order.squad.clone() };
         Sent::change(computer, repo, |sent| {
             let same = |one: &&Team| {
-                let asked = one.watch == order.watch && one.task == number && one.who == who;
+                let asked = one.watch == order.watch && (one.task, one.goal) == (number, goal) && one.who == who;
                 asked && one.why == order.why && one.done == order.done && !one.never_started()
             };
             if let Some(one) = sent.teams.iter().find(same) {
@@ -155,18 +164,24 @@ impl Teams for Sender<'_> {
             let most = local::read(computer, repo)?.supervisor_teams.unwrap_or(TEAMS);
             let going = self.going(sent)?;
             // Also one that has not said yet that it runs: GitHub and the locks know nothing of it.
-            if let Some(one) = going.iter().find(|one| one.task == number || one.who == who) {
-                return fail(format!("team {} is on #{} with {}: wait for its end, or call it back", one.id, one.task, one.who));
+            if let Some(one) = going.iter().find(|one| (one.task, one.goal) == (number, goal) || one.who == who) {
+                return fail(format!("team {} is on {} with {}: wait for its end, or call it back", one.id, one.target(), one.who));
             }
             if going.len() as u64 >= most {
                 return fail(format!("{most} teams of yours run at once at most: wait for one to end, or call one back"));
             }
             self.not_paused()?;
             let routine = self.routine_of(order)?;
-            self.hands_help(&routine, number)?;
+            if goal == 0 {
+                self.hands_help(&routine, number)?;
+            }
             team::limits(computer, &routine)?;
             if order.squad.is_empty() {
-                task::may_start(computer, &routine, number)?;
+                if goal == 0 {
+                    task::may_start(computer, &routine, number)?;
+                } else {
+                    goal::may_send(computer, &routine, goal)?;
+                }
             } else {
                 if !preflight::may_start(computer, &routine)? {
                     return fail(format!("{who} cannot start: `pulsar logs` says why"));
@@ -174,21 +189,27 @@ impl Teams for Sender<'_> {
                 if runs::active(computer, &routine)?.is_some() {
                     return fail(format!("{who} runs already: send agents with `--team`, or another squad"));
                 }
-                task::is_fit(computer, &routine, number)?;
-                self.take_over(&routine, order)?;
-                task::may_start(computer, &routine, number)?;
+                if goal == 0 {
+                    task::is_fit(computer, &routine, number)?;
+                    self.take_over(&routine, order)?;
+                    task::may_start(computer, &routine, number)?;
+                } else {
+                    goal::may_send(computer, &routine, goal)?;
+                }
             }
             let id = sent.teams.iter().map(|one| one.id).max().unwrap_or(0).saturating_add(1);
-            let (hours, task) = (order.hours.to_string(), format!("--task={number}"));
+            let hours = order.hours.to_string();
+            let only = if goal == 0 { format!("--task={number}") } else { format!("--only-goal={goal}") };
             let sent_as = format!("--sent={id}");
             let team = format!("--team={who}");
             let mut words = vec!["restless"];
             words.push(if order.squad.is_empty() { &team } else { routine.constellation().unwrap_or_default() });
-            words.extend(["--repo", repo, "--hours", &hours, &task, &sent_as]);
+            words.extend(["--repo", repo, "--hours", &hours, &only, &sent_as]);
             // Written before the start: after a cut the same act finds it, and no team runs that nobody knows.
             sent.teams.push(Team {
                 id,
                 task: number,
+                goal,
                 who: who.clone(),
                 why: order.why.clone(),
                 done: order.done.clone(),
@@ -203,7 +224,8 @@ impl Teams for Sender<'_> {
                 sent.keep(computer, repo)?;
                 return Err(fault);
             }
-            Ok(format!("team {id} goes to #{number} for {hours} hours: {who}"))
+            let target = sent.teams.last().map(Team::target).unwrap_or_default();
+            Ok(format!("team {id} goes to {target} for {hours} hours: {who}"))
         })
     }
 

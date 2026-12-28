@@ -26,6 +26,7 @@ use crate::look::{Sight, Wake};
 use crate::passes::{Deadline, LEAST, Over, Pass, Passed, Running, fresh, held};
 use crate::{after, look, preflight, stop};
 
+mod goal;
 pub mod supervisor;
 mod task;
 mod team;
@@ -50,6 +51,8 @@ pub struct Asked {
     pub prefer: Vec<String>,
     /// The one task of this run, by the number of its issue.
     pub task: Option<u64>,
+    /// The one goal of this run, by the number or title of its milestone. Empty for none.
+    pub only_goal: String,
     pub going_on: Option<GoingOn>,
     /// Start one more copy beside a run of this constellation that goes on.
     pub another: bool,
@@ -105,6 +108,17 @@ fn run_it(computer: &Computer, asked: &Asked) -> Result<bool> {
         copies::end(computer, &routine)?;
         return Err(fault);
     }
+    let goal = match asked.only_goal.as_str() {
+        "" => None,
+        name => match goal::named(computer, &routine, name) {
+            Ok(goal) => Some(goal),
+            Err(fault) => {
+                drop(running);
+                copies::end(computer, &routine)?;
+                return Err(fault);
+            }
+        },
+    };
     let id = routine.id().to_string();
     if asked.going_on.is_none() {
         stop::forget(computer, &id)?; // the updated program goes on with what the person wished for this run
@@ -112,7 +126,7 @@ fn run_it(computer: &Computer, asked: &Asked) -> Result<bool> {
     // An updated program goes on with the same run.
     let since = asked.going_on.as_ref().and_then(|_| runs::noted_since(computer, &id));
     let since = since.unwrap_or_else(|| runs::time(&Zoned::now()));
-    let run = Run { computer, asked, deadline: given.deadline(computer, &id)?, since, waits: waits() };
+    let run = Run { computer, asked, goal, deadline: given.deadline(computer, &id)?, since, waits: waits() };
     look::prefer(computer, &id, Some((&run.preference(&routine), &asked.goal)))?;
     let called_back = match asked.sent {
         Some(number) => !teams::began(computer, &asked.repo, number, &id, &run.since)?,
@@ -124,26 +138,31 @@ fn run_it(computer: &Computer, asked: &Asked) -> Result<bool> {
         run.to_its_end(routine.clone())
     };
     look::prefer(computer, &id, None)?;
+    // A run for one task or goal ends with one line that has it, the end and the cost.
+    let closing = |why: &str| match &run.goal {
+        Some(goal) => Some(goal::line(computer, &routine, goal, &run.since, why)),
+        None => asked.task.map(|number| task::line(computer, &routine, number, &run.since, why)),
+    };
+    let why = match &ended {
+        Ok(end) => end.why.as_str(),
+        Err(fault) => fault.first_line(),
+    };
+    let last = closing(why);
     let stop = match &ended {
-        // A run for one task ends with one line that has the task, the end and the cost, whatever the last pass recorded.
-        Ok(end) if let Some(number) = asked.task => Some((task::line(computer, &routine, number, &run.since, &end.why), Outcome::Success)),
+        // That line stands whatever the last pass recorded.
+        Ok(_) if let Some(line) = &last => Some((line.clone(), Outcome::Success)),
         Ok(end) => (!end.recorded).then(|| (format!("the restless run ended: {}", end.why), Outcome::Success)),
         // A team is shown by its last line alone, so that one names it also after a fault.
-        Err(fault)
+        Err(_)
             if copies::is_team(&routine)
-                && let Some(number) = asked.task =>
+                && let Some(line) = &last =>
         {
-            Some((task::line(computer, &routine, number, &run.since, fault.first_line()), Outcome::Error))
+            Some((line.clone(), Outcome::Error))
         }
         Err(fault) => Some((fault.first_line().to_string(), Outcome::Error)),
     };
     if let Some(number) = asked.sent {
-        let line = match (&ended, asked.task) {
-            (Ok(end), Some(task)) => task::line(computer, &routine, task, &run.since, &end.why),
-            (Ok(end), None) => end.why.clone(),
-            (Err(fault), _) => fault.first_line().to_string(),
-        };
-        teams::ended(computer, &asked.repo, number, &line)?;
+        teams::ended(computer, &asked.repo, number, last.as_deref().unwrap_or(why))?;
     }
     running.end(&asked.repo, stop)?;
     copies::end(computer, &routine)?; // its letter is free again, and its history stays
@@ -318,6 +337,7 @@ fn forget_the_last_round(computer: &Computer, repo: &str) -> Result<()> {
 struct Run<'a> {
     computer: &'a Computer,
     asked: &'a Asked,
+    goal: Option<goal::Of>,
     deadline: Deadline,
     since: String,
     waits: Vec<u64>,
@@ -367,11 +387,12 @@ impl Run<'_> {
             let (mut wake, mut there) = (None, None);
             // A run for one task looks at its task before each pass. Another one looks when it waits for work, and one
             // that stays looks always: it has to know what a pass that gave nothing had seen.
-            let looks = stays || self.asked.task.is_some() || look::waits(self.computer, &routine);
-            // A run for one task never runs a pass without its look: that pass would start each agent, also the planner.
-            if synced.is_ok() && looks && (self.asked.task.is_some() || !pause::on(self.computer, routine.repo())) {
+            let alone = self.asked.task.is_some() || self.goal.is_some();
+            let looks = stays || alone || look::waits(self.computer, &routine);
+            // A run for one task or goal never runs a pass without its look: that pass would start each agent, also the planner.
+            if synced.is_ok() && looks && (alone || !pause::on(self.computer, routine.repo())) {
                 let what = match self.asked.task {
-                    Some(_) if pause::on(self.computer, routine.repo()) => return end("the repository is paused"),
+                    _ if alone && pause::on(self.computer, routine.repo()) => return end("the repository is paused"),
                     Some(number) => match self.look_at_the_task(&routine, number, &mut said) {
                         Ok(task::Next::End(why)) => return end(&why),
                         Ok(task::Next::Wait(what)) => Some(what),
@@ -384,11 +405,17 @@ impl Run<'_> {
                     },
                     None => {
                         // Else the pass starts each agent, as in a run that does not stay.
-                        let decides = rest.resting || look::waits(self.computer, &routine);
+                        let decides = self.goal.is_some() || rest.resting || look::waits(self.computer, &routine);
                         if stays {
                             forget_the_last_round(self.computer, routine.repo())?;
                         }
                         match self.look(&routine, &mut rest.idle, &mut said) {
+                            Ok(_) if self.is_goal_closed(&routine) => return end("its goal is closed"),
+                            Ok(Sight::Done) if self.goal.is_some() && !stays => {
+                                return end("each open task of the goal is done or waits for the person");
+                            }
+                            Ok(Sight::AsToday) if self.goal.is_some() && !stays => return end("the goal has nothing left to do"),
+                            Ok(Sight::AsToday) if self.goal.is_some() => Some("a new task of the goal".into()),
                             Ok(Sight::Wake(found)) if decides => {
                                 wake = Some(found);
                                 None
@@ -484,7 +511,7 @@ impl Run<'_> {
             // The one floor of a waiting copy: after a pass that started no session, whatever the reason, comes a wait. So
             // passes never follow one another with nothing between them. The same holds after a pass in which an agent found
             // its work taken and none did any: that line is not noted as seen.
-            let waits = stays || self.asked.task.is_some() || look::waits(self.computer, &routine);
+            let waits = stays || alone || look::waits(self.computer, &routine);
             if (!passed.started || passed.taken && !passed.worked) && waits {
                 let what = "its next look: the last pass had nothing that it could start".into();
                 if self.wait_for_work(&routine, passes, Waiting { since: runs::time(&Zoned::now()), what })? {
@@ -511,7 +538,18 @@ impl Run<'_> {
     fn look(&self, routine: &Routine, idle: &mut BTreeMap<String, String>, said: &mut BTreeSet<String>) -> Result<Sight> {
         let clone = Clone::open(self.computer, routine.repo(), routine.text("url"))?;
         self.after_work(&clone, routine, said); // first, so that the look sees what it merged and freed
-        look::look(self.computer, &clone, routine, idle)
+        let narrow = self.goal.as_ref().map(|goal| {
+            let begins = Some(format!("goal #{} begins {}", goal.number, self.since));
+            look::Goal { number: goal.number, begins }
+        });
+        look::look(self.computer, &clone, routine, idle, narrow.as_ref())
+    }
+
+    /// Whether the person closed the goal of the run. In doubt it goes on: the next look asks again.
+    fn is_goal_closed(&self, routine: &Routine) -> bool {
+        let Some(goal) = &self.goal else { return false };
+        let clone = Clone::open(self.computer, routine.repo(), routine.text("url"));
+        clone.is_ok_and(|clone| goal::is_closed(&clone, goal).unwrap_or(false))
     }
 
     /// A waiting copy runs no pass, so it does here what the program does after one: what was approved goes in. It needs no
@@ -565,6 +603,9 @@ impl Run<'_> {
     fn preference(&self, routine: &Routine) -> Preference {
         if let Some(number) = self.asked.task {
             return task::preference(number);
+        }
+        if let Some(goal) = &self.goal {
+            return goal::preference(goal);
         }
         let mut preference =
             Preference::of(&if self.asked.prefer.is_empty() { routine.names("prefer") } else { self.asked.prefer.clone() });
@@ -666,6 +707,7 @@ impl Run<'_> {
             Some(number) => new.arg(format!("--task={number}")),
             None => new.arg(format!("--goal={}", self.asked.goal)),
         };
+        new.args(self.goal.iter().map(|goal| format!("--only-goal={}", goal.number)));
         new.args(self.asked.prefer.iter().map(|one| format!("--prefer={one}")));
         new.args(self.asked.stay.then_some("--stay"));
         new.args(self.asked.sent.map(|number| format!("--sent={number}")));
@@ -700,6 +742,7 @@ mod tests {
                 goal: String::new(),
                 prefer: vec![],
                 task: None,
+                only_goal: String::new(),
                 going_on,
                 another: false,
                 team: vec![],
@@ -738,6 +781,7 @@ mod tests {
                 goal: String::new(),
                 prefer: vec![],
                 task: None,
+                only_goal: String::new(),
                 going_on,
                 another: false,
                 team: vec![],

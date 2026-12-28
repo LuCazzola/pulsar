@@ -12,6 +12,7 @@ use github::blocks;
 use github::board::{self, Board, Reads};
 use github::data::{self, Issue};
 use github::labels::Labels;
+use github::milestones::Only;
 use github::struggles::timeless;
 use github::waiting::{self, Waiting};
 use github::writing::calls_nobody;
@@ -22,9 +23,9 @@ use super::{Desk, no};
 use crate::project::Now;
 use crate::request::Request;
 
-/// What a supervisor asks for: a team for one task.
+/// What a supervisor asks for: a team for one task or one goal.
 pub struct Order {
-    pub task: u64,
+    pub target: Only,
     /// The squad, or empty for a team of `agents`.
     pub squad: String,
     pub agents: Vec<String>,
@@ -144,7 +145,7 @@ impl Desk<'_> {
                 Said::change(computer, repo, |said| said.reply(*id, text))?;
                 Ok("the person reads it on the control page".into())
             }
-            Request::Send { task, squad, agents, why, done, hours } => {
+            Request::Send { task, goal, squad, agents, why, done, hours } => {
                 guard::session::runner::decided(self.work, "supervise", 6, false).map_err(no)?;
                 match (squad.is_empty(), agents.is_empty()) {
                     (false, true) => drop(name(squad)?),
@@ -154,8 +155,13 @@ impl Desk<'_> {
                 if !(1..=HOURS).contains(hours) {
                     return fail(format!("--hours is 1 to {HOURS}"));
                 }
+                let target = match (*task, *goal) {
+                    (task, 0) if task > 0 => Only::Task(task),
+                    (0, goal) if goal > 0 => Only::Goal(goal),
+                    _ => return fail("name a task by its number, or a goal with `--goal`, and not both"),
+                };
                 let order = Order {
-                    task: *task,
+                    target,
                     squad: squad.clone(),
                     agents: agents.clone(),
                     why: line(why)?,

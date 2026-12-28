@@ -12,7 +12,7 @@ use base::{Computer, Fault, Result, Routine, consent, copies, files, limit, paus
 use desk::watch::{self, Look, NoAlarm};
 use desk::{Hands, Locks, Moment, Name};
 use github::data::Pull;
-use github::milestones::Preference;
+use github::milestones::{Only, Preference};
 use github::order;
 use github::reviews::{Checks, review_of};
 use github::unblock::Frees;
@@ -670,7 +670,7 @@ impl Pass<'_> {
             }
             log.passed.worked |= found;
             log.passed.failed |= bad;
-            // A run for one task looks at it again before each further session.
+            // A run for one task or goal looks at it again before each further session.
             if !found || bad || round >= most || part.again.is_empty() || self.preference.only.is_some() {
                 break;
             }
@@ -740,7 +740,7 @@ impl Pass<'_> {
             _ => Outcome::Success,
         };
         let ended = Ended { started: &self.started, outcome, lines: &log.lines, way: Some(&self.way), sessions: &log.sessions };
-        runs::write_for(self.computer, self.routine.id(), &ended, self.preference.only)?;
+        runs::write_for(self.computer, self.routine.id(), &ended, self.preference.only.and_then(Only::task))?;
         // A timer's run shows on the page between its runs and at its end: `in_a_row` and its caller see to that.
         if matches!(self.way, Way::Restless { .. }) {
             preflight::show_on_the_page(self.computer, self.routine.repo());
