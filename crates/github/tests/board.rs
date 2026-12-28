@@ -127,7 +127,7 @@ impl guard::GitHub for Hub {
 impl Reads for Hub {
     fn comments(&self, number: u64) -> Result<Vec<Comment>> {
         self.asked.set(self.asked.get() + 1);
-        if self.silent == Some("comments") {
+        if self.silent.is_some_and(|silent| silent == "comments" || silent == format!("comments of #{number}")) {
             return Err(Fault::new("GitHub does not answer"));
         }
         self.comments.get(&number).cloned().unwrap_or_default().into_iter().map(typed).collect()
@@ -215,6 +215,36 @@ fn two_changes_of_one_file_are_named_with_an_order_and_a_rename_counts_under_bot
     assert_eq!(pair(&hub).len(), 1);
 }
 
+/// #31 is built on #30, and #32 on #31. An unrelated #29 is smaller than the bottom one, and larger than the two above.
+#[test]
+fn a_stack_of_changes_and_one_beside_it_get_an_order_that_can_be_followed() {
+    let on = |number: u64, branch: &str, into: &str| {
+        let mut change = pull(number, "acme", branch, 10, "x");
+        change["base"]["ref"] = json!(into);
+        change
+    };
+    let target = "agents/pulsar/main";
+    let mut hub = Hub {
+        pulls: vec![on(29, "beside", target), on(30, "bottom", target), on(31, "mid", "bottom"), on(32, "top", "mid")],
+        files: BTreeMap::from([
+            (29, files(&["a.rs", "z.rs"])),
+            (30, files(&["a.rs", "b.rs", "c.rs"])),
+            (31, files(&["a.rs", "b.rs"])),
+            (32, files(&["a.rs"])),
+        ]),
+        ..Hub::default()
+    };
+    let order = |hub: &Hub| hub.board().shared.iter().map(|one| (one.first, one.second)).collect::<Vec<_>>();
+    assert_eq!(order(&hub), [(29, 30), (29, 31), (29, 32), (30, 31), (30, 32), (31, 32)]);
+    // The files of the middle one do not come: it still holds the stack together.
+    hub.silent = Some("/pulls/31/");
+    assert_eq!(order(&hub), [(29, 30), (29, 32), (30, 32)]);
+    // Branches that are built on each other in a circle end too.
+    hub.silent = None;
+    hub.pulls[1]["base"]["ref"] = json!("top");
+    assert_eq!(order(&hub).len(), 6);
+}
+
 /// On 27 December, #492 and #500 changed the same seven files and sent each other back.
 #[test]
 fn the_seven_files_of_two_squads_are_one_pair_with_an_order() {
@@ -271,6 +301,15 @@ fn what_github_does_not_give_is_named_and_is_never_no_shared_files() {
     assert!(hub.text().contains("Open changes that touch the same files\n  none"));
     hub.files.insert(11, (0..3000).map(|at| json!({"filename": format!("{at}")})).collect());
     assert!(hub.text().contains("GitHub cut the list of files of #11"));
+}
+
+#[test]
+fn a_task_whose_comments_did_not_come_is_not_said_to_name_no_blocker() {
+    let mut hub = whole();
+    hub.silent = Some("comments of #5");
+    let text = hub.text();
+    assert!(text.contains("#6 waits for #5, which waits, and it is not known for what"), "{text}");
+    assert!(text.contains("what #5 waits for is not known") && !text.contains("no comment that counts"), "{text}");
 }
 
 #[test]

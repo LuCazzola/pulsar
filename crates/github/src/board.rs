@@ -113,7 +113,8 @@ struct Open {
     branch: String,
     into: String,
     draft: bool,
-    files: BTreeSet<String>,
+    /// None where GitHub did not give them.
+    files: Option<BTreeSet<String>>,
 }
 
 #[derive(Deserialize)]
@@ -199,7 +200,7 @@ pub fn read(github: &impl Reads, policy: &Policy, labels: &Labels, squads: &BTre
         }
     }
 
-    let mut with_files = Vec::new();
+    let mut changes = Vec::new();
     for pull in &pulls {
         let number = pull.number;
         let whose = policy.whose(pull);
@@ -218,25 +219,28 @@ pub fn read(github: &impl Reads, policy: &Policy, labels: &Labels, squads: &BTre
         if whose == Whose::Collection {
             continue;
         }
-        match github.all::<Changed>(&format!("/pulls/{number}/files")) {
+        let files = match github.all::<Changed>(&format!("/pulls/{number}/files")) {
             Ok(files) => {
                 if files.len() >= FILES_MOST {
                     board.missing.push(format!("GitHub cut the list of files of #{number}: it can share more files than named here."));
                 }
                 let names = files.iter().flat_map(|one| std::iter::once(&one.filename).chain(&one.previous_filename));
-                let files = names.map(|name| plain_line(name)).collect();
-                let (branch, into) = (pull.head.branch.clone(), pull.base.branch.clone());
-                with_files.push(Open { number, branch, into, draft: pull.draft, files });
+                Some(names.map(|name| plain_line(name)).collect())
             }
-            Err(_) => board.missing.push(unanswered(&format!("the files that #{number} touches are not known"))),
-        }
+            Err(_) => {
+                board.missing.push(unanswered(&format!("the files that #{number} touches are not known")));
+                None
+            }
+        };
+        let (branch, into) = (pull.head.branch.clone(), pull.base.branch.clone());
+        changes.push(Open { number, branch, into, draft: pull.draft, files });
     }
     for agent in agents.values_mut() {
         agent.tasks.sort_unstable();
         agent.tasks.dedup();
     }
     board.agents = agents.into_values().collect();
-    board.shared = pairs(&with_files);
+    board.shared = pairs(&changes);
 
     let mut blocked = BTreeMap::new();
     for issue in issues.iter().filter(|issue| state(issue) == "blocked") {
@@ -248,6 +252,7 @@ pub fn read(github: &impl Reads, policy: &Policy, labels: &Labels, squads: &BTre
         }
         let Ok(comments) = github.comments(number) else {
             board.missing.push(unanswered(&format!("what #{number} waits for is not known")));
+            blocked.insert(number, Blocked::NotRead);
             continue;
         };
         let by = match waits_for(&comments, policy) {
@@ -287,6 +292,8 @@ enum Blocked {
     By(Vec<u64>),
     Job,
     Unread,
+    /// GitHub did not give its comments.
+    NotRead,
 }
 
 /// What `task` waits for, in words, through each task that waits too.
@@ -294,6 +301,7 @@ fn chain(task: u64, blocked: &BTreeMap<u64, Blocked>, states: &BTreeMap<u64, &st
     seen.insert(task);
     match blocked.get(&task) {
         Some(Blocked::Job) => "waits for a job to end".into(),
+        Some(Blocked::NotRead) => "waits, and it is not known for what".into(),
         Some(Blocked::Unread) | None => "waits, and no comment that counts says for what".into(),
         Some(Blocked::By(by)) => {
             let each: Vec<String> = by
@@ -314,35 +322,62 @@ fn chain(task: u64, blocked: &BTreeMap<u64, Blocked>, states: &BTreeMap<u64, &st
     }
 }
 
-/// Which of two changes goes first, and why. No model decides it: the first rule that tells them apart does.
-/// `docs/design.md` has the same rules.
-fn order<'a>(one: &'a Open, other: &'a Open) -> (&'a Open, &'a Open, &'static str) {
-    if other.into == one.branch {
-        return (one, other, "the other is built on it");
+/// The change after all that it is built on, the bottom one first, also through others. A circle of branches ends where it
+/// would begin again.
+fn stack<'a>(change: &'a Open, changes: &'a [Open]) -> Vec<&'a Open> {
+    let mut stack = vec![change];
+    let mut top = change;
+    while let Some(under) = changes.iter().find(|one| one.branch == top.into) {
+        if stack.iter().any(|one| one.number == under.number) {
+            break;
+        }
+        stack.push(under);
+        top = under;
     }
-    if one.into == other.branch {
-        return (other, one, "the other is built on it");
-    }
-    let (draft, size) = (one.draft.cmp(&other.draft), one.files.len().cmp(&other.files.len()));
-    let (by, why) = if draft.is_ne() {
-        (draft, "the other is a draft")
-    } else if size.is_ne() {
-        (size, "it touches fewer files, so the larger change takes it in once")
-    } else {
-        (one.number.cmp(&other.number), "it is the older one")
+    stack.reverse();
+    stack
+}
+
+/// What tells two changes apart that are not built on each other. One whose files are not known counts as the largest.
+fn rank(change: &Open) -> (bool, usize, u64) {
+    (change.draft, change.files.as_ref().map_or(usize::MAX, BTreeSet::len), change.number)
+}
+
+/// Which of two changes goes first, and why. No model decides it, and `docs/design.md` has the same rules.
+///
+/// Their stacks are compared from the bottom up, so all pairs follow one order, and no three of them go in a circle.
+fn order<'a>(one: &'a Open, other: &'a Open, changes: &'a [Open]) -> (&'a Open, &'a Open, &'static str) {
+    let [under_one, under_other] = [one, other].map(|change| stack(change, changes));
+    let apart = under_one.iter().zip(&under_other).find(|(a, b)| a.number != b.number);
+    let (before, why) = match apart {
+        // One stack is the start of the other: that change is under it.
+        None => (under_one.len() < under_other.len(), "the other is built on it"),
+        Some((a, b)) => {
+            let why = if a.number != one.number || b.number != other.number {
+                "the changes under the two give this order"
+            } else if a.draft != b.draft {
+                "the other is a draft"
+            } else if rank(a).1 != rank(b).1 {
+                "it touches fewer files, so the larger change takes it in once"
+            } else {
+                "it is the older one"
+            };
+            (rank(a) < rank(b), why)
+        }
     };
-    if by.is_lt() { (one, other, why) } else { (other, one, why) }
+    if before { (one, other, why) } else { (other, one, why) }
 }
 
 fn pairs(changes: &[Open]) -> Vec<Pair> {
     let mut found = Vec::new();
     for (at, one) in changes.iter().enumerate() {
         for other in &changes[at + 1..] {
-            let files: Vec<String> = one.files.intersection(&other.files).cloned().collect();
+            let (Some(of_one), Some(of_other)) = (&one.files, &other.files) else { continue };
+            let files: Vec<String> = of_one.intersection(of_other).cloned().collect();
             if files.is_empty() {
                 continue;
             }
-            let (first, second, why) = order(one, other);
+            let (first, second, why) = order(one, other, changes);
             found.push(Pair { first: first.number, second: second.number, why: why.into(), files });
         }
     }
