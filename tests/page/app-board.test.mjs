@@ -20,7 +20,7 @@ const settle = () => new Promise(done => setTimeout(done, 20));
 const HOSTILE = '<img src=x onerror=alert(1)>';
 const VIEW = {
   when: '2026-12-28T07:00:00Z', struggling: ['#5: sent back 3 times. More hands: can help.'], repeating: ['3 times: no login (day)'],
-  builders: [{squad: 'night', agent: 'builder'}, {squad: 'day', agent: 'gardener'}],
+  builders: [{squad: 'night', agent: 'builder'}, {squad: 'day', agent: 'gardener'}], squads: ['day', 'night'], most: 500,
   board: {
     missing: [], unseen: ['Only the runs of this computer are counted.'], left_out: [9],
     agents: [{name: 'builder', squads: ['night'], tasks: [5], changes: [8]}],
@@ -36,7 +36,7 @@ async function screen(look = async () => VIEW, handover = {ok: true, lines: ['#5
   const asked = [], made = new Element('section');
   const context = vm.createContext({document: {createElement: tag => new Element(tag)}, setTimeout: () => {}});
   context.window = {call: async (address, how = {}) => {
-    asked.push({method: how.method ?? 'GET', address, headers: {...how.headers}});
+    asked.push({method: how.method ?? 'GET', address, headers: {...how.headers}, ...(how.body !== undefined && {body: how.body})});
     const answer = address === '/repositories' ? [['acme/demo', 'demo'], ['acme/other', 'other']]
       : address.startsWith('/board') ? await look(address) : handover;
     return {json: async () => answer};
@@ -128,4 +128,65 @@ test('a refused handover stands there in the words of the command', async () => 
   page.named('Reason to hand over #5').value = 'stuck';
   await page.press('Yes, hand over #5');
   assert.ok(page.shown().includes(`Not done ${why}`), page.shown());
+});
+
+const posts = page => page.asked.filter(one => one.method === 'POST');
+// Two tasks, each with a change, and the two changes share a file.
+const PAIR = {...VIEW, board: {...VIEW.board,
+  changes: [...VIEW.board.changes, {number: 10, author: 'app[bot]', branch: 'agents/pulsar/gardener/issue-6', into: 'agents/pulsar/main', draft: false, title: 'more'}]}};
+
+test('each open task takes a line for a squad, the one that holds it first, with a count of the signs', async () => {
+  const page = await screen(undefined, {ok: true, lines: ['t1: night hears it']});
+  assert.ok(page.named('Tell the squad about #6'), 'also a task that nobody holds');
+  await page.press('Tell the squad about #5');
+  const squads = page.named('Squad that hears about #5');
+  assert.deepEqual(squads.children.map(one => one.value), ['night', 'day'], 'the squad that holds it is first');
+  assert.ok(page.shown().includes('500 signs left'), page.shown());
+  const text = page.named('What to tell about #5');
+  text.value = 'keep  the <b>name</b> \u{1f600}';
+  text.heard.input();
+  assert.ok(page.shown().includes('478 signs left'), page.shown());
+  text.value = 'x'.repeat(503);
+  text.heard.input();
+  assert.ok(page.shown().includes('3 signs too many'), page.shown());
+  text.value = 'use the old name';
+  const yes = page.named('Yes, tell the squad about #5');
+  yes.heard.click();
+  yes.heard.click();
+  await settle();
+  assert.deepEqual(posts(page), [{method: 'POST', address: '/tell?repo=demo', headers: {'X-Task': 5, 'X-Squad': 'night'}, body: 'use the old name'}]);
+  assert.ok(page.shown().includes('Done t1: night hears it'), page.shown());
+  assert.equal(page.asked.filter(one => one.address.startsWith('/board')).length, 1, 'nothing changed on GitHub');
+});
+
+test('a task that goes first is named with both titles before the yes, and the list is read again', async () => {
+  const page = await screen(undefined, {ok: true, lines: ['#6 waits for #5']});
+  await page.press('#5 goes first');
+  const waiting = page.named('Task that waits for #5');
+  assert.deepEqual(waiting.children.map(one => one.value), ['6'], 'not the task itself');
+  assert.ok(page.shown().includes(`#6 “Which name?” waits until #5 “${HOSTILE}” is done.`), page.shown());
+  assert.equal(posts(page).length, 0);
+  await page.press('Yes, #5 goes first');
+  assert.deepEqual(posts(page).map(one => [one.address, one.headers]), [['/order?repo=demo', {'X-Task': 6, 'X-First': 5}], ['/refresh?repo=demo', {}]]);
+  assert.equal(page.asked.filter(one => one.address.startsWith('/board')).length, 2);
+  assert.ok(page.shown().includes('Done #6 waits for #5'), page.shown());
+});
+
+test('a refused order stands there in the words of the command, and nothing is read again', async () => {
+  const why = 'that makes a circle, so none of them would ever start: #6 waits for #5 waits for #6. Nothing changed';
+  const page = await screen(undefined, {ok: false, lines: [why]});
+  await page.press('#5 goes first');
+  await page.press('Yes, #5 goes first');
+  assert.ok(page.shown().includes(`Not done ${why}`), page.shown());
+  assert.equal(posts(page).length, 1);
+});
+
+test('two changes that share files offer the order of the board as one button', async () => {
+  const page = await screen(async () => ({...PAIR, board: {...PAIR.board, shared: [{first: 8, second: 10, why: 'it is the older one', files: ['a.rs']}]}}));
+  assert.ok(page.shown().includes(`#6 “Which name?” waits until #5 “${HOSTILE}” is done.`), page.shown());
+  await page.press('Put #5 before #6');
+  assert.deepEqual(posts(page)[0].headers, {'X-Task': 6, 'X-First': 5});
+  // A change that names no open task offers none.
+  const none = await screen();
+  assert.ok(!none.named('Put #5 before #6'), none.shown());
 });

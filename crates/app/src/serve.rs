@@ -60,6 +60,10 @@ pub trait Pulsar: Sync {
     fn board(&self, repo: &str) -> Result<Value>;
     /// Give a task to the builder of another squad, as `pulsar handover` does. The answer is its lines.
     fn hand_over(&self, repo: &str, task: u64, squad: &str, why: &str) -> Result<Vec<String>>;
+    /// Tell a squad one line about a task, as `pulsar tell` does. The answer is its lines.
+    fn tell(&self, repo: &str, task: u64, squad: &str, text: &str) -> Result<Vec<String>>;
+    /// `task` waits for `first`, as `pulsar order` says it. The answer is its lines.
+    fn order(&self, repo: &str, task: u64, first: u64) -> Result<Vec<String>>;
     /// The state of one repository, in the form of the phone page.
     fn state(&self, repo: &str) -> Result<Value>;
     /// A picture or clip of it, by the name that the state gives.
@@ -243,7 +247,7 @@ impl<'a> App<'a> {
                 && matches!(
                     (method, path),
                     ("GET", "/start" | "/repositories" | "/board" | "/look" | "/media" | "/web" | "/repairs")
-                        | ("POST", "/request" | "/repair" | "/refresh" | "/handover")
+                        | ("POST", "/request" | "/repair" | "/refresh" | "/handover" | "/tell" | "/order")
                 ) =>
             {
                 self.beside(scope, asked, stream, work);
@@ -382,16 +386,28 @@ fn work(pulsar: &dyn Pulsar, asked: &Request, stream: TcpStream) {
         },
         ("/board", Some(repo)) => tell(stream, pulsar.board(&repo)),
         ("/handover", Some(repo)) => {
-            let task = asked.header("x-task").and_then(|task| task.parse().ok());
+            let task = number(asked, "x-task");
             let (Some(task), Some(squad), Some(why)) = (task, words(asked, "x-squad"), words(asked, "x-why")) else {
                 refuse(stream);
                 return;
             };
-            let (ok, lines) = match pulsar.hand_over(&repo, task, &squad, &why) {
-                Ok(lines) => (true, lines),
-                Err(fault) => (false, vec![fault.to_string()]),
+            done(stream, pulsar.hand_over(&repo, task, &squad, &why));
+        }
+        ("/tell", Some(repo)) => {
+            // The text is the body: a header holds less than a long text.
+            let text = std::str::from_utf8(asked.body()).ok();
+            let (Some(task), Some(squad), Some(text)) = (number(asked, "x-task"), words(asked, "x-squad"), text) else {
+                refuse(stream);
+                return;
             };
-            json_of(stream, json!({"ok": ok, "lines": lines}));
+            done(stream, pulsar.tell(&repo, task, &squad, text));
+        }
+        ("/order", Some(repo)) => {
+            let (Some(task), Some(first)) = (number(asked, "x-task"), number(asked, "x-first")) else {
+                refuse(stream);
+                return;
+            };
+            done(stream, pulsar.order(&repo, task, first));
         }
         ("/look", Some(repo)) => match pulsar.state(&repo) {
             Ok(state) => json_of(stream, state),
@@ -418,6 +434,20 @@ fn work(pulsar: &dyn Pulsar, asked: &Request, stream: TcpStream) {
             refuse(stream);
         }
     }
+}
+
+/// The number that a header names, such as that of a task.
+fn number(asked: &Request, name: &str) -> Option<u64> {
+    asked.header(name)?.parse().ok()
+}
+
+/// Whether an act of the screen Board was done, with its lines or its fault in words.
+fn done(stream: TcpStream, end: Result<Vec<String>>) {
+    let (ok, lines) = match end {
+        Ok(lines) => (true, lines),
+        Err(fault) => (false, vec![fault.to_string()]),
+    };
+    send(stream, "application/json", &json!({"ok": ok, "lines": lines}).to_string());
 }
 
 /// The lines of an act that ended, with its fault at the end.
