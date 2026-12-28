@@ -13,6 +13,7 @@ use base::repository::Clone;
 use base::runs::{self, After, Note, Outcome, Waiting, Way};
 use base::text::slug;
 use base::{Computer, Fault, Result, Routine, copies, fail, limit, pause, routines};
+use desk::Moment;
 use desk::watch::{self, Look};
 use github::milestones::Preference;
 use jiff::civil::DateTime;
@@ -20,7 +21,7 @@ use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp, Zoned};
 
 use crate::look::{Sight, Wake};
-use crate::passes::{LEAST, Over, Pass, Passed, Running, fresh, held};
+use crate::passes::{Deadline, LEAST, Over, Pass, Passed, Running, fresh, held};
 use crate::{after, look, preflight, stop};
 
 /// How long it waits after a failed pass, in seconds, and after each further one. A usage limit comes back with time.
@@ -35,6 +36,8 @@ pub struct Asked {
     pub repo: String,
     pub constellation: String,
     pub hours: Option<f64>,
+    /// An end by a time of day, in place of `hours`. Empty without one.
+    pub ends: String,
     pub goal: String,
     /// Milestones for this run alone. Without them those of the constellation hold.
     pub prefer: Vec<String>,
@@ -90,7 +93,7 @@ pub fn restless(computer: &Computer, asked: &Asked) -> Result<bool> {
     // An updated program goes on with the same run.
     let since = asked.going_on.as_ref().and_then(|_| runs::noted_since(computer, &id));
     let since = since.unwrap_or_else(|| runs::time(&Zoned::now()));
-    let run = Run { computer, asked, deadline: given.deadline()?, since, waits: waits() };
+    let run = Run { computer, asked, deadline: given.deadline(computer, &id)?, since, waits: waits() };
     look::prefer(computer, &id, Some((&run.preference(&routine), &asked.goal)))?;
     let ended = run.to_its_end(routine.clone());
     look::prefer(computer, &id, None)?;
@@ -105,31 +108,50 @@ pub fn restless(computer: &Computer, asked: &Asked) -> Result<bool> {
     Ok(true)
 }
 
-/// The time that it was given: from the moment when it begins, or to a moment that was set before.
+/// The time that it was given: from the moment when it begins, to a time of day, or what the program before an update had.
 enum Given {
     Hours(SignedDuration),
-    Until(Zoned),
+    Ends(Timestamp),
+    GoingOn(Zoned),
 }
 
 impl Given {
     fn of(asked: &Asked) -> Result<Given> {
         if let Some(going_on) = &asked.going_on {
             let until = going_on.until.parse::<DateTime>().and_then(|until| until.to_zoned(TimeZone::system()));
-            return until.map(Given::Until).map_err(|error| Fault::new(format!("--until is no time: {error}")));
+            return until.map(Given::GoingOn).map_err(|error| Fault::new(format!("--until is no time: {error}")));
+        }
+        if !asked.ends.is_empty() {
+            let ends = asked.ends.parse().map(Given::Ends);
+            return ends.map_err(|error| Fault::new(format!("--ends is no time: {error}")));
         }
         let Some(hours) = asked.hours else { return fail("restless needs --hours") };
         let time = SignedDuration::try_from_secs_f64(hours * 3600.0).ok().filter(|time| time.is_positive());
         time.map(Given::Hours).ok_or_else(|| Fault::new(format!("--hours is a number above 0, not {hours}")))
     }
 
-    fn deadline(self) -> Result<Zoned> {
+    fn deadline(self, computer: &Computer, id: &str) -> Result<Deadline> {
+        let (now, wall) = (Moment::now()?, Timestamp::now());
         match self {
-            Given::Until(deadline) => Ok(deadline),
             Given::Hours(time) => {
-                Zoned::now().checked_add(time).map_err(|error| Fault::new(format!("--hours is more than this computer can count: {error}")))
+                Deadline::length(time, &now, wall).ok_or_else(|| Fault::new("--hours is more than this computer can count"))
+            }
+            Given::Ends(end) => Ok(Deadline::at(end, &now, wall)),
+            // A program from before this note gave a time of day alone.
+            Given::GoingOn(until) => {
+                let note = handed_over(computer, id);
+                let noted = Deadline::noted(&base::files::note(&note), &now, wall);
+                base::files::remove(&note)?;
+                let same = |noted: &Deadline| runs::time(&noted.set_to()) == runs::time(&until);
+                Ok(noted.filter(same).unwrap_or_else(|| Deadline::at(until.timestamp(), &now, wall)))
             }
         }
     }
+}
+
+/// Where a run leaves its count for the program that goes on with it. No session can write in the state folder.
+fn handed_over(computer: &Computer, id: &str) -> std::path::PathBuf {
+    computer.state.join("restless").join(format!("{id}.json"))
 }
 
 /// `PULSAR_BACKOFF` has other waits, for a test.
@@ -148,20 +170,20 @@ struct End {
 struct Run<'a> {
     computer: &'a Computer,
     asked: &'a Asked,
-    deadline: Zoned,
+    deadline: Deadline,
     since: String,
     waits: Vec<u64>,
 }
 
 impl Run<'_> {
-    fn way(&self, pass: u32) -> Way {
-        Way::Restless {
+    fn way(&self, pass: u32) -> Result<Way> {
+        Ok(Way::Restless {
             run: pass,
-            until: runs::time(&self.deadline),
+            until: runs::time(&self.deadline.shown()?),
             goal: self.asked.goal.clone(),
             since: self.since.clone(),
             prefer: self.asked.prefer.clone(),
-        }
+        })
     }
 
     fn to_its_end(&self, mut routine: Routine) -> Result<End> {
@@ -173,7 +195,7 @@ impl Run<'_> {
         let (mut idle, mut since) = (BTreeMap::new(), None);
         // What the program's own work between two looks said last.
         let mut said = BTreeSet::new();
-        while Zoned::now() < self.deadline {
+        while !self.deadline.left()?.is_zero() {
             if let Some(why) = self.wait_for_the_limit(&routine, passes)? {
                 return end(&why);
             }
@@ -202,7 +224,7 @@ impl Run<'_> {
                     if self.wait_for_work(&routine, passes, Waiting { since, what })? {
                         return end("stopped by the person");
                     }
-                    self.go_on_as_the_new_program(&routine, passes);
+                    self.go_on_as_the_new_program(&routine, passes)?;
                     continue;
                 }
             }
@@ -233,7 +255,7 @@ impl Run<'_> {
             } else if passed.failed {
                 let wait = Duration::from_secs(self.waits[failures.min(self.waits.len() - 1)]);
                 failures += 1;
-                let left = Duration::try_from(self.deadline.duration_since(&Zoned::now())).unwrap_or_default();
+                let left = self.deadline.left()?.unsigned_abs();
                 if left <= wait {
                     return end("its last pass failed, and its time is over before the next try");
                 }
@@ -261,7 +283,7 @@ impl Run<'_> {
                     return end("stopped by the person");
                 }
             }
-            self.go_on_as_the_new_program(&routine, passes);
+            self.go_on_as_the_new_program(&routine, passes)?;
         }
         end("its time is over")
     }
@@ -291,7 +313,7 @@ impl Run<'_> {
 
     /// Say that it waits, and wait until the next look. A stop returns true.
     fn wait_for_work(&self, routine: &Routine, passes: u32, waiting: Waiting) -> Result<bool> {
-        let way = self.way(passes);
+        let way = self.way(passes)?;
         let note = Note { way, started: runs::time(&Zoned::now()), held: None, at_work: None, waiting: Some(waiting.clone()) };
         let before = runs::active(self.computer, routine)?;
         runs::write_note(self.computer, routine.id(), &note)?;
@@ -300,12 +322,12 @@ impl Run<'_> {
             preflight::show_on_the_page(self.computer, routine.repo());
         }
         let every = variable("PULSAR_LOOK").and_then(|text| text.trim().parse().ok()).unwrap_or(LOOK_EVERY);
-        let left = Duration::try_from(self.deadline.duration_since(&Zoned::now())).unwrap_or_default();
+        let left = self.deadline.left()?.unsigned_abs();
         self.stopped_during(Duration::from_secs(every).min(left), routine)
     }
 
     fn pass(&self, routine: &Routine, number: u32, only: Option<&Wake>) -> Result<Passed> {
-        let way = self.way(number);
+        let way = self.way(number)?;
         let preference = self.preference(routine);
         Pass {
             computer: self.computer,
@@ -347,8 +369,9 @@ impl Run<'_> {
         while !pause::on(self.computer, routine.repo())
             && let Ok(Some(until)) = held(self.computer, routine)
         {
-            if self.deadline.timestamp().duration_since(until) < LEAST {
-                let ends = limit::words(self.deadline.timestamp());
+            // The end of the limit is a time on the wall, so what is left at that time is what counts.
+            if self.deadline.left()? - until.duration_since(Timestamp::now()) < LEAST {
+                let ends = limit::words(self.deadline.shown()?.timestamp());
                 return Ok(Some(format!("{}, and its time is over at {ends}", Over::Limited(until))));
             }
             if told != Some(until) {
@@ -367,7 +390,7 @@ impl Run<'_> {
 
     /// The note and the page say why no agent starts now, and until when.
     fn say_it_waits(&self, routine: &Routine, passes: u32, why: String, started: &Zoned) -> Result<()> {
-        let note = Note { way: self.way(passes), started: runs::time(started), held: Some(why), at_work: None, waiting: None };
+        let note = Note { way: self.way(passes)?, started: runs::time(started), held: Some(why), at_work: None, waiting: None };
         runs::write_note(self.computer, routine.id(), &note)?;
         preflight::show_on_the_page(self.computer, routine.repo());
         Ok(())
@@ -381,7 +404,8 @@ impl Run<'_> {
                 return Ok(true);
             }
             let left = end.saturating_duration_since(Instant::now());
-            if left.is_zero() || pause::on(self.computer, routine.repo()) {
+            // That clock stands while the computer sleeps, so the run's own end is looked at too.
+            if left.is_zero() || self.deadline.left()?.is_zero() || pause::on(self.computer, routine.repo()) {
                 return Ok(false);
             }
             std::thread::sleep(left.min(LOOK));
@@ -394,20 +418,23 @@ impl Run<'_> {
     ///
     /// Until the new one has the lock, nobody holds it. The note of the run stays there, and names this process, which the new
     /// one is too. When the process ends before that, the next look at the constellation records that its run died.
-    fn go_on_as_the_new_program(&self, routine: &Routine, passes: u32) {
+    fn go_on_as_the_new_program(&self, routine: &Routine, passes: u32) -> Result<()> {
         let installed = self.computer.installed();
         let is_installed = self.computer.program().is_ok_and(|program| program == installed);
         let same = || Some(installed.canonicalize().ok()? == std::env::current_exe().ok()?);
         if !is_installed || same() != Some(false) {
-            return;
+            return Ok(());
         }
+        let note = self.deadline.note(&Moment::now()?, Timestamp::now());
+        base::files::write_whole(&handed_over(self.computer, routine.id()), &note.to_string())?;
         self.computer.tell("the program was updated: the restless run goes on with the new one");
         let mut new = Command::new(&installed);
         new.args(["restless", routine.constellation().unwrap_or_default(), "--repo", routine.repo()]);
-        new.args(["--until", &runs::time(&self.deadline), "--cycle", &passes.to_string()]);
+        new.args(["--until", &runs::time(&self.deadline.set_to()), "--cycle", &passes.to_string()]);
         new.arg(format!("--goal={}", self.asked.goal)).args(self.asked.prefer.iter().map(|one| format!("--prefer={one}")));
         let fault = new.exec(); // it returns only when the new one did not start
         self.computer.warn(format!("{} does not start, so this program goes on: {fault}", installed.display()));
+        Ok(())
     }
 }
 
@@ -434,6 +461,7 @@ mod tests {
                 repo: "demo".into(),
                 constellation: "squad".into(),
                 hours: None,
+                ends: String::new(),
                 goal: String::new(),
                 prefer: vec![],
                 going_on,
@@ -467,21 +495,25 @@ mod tests {
                 repo: "demo".into(),
                 constellation: "squad".into(),
                 hours,
+                ends: String::new(),
                 goal: String::new(),
                 prefer: vec![],
                 going_on,
                 another: false,
             };
-            Given::of(&asked).and_then(Given::deadline)
+            let folder = tempfile::tempdir().expect("a folder");
+            let at = |name: &str| folder.path().join(name);
+            let computer = Computer::at(&at("home"), at("state"), at("config"), Systemd { units: at("units"), live: false }, vec![]);
+            Given::of(&asked).and_then(|given| given.deadline(&computer, "demo-squad"))
         };
         for hours in [None, Some(0.0), Some(-1.0), Some(f64::NAN), Some(f64::INFINITY), Some(1e15)] {
             assert!(given(hours, None).is_err_and(|fault| fault.to_string().contains("--hours")), "{hours:?}");
         }
-        assert!(given(Some(0.5), None).is_ok_and(|deadline| deadline > Zoned::now()));
+        assert!(given(Some(0.5), None).is_ok_and(|deadline| deadline.left().is_ok_and(|left| left.is_positive())));
         assert!(given(None, Some("tomorrow")).is_err());
         // The second form is that of the program in Python.
         for until in ["2026-12-25T07:30:00", "2026-12-25T07:30:00.524142"] {
-            assert_eq!(given(None, Some(until)).map(|deadline| runs::time(&deadline)), Ok("2026-12-25T07:30:00".into()));
+            assert_eq!(given(None, Some(until)).map(|deadline| runs::time(&deadline.set_to())), Ok("2026-12-25T07:30:00".into()));
         }
     }
 }
