@@ -87,8 +87,11 @@ pub(super) fn has_form(github: &impl Asks, policy: &Policy, number: u64, comment
     Ok(written(github, policy, number)?.is_ok_and(|now| now.question == asked && says_no_more(comment.text(), &asked, owner)))
 }
 
-/// Whether a person reads pulsar's words alone in this comment: the header of a session, and then the question as pulsar writes
+/// Whether a person reads no sentence but pulsar's in this comment: the header of a session, and then the question as pulsar writes
 /// it, with its call to the owner or without. The block says nothing of the words above it.
+///
+/// One limit: the header's two names, of the agent and of the squad, can be any word with no space. Who they are is not
+/// checked, because each computer has its own list.
 fn says_no_more(comment: &str, question: &Question, owner: &str) -> bool {
     static HEADER: LazyLock<Regex> = LazyLock::new(|| {
         pattern(

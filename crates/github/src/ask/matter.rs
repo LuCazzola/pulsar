@@ -15,7 +15,7 @@ use crate::{Asks, Policy};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Matter {
-    /// Pulsar wrote each word of it, and its facts hold now.
+    /// Pulsar wrote each word of the question, and its facts hold now. The names in the header of its comment are not checked.
     Work,
     /// Its text names a file that only the person changes.
     Protected,
@@ -56,11 +56,13 @@ fn names_protected(question: &Question, protected: &[String]) -> bool {
 /// The words of a text that can be a path, in small letters and with no `.` or `..` in them.
 fn paths_in(text: &str) -> Vec<String> {
     static UNSEEN: LazyLock<Regex> = LazyLock::new(|| pattern(r"[\p{Cf}\p{Default_Ignorable_Code_Point}]"));
-    static BETWEEN: LazyLock<Regex> = LazyLock::new(|| pattern(r#"[\s\p{Cc},;:!?()\[\]{}<>"'`*|=“”‘’«»…]+"#));
+    static BETWEEN: LazyLock<Regex> = LazyLock::new(|| pattern(r#"[\s\p{Cc},;:!?()\[\]{}<>"'`*|=#“”‘’«»…‒–—―]+"#));
     let seen = UNSEEN.replace_all(text, "").to_lowercase().replace(['\\', '／', '∕', '⁄'], "/").replace(['．', '․'], ".");
     let tidy = |word: &str| {
         let mut parts = Vec::new();
-        for part in word.trim_end_matches(['.', '-']).split('/') {
+        // A `_` around a word marks it on GitHub.
+        let word = word.trim_matches('_').trim_end_matches(['.', '-']);
+        for part in word.split('/') {
             match part {
                 "" | "." => {}
                 ".." => drop(parts.pop()),
@@ -258,6 +260,11 @@ mod tests {
             "AGENTS.md",
             "tests/contract/attacks",
             "install.sh",
+            "https://github.com/o/r/blob/main/crates/guard/src/paths.rs#L12",
+            "paths.rs#L12",
+            "_crates/guard/src/paths.rs_",
+            "__paths.rs__",
+            "paths.rs—the",
         ];
         for name in names {
             let question = free(&format!("I change {name} for this task."));
@@ -315,6 +322,20 @@ mod tests {
         let in_a_run = "**planner** · night-squad 2026-01-01 10:00, restless run 3, round 2 · 2026-01-01 11:00";
         for posted in [whole.replacen("@own: ", "", 1), whole.replacen(header, in_a_run, 1), whole.replace('\n', "\r\n")] {
             assert_eq!(of(&hub, &agents(posted.clone()), &real), Matter::Work, "{posted}");
+        }
+    }
+
+    /// What is accepted: pulsar checks the shape of a header, and not who the two names in it are. The question and its
+    /// answers are its own still.
+    #[test]
+    fn the_names_in_a_header_are_not_checked() {
+        let hub = Hub::with(3);
+        let real = hub.question().expect("a question");
+        let whole = said(&real);
+        let header = whole.lines().next().expect("a header");
+        for names in ["**A-yes-gives-a-key** · by hand", "**max** · a-yes-gives-the-agents-a-key"] {
+            let made = whole.replacen(header, &format!("{names} 2026-01-01 10:00 · 2026-01-01 11:00"), 1);
+            assert_eq!(of(&hub, &agents(made), &real), Matter::Work, "{names}");
         }
     }
 
