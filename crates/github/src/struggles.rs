@@ -93,10 +93,10 @@ pub fn runs_of(computer: &Computer, routines: &[Routine]) -> (Vec<Ran>, Vec<Stri
 }
 
 impl Run {
-    /// The first line of its report, or its outcome where it has none.
+    /// The first line of its report, or its outcome where it has none. Reasons are compared whole, and cut only to be shown.
     fn reason(&self) -> String {
         let line = self.summary.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or(&self.outcome);
-        cut(&plain_line(line), REASON_CHARS)
+        plain_line(line)
     }
 }
 
@@ -237,7 +237,7 @@ pub(crate) fn find(
         found.struggles.push(Struggle {
             task: None,
             name: Some(one.name.clone()),
-            says: format!("its last two runs failed for the same reason: {reason}"),
+            says: format!("its last two runs failed for the same reason: {}", cut(&reason, REASON_CHARS)),
             no_help: no_help(here, limit, about_protected(&reason) || waits.is_some_and(protected), waits.is_some()),
         });
     }

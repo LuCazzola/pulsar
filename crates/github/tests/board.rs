@@ -527,6 +527,18 @@ fn reasons_that_differ_in_a_number_a_time_or_a_folder_of_a_run_are_the_same() {
 }
 
 #[test]
+fn a_long_reason_is_compared_whole_and_shown_cut() {
+    let (hub, mut here) = struggling();
+    let words = "a word ".repeat(22);
+    for (run, time) in here.ran[0].runs.iter_mut().zip([9, 123_456]) {
+        run.summary = format!("after {time} min: {words}and the end");
+    }
+    let board = board_of(&hub, Some(&here));
+    let says = &board.struggles[1].says;
+    assert!(says.starts_with("its last two runs failed") && says.ends_with("..."), "{says}");
+}
+
+#[test]
 fn what_went_well_since_then_is_not_named() {
     let (mut hub, mut here) = struggling();
     // The head passed its review, the question has an answer, the ready task has a branch, and the runs passed.
