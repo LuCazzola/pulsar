@@ -115,6 +115,7 @@ A command for you is in the app, or stays in the terminal.
 | `pulsar pause` | In the app: the places Squads and Repositories. |
 | `pulsar resume` | In the app: the places Squads and Repositories. They do not end the wait for a usage limit: the place Accounts does. |
 | `pulsar stop` | In the app: the place Squads. |
+| `pulsar order` | Terminal only, so far: which of two tasks goes first. |
 | `pulsar tell` | Terminal only, so far: a line to a squad about a task. |
 | `pulsar told` | Terminal only, so far: it lists those lines, and takes one back. |
 | `pulsar set` | In the app: the place Squads. |

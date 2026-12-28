@@ -185,7 +185,7 @@ impl Doing {
 /// After it, GitHub is asked again who wrote an issue: a stranger can change it later.
 const AUTHOR_SECONDS: f64 = 300.0;
 /// What a person runs, never an agent.
-const OWNER_COMMANDS: [&str; 23] = [
+const OWNER_COMMANDS: [&str; 24] = [
     "supervisor",
     "milestone",
     "approve",
@@ -207,6 +207,7 @@ const OWNER_COMMANDS: [&str; 23] = [
     "accept",
     "place",
     "open",
+    "order",
     "tell",
     "told",
 ];

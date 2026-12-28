@@ -13,7 +13,8 @@ use desk::watch::{self, Look, NoAlarm};
 use desk::{Hands, Locks, Moment, Name};
 use github::data::Pull;
 use github::milestones::Preference;
-use github::reviews::review_of;
+use github::order;
+use github::reviews::{Checks, review_of};
 use github::{Gh, Policy};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp, Zoned};
@@ -569,6 +570,12 @@ impl Pass<'_> {
                     self.end(over, log);
                     return Ok(false);
                 }
+                // A change that the person holds starts no reviewer: each look would start one that may decide nothing.
+                if step.text("can") == "review" && only_held_waits(computer, step) {
+                    let line = format!("{}: each change that waits is held by the person's order", step.agent().unwrap_or_default());
+                    log.lines.push(line);
+                    continue;
+                }
                 border = After::Session;
                 // As before the first start: a restless run is one start for many hours.
                 if let Some(why) = watch::look(computer, routine.repo(), routine.text("url"))?.refuses() {
@@ -771,7 +778,11 @@ fn goes_to_another(computer: &Computer, step: &Routine, how: How, looked: Looked
         let mut open = BTreeSet::new();
         for pull in gh.all::<Pull>("/pulls?state=open")? {
             let free = !held.iter().any(|lock| lock.name == Some(Name::Pull(pull.number)));
-            if free && policy.is_reviewed(policy.whose(&pull)) && review_of(&gh, &pull.head.sha, &policy)?.0.is_empty() {
+            if free
+                && policy.is_reviewed(policy.whose(&pull))
+                && review_of(&gh, &pull.head.sha, &policy)?.0.is_empty()
+                && order::held_change(&gh, &policy, &pull)?.is_empty()
+            {
                 open.insert((pull.number, pull.head.sha));
             }
         }
@@ -794,6 +805,37 @@ fn goes_to_another(computer: &Computer, step: &Routine, how: How, looked: Looked
         computer.warn(format!("it is not known whether another pull request waits: {}", fault.first_line()));
         false
     })
+}
+
+/// The pull requests that wait for the reviewer: those that the person's order holds, and whether another one waits too.
+fn waiting_for_review(computer: &Computer, routine: &Routine) -> Result<(BTreeSet<u64>, bool)> {
+    let clone = Clone::open(computer, routine.repo(), routine.text("url"))?;
+    let gh = Gh::at(&clone.folder);
+    let policy = Policy::accepted(computer, &gh, &clone)?;
+    let (mut held, mut other) = (BTreeSet::new(), false);
+    for pull in gh.all::<Pull>("/pulls?state=open")?.iter().filter(|pull| policy.is_reviewed(policy.whose(pull))) {
+        let (review, checks) = review_of(&gh, &pull.head.sha, &policy)?;
+        if review == "success" && checks != Checks::Failure || review == "failure" {
+            continue;
+        }
+        if order::held_change(&gh, &policy, pull)?.is_empty() {
+            other = true;
+        } else {
+            held.insert(pull.number);
+        }
+    }
+    Ok((held, other))
+}
+
+/// The changes that wait for the reviewer and that the person's order holds now.
+pub(crate) fn held_reviews(computer: &Computer, routine: &Routine) -> Result<BTreeSet<u64>> {
+    Ok(waiting_for_review(computer, routine)?.0)
+}
+
+/// Whether a pull request waits for the reviewer and each such one is held by the person's order. In doubt it is not: the
+/// session then looks for itself.
+fn only_held_waits(computer: &Computer, step: &Routine) -> bool {
+    waiting_for_review(computer, step).is_ok_and(|(held, other)| !held.is_empty() && !other)
 }
 
 fn first_line(report: &str) -> String {
