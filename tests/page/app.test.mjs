@@ -7,7 +7,7 @@ import vm from 'node:vm';
 import {webcrypto as crypto} from 'node:crypto';
 
 const read = name => readFileSync(new URL(`../../crates/app/web/${name}`, import.meta.url), 'utf8');
-const SCREENS = ['needs', 'repositories', 'phones', 'places', 'accounts', 'pulsar'];
+const SCREENS = ['needs', 'repositories', 'phones', 'board', 'places', 'accounts', 'pulsar'];
 const SCRIPT = [read('app.js'), ...SCREENS.map(name => read(`screens/${name}.js`)), 'start();\n'].join('');
 
 const START = {
@@ -86,8 +86,8 @@ test('a code opens the app, with its version and a place for each screen', async
   const [top, menu, place] = page.app.children;
   assert.equal(page.title(), 'Pulsar');
   assert.equal(words(top), 'Pulsar version <b>9.9.9</b>', 'what the computer says is text');
-  assert.deepEqual(menu.children.map(one => one.textContent), ['Needs you', 'Squads', 'Repositories', 'Phones', 'Places', 'Accounts', 'Pulsar', 'More']);
-  assert.deepEqual(menu.children.map(one => one.className === 'later'), [false, false, false, false, true, true, true, false], 'four places and More');
+  assert.deepEqual(menu.children.map(one => one.textContent), ['Needs you', 'Squads', 'Repositories', 'Phones', 'Board', 'Places', 'Accounts', 'Pulsar', 'More']);
+  assert.deepEqual(menu.children.map(one => one.className === 'later'), [false, false, false, false, true, true, true, true, false], 'four places and More');
   menu.children[2].click();
   assert.match(words(place), /^Repositories Link a repository /);
 });

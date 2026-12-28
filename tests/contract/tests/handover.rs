@@ -5,12 +5,12 @@ use contract::stage::{Pull, TARGET, config, does, refused};
 use contract::{Stage, world};
 use serde_json::{Value, json};
 
-const OLD: &str = "agents/pulsar/builder/issue-5";
-const NEW: &str = "agents/pulsar/gardener/issue-5";
-const GO: [&str; 4] = ["handover", "5", "--to", "day"];
+pub(crate) const OLD: &str = "agents/pulsar/builder/issue-5";
+pub(crate) const NEW: &str = "agents/pulsar/gardener/issue-5";
+pub(crate) const GO: [&str; 4] = ["handover", "5", "--to", "day"];
 
 /// The night team, and a squad `day` whose builder is the gardener.
-fn stage() -> Stage {
+pub(crate) fn stage() -> Stage {
     let stage = Stage::new(world!(&config()));
     let day = "description = \"Work.\"\nagents = [\"gardener\", \"reviewer\"]\nschedule = \"*-*-* 02:00:00\"\n";
     stage.world.constellation("day", day);
@@ -40,7 +40,7 @@ fn verdicts(stage: &Stage, head: &str) -> Vec<String> {
 }
 
 /// The builder's work on issue 5 lies on GitHub, with its pull request 9 that was sent back three times.
-fn stuck(stage: &Stage) -> (Pull, Vec<String>) {
+pub(crate) fn stuck(stage: &Stage) -> (Pull, Vec<String>) {
     stage.issue(5, bot(), &["changes-requested"]);
     let sha = stage.commit(OLD, TARGET, "src/5.py", "x = 1\n");
     let old = pull(9, OLD, &sha);
@@ -57,7 +57,7 @@ fn bodies(stage: &Stage, path: &str) -> Vec<String> {
 }
 
 /// GitHub's lists show what was written to it, which the stand-in does not do by itself.
-fn show(stage: &Stage, old: &Pull) {
+pub(crate) fn show(stage: &Stage, old: &Pull) {
     let bot = bot();
     for number in [5, 12] {
         let texts = bodies(stage, &format!("/issues/{number}/comments"));

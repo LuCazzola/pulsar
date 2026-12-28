@@ -10,7 +10,7 @@ import {Browser, Page, serve} from './browser.mjs';
 const read = name => readFile(new URL(`../../crates/app/web/${name}`, import.meta.url), 'utf8');
 // As the program puts them together: the style of the page with no font, then the layout of the app.
 const style = async () => (await read('../../../web/page.css')).split('\n').filter(line => !line.startsWith('@font-face')).join('\n') + await read('app.css');
-const SCREENS = ['needs', 'repositories', 'phones', 'places', 'accounts', 'pulsar'];
+const SCREENS = ['needs', 'repositories', 'phones', 'board', 'places', 'accounts', 'pulsar'];
 const LONG = 'x'.repeat(28);
 const ANSWERS = {
   '/state': {version: '9.9.9'},
@@ -193,6 +193,60 @@ describe('the screen Repositories of the local app', () => {
     await enter(button(`Take it off this computer of ${LONG.repeat(3)}`));
     await page.says('Yes, take it off');
     await fits();
+    assert.deepEqual(page.errors, []);
+  });
+});
+
+// The screen Board, with a task that can be handed over.
+const BOARD = {
+  '/state': {version: '9.9.9'},
+  '/start': {needs: [], news: [], repos: [], repairs: [], unread: []},
+  '/repositories': [[`acme/${LONG}`, LONG], ['acme/demo', 'demo']],
+  '/board': {when: '2026-12-28T07:00:00Z', struggling: [`#5: ${'w'.repeat(120)}. More hands: can help.`], repeating: [],
+    builders: [{squad: LONG, agent: 'gardener'}],
+    board: {missing: [], unseen: [], left_out: [], agents: [{name: 'builder', squads: [LONG], tasks: [5], changes: [8]}],
+      goals: [{title: LONG.repeat(3), tasks: [{number: 5, state: 'changes-requested', title: 't'.repeat(90)}]}],
+      changes: [{number: 8, author: 'builder', branch: 'agents/pulsar/builder/issue-5', into: 'agents/pulsar/main', draft: false, title: 'x'}],
+      questions: [], waits: [], shared: []}},
+};
+
+describe('the screen Board of the local app', () => {
+  let chrome, site, folder;
+  before(async () => {
+    folder = await mkdtemp(join(tmpdir(), 'pulsar-app-'));
+    const parts = await Promise.all(['app.js', ...SCREENS.map(name => `screens/${name}.js`)].map(read));
+    const stand = `window.get = async address => JSON.stringify(${JSON.stringify(BOARD)}[address.split('?')[0]]);
+window.call = async address => ({json: async () => address.startsWith('/handover') ? {ok: true, lines: ['#5 is with gardener now']} : JSON.parse(await window.get(address))});\n`;
+    await writeFile(join(folder, 'app.js'), [stand, ...parts, 'start();\n'].join(''));
+    await writeFile(join(folder, 'index.html'), `<!DOCTYPE html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${await style()}</style><main id="app"></main><script src="app.js"></script>`);
+    site = await serve(folder);
+    chrome = new Browser();
+  });
+  after(async () => {
+    await chrome?.close();
+    site?.close();
+    if (folder) await rm(folder, {recursive: true, force: true});
+  });
+
+  it('reads at both widths, by day and by night, and hands a task over by keyboard alone', async t => {
+    const page = await Page.open(chrome, `${site.address}/index.html`);
+    t.after(() => page.close());
+    const key = async (name, number, text) => {
+      for (const type of ['keyDown', 'keyUp']) await page.call('Input.dispatchKeyEvent', {type, key: name, code: name, windowsVirtualKeyCode: number, ...(type === 'keyDown' && text && {text})});
+    };
+    const enter = async find => { await page.wait(`!!(${find})`); await page.js(`(${find}).focus()`); await key('Enter', 13, '\r'); };
+    const button = text => `[...document.querySelectorAll('button')].find(e => (e.getAttribute('aria-label') || e.textContent) === ${JSON.stringify(text)})`;
+
+    const board = `[...document.querySelectorAll('nav button')].find(e => e.textContent === 'Board')`;
+    await page.wait(`!!(${board})`);
+    await page.js(`(${board}).click()`);
+    await page.says('Who struggles');
+    await enter(button('Hand over #5'));
+    await page.says('What moves: #5 goes from builder to gardener');
+    await reads(page);
+    await page.js(`document.querySelector('.handover input').value = 'it is stuck'`);
+    await enter(button('Yes, hand over #5'));
+    await page.says('#5 is with gardener now');
     assert.deepEqual(page.errors, []);
   });
 });
