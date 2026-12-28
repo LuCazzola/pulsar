@@ -686,6 +686,7 @@ mod tests {
                 another: false,
                 team: vec![],
                 stay: false,
+                sent: None,
             };
             let before = runs::of(&computer, "demo-squad").len();
             assert_eq!(restless(&computer, &asked), Ok(true));
@@ -723,6 +724,7 @@ mod tests {
                 another: false,
                 team: vec![],
                 stay: false,
+                sent: None,
             };
             let folder = tempfile::tempdir().expect("a folder");
             let at = |name: &str| folder.path().join(name);
