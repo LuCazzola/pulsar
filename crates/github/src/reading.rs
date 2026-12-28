@@ -9,6 +9,7 @@ use crate::blocks;
 use crate::data::{Comment, Issue, Pull, Run};
 use crate::gh::quoted;
 use crate::milestones::{is_bucket, rank_of};
+use crate::order;
 use crate::reviews::{review_of, rounds};
 use crate::trust::{Whose, word};
 use crate::writers::{Writers, as_written, comments_of};
@@ -189,6 +190,11 @@ pub fn pulls(gh: &Gh, policy: &Policy, session: Option<&Session>) -> Result<Vec<
         }
         if held.contains(&format!("pull-{}", pull.number)) {
             lines.push(format!("{number} NOT YOURS to review, another agent reviews it now"));
+            continue;
+        }
+        let first = order::held_branch(gh, policy, &pull.head.branch)?;
+        if !first.is_empty() && policy.whose(pull) == Whose::Agent {
+            lines.push(format!("{number} NOT YOURS to review, it waits: {} goes first by the person's order", order::numbers(&first)));
             continue;
         }
         let (review, checks) = review_of(gh, &pull.head.sha, policy)?;

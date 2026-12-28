@@ -9,6 +9,7 @@ mod job;
 mod local;
 mod login_test;
 mod on_github;
+mod order;
 mod page;
 mod paint;
 mod phones;
@@ -143,6 +144,18 @@ enum Command {
         #[arg(long, conflicts_with = "undo")]
         round: bool,
         /// The run goes on, as long as it has not ended
+        #[arg(long)]
+        undo: bool,
+        #[arg(long, default_value = "")]
+        repo: String,
+    },
+    /// Say which of two tasks goes first: the other one waits, with its open change
+    Order {
+        /// The number of the task that waits
+        task: u64,
+        /// The number of the task that goes first
+        first: u64,
+        /// Take this order back
         #[arg(long)]
         undo: bool,
         #[arg(long, default_value = "")]
@@ -498,6 +511,10 @@ fn run(computer: &Arc<Computer>, command: Command) -> Result<ExitCode> {
             }
             ExitCode::SUCCESS
         }
+        Command::Order { .. } if base::computer::in_session_of_an_agent() => {
+            return fail("`pulsar order` is the owner's; an agent session does not run it");
+        }
+        Command::Order { task, first, undo, repo } => order::order(computer, &repo, task, first, undo)?.ends(),
         Command::Accept { repo } => accept::accept(computer, &repo)?.ends(),
         Command::Account { folder, repo, harness } => agents::account(computer, folder.as_deref(), &repo, &harness)?.ends(),
         Command::Available { json, details, repo } => agents::available(computer, &repo, json, details)?.ends(),

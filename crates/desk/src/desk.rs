@@ -351,10 +351,22 @@ impl<'a> Desk<'a> {
     pub(crate) fn claim(&mut self, now: &Now, issue: u64) -> Result<bool> {
         memory::trusted_issue(self.work, now.hands.github(), issue, true).map_err(no)?;
         now.not_begun(&self.mine, issue)?;
+        now.not_ordered_behind(issue)?;
         self.lock(now, Name::Issue(issue))?;
         let new = memory::count_task(self.work, now.hands.github(), issue).map_err(no)?;
         self.claimed.push(issue);
         Ok(new)
+    }
+}
+
+impl Now<'_> {
+    /// Refuse a task that waits by a person's order.
+    pub(crate) fn not_ordered_behind(&self, issue: u64) -> Result<()> {
+        let first = github::order::held_behind(self.hands.github(), &self.policy, issue)?;
+        if first.is_empty() {
+            return Ok(());
+        }
+        fail(format!("#{issue} waits: {} goes first by the person's order. Take another one", github::order::numbers(&first)))
     }
 }
 

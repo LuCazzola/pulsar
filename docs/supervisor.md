@@ -1,6 +1,8 @@
 # The supervisor: what it may do, and what stops it
 
-**None of this is built.** This page is the plan for milestone 15, written before any code. A case name here is the name of a later test.
+**The supervisor is not built.** This page is the plan for milestone 15, written before its code. A case name here is the name of a later test.
+
+One part is there for you, the person: see [Your own order of two tasks](#your-own-order-of-two-tasks).
 
 The supervisor is one session that stays while you are away. It sees all squads, coordinates them, and answers some of your questions.
 
@@ -17,6 +19,16 @@ So three things hold it, and all three are software:
 The third point matters because every session comments under one login, the agents' app. A squad can write a comment that looks exactly like the supervisor's. So no runner and no session believes a comment about the supervisor.
 
 **One limit follows.** An answer or instruction reaches the squads of the computer on which the supervisor runs, and no other. Another computer has no record to believe.
+
+## Your own order of two tasks
+
+`pulsar order <task> <first>` says that `<first>` goes first, and `--undo` takes that back. No agent session runs it.
+
+- **The wait is on GitHub:** the label `blocked`, a `Blocked by` line, and a line `Order:`.
+- **Only your comment sets or lifts it.** A session comments as the agents' app, so it lifts no order. A label that it sets changes nothing.
+- **The open change waits too.** No session claims the task, no verdict is taken on its change, the runner does not merge it, and no reviewer starts for it.
+- **When the first task closes,** the runner's next pass gives the task its old state. A first task that is opened again holds the change again.
+- **It changes nothing** while a session works on the task or reviews its change, and it refuses a circle.
 
 ## The acts
 

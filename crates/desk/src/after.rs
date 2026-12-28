@@ -98,6 +98,9 @@ pub fn close_merged(project: &Project) -> Vec<String> {
         let mut closed: Vec<Pull> = now.hands.github().get("/pulls?state=closed&sort=updated&direction=desc&per_page=100")?;
         closed.retain(|pull| pull.merged_at.is_some());
         lines = close(&now, &closed, false)?;
+        if let Err(fault) = free_ordered(&now, &mut lines) {
+            lines.push(format!("ordered tasks were not looked at: {}", cut(fault.first_line(), 160)));
+        }
         // A fault here is told as its own: the merged tasks are closed by then.
         if let Err(fault) = unqueue_unjudged(&now, &mut lines) {
             lines.push(format!("the queue was not checked: {}", cut(fault.first_line(), 160)));
@@ -175,6 +178,16 @@ pub(crate) fn close(now: &Now, merged: &[Pull], just_now: bool) -> Result<Vec<St
         Err(fault) => lines.push(format!("waiting tasks were not looked at: {}", cut(fault.first_line(), 160))),
     }
     Ok(lines)
+}
+
+/// Free what waited by a person's order, once the first task is closed. No merge has to close it, and no agent's turn.
+fn free_ordered(now: &Now, lines: &mut Vec<String>) -> Result<()> {
+    let azimuth = now.clone.text(".skills/azimuth/azimuth.toml")?;
+    let labels = Labels::noted(&labels(azimuth.as_deref()));
+    release(now.hands.github(), &now.policy, &labels, &Waiting::Ordered, |number, back, by| {
+        lines.push(format!("#{number} is {back} again: {} closed", github::order::numbers(by)));
+    })
+    .map(drop)
 }
 
 /// Take each ready task of the agents out of the queue whose text the guard would not have queued. The guard judges a call

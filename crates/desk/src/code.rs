@@ -37,6 +37,7 @@ impl Desk<'_> {
             }
             if self.can.writes() {
                 now.not_begun(&self.mine, issue)?;
+                now.not_ordered_behind(issue)?;
             }
             self.lock(now, Name::Issue(issue))?;
             // A rework reads what the last session left, before its first push.

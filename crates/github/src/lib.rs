@@ -43,6 +43,7 @@ pub mod loops;
 pub mod milestones;
 pub mod newapp;
 pub mod notebook;
+pub mod order;
 pub mod pushing;
 pub mod reading;
 pub mod records;
