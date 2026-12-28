@@ -1,7 +1,7 @@
 //! `pulsar handover`: a person gives a stuck task to another squad, with its branch, its pull request and its review rounds.
+use contract::Ran;
 use contract::github::{bot, stranger};
 use contract::stage::{Pull, TARGET, config, does, refused};
-use contract::Ran;
 use contract::{Stage, world};
 use serde_json::{Value, json};
 
@@ -16,21 +16,16 @@ fn stage() -> Stage {
     stage.world.constellation("day", day);
     stage.world.sync();
     stage.world.github.answer("GET /repos/acme/demo/issues/5/events", 200, json!([]));
-    stage.world.github.answer("POST /repos/acme/demo/pulls", 201, json!({"number": 12, "html_url": "https://github.com/acme/demo/pull/12"}));
+    stage.world.github.answer(
+        "POST /repos/acme/demo/pulls",
+        201,
+        json!({"number": 12, "html_url": "https://github.com/acme/demo/pull/12"}),
+    );
     stage
 }
 
 fn pull(number: u64, branch: &str, sha: &str) -> Pull {
-    Pull {
-        number,
-        branch: branch.into(),
-        sha: sha.into(),
-        base: TARGET.into(),
-        user: bot(),
-        from: 10,
-        mergeable: true,
-        check: "success",
-    }
+    Pull { number, branch: branch.into(), sha: sha.into(), base: TARGET.into(), user: bot(), from: 10, mergeable: true, check: "success" }
 }
 
 /// The three verdicts that sent the work back. The first two name commits that a later push dropped.
@@ -156,7 +151,12 @@ fn a_task_without_a_pull_request_stays_with_the_new_squad_however_old_its_commit
 #[test]
 fn a_stop_after_any_step_loses_nothing_and_the_same_command_finishes_it() {
     let fails = json!({"message": "Server Error"});
-    let calls = ["POST /repos/acme/demo/pulls", "POST /repos/acme/demo/issues/12/comments", "POST /repos/acme/demo/issues/5/comments", "PATCH /repos/acme/demo/pulls/9"];
+    let calls = [
+        "POST /repos/acme/demo/pulls",
+        "POST /repos/acme/demo/issues/12/comments",
+        "POST /repos/acme/demo/issues/5/comments",
+        "PATCH /repos/acme/demo/pulls/9",
+    ];
     // The first and the last step are git's: GitHub refuses the branch.
     for stop in [NEW, calls[0], calls[1], calls[2], calls[3], OLD] {
         let stage = stage();
