@@ -260,10 +260,11 @@ impl Rest {
     }
 
     /// Notes the work for which the agents of a pass found nothing to do. Nobody looked at the work of a line of which a part
-    /// was taken, nor at a change that the person held.
+    /// was taken, nor at a change that the person held, also for a moment.
     fn note(&mut self, lines: BTreeMap<String, String>, passed: &Passed) {
         for (line, work) in lines.into_iter().filter(|(line, _)| !passed.unlooked.contains(line)) {
-            let seen: Vec<&str> = work.split("; ").filter(|one| !passed.held.iter().any(|held| one.starts_with(held))).collect();
+            let seen: Vec<&str> =
+                work.split("; ").filter(|one| !passed.held.iter().chain(&passed.set_aside).any(|held| one.starts_with(held))).collect();
             if seen.is_empty() {
                 self.idle.remove(&line);
             } else {

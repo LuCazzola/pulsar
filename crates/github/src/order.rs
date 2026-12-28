@@ -47,7 +47,7 @@ fn put_before(comments: &[Comment], policy: &Policy) -> BTreeSet<u64> {
 }
 
 /// Whether this comment is a person's wait with an order in it.
-pub(crate) fn is_ordered_wait(comment: &Comment, policy: &Policy) -> bool {
+pub fn is_ordered_wait(comment: &Comment, policy: &Policy) -> bool {
     of_a_person(comment, policy) && lines(comment.text()).any(|(set, _)| set)
 }
 
