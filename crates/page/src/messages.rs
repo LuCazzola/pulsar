@@ -1,12 +1,15 @@
 //! Pulsar's own message to the person's phone: a comment of the agents' app that names the owner, so GitHub's app shows it.
 //! It goes on one closed issue, which no agent takes. What already went is a reference on GitHub, `refs/pulsar/told/<key>`:
 //! GitHub lets one computer make it, so nothing goes twice, also after a restart.
+//!
+//! A line can be cut after GitHub did what was asked. So each computer writes down what it takes before it takes it, and a
+//! message names what it says. The next look sends what is still owed, marked and not said.
 use std::collections::BTreeSet;
 
 use base::messages::Messages;
 use base::repository::Clone as Cached;
 use base::text::{cut, plain_line};
-use base::{Computer, Result, fail, pause, routines, tables};
+use base::{Computer, Result, fail, files, pause, routines, tables};
 use desk::identity::Identity;
 use github::api::Api;
 use github::app::App;
@@ -34,14 +37,21 @@ struct Event {
 
 /// What the sending needs of GitHub.
 trait Place {
-    /// The keys of all that went.
+    /// The keys that have a mark: a computer took them.
     fn told(&self) -> Result<BTreeSet<String>>;
-    /// When the last message went, None before the first one.
-    fn last(&self) -> Result<Option<Timestamp>>;
+    /// The messages that went, each with its time.
+    fn messages(&self) -> Result<Vec<(Timestamp, String)>>;
+    /// What this computer took and does not know to be said.
+    fn owed(&self) -> Result<BTreeSet<String>>;
+    fn owe(&self, keys: &BTreeSet<String>) -> Result<()>;
     /// False when the key is taken, so another computer says it.
     fn claim(&self, key: &str) -> Result<bool>;
-    fn release(&self, key: &str) -> Result<()>;
     fn post(&self, text: &str) -> Result<()>;
+}
+
+/// How a message names one thing that it says. It does not show, and no title can hold it.
+fn mark(key: &str) -> String {
+    format!("<!-- pulsar-told {key} -->")
 }
 
 /// Send what is new as one message, when the time for one is there.
@@ -50,29 +60,45 @@ fn deliver(place: &impl Place, settings: Messages, events: Vec<Event>, head: &st
         return Ok(());
     }
     let told = place.told()?;
-    let new: Vec<Event> = events.into_iter().filter(|event| !told.contains(&event.key)).collect();
-    if new.is_empty() || place.last()?.is_some_and(|last| now.timestamp().duration_since(last) < GATHER) {
+    let mut owed = place.owed()?;
+    let due: Vec<Event> = events.into_iter().filter(|event| !told.contains(&event.key) || owed.contains(&event.key)).collect();
+    if due.is_empty() {
+        return Ok(());
+    }
+    let sent = place.messages()?;
+    let said = |key: &str| sent.iter().any(|(_, text)| text.contains(&mark(key)));
+    // What was answered by now, and what a cut answer hid, is owed no more.
+    owed.retain(|key| !said(key) && due.iter().any(|event| event.key == *key));
+    place.owe(&owed)?;
+    let due: Vec<Event> = due.into_iter().filter(|event| !said(&event.key)).collect();
+    let last = sent.iter().map(|(when, _)| *when).max();
+    if due.is_empty() || last.is_some_and(|last| now.timestamp().duration_since(last) < GATHER) {
         return Ok(());
     }
     let mut mine = Vec::new();
-    let claimed = new.into_iter().try_for_each(|event| {
-        if place.claim(&event.key)? {
-            mine.push(event);
+    for event in due {
+        if !told.contains(&event.key) {
+            let first = owed.insert(event.key.clone());
+            place.owe(&owed)?;
+            if !place.claim(&event.key)? {
+                if first {
+                    owed.remove(&event.key);
+                    place.owe(&owed)?;
+                }
+                continue;
+            }
         }
-        Ok(())
-    });
-    let sent = claimed.and_then(|()| {
-        if mine.is_empty() {
-            return Ok(());
-        }
-        let lines: Vec<String> = mine.iter().map(|event| format!("- {}", event.line)).collect();
-        place.post(&format!("{head}\n\n{}", lines.join("\n")))
-    });
-    // What did not go is free again for the next look.
-    sent.map_err(|fault| match mine.iter().try_for_each(|event| place.release(&event.key)) {
-        Ok(()) => fault,
-        Err(also) => fault.after(format!("a message may never come, because its mark stays ({also})")),
-    })
+        mine.push(event);
+    }
+    if mine.is_empty() {
+        return Ok(());
+    }
+    let lines: Vec<String> = mine.iter().map(|event| format!("- {} {}", event.line, mark(&event.key))).collect();
+    place.post(&format!("{head}\n\n{}", lines.join("\n")))?;
+    for event in &mine {
+        owed.remove(&event.key);
+    }
+    place.owe(&owed)
 }
 
 /// Words of a title or a reason as the message holds them: one line that calls nobody and links nowhere else.
@@ -147,6 +173,10 @@ impl GitHub<'_> {
         user.is_some_and(|user| user.login == self.app)
     }
 
+    fn owed_file(&self) -> std::path::PathBuf {
+        self.computer.state.join("owed-messages").join(self.repo)
+    }
+
     /// The numbers of the issues of the messages, the oldest first.
     fn places(&self) -> Result<Vec<u64>> {
         let all: Vec<Issue> = self.gh.all(&format!("/issues?state=all&labels={LABEL}"))?;
@@ -158,19 +188,31 @@ impl GitHub<'_> {
 
 impl Place for GitHub<'_> {
     fn told(&self) -> Result<BTreeSet<String>> {
-        let all: Vec<Value> = self.gh.all(&format!("/git/matching-refs/{REFS}/"))?;
+        // GitHub gives this list whole and takes no notice of pages, so one read is all of it.
+        let all: Vec<Value> = self.gh.get(&format!("/git/matching-refs/{REFS}/"))?;
         let before = format!("refs/{REFS}/");
         Ok(all.iter().filter_map(|one| one["ref"].as_str()?.strip_prefix(&before).map(str::to_string)).collect())
     }
 
-    fn last(&self) -> Result<Option<Timestamp>> {
-        let mut last = None;
+    fn messages(&self) -> Result<Vec<(Timestamp, String)>> {
+        let mut messages = Vec::new();
         for number in self.places()? {
             let comments: Vec<Comment> = self.gh.all(&format!("/issues/{number}/comments"))?;
-            let own = comments.iter().filter(|one| self.by_app(one.user.as_ref()));
-            last = last.max(own.filter_map(|one| one.created_at.as_deref()?.parse().ok()).max());
+            messages.extend(comments.into_iter().filter(|one| self.by_app(one.user.as_ref())).filter_map(|one| {
+                let when = one.created_at.as_deref()?.parse().ok()?;
+                Some((when, one.body.unwrap_or_default()))
+            }));
         }
-        Ok(last)
+        Ok(messages)
+    }
+
+    fn owed(&self) -> Result<BTreeSet<String>> {
+        Ok(files::text(&self.owed_file())?.unwrap_or_default().lines().map(str::to_string).collect())
+    }
+
+    fn owe(&self, keys: &BTreeSet<String>) -> Result<()> {
+        let lines: String = keys.iter().map(|key| format!("{key}\n")).collect();
+        files::write_whole(&self.owed_file(), &lines)
     }
 
     fn claim(&self, key: &str) -> Result<bool> {
@@ -183,10 +225,6 @@ impl Place for GitHub<'_> {
             Err(fault) if fault.to_string().contains("already exists") => Ok(false),
             Err(fault) => Err(fault),
         }
-    }
-
-    fn release(&self, key: &str) -> Result<()> {
-        self.gh.delete(&format!("/git/refs/{REFS}/{key}")).map(drop)
     }
 
     fn post(&self, text: &str) -> Result<()> {
@@ -216,8 +254,12 @@ mod tests {
     struct Here {
         marks: RefCell<BTreeSet<String>>,
         sent: RefCell<Vec<(Timestamp, String)>>,
+        owed: RefCell<BTreeSet<String>>,
         now: Cell<Timestamp>,
         down: Cell<bool>,
+        /// GitHub does it, and the answer is lost.
+        cut_claim: Cell<bool>,
+        cut_post: Cell<bool>,
         /// What a computer saw before another one took a key.
         stale: Cell<bool>,
     }
@@ -226,21 +268,31 @@ mod tests {
         fn told(&self) -> Result<BTreeSet<String>> {
             Ok(if self.stale.get() { BTreeSet::new() } else { self.marks.borrow().clone() })
         }
-        fn last(&self) -> Result<Option<Timestamp>> {
-            Ok(self.sent.borrow().last().map(|(when, _)| *when).filter(|_| !self.stale.get()))
+        fn messages(&self) -> Result<Vec<(Timestamp, String)>> {
+            Ok(if self.stale.get() { Vec::new() } else { self.sent.borrow().clone() })
+        }
+        fn owed(&self) -> Result<BTreeSet<String>> {
+            Ok(self.owed.borrow().clone())
+        }
+        fn owe(&self, keys: &BTreeSet<String>) -> Result<()> {
+            self.owed.borrow_mut().clone_from(keys);
+            Ok(())
         }
         fn claim(&self, key: &str) -> Result<bool> {
-            Ok(self.marks.borrow_mut().insert(key.into()))
-        }
-        fn release(&self, key: &str) -> Result<()> {
-            self.marks.borrow_mut().remove(key);
-            Ok(())
+            let made = self.marks.borrow_mut().insert(key.into());
+            if self.cut_claim.take() {
+                return fail("the line was cut");
+            }
+            Ok(made)
         }
         fn post(&self, text: &str) -> Result<()> {
             if self.down.get() {
                 return fail("GitHub is down");
             }
             self.sent.borrow_mut().push((self.now.get(), text.into()));
+            if self.cut_post.take() {
+                return fail("the line was cut");
+            }
             Ok(())
         }
     }
@@ -257,7 +309,11 @@ mod tests {
     }
 
     fn sent(github: &Here) -> Vec<String> {
-        github.sent.borrow().iter().map(|(_, text)| text.replace("head\n\n", "").replace('\n', " ")).collect()
+        let shown = |text: &str| {
+            let lines = text.lines().skip(2).map(|line| line.split(" <!--").next().unwrap_or(line));
+            lines.collect::<Vec<_>>().join(" ")
+        };
+        github.sent.borrow().iter().map(|(_, text)| shown(text)).collect()
     }
 
     #[test]
@@ -298,6 +354,27 @@ mod tests {
         assert!(look(&github, "12:00", &["a"], "").is_err());
         github.down.set(false);
         look(&github, "12:01", &["a"], "").expect("sent");
+        assert_eq!(sent(&github), ["- line a"]);
+    }
+
+    #[test]
+    fn a_message_whose_answer_was_cut_never_goes_a_second_time() {
+        let github = Here::default();
+        github.cut_post.set(true);
+        assert!(look(&github, "12:00", &["a"], "").is_err());
+        for clock in ["12:01", "12:11", "12:30"] {
+            look(&github, clock, &["a"], "").expect("it is there");
+        }
+        assert_eq!(sent(&github), ["- line a"]);
+    }
+
+    #[test]
+    fn a_mark_whose_answer_was_cut_still_gets_its_message() {
+        let github = Here::default();
+        github.cut_claim.set(true);
+        assert!(look(&github, "12:00", &["a"], "").is_err());
+        look(&github, "12:01", &["a"], "").expect("sent");
+        look(&github, "12:30", &["a"], "").expect("nothing new");
         assert_eq!(sent(&github), ["- line a"]);
     }
 

@@ -52,6 +52,51 @@ fn a_question_that_waits_goes_as_one_message_of_the_app_and_a_strangers_goes_as_
 }
 
 #[test]
+fn a_hundred_marks_are_read_once_and_the_new_question_still_goes() {
+    let world = world!().with_reporter();
+    world.sync();
+    assert_eq!(world.pulsar(&["set", "messages", "on"]).code, Some(0));
+    let at = |path: &str| format!("GET /repos/{REPOSITORY}{path}");
+    let github = &world.github;
+    let waiting = format!("{}?state=open&labels=ready-for-human&per_page=100&page=1", at("/issues"));
+    github.answer(&waiting, 200, json!([issue(7, bot())]));
+    github.answer(&at("/issues/7/comments"), 200, json!([question("C_7", bot(), "Which colour do you want?")]));
+    let marks: Vec<Value> = (0..100).map(|n| json!({"ref": format!("refs/pulsar/told/ask-old{n}")})).collect();
+    github.answer(&at("/git/matching-refs/pulsar/told/"), 200, json!(marks));
+    github.answer(&at("/commits"), 200, json!([{"sha": "1".repeat(40)}]));
+
+    let look = world.pulsar(&["page-look"]);
+    assert_eq!(look.code, Some(0), "{look:?}");
+    let requests = github.requests();
+    assert_eq!(requests.iter().filter(|one| one.path.contains("/git/matching-refs/")).count(), 1);
+    assert!(requests.iter().any(|one| one.method == "POST" && one.path.ends_with("/comments")), "the question goes");
+}
+
+#[test]
+fn pulsars_own_pause_goes_with_its_reason_and_a_persons_pause_goes_as_none() {
+    let world = world!().with_reporter();
+    world.sync();
+    assert_eq!(world.pulsar(&["set", "messages", "on"]).code, Some(0));
+    let at = |path: &str| format!("GET /repos/{REPOSITORY}{path}");
+    world.github.answer(&at("/git/matching-refs/pulsar/told/"), 200, json!([]));
+    world.github.answer(&at("/commits"), 200, json!([{"sha": "1".repeat(40)}]));
+    let messages = || -> Vec<String> {
+        let posts = world.github.requests().into_iter().filter(|one| one.method == "POST" && one.path.ends_with("/comments"));
+        posts.map(|one| one.body["body"].as_str().unwrap_or_default().to_string()).collect()
+    };
+
+    assert_eq!(world.pulsar(&["pause", "demo"]).code, Some(0));
+    assert_eq!(world.pulsar(&["page-look"]).code, Some(0));
+    assert_eq!(messages(), Vec::<String>::new(), "a person's own pause");
+
+    std::fs::write(world.path("state/paused/demo"), "words-of-the-reason\n").expect("pulsar's own pause");
+    let look = world.pulsar(&["page-look"]);
+    assert_eq!(look.code, Some(0), "{look:?}");
+    let sent = messages();
+    assert!(matches!(&sent[..], [text] if text.contains("paused itself") && text.contains("words-of-the-reason")), "{sent:?}");
+}
+
+#[test]
 fn a_switch_that_is_off_sends_nothing_and_a_wrong_time_changes_nothing() {
     let world = world!().with_reporter();
     world.sync();
