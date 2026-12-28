@@ -36,7 +36,8 @@ function media(m) {
 const asking = (a, at) => {
   const options = rows(a.options, o => ({text: str(o.text), effect: str(o.effect)})).filter(o => o.text || o.effect), kind = ['yes-no', 'choice', 'text', 'merge'].includes(a.kind) ? a.kind : 'text';
   return {id: str(a.id), kind: kind === 'choice' && !options.length ? 'text' : kind, title: str(a.title), why: str(a.why), context: strs(a.context), media: media(a.media), options,
-    best: Number.isInteger(a.best) ? a.best : null, url: at(a.url), asked: str(a.asked), head: str(a.head), matter: str(a.matter, 20)};
+    best: Number.isInteger(a.best) ? a.best : null, url: at(a.url), asked: str(a.asked), head: str(a.head), matter: str(a.matter, 20),
+    advice: some(a.advice) && str(a.advice.text) ? {text: str(a.advice.text, 2000), when: str(a.advice.when, 40)} : null};
 };
 
 // An address in the data may only lead to an issue, a pull request or a milestone of this project.
@@ -78,6 +79,9 @@ export function read(raw, repo) {
     computer: str(list(raw.computers, obj).find(c => c.serves === true)?.name, 60),
     // A computer from before 0.4.1 has no switch for messages.
     messages: some(raw.messages) ? {on: raw.messages.on === true, quiet: str(raw.messages.quiet, 11)} : null,
+    // None from a computer before the supervisor could be written to.
+    supervisor: some(raw.supervisor) ? {on: raw.supervisor.on === true,
+      messages: rows(raw.supervisor.messages, m => ({text: str(m.text, 1000), when: str(m.when, 40), reply: str(m.reply, 600)})).filter(m => m.text)} : null,
     troubles: rows(raw.troubles, t => ({text: str(t.text), since: str(t.since), news: str(t.news, 90)})).filter(t => t.text),
     asks: rows(raw.asks, ask).filter(a => a.id),
     constellations: rows(raw.constellations, c => {
@@ -141,7 +145,7 @@ export function join(parts, now = Date.now()) {
   // A pause or a limit is one computer's own: another one that goes on tells more.
   const mine = g => g && ['paused', 'limit'].includes(g.cause);
   const goal = mine(top.goal) ? newest.find(p => all.includes(p) && p.state.goal && !mine(p.state.goal))?.state.goal ?? top.goal : top.goal;
-  return {...top, goal, week: weeks(top.week, all.map(p => p.state.week)), asks, at: newest[0].at, computers: all.map(p => ({at: p.at, name: p.state.computer || 'A computer', written: p.state.written, runner: p.state.runner, paused: p.state.paused, waits_until: p.state.waits_until, messages: p.state.messages, agents: p.state.agents, crew: p.state.crew, removed: p.state.removed})),
+  return {...top, goal, week: weeks(top.week, all.map(p => p.state.week)), asks, at: newest[0].at, computers: all.map(p => ({at: p.at, name: p.state.computer || 'A computer', written: p.state.written, runner: p.state.runner, paused: p.state.paused, waits_until: p.state.waits_until, messages: p.state.messages, supervisor: p.state.supervisor, agents: p.state.agents, crew: p.state.crew, removed: p.state.removed})),
     paused: all.every(p => p.state.paused), constellations: many('constellations'), troubles: many('troubles'), talks: many('talks'), results: many('results'), jobs: many('jobs'), places: many('places'),
     runs: many('runs').sort((a, b) => a.started < b.started ? 1 : -1),
     report: many('report').map(r => ({...r, items: r.items.filter(i => !seen.has(i.id) && seen.add(i.id)).map(i => ({...i, at: r.at}))}))};
@@ -181,7 +185,7 @@ export const reply = (a, value, runner) => ({ask: a.id, value, ...(since(runner,
 
 // Two requests about the same thing have one slot: the later one takes the place of one that still waits.
 const ABOUT = {resume: 'pause', 'stop-round': 'stop', 'stop-undo': 'stop'};
-export const slot = b => [word(ABOUT, b.do) ?? b.do, b.do === 'ask-about' ? b.id : '', b.constellation, b.agent, b.key, b.ask, b.number, b.talk, b.job, b.news].join(' ');
+export const slot = b => [word(ABOUT, b.do) ?? b.do, b.do === 'ask-about' || b.do === 'write-to-watch' ? b.id : '', b.constellation, b.agent, b.key, b.ask, b.number, b.talk, b.job, b.news].join(' ');
 
 const answered = (state, p) => {
   const b = p.body, t = state.talks.find(x => x.id === b.talk);
@@ -226,6 +230,8 @@ export function ahead(state, waiting) {
     if ((b.do === 'pause' || b.do === 'resume') && here && !['unsent', 'silent'].includes(p.phase)) here.asked = b.do;  // `paused` stays what the computer says
     if (b.do === 'messages' && here) here.messages = {on: b.on, quiet: b.quiet};
     if (b.do === 'answer') s.asks = s.asks.filter(a => a.id !== b.ask);
+    if (b.do === 'advice-back') s.asks = s.asks.map(a => a.id === `issue-${b.number}` && a.head === b.head ? {...a, advice: null} : a);
+    if (b.do === 'write-to-watch' && here?.supervisor) here.supervisor = {...here.supervisor, messages: [...here.supervisor.messages, {text: b.text, when: b.made, reply: ''}]};
     if (b.do === 'rank') s.milestones = b.order.flatMap((group, i) => group.map(n => s.milestones.find(m => m.number === n)).filter(Boolean).map(m => ({...m, rank: i + 1})))
       .concat(s.milestones.filter(m => !b.order.flat().includes(m.number)));
     if (b.do === 'milestone-close') s.milestones = s.milestones.filter(m => m.number !== b.number);

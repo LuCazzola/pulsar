@@ -72,7 +72,8 @@ export function full() {
   const way = {branch: 'a', next: 'a', main: 'a', usual: 'a', ask: 'never', set_branch: 'a', set_next: 'a', ahead: 1, changes: [{number: 1, title: 'a', url}], fault: ''};
   return {...small, goal,
     constellations: [{...small.constellations[0], running}],
-    asks: ['yes-no', 'choice', 'text', 'merge'].map(kind => ({...question, kind, options: [option], media: chart})),
+    asks: ['yes-no', 'choice', 'text', 'merge'].map(kind => ({...question, kind, options: [option], media: chart, advice: {text: 'a', when: 'a'}})),
+    supervisor: {on: true, messages: [{text: 'a', when: 'a', reply: 'a'}, {text: 'a', when: 'a', reply: null}]},
     milestones: [{...small.milestones[0], way, ends: {waits: 1, few: false, low: 1, high: 3}}],
     week: {partial: true, goals: [{number: 7, count: 2, merged: [{number: 1, url}], sent_back: 1, uncounted: 1, cost_usd: 1, cost_partial: true, questions: 1, waited_hours: 3}]},
     tasks: [{...task, branch: 'a'}], merged: [task],
