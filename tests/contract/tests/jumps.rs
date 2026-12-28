@@ -7,7 +7,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use contract::{World, world};
-use serde_json::{Value, json};
+use serde_json::json;
 
 const A_DAY: &str = "86400";
 
@@ -29,7 +29,7 @@ fn library() -> &'static Path {
 
 /// One agent whose first session does work and lasts until the case writes `go`. A second one has nothing to do.
 fn team() -> World {
-    let mut world = world!();
+    let world = world!();
     world.agent("zoe", "code");
     world.constellation("squad", "agents = [\"zoe\"]\n");
     world.sync();
