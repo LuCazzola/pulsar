@@ -119,7 +119,8 @@ fn no_hands_for_a_missing_decision() {
     assert_eq!(started(&stage.world), Vec::<String>::new());
 }
 
-/// Covers: `supervise send`, `supervise start`
+/// Covers: `supervise send`
+/// Covers: `supervise start`
 #[test]
 fn a_start_past_the_budget_is_refused() {
     let stage = stage(world!(&format!("{}[budget]\ndaily_usd = 100\n", config())));
@@ -176,7 +177,8 @@ fn an_act_is_done_once() {
     assert_eq!(started(&stage.world).len(), 1);
 }
 
-/// Covers: `supervise send`, `supervisor`
+/// Covers: `supervise send`
+/// Covers: `supervisor`
 #[test]
 fn a_supervisor_starts_no_supervisor() {
     let stage = stage(world!(&config()));
@@ -187,7 +189,9 @@ fn a_supervisor_starts_no_supervisor() {
     assert_eq!(started(&stage.world), Vec::<String>::new());
 }
 
-/// Covers: `supervise send`, `supervise call-back`, `supervise start`
+/// Covers: `supervise send`
+/// Covers: `supervise call-back`
+/// Covers: `supervise start`
 #[test]
 fn only_a_supervisor_sends_its_acts() {
     let stage = stage(world!(&config()));
@@ -208,7 +212,8 @@ fn only_a_supervisor_sends_its_acts() {
     assert_eq!(started(world), Vec::<String>::new());
 }
 
-/// Covers: `supervise send`, `supervise start`
+/// Covers: `supervise send`
+/// Covers: `supervise start`
 #[test]
 fn a_name_that_is_a_path_or_an_option_starts_nothing() {
     let stage = stage(world!(&config()));
@@ -250,7 +255,9 @@ fn a_strangers_task_a_pull_request_and_a_closed_one_get_no_team() {
     assert_eq!(started(&stage.world), Vec::<String>::new());
 }
 
-/// Covers: `supervise send`, `supervise call-back`, `status`
+/// Covers: `supervise send`
+/// Covers: `supervise call-back`
+/// Covers: `status`
 #[test]
 fn a_team_runs_reports_and_is_called_back_and_a_run_of_the_person_is_not() {
     let stage = stage(world!(&config()));
@@ -311,7 +318,8 @@ fn a_task_that_another_squad_began_is_handed_over_first() {
     assert_ne!(stage.tip("agents/pulsar/builder/issue-5"), "");
 }
 
-/// Covers: `supervise start`, `stop`
+/// Covers: `supervise start`
+/// Covers: `stop`
 #[test]
 fn a_squad_that_the_person_stopped_is_not_started_again() {
     let stage = stage(world!(&config()));
