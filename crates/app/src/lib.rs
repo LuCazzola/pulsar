@@ -98,6 +98,16 @@ pub enum Repos {
         look: String,
         branch: String,
     },
+    /// Switch the supervisor on for some hours. Only this app has it: the phone page has no such request.
+    Supervise {
+        repo: String,
+        hours: u32,
+    },
+    /// End the time of the supervisor that began at `started`, which the screen showed.
+    SuperviseOff {
+        repo: String,
+        started: String,
+    },
     /// What goes and what stays when the repository is taken off this computer. It changes nothing.
     WhatGoes {
         repo: String,
@@ -141,6 +151,7 @@ impl Repos {
             self,
             Repos::Look { .. }
                 | Repos::Accept { .. }
+                | Repos::Supervise { .. }
                 | Repos::WhatGoes { .. }
                 | Repos::Remove { .. }
                 | Repos::Found

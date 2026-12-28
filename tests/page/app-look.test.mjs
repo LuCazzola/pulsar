@@ -13,7 +13,8 @@ const read = name => readFile(new URL(`../../${name}`, import.meta.url), 'utf8')
 const SCREENS = [...(await read('crates/app/src/serve.rs')).matchAll(/include_str!\("\.\.\/web\/screens\/([\w-]+)\.js"\)/g)].map(found => found[1]);
 const TITLES = ['Needs you', 'Squads', 'Repositories', 'Phones', 'Board', 'Places', 'Accounts', 'Pulsar'];
 const LONG = 'Zusammenarbeitsbereitschaft';
-const REPO = {repo: LONG, paused: false, reason: '', waits: true, squads: [LONG], account: {word: 'Claude account', folder: `/home/${LONG}`, logged_in: true}};
+const REPO = {repo: LONG, paused: false, reason: '', waits: true, squads: [LONG], account: {word: 'Claude account', folder: `/home/${LONG}`, logged_in: true},
+  supervisor: {on: false, ending: false, until: null, started: null, failed: null}};
 const ANSWERS = {
   '/state': {version: '9.9.9'},
   '/start': {needs: [{repo: LONG, text: 'Which name?', next: 'https://github.com/acme/demo/issues/7'},
@@ -34,7 +35,7 @@ const ANSWERS = {
       changes: [{number: 8, author: LONG, branch: `agents/pulsar/${LONG}/issue-5`, into: 'agents/pulsar/main', draft: true, title: LONG}],
       questions: [{number: 6, title: LONG.repeat(3)}], waits: [{task: 7, says: `#7 waits for ${LONG.repeat(3)}`}],
       shared: [{first: 8, second: 9, why: 'it is the older one', files: [`${LONG}/${LONG}/${LONG}.rs`]}]}},
-  '/repositories/list': {repos: [REPO, {...REPO, repo: 'demo', paused: true}]},
+  '/repositories/list': {repos: [REPO, {...REPO, repo: 'demo', paused: true, supervisor: {on: true, ending: false, until: '18:00', started: '2026-12-28T06:00:00Z', failed: null}}]},
   '/link': {running: true, folder: `/home/${LONG}`, fault: null, question: {kind: 'plan', number: '0123456789', text: 'a plan'},
     steps: [{kind: 'gate', name: 'tools', state: 'pass', words: LONG}, {kind: 'gate', name: 'merge', state: 'you', words: LONG},
       {kind: 'gate', name: 'checks', state: 'FAIL', words: LONG}, {kind: 'command', words: LONG, command: `sudo apt install ${LONG}`}]},

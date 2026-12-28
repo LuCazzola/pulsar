@@ -118,6 +118,8 @@ In a terminal, `pulsar status` prints the same for each goal, and `pulsar milest
 
 - Under a question, "The supervisor advises" says what [the supervisor](supervisor.md) found and what it would choose. The choices stay yours. "Take it back" removes the advice from the page and deletes its comment on GitHub.
 - While a supervisor is on, you can write to it under "Constellations". It reads a message within 2 minutes, and its reply shows there. With none on, the page says so and takes no message.
+- Under "Constellations", each computer has a row for its [supervisor](supervisor.md). While it is on, the row says until when, and "Turn off" ends it. The page cannot switch it on: you do that at that computer, in the [local app](app.md#repositories) or with `pulsar supervisor on`.
+- "Turn off" goes to the one computer of its row. It names the time that you saw, so a late or doubled request never ends one that you switched on since. A computer with an older pulsar sends no row.
 
 ## A card of a constellation
 

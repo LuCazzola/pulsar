@@ -48,7 +48,7 @@ const COMMANDS: [(&str, Option<&str>); 59] = [
     ("pulls", None),
     ("board", Some("Board")),
     ("handover", Some("Board")),
-    ("supervisor", None),
+    ("supervisor", Some("Repositories")),
     ("supervise", None),
     ("runs", None),
     ("record", None),

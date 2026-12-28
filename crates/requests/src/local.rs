@@ -98,7 +98,8 @@ fn needs_github(act: &Act) -> bool {
         | Act::TalkCancel { .. }
         | Act::JobStop { .. }
         | Act::JobAsk { .. }
-        | Act::NewsClose { .. } => false,
+        | Act::NewsClose { .. }
+        | Act::SupervisorOff { .. } => false,
     }
 }
 
