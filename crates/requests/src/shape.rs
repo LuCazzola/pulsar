@@ -210,6 +210,8 @@ requests! {
     "ask-about" => AskAbout { item: Item = item, text: Words = words(1, 4000), at: Option<f64> = second };
     "job-stop" => JobStop { job: String = matching(&JOB) };
     "job-ask" => JobAsk { job: String = matching(&JOB), text: Words = words(1, 2000) };
+    /// The switch for pulsar's own message to the phone, and its quiet hours, "" for none.
+    "messages" => Messages { on: bool = Value::as_bool, quiet: String = quiet };
     /// `since` is the time of the news as the person saw it, so that newer news under that name stays.
     "news-close" => NewsClose { news: Name = name, since: String = matching(&SINCE) };
     /// Undo one merged change of the agents, and open its task again with the reason.
@@ -369,6 +371,10 @@ fn about(value: &Value) -> Option<talk::About> {
         Some(text) => numbered(text).map(of),
         None => number(value).map(of),
     }
+}
+
+fn quiet(value: &Value) -> Option<String> {
+    value.as_str().filter(|text| text.is_empty() || base::messages::Quiet::read(text).is_some()).map(str::to_string)
 }
 
 /// None: no place in a clip.

@@ -58,6 +58,8 @@ pub enum Request {
     Held {},
     /// Whether a pause or a planned stop is there, which ends a loop.
     Goes {},
+    /// Whether pulsar sends the person a message of its own, so that a question does not call them itself. It only reads.
+    Calls {},
     /// The end of the log of each failed job of a run of the CI.
     Log {
         run: u64,
@@ -149,6 +151,7 @@ mod tests {
             r#"{"do": "push", "branch": "a", "sha": "", "was": "", "new": false, "force": false, "dry": true}"#,
             r#"{"number": 9, "sha": null, "approve": true, "body": "x", "do": "verdict"}"#,
             r#"{"do": "held"}"#,
+            r#"{"do": "calls"}"#,
             r#"{"do": "jobs", "act": "state", "id": "x"}"#,
             r#"{"do": "jobs", "act": "places"}"#,
             r#"{"do": "job", "sha": "x", "run": ["true"]}"#,
@@ -168,6 +171,7 @@ mod tests {
             r#"{"do": "merge", "do": "held", "number": 9}"#,
             r#"{"do": "held", "do": "held"}"#,
             r#"{"do": "held", "number": 9}"#,
+            r#"{"do": "calls", "on": false}"#,
             r#"{"do": "jobs", "act": "stop", "id": "x", "id": "y"}"#,
             r#"{"do": "jobs", "act": "stop", "id": "x", "place": "y"}"#,
             r#"{"do": "job", "sha": "x", "sha": "y"}"#,

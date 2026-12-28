@@ -79,6 +79,7 @@ fn needs_github(act: &Act) -> bool {
         | Act::Stop { .. }
         | Act::StopRound { .. }
         | Act::StopUndo { .. }
+        | Act::Messages { .. }
         | Act::CopyStop { .. }
         | Act::ConstellationAdd { .. }
         | Act::ConstellationAgents { .. }

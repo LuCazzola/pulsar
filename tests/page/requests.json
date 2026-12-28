@@ -6,6 +6,7 @@
   "milestone-close": ["number"],
   "milestone-due": ["due", "number"],
   "milestone-way": ["ask", "branch", "next", "number"],
+  "messages": ["on", "quiet"],
   "news-close": ["news", "since"],
   "take-back": ["number", "reason"],
   "pause": [],
