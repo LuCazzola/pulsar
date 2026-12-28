@@ -169,6 +169,18 @@ fn a_task_with_nothing_to_do_starts_no_session_until_it_changes() {
     ends(world, run, "it is closed");
 }
 
+/// A run for one task starts one session in each pass, also after a pass that had only failures: its budget counts them all.
+/// Covers: `restless`
+#[test]
+fn the_budget_of_a_run_for_one_task_holds_over_passes_that_failed() {
+    let stage = squad(world!(&format!("{}[budget]\nrun_usd = 1\n", config())));
+    let world = &stage.world;
+    let fails = json!({"error": true, "cost": 0.4, "sleep": 1.1});
+    world.plays("builder", json!([fails, fails, fails, fails]));
+    ends(world, run(world, "5"), "budget: this run reached its budget ($1.20 of $1)");
+    assert_eq!(world.sessions().len(), 3);
+}
+
 #[test]
 fn the_end_of_a_check_wakes_the_reviewer_of_the_run_again() {
     let stage = squad(world!(&config()));
