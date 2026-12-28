@@ -142,6 +142,7 @@ In a terminal, in the repo's folder. `pulsar --help` lists the rest.
 | `pulsar status`, `pulsar list` | The settings in use; every constellation with its next start |
 | `pulsar status --all` | What needs you now, in all repositories of this computer: questions, stops and settings that wait |
 | `pulsar board` | This repository at a look: who works on what, what waits for what, and which open changes touch the same files, with an order. `--json` too |
+| `pulsar handover <task> --to <squad>` | Gives a stuck task to another squad, with its branch, its pull request and its review rounds. `--why` says why on the task |
 | `pulsar milestone way <number>` | Changes the branch of a goal, where it goes next, and when you are asked to merge |
 | `pulsar set messages on`, `set messages.quiet 22:00-07:00` | Sends one message to your phone when something waits for you, and none in these hours. "Phone messages" on the page does the same |
 | `pulsar set <name>.<key> <value>` | Changes a setting on this computer only, such as `builder.model opus` or `dev-squad.enabled off` |

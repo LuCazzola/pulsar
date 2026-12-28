@@ -6,19 +6,21 @@ use base::local::STRICT;
 use base::repository::collection;
 use base::text::{cut, pattern};
 use base::{Fault, Result};
-use github::chores;
 use github::data::{Comment, Issue, Pull};
 use github::labels::Labels;
+use github::takeback::{self, Asked};
 use github::trust::Whose;
 use github::unblock::{Waiting, release};
 use github::{Asks, Policy};
+use github::{blocks, chores};
 use guard::session::{CHORES, Goal};
 use guard::strict::{self, Chosen};
 use guard::trust::Standing;
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::project::{Now, PREFIX, whole_task};
+use crate::commits::Commits;
+use crate::project::{Now, PREFIX, not_pushed, whole_task};
 use crate::review::{Merging, merge_one};
 use crate::{Locks, Project};
 
@@ -102,6 +104,9 @@ pub fn close_merged(project: &Project) -> Vec<String> {
         if let Err(fault) = unqueue_unjudged(&now, &mut lines) {
             lines.push(format!("the queue was not checked: {}", cut(fault.first_line(), 160)));
         }
+        if let Err(fault) = take_back(&now, &mut lines) {
+            lines.push(format!("changes to take back were not looked at: {}", cut(fault.first_line(), 160)));
+        }
         Ok(())
     };
     if let Err(fault) = each() {
@@ -118,6 +123,8 @@ pub(crate) fn close(now: &Now, merged: &[Pull], just_now: bool) -> Result<Vec<St
     let tasks: Vec<(&Pull, u64)> = merged
         .iter()
         .filter(|pull| now.policy.whose(pull) == Whose::Agent)
+        // What takes a change back ends no task: `take_back` frees it.
+        .filter(|pull| !takeback::is_one(&pull.head.branch))
         .filter(|pull| collection(&pull.base.branch) || pull.base.branch == usual.branch())
         .filter_map(|pull| Some((pull, whole_task(&pull.head.branch)?)))
         .collect();
@@ -175,6 +182,149 @@ pub(crate) fn close(now: &Now, merged: &[Pull], just_now: bool) -> Result<Vec<St
         Err(fault) => lines.push(format!("waiting tasks were not looked at: {}", cut(fault.first_line(), 160))),
     }
     Ok(lines)
+}
+
+/// What a comment asks to take back. Only a person asks: a session comments as the agents' app.
+fn asked_in(now: &Now, comment: &Comment) -> Option<Asked> {
+    blocks::read(takeback::ASKED, comment.text()).filter(|_| now.policy.may_answer(comment.user.as_ref()))
+}
+
+/// Make the pull request that undoes each change that a person took back. The request opened the task again, as `blocked`,
+/// with their comment. Each step here is looked up before it is done, so a run that is cut goes on at the next pass.
+fn take_back(now: &Now, lines: &mut Vec<String>) -> Result<()> {
+    if now.project.is_paused() {
+        return Ok(());
+    }
+    let github = now.hands.github();
+    let azimuth = now.clone.text(".skills/azimuth/azimuth.toml")?;
+    let labels = Labels::noted(&labels(azimuth.as_deref()));
+    let blocked = labels.name("blocked");
+    let open: Vec<Issue> = github.all("/issues?state=open")?;
+    let mut made: Vec<Pull> = now.ours("/pulls?state=all&sort=created&direction=desc&per_page=100")?;
+    made.retain(|pull| takeback::is_one(&pull.head.branch) && now.policy.whose(pull) == Whose::Agent);
+    // `pulsar unblock` can free a task before this pass, so also the tasks of an ended pull request are looked at.
+    let ended: BTreeSet<u64> =
+        made.iter().filter(|pull| pull.state == "closed").filter_map(|pull| takeback::task(&pull.head.branch)).collect();
+    let waiting = open.iter().filter(|issue| {
+        let looked = issue.label_names().contains(&&*blocked) || ended.contains(&issue.number);
+        issue.pull_request.is_none() && looked && now.policy.trusts(issue.user.as_ref())
+    });
+    for issue in waiting {
+        let comments: Vec<Comment> = github.all(&format!("/issues/{}/comments", issue.number))?;
+        let Some(asked) = comments.iter().rev().find_map(|one| asked_in(now, one)) else { continue };
+        if let Err(fault) = take_one(now, issue, &asked, &comments, &made, &labels, lines) {
+            lines.push(format!("#{} was not taken back: {}", asked.pull, cut(fault.first_line(), 160)));
+        }
+    }
+    Ok(())
+}
+
+fn take_one(
+    now: &Now,
+    issue: &Issue,
+    asked: &Asked,
+    comments: &[Comment],
+    made: &[Pull],
+    labels: &Labels,
+    lines: &mut Vec<String>,
+) -> Result<()> {
+    let (github, task, number) = (now.hands.github(), issue.number, asked.pull);
+    // One mark while the task waits, and one for the end: a task that is blocked again later has nothing to do with this.
+    let [waits, over] = [false, true].map(|over| blocks::write(takeback::HEARD, &json!({"pull": number, "over": over})));
+    let ours = |mark: &str| {
+        comments.iter().any(|one| now.policy.standing(one.user.as_ref()) == Some(Standing::Agents) && one.text().ends_with(mark))
+    };
+    if ours(&over) {
+        return Ok(());
+    }
+    // Once for each step: a second try after a cut line finds the comment.
+    let say = |text: &str, mark: &str| -> Result<()> {
+        let body = format!("{text}\n\n{mark}");
+        if !comments.iter().any(|one| one.text() == body) {
+            github.post(&format!("/issues/{task}/comments"), &json!({"body": body}))?;
+        }
+        Ok(())
+    };
+    let free = |state: &str| -> Result<()> {
+        github.patch(&format!("/issues/{task}"), &json!({"labels": labels.moved(&issue.label_names(), state)})).map(drop)
+    };
+    let branch = takeback::branch(task, number);
+    let held = issue.label_names().contains(&&*labels.name("blocked"));
+    // `Was:` tells `pulsar unblock` where the task goes, when it comes first.
+    let blocked_by = |pull: u64| say(&format!("Blocked by #{pull}. Was: ready-for-agent."), &waits);
+    if let Some(made) = made.iter().find(|pull| pull.head.branch == branch) {
+        if made.state != "closed" {
+            return if ours(&waits) { Ok(()) } else { blocked_by(made.number) };
+        }
+        // One that is free already, and whose pull request the runner never named, is another matter.
+        if !held && !ours(&waits) {
+            return Ok(());
+        }
+        // The task first: a run that is cut after it loses a comment, and not the task.
+        if held || issue.label_names().contains(&&*labels.name("needs-triage")) {
+            free("ready-for-agent")?;
+        }
+        lines.push(format!("#{task} is ready: the pull request that undoes #{number} ended"));
+        return if made.merged_at.is_some() {
+            say(&format!("#{number} is undone: #{} merged. This task is free again, with the reason above.", made.number), &over)
+        } else {
+            say(&format!("#{} was closed with no merge. A builder undoes #{number} by hand, with the reason above.", made.number), &over)
+        };
+    }
+    if !held {
+        return Ok(()); // it was freed with no pull request: nothing waits
+    }
+    let pull: Pull = github.get(&format!("/pulls/{number}"))?;
+    let (sha, of) = match takeback::of(&pull, &now.policy, &now.clone, now.project.protected) {
+        Ok(found) => found,
+        Err(why) => {
+            free("needs-triage")?;
+            lines.push(format!("#{number} is not taken back: {why}"));
+            return say(&format!("Pulsar does not take this back. {why}"), &over);
+        }
+    };
+    if of != task {
+        return Ok(()); // the comment stands on another task than that of the change: it asks for nothing
+    }
+    let base = pull.base.branch.as_str();
+    let commits = Commits::with(now.hands.tray()?, &now.clone)?;
+    let tip = commits.tip(base);
+    if tip.is_empty() {
+        free("ready-for-agent")?;
+        return say(
+            &format!("The branch `{base}` of #{number} is gone. A builder undoes the change by hand, with the reason above."),
+            &over,
+        );
+    }
+    // A run that was cut after its push left the branch: it gets its pull request now.
+    if commits.tip(&branch).is_empty() {
+        let Some(tree) = takeback::undone(|args| commits.tray.said(args), &sha, &tip) else {
+            free("ready-for-agent")?;
+            lines.push(format!("#{task} is ready: #{number} cannot be undone without a conflict"));
+            let text = format!(
+                "#{number} cannot be undone without a conflict, so no pull request opens. A builder undoes it by hand, with the \
+                 reason above."
+            );
+            return say(&text, &over);
+        };
+        let bot = &now.project.bot;
+        let (name, email) = (format!("user.name={}", bot.login), format!("user.email={}", bot.email));
+        let message = format!("Take back #{number}\n\nThe person asked for it. The reason is on issue {task}.");
+        let commit = commits.tray.git(&["-c", &name, "-c", &email, "commit-tree", &tree, "-p", &tip, "-m", &message])?;
+        commits.tray.push(&commit, &format!("refs/heads/{branch}"), "").map_err(|why| not_pushed(&branch, why))?;
+    }
+    let body = format!(
+        "Takes back #{number}.\n\nFor the person: The change that you did not want is undone.\n\nThe reason:\n\n~~~text\n{}\n~~~\n\n\
+         **For the reviewer:** check that this undoes #{number} and nothing else. The acceptance checks of the task are not its \
+         measure.\n\nNo effect claimed: it undoes one change.",
+        asked.reason
+    );
+    let title = format!("Take back #{number}: {}", cut(&pull.title, 80));
+    let new = github.post("/pulls", &json!({"title": title, "body": body, "head": branch, "base": base}))?;
+    let new = new["number"].as_u64().ok_or_else(|| Fault::new("GitHub did not say the number of the pull request"))?;
+    blocked_by(new)?;
+    lines.push(format!("#{new} undoes #{number}, and #{task} waits for it"));
+    Ok(())
 }
 
 /// Take each ready task of the agents out of the queue whose text the guard would not have queued. The guard judges a call
@@ -246,7 +396,7 @@ fn lacks(issue: &Issue, constellation: &Chosen) -> Option<(String, &'static str)
     })
 }
 
-/// False when a person opened it again after the merge: it stays theirs.
+/// False when a person opened it again after the merge, or took the change back: it stays theirs.
 fn close_one(now: &Now, pull: &Pull, issue: &Issue, labels: &Labels, just_now: bool) -> Result<bool> {
     let (github, number) = (now.hands.github(), issue.number);
     if !just_now && opened_after(now, number, pull.merged_at.as_deref().unwrap_or(""))? {
@@ -255,6 +405,10 @@ fn close_one(now: &Now, pull: &Pull, issue: &Issue, labels: &Labels, just_now: b
     // The comment comes first: a second try after a cut line finds it, and finds the issue still open.
     let start = format!("#{} is merged", pull.number);
     let comments: Vec<Comment> = github.all(&format!("/issues/{number}/comments"))?;
+    // A task that was still open at the tap has no `reopened` event: the request is what keeps it open.
+    if comments.iter().any(|one| asked_in(now, one).is_some_and(|asked| asked.pull == pull.number)) {
+        return Ok(false);
+    }
     let said = |one: &Comment| now.policy.standing(one.user.as_ref()) == Some(Standing::Agents) && one.text().starts_with(&start);
     if !comments.iter().any(said) {
         let commit = pull.merge_commit_sha.as_deref().unwrap_or(&pull.head.sha);
