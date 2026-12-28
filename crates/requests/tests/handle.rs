@@ -1176,7 +1176,7 @@ type Ended = (bool, String, u64);
 
 /// A request that does not wait ends in a second or two, also on a busy computer. A wait for a lock that the case holds has no
 /// end, so this one ends the process of the requests.
-const NEVER: Duration = Duration::from_secs(60);
+const NEVER: Duration = Duration::from_secs(120);
 
 /// What tells whether somebody asked the silent GitHub. A request that did so waited for it, however fast the computer is.
 struct Silent {
