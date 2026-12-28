@@ -58,7 +58,7 @@ function project() {
     tasks: [{number: 27, title: 'Draw the tide curve on the map', state: 'in-progress', url: at + 'issues/27', branch: 'agents/pulsar/map'}, {number: 29, title: 'Names of the harbours', state: 'blocked', url: at + 'issues/29'},
       {number: 32, title: 'Show the wind beside the tide', state: 'ready-for-agent', url: at + 'issues/32'}, {number: 34, title: 'A darker map at night', state: 'ready-for-agent', url: at + 'issues/34'},
       {number: 33, title: 'Does the wind make the forecast better?', state: 'ready-for-agent', url: at + 'issues/33', mark: 'explore'}],
-    merged: [{number: 30, title: 'The table opens with today', when: ago(70), url: at + 'pull/30'}, {number: 28, title: 'Heights in feet, too', when: ago(130), url: at + 'pull/28'}],
+    merged: [{number: 30, title: 'The table opens with today', when: ago(70), url: at + 'pull/30', back: {conflict: true, later: [{number: 28, title: 'Heights in feet, too'}]}}, {number: 28, title: 'Heights in feet, too', when: ago(130), url: at + 'pull/28', back: {conflict: false, later: []}}],
     runs: [{constellation: 'dream-team', started: ago(200), ended: null, outcome: 'running', line: 'Two changes merged, one task in progress.', cost_usd: 12.4, sessions: [
       {agent: 'planner', line: 'Queued five tasks. One question for you.', cost_usd: 2.1}, {agent: 'builder', line: 'Opened two pull requests.', cost_usd: 7.9}, {agent: 'reviewer', line: 'Approved both.', cost_usd: 2.4}]},
       {constellation: 'dream-team', started: ago(1500), ended: ago(1490), outcome: 'blocked', line: 'The login had ended.', cost_usd: 0, sessions: []}],
@@ -113,6 +113,7 @@ function apply(s, b) {
     case 'milestone-due': s.milestones.find(m => m.number === b.number).due = b.due; return 'The date is changed.';
     case 'milestone-way': { const w = s.milestones.find(m => m.number === b.number).way; Object.assign(w, {set_branch: b.branch, set_next: b.next, ask: b.ask, branch: b.branch || 'agents/pulsar/main', next: b.next || (b.branch ? 'agents/pulsar/main' : 'main'), ahead: 0, changes: [], fault: ''}); return 'Saved. Tasks at work keep their branch.'; }
     case 'ask-about': s.report.flatMap(r => r.items).find(i => i.id === b.item).say.push({who: 'person', text: (b.at == null ? '' : `At ${b.at.toFixed(1)} s: `) + b.text, when: ago(0)}); return 'Your question is there.';
+    case 'take-back': return 'Its task is open again with your reason.';
     case 'messages': s.messages = {on: b.on, quiet: b.quiet}; return 'Saved.';
     case 'news-close': s.troubles = s.troubles.filter(x => x.news !== b.news); return 'It is closed.';
     case 'job-stop': j.stopping = true; LATER.push([Date.now() + 5000, () => Object.assign(j, {state: 'stopped', note: 'the person stopped it on the page', ended: ago(0)})]); return 'It is being stopped.';

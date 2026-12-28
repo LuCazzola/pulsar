@@ -6,6 +6,7 @@ use github::labels::Labels;
 use github::order;
 use github::records::signed;
 use github::reviews::{Checks, REVIEW, approval, checks_for, failed_by_the_ci, is_approved, rounds, sent_back_mark};
+use github::takeback;
 use github::trust::Whose;
 use github::way;
 use github::writing::calls_nobody;
@@ -215,6 +216,11 @@ impl Desk<'_> {
                 // The approval is there, and the runner tries the merge again after the pass.
                 Err(fault) => self.fit(&format!("#{number} is approved, and did not merge now: {}", fault.first_line())),
             });
+        }
+        // Nobody reworks a change that is taken back: it is closed, and the runner frees its task for a builder.
+        if of_an_agent && takeback::is_one(&pull.head.branch) {
+            github.patch(&format!("/pulls/{number}"), &json!({"state": "closed"}))?;
+            return Ok(format!("#{number} is closed. A builder undoes the change by hand"));
         }
         if let Some(issue) = issue_of(&pull.head.branch)?.filter(|_| of_an_agent) {
             self.move_issue(now, issue, "changes-requested")?;
