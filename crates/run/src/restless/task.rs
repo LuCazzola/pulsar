@@ -159,21 +159,30 @@ pub(super) fn look(computer: &Computer, clone: &Clone, routine: &Routine, task: 
     if let Some(pull) = pulls.first() {
         let (verdict, checks) = review_of(&seen.gh, &pull.head.sha, &seen.policy)?;
         let number = pull.number;
+        stands = format!("{stands} {} {verdict} {checks:?}", pull.head.sha);
         if verdict == "success" && checks != Checks::Failure {
             let rules = MergeRules::of(&consent::accepted_config(computer, clone)?)?;
-            return Ok(if rules.are_the_owners(&seen.gh, pull)? {
-                Next::End(format!("it waits for the person: #{number} is approved and is theirs to merge"))
-            } else {
-                Next::Wait(format!("the merge of #{number}, which is approved"))
-            });
-        }
-        if verdict.is_empty() {
+            if pull.draft || rules.are_the_owners(&seen.gh, pull)? {
+                return Ok(Next::End(format!("it waits for the person: #{number} is approved and is theirs to merge")));
+            }
+            // The list does not say whether it merges. The runner merges none with a conflict: the reviewer sends it back.
+            let one: Pull = seen.gh.get(&format!("/pulls/{number}"))?;
+            if one.mergeable != Some(false) {
+                return Ok(Next::Wait(format!("the merge of #{number}, which is approved")));
+            }
+            stands.push_str(" conflict");
+            roles = &["review"];
+        } else if verdict.is_empty() {
             roles = &["review"];
         }
-        stands = format!("{stands} {} {verdict} {checks:?}", pull.head.sha);
     } else if seen.is(&issue, "in-review")? {
         if mark.is_empty() {
-            return Ok(Next::Wait(format!("the pull request of #{task}, which is in review")));
+            // A merge closes the task, also between the two looks above. Else no session of this run opens a pull request.
+            let why = match seen.issue(task)?.state.as_str() {
+                "closed" => "it is closed",
+                _ => "it waits for the person: it is in review, and no pull request of it is open",
+            };
+            return Ok(Next::End(why.into()));
         }
         roles = &["challenge"];
     }

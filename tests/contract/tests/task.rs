@@ -209,6 +209,40 @@ fn a_research_result_in_review_gets_its_challenger() {
 }
 
 #[test]
+fn an_approved_pull_request_with_a_conflict_wakes_the_reviewer_of_the_run() {
+    let stage = squad(world!(&config()));
+    let world = &stage.world;
+    let mut five = stage.work(5);
+    five.check = "pending";
+    let words = format!("approved by review agent for #5 into {TARGET}");
+    let approval = json!([{"context": "pulsar/review", "state": "success", "description": words, "creator": bot()}]);
+    world.github.answer(&format!("GET /repos/acme/demo/commits/{}/statuses", five.sha), 200, approval);
+    stage.pulls(&[&five]);
+    world.plays("reviewer", json!([held(world, "go", "nothing to do")]));
+    let mut run = run(world, "5");
+    let note = world.path("state/active/demo-one.json");
+    run.until("the run to wait", || std::fs::read_to_string(&note).unwrap_or_default().contains("the merge of #5").then_some(()));
+    assert!(world.sessions().is_empty());
+    five.check = "success";
+    five.mergeable = false;
+    stage.pulls(&[&five]);
+    run.until("the session of the reviewer", || (!world.sessions().is_empty()).then_some(()));
+    close(&stage, 5);
+    world.write("go", "");
+    ends(world, run, "it is closed");
+    assert_eq!(agents(world), ["reviewer"]);
+}
+
+#[test]
+fn a_task_in_review_with_no_open_pull_request_ends_the_run() {
+    let stage = squad(world!(&config()));
+    let world = &stage.world;
+    stage.issue(5, bot(), &["in-review"]);
+    ends(world, run(world, "5"), "no pull request of it is open");
+    assert!(world.sessions().is_empty());
+}
+
+#[test]
 fn the_start_refuses_a_task_that_the_run_could_not_work_on() {
     let stage = squad(world!(&config()));
     let world = &stage.world;
