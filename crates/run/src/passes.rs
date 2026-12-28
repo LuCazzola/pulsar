@@ -806,27 +806,35 @@ fn goes_to_another(computer: &Computer, step: &Routine, how: How, looked: Looked
     })
 }
 
+/// The pull requests that wait for the reviewer: those that the person's order holds, and whether another one waits too.
+fn waiting_for_review(computer: &Computer, routine: &Routine) -> Result<(BTreeSet<u64>, bool)> {
+    let clone = Clone::open(computer, routine.repo(), routine.text("url"))?;
+    let gh = Gh::at(&clone.folder);
+    let policy = Policy::accepted(computer, &gh, &clone)?;
+    let (mut held, mut other) = (BTreeSet::new(), false);
+    for pull in gh.all::<Pull>("/pulls?state=open")?.iter().filter(|pull| policy.is_reviewed(policy.whose(pull))) {
+        let (review, checks) = review_of(&gh, &pull.head.sha, &policy)?;
+        if review == "success" && checks != Checks::Failure || review == "failure" {
+            continue;
+        }
+        if order::held_change(&gh, &policy, pull)?.is_empty() {
+            other = true;
+        } else {
+            held.insert(pull.number);
+        }
+    }
+    Ok((held, other))
+}
+
+/// The changes that wait for the reviewer and that the person's order holds now.
+pub(crate) fn held_reviews(computer: &Computer, routine: &Routine) -> Result<BTreeSet<u64>> {
+    Ok(waiting_for_review(computer, routine)?.0)
+}
+
 /// Whether a pull request waits for the reviewer and each such one is held by the person's order. In doubt it is not: the
 /// session then looks for itself.
 fn only_held_waits(computer: &Computer, step: &Routine) -> bool {
-    let looked = || -> Result<bool> {
-        let clone = Clone::open(computer, step.repo(), step.text("url"))?;
-        let gh = Gh::at(&clone.folder);
-        let policy = Policy::accepted(computer, &gh, &clone)?;
-        let mut held = false;
-        for pull in gh.all::<Pull>("/pulls?state=open")?.iter().filter(|pull| policy.is_reviewed(policy.whose(pull))) {
-            let (review, checks) = review_of(&gh, &pull.head.sha, &policy)?;
-            if review == "success" && checks != Checks::Failure || review == "failure" {
-                continue;
-            }
-            if order::held_change(&gh, &policy, pull)?.is_empty() {
-                return Ok(false);
-            }
-            held = true;
-        }
-        Ok(held)
-    };
-    looked().unwrap_or(false)
+    waiting_for_review(computer, step).is_ok_and(|(held, other)| !held.is_empty() && !other)
 }
 
 fn first_line(report: &str) -> String {

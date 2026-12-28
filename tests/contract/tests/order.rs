@@ -2,6 +2,7 @@
 use contract::github::{bot, owner, stranger};
 use contract::stage::{Pull, Stage, TARGET, config, does, refused};
 use contract::world;
+use contract::world::Running;
 use serde_json::{Value, json};
 
 const WAIT: &str = "Blocked by #4. Was: in-review.\nOrder: #4 goes first.";
@@ -251,4 +252,91 @@ fn a_strangers_task_a_pull_request_and_a_closed_one_are_refused_and_no_session_o
     }
     stage.session("builder", vec![refused("pulsar order 5 4"), refused("pulsar order 5 4 --undo")]);
     assert!(stage.sent("POST", "/issues/5/comments").is_empty());
+}
+
+/// A squad `look` with the reviewer alone, where #5 and its open change wait behind #4, which waits for the person.
+fn held_change_and_a_squad_that_looks() -> (Stage, Pull) {
+    let mut world = world!(&config());
+    world.set("PULSAR_LOOK", "1");
+    world.set("PULSAR_BACKOFF", "1");
+    let stage = Stage::new(world);
+    stage.world.constellation("look", "agents = [\"reviewer\"]\n");
+    stage.world.sync();
+    stage.commit(TARGET, TARGET, "src/before.py", "x = 0\n");
+    let pull = Pull { number: 9, ..stage.work(5) };
+    let first = task(&stage, 4, "ready-for-human");
+    let second = stage.issue(5, bot(), &["blocked"]);
+    stage.world.github.answer("GET /repos/acme/demo/issues", 200, json!([first, second]));
+    stage.comments(5, &[(owner(), WAIT)]);
+    stage.pulls(&[&pull]);
+    stage.world.plays("reviewer", json!([{"report": "nothing to do"}]));
+    stage.world.plays("reviewer-b", json!([{"report": "nothing to do"}]));
+    (stage, pull)
+}
+
+/// The first task is closed by hand, and no commit, verdict or check of the change moves.
+fn release(stage: &Stage) {
+    closed(stage, 4);
+    let second = stage.issue(5, bot(), &["in-review"]);
+    stage.world.github.answer("GET /repos/acme/demo/issues", 200, json!([second]));
+}
+
+/// Start a run and wait until it says that it waits.
+fn waiting_run(stage: &Stage, id: &str, more: &[&str]) -> Running {
+    let note = stage.world.path(&format!("state/active/{id}.json"));
+    let mut run = stage.world.start(&[&["restless", "look", "--hours", "1"], more].concat());
+    run.until(&format!("{id} to wait"), || std::fs::read_to_string(&note).unwrap_or_default().contains("waiting_since").then_some(()));
+    run
+}
+
+/// Let some looks pass.
+fn looks(stage: &Stage, count: usize) {
+    let looked = || stage.world.github.requests().len();
+    for _ in 0..count {
+        let before = looked();
+        stage.world.wait_for("another look", || looked() > before);
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+    }
+}
+
+fn sessions_of(stage: &Stage, agent: &str) -> usize {
+    stage.world.sessions().iter().filter(|session| session["agent"] == agent).count()
+}
+
+fn stop(stage: &Stage, names: &[&str], runs: Vec<Running>) {
+    for name in names {
+        assert_eq!(stage.world.pulsar(&["stop", name]).code, Some(0));
+    }
+    for run in runs {
+        assert_eq!(run.end().code, Some(0));
+    }
+}
+
+#[test]
+fn a_run_that_stays_reviews_the_change_once_the_order_ends() {
+    let (stage, _pull) = held_change_and_a_squad_that_looks();
+    let run = waiting_run(&stage, "demo-look", &["--stay"]);
+    looks(&stage, 4);
+    assert_eq!(sessions_of(&stage, "reviewer"), 0, "a reviewer started for a held change");
+    assert!(stage.world.runs("demo-look").len() <= 1, "passes with no session fill the history");
+
+    release(&stage);
+    stage.world.wait_for("the reviewer", || sessions_of(&stage, "reviewer") == 1);
+    looks(&stage, 4);
+    assert_eq!(sessions_of(&stage, "reviewer"), 1, "what gave nothing starts no second session");
+    stop(&stage, &["look"], vec![run]);
+}
+
+#[test]
+fn a_copy_that_waits_reviews_the_change_once_the_order_ends() {
+    let (stage, _pull) = held_change_and_a_squad_that_looks();
+    let first = waiting_run(&stage, "demo-look", &["--stay"]);
+    let second = waiting_run(&stage, "demo-look-b", &["--another"]);
+    looks(&stage, 6);
+    assert!(stage.world.sessions().is_empty(), "a reviewer started for a held change");
+    assert!(stage.world.runs("demo-look-b").len() <= 1, "passes with no session fill the history");
+
+    release(&stage);
+    stage.world.wait_for("the reviewer of the copy", || sessions_of(&stage, "reviewer-b") >= 1);
+    stop(&stage, &["look", "look-b"], vec![first, second]);
 }
