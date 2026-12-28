@@ -44,6 +44,7 @@ async function screen(answers, window) {
     asked.push({method, address, headers});
     return JSON.stringify(answers[address]);
   };
+  answers['/phones/page'] ??= {set_up: true, repos: [], name: ''};
   context.window = window ?? {get: ask('GET'), post: ask('POST')};
   vm.runInContext(`${read('app.js')}${read('screens/phones.js')}`, context);
   vm.runInContext('(place) => screens[0].show(place)', context)(made);
@@ -122,3 +123,98 @@ for (const [state, later, words_] of [
     assert.doesNotMatch(words(page.made), /Failed to fetch|\/phones/);
   });
 }
+
+const NONE = {set_up: false, repos: [{repo: 'demo', on: false}], name: ''};
+const button = (page, label) => [...page.made.all()].find(one => one.tag === 'button' && (one.attributes['aria-label'] ?? words(one)) === label);
+const sent = page => page.asked.filter(one => one.method === 'POST');
+
+test('with no page the screen offers the set-up, with no command, and makes the repository only after the yes', async () => {
+  const answers = {'/phones/page': NONE, '/phones/page/on': {needs: 'repository', repository: 'acme/pulsar-state'}};
+  const page = await screen(answers);
+  assert.match(words(page.made), /Set up the phone page/);
+  assert.doesNotMatch(words(page.made), /pulsar page|terminal|Add a phone/);
+  button(page, 'Put demo on the page').heard.click();
+  await settle();
+  assert.deepEqual([sent(page).length, sent(page)[0].headers['X-Create']], [1, ''], 'it made the repository unasked');
+  assert.match(words(page.made), /makes the private repository acme\/pulsar-state/);
+  answers['/phones/page'] = {set_up: true, repos: [{repo: 'demo', on: true}], name: 'Vega'};
+  answers['/phones/page/on'] = {done: 'demo is on the page.', note: null};
+  Object.assign(answers, {'/phones': {devices: [], unnamed: null}, '/phones/computers': {computers: []}});
+  button(page, 'Yes, make it').heard.click();
+  await settle();
+  assert.equal(sent(page)[1].headers['X-Create'], 'acme%2Fpulsar-state');
+  assert.match(words(page.made), /demo is on the page\..*Add a phone/);
+});
+
+test('the code of the other computer is asked for, can be typed again, and leaves its field', async () => {
+  const answers = {'/phones/page': NONE, '/phones/page/on': {needs: 'code', why: ''}};
+  const page = await screen(answers);
+  button(page, 'Put demo on the page').heard.click();
+  await settle();
+  assert.match(words(page.made), /On that computer, run\s+pulsar page --code\s+in a terminal/);
+  answers['/phones/page/on'] = {needs: 'code', why: `that is not the code of your page ${HOSTILE}`};
+  for (const code of ['AAAAA-BBBBB', 'CCCCC DDDDD']) {
+    const form = [...page.made.all()].find(one => one.tag === 'form');
+    const typed = [...form.all()].find(one => one.tag === 'input');
+    typed.value = code;
+    await form.heard.submit({preventDefault() {}});
+    await settle();
+    assert.equal(sent(page).at(-1).headers['X-Page-Code'], encodeURIComponent(code));
+    assert.equal(typed.value, '');
+    assert.match(words(page.made), /that is not the code of your page/);
+    assert.doesNotMatch(words(page.made), /AAAAA|CCCCC/);
+  }
+  assert.ok(![...page.made.all()].some(one => one.tag === 'img'), 'text became an element');
+});
+
+test('a fault is named, the next try goes on, and a repository leaves the page only after a yes', async () => {
+  const answers = {
+    '/phones/page': {set_up: true, repos: [{repo: 'demo', on: true}, {repo: HOSTILE, on: false}], name: 'Vega'},
+    '/phones': {devices: [], unnamed: null}, '/phones/computers': {computers: []},
+    '/phones/page/on': {fault: 'demo runs with pulsar here: run `pulsar setup` in the repository first'},
+    '/phones/page/off': {done: 'demo: the control page gets no more state', note: ''},
+  };
+  const page = await screen(answers);
+  button(page, `Put ${HOSTILE} on the page`).heard.click();
+  await settle();
+  assert.match(words(page.made), /run\s+pulsar setup\s+in the repository first/);
+  assert.ok(!button(page, `Put ${HOSTILE} on the page`).disabled, 'no second try');
+  button(page, 'Take demo off the page').heard.click();
+  await settle();
+  assert.equal(sent(page).length, 1, 'it was taken off before the yes');
+  button(page, 'Yes, take it off').heard.click();
+  await settle();
+  assert.deepEqual([sent(page)[1].address, sent(page)[1].headers['X-Repo']], ['/phones/page/off', 'demo']);
+  assert.match(words(page.made), /demo: the control page gets no more state/);
+});
+
+const ON = {set_up: true, secret: true, repos: [{repo: 'demo', on: true}], name: 'Vega'};
+const NOBODY = {'/phones': {devices: [], unnamed: null}, '/phones/computers': {computers: []}};
+
+test('a computer with its repository on the page gets another name on the screen', async () => {
+  const answers = {...NOBODY, '/phones/page': ON, '/phones/page/on': {done: 'demo is on the page.', note: null}};
+  const page = await screen(answers);
+  assert.equal(button(page, 'Type the code'), undefined, 'a code is asked for, and the secret is here');
+  [...page.made.all()].find(one => one.tag === 'input' && one.value === 'Vega').value = 'Rigel';
+  button(page, 'Save the name').heard.click();
+  await settle();
+  const [one] = sent(page);
+  assert.deepEqual([one.address, one.headers['X-Repo'], one.headers['X-Name']], ['/phones/page/on', 'demo', 'Rigel']);
+  assert.match(words(page.made), /The name is saved\./);
+});
+
+test('a computer with no secret of the page takes the code, with its repository on the page', async () => {
+  const answers = {...NOBODY, '/phones/page': {...ON, secret: false}, '/phones/page/on': {needs: 'code', why: ''}};
+  const page = await screen(answers);
+  assert.match(words(page.made), /does not have the secret of the page/);
+  button(page, 'Type the code').heard.click();
+  await settle();
+  const form = [...page.made.all()].find(one => one.tag === 'form' && words(one).includes('Use this code'));
+  [...form.all()].find(one => one.tag === 'input').value = 'CCCCC-DDDDD';
+  answers['/phones/page'] = ON;
+  answers['/phones/page/on'] = {done: 'demo is on the page.', note: null};
+  await form.heard.submit({preventDefault() {}});
+  await settle();
+  assert.deepEqual([sent(page).at(-1).headers['X-Repo'], sent(page).at(-1).headers['X-Page-Code']], ['demo', 'CCCCC-DDDDD']);
+  assert.doesNotMatch(words(page.made), /does not have the secret/);
+});

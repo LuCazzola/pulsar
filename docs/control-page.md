@@ -36,7 +36,7 @@ Any other static host works too: put the folder `web/` there, then run `pulsar p
 
 ## Sign in
 
-1. On your computer, run `pulsar page` in the repository. After your yes, it makes the private repository `pulsar-state`.
+1. On your computer, run `pulsar page` in the repository, or use the screen Phones of [the local app](app.md#phones). After your yes, pulsar makes the private repository `pulsar-state`.
 2. Give the device a nickname, such as `phone`. The token is then named `pulsar-page-phone`, so you know later which one to delete.
 3. It opens GitHub's form for a token. At "Repository access", choose "Only select repositories", then `pulsar-state`. The rest is filled in.
 4. Generate the token, and paste it in the terminal. It does not show.
@@ -65,7 +65,7 @@ A computer encrypts `state.json` and each picture before it pushes them: AES-256
 
 - Each file is bound to its folder and its kind. A device with the secret shows nothing of a file that was changed, moved, or is not sealed, and says so. Of a state that is not sealed, it takes only the computer's name.
 - A picture has a name there that says nothing about it: an HMAC of its name here.
-- All repositories and computers of yours have one secret. A second computer asks for it once, at `pulsar page` in a terminal. `pulsar page --code` shows it on a computer that has it.
+- All repositories and computers of yours have one secret. A second computer asks for it once, at `pulsar page` in a terminal or on the screen Phones of the local app. `pulsar page --code` shows it on a computer that has it.
 - Each request is sealed too, for one computer and one id, with a key of its own. A computer opens the seal before it reads anything of the request. A plain, changed or moved one is refused.
 - Without the secret, or with a damaged file of it, a computer writes nothing and does no request of the page. `pulsar status` and `pulsar doctor` say why.
 - After a lost device, `pulsar page --new-secret` in a terminal makes a new secret and shows the code that signs a device in. It leaves a note, sealed with the old secret, in `changed/`. Each other computer that reads it gives its old secret up and does nothing until you type the new code at `pulsar page`. The computer that made the new secret runs `pulsar page` as before. A new sign-in takes no request along that still waited on the device: the page says how many were not sent.

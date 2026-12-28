@@ -143,7 +143,10 @@ pub fn install(setup: &mut Setup, _: &dyn Person) -> Result<(), Stop> {
              plugin in a terminal",
             installed.display()
         ))),
-        _ => Ok(setup.computer.hushed(|| installs::install(setup.computer))?),
+        _ => {
+            setup.computer.hushed(|| installs::install(setup.computer))?;
+            Ok(())
+        }
     }
 }
 

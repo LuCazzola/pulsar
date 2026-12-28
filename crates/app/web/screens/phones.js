@@ -1,4 +1,5 @@
-// The screen of the phones: add one with a code on the screen, see each device, lock a lost one out.
+// The screen of the phones: set the phone page up, add a phone with a code on the screen, see each device, lock a lost
+// one out.
 const LETTERS = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 const NICKNAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
@@ -89,9 +90,142 @@ function computerList(found) {
   return list;
 }
 
+// Which linked repositories are on the page. Each act asks what the command asks at a terminal, and then tries again.
+function onThePage(found, draw) {
+  const whole = element("div"), asked = element("div"), list = element("ul"), buttons = [];
+  asked.setAttribute("aria-live", "polite");
+  const [nameLabel, name] = phoneField("This computer’s name on the page (optional)", "text");
+  name.required = false;
+  name.value = found.name;
+  const hold = (held) => {
+    for (const button of buttons) button.disabled = held;
+  };
+  const send = async (address, headers, waits) => {
+    hold(true);
+    phoneTell(asked, waits);
+    const encoded = Object.fromEntries(Object.entries(headers).map(([key, value]) => [key, encodeURIComponent(value)]));
+    try {
+      return await phones("POST", address, encoded);
+    } catch (fault) {
+      phoneTell(asked, fault.message);
+      return null;
+    } finally {
+      hold(false);
+    }
+  };
+  // A question with its two answers. The keyboard starts at the one that changes nothing.
+  const confirm = (title, text, yesWords, noWords, act) => {
+    const yes = phoneButton(yesWords, act), no = phoneButton(noWords, () => asked.replaceChildren());
+    asked.replaceChildren(element("h3", title), element("p", text), box("div", "act", yes, no));
+    no.focus();
+  };
+  // `said`: what to tell when it is done, where "is on the page" is no news.
+  const put = async (repo, create, code, said) => {
+    const answer = await send("/phones/page/on", {"X-Repo": repo, "X-Name": name.value, "X-Create": create, "X-Page-Code": code},
+      "Putting " + repo + " on the page. This waits for GitHub and can take some minutes.");
+    if (!answer) return;
+    if (answer.needs === "repository") {
+      confirm("Make a private repository?",
+        "Pulsar makes the private repository " + answer.repository + " on your GitHub account. It holds what the page shows.",
+        "Yes, make it", "No, make nothing", () => put(repo, answer.repository, code, said));
+    } else if (answer.needs === "code") {
+      const form = element("form");
+      const [label, typed] = phoneField("The code of your other computer", "password");
+      form.append(
+        prose("p", "Another computer of yours seals the page. On that computer, run `pulsar page --code` in a terminal, and type the code here."),
+        label,
+        phoneButton("Use this code", null, "submit"),
+      );
+      if (answer.why) form.append(prose("p", answer.why));
+      form.addEventListener("submit", (event) => {
+        event.preventDefault();
+        const given = typed.value.trim();
+        typed.value = "";
+        return put(repo, create, given, said);
+      });
+      asked.replaceChildren(form);
+      typed.focus();
+    } else {
+      await draw([said || answer.done, answer.note]);
+    }
+  };
+  const takeOff = async (repo) => {
+    const answer = await send("/phones/page/off", {"X-Repo": repo}, "Taking " + repo + " off the page. This waits for GitHub.");
+    if (answer) await draw([answer.done, answer.note]);
+  };
+  for (const {repo, on} of found.repos) {
+    const act = phoneButton(on ? "Take off" : "Put on the page", () => on
+      ? confirm("Take " + repo + " off the page?", "The page shows " + repo + " no more, and sends it no more requests from this computer.",
+        "Yes, take it off", "No, keep it", () => takeOff(repo))
+      : put(repo, "", ""));
+    act.className = "single";
+    act.setAttribute("aria-label", on ? "Take " + repo + " off the page" : "Put " + repo + " on the page");
+    buttons.push(act);
+    const item = element("li");
+    item.append(element("strong", repo), element("span", on ? "on the page" : "not on the page"), act);
+    list.append(item);
+  }
+  if (found.set_up) {
+    whole.append(element("h3", "Repositories on the page"));
+  } else {
+    whole.append(element("h3", "Set up the phone page"), element("p",
+      "The phone page shows your squads on your phone. What it shows goes to one private repository of yours on GitHub, sealed so that GitHub cannot read it. Put a repository on the page, then add your phone."));
+  }
+  if (found.repos.length) {
+    whole.append(nameLabel, element("p", "Leave it empty, and pulsar takes a free name. People who can read the project see it."));
+    // A repository on the page has no "Put on the page" that would take the name or the code along, so these try it again.
+    const shown = found.repos.find((one) => one.on);
+    const again = (text, said) => {
+      const made = phoneButton(text, () => put(shown.repo, "", "", said));
+      made.className = "single";
+      buttons.push(made);
+      return made;
+    };
+    if (shown) {
+      whole.append(again("Save the name", "The name is saved."));
+      if (!found.secret) {
+        whole.append(
+          element("p", "This computer does not have the secret of the page, so it does no request and writes no state. Take the code of your other computer."),
+          again("Type the code", "This computer has the secret of the page now."),
+        );
+      }
+    }
+    whole.append(list, asked);
+  } else {
+    whole.append(element("p", "No repository is linked on this computer. Link one on the screen Repositories first."));
+  }
+  return whole;
+}
+
 async function showPhones(place) {
   const whole = classed(element("div"), "phones");
   place.append(whole);
+  // `said`: what the act that led here did.
+  const draw = async (said = []) => {
+    let found;
+    try {
+      found = await phones("GET", "/phones/page");
+    } catch (fault) {
+      phoneTell(whole, fault.message);
+      return;
+    }
+    const news = element("div");
+    news.setAttribute("role", "status");
+    news.append(...said.filter(Boolean).map((text) => prose("p", text)));
+    const page = classed(onThePage(found, draw), "box");
+    whole.replaceChildren(news, page);
+    // The button that had the focus is gone, so the keyboard goes on from the news.
+    if (said.length) {
+      news.tabIndex = -1;
+      news.focus();
+    }
+    if (found.set_up) await showDevices(whole, page);
+  };
+  await draw();
+}
+
+// Once the page is set up: add a phone, the devices, and the computers.
+async function showDevices(whole, page) {
   const adding = element("div"), asked = element("div"), devices = element("div"), computers = element("div");
   devices.setAttribute("aria-live", "polite");
   asked.setAttribute("aria-live", "polite");
@@ -117,7 +251,7 @@ async function showPhones(place) {
       element("li", "The page gets a new secret. No old device and no old request does anything here any more."),
       element("li", follows.others.length ? "These devices must scan a new code: " + follows.others.join(", ") + "." : "No other device in this list has to scan a new code."),
       element("li", "A device that signed in from another computer must scan a new code too."),
-      prose("li", "Each other computer of yours needs the new code: run `pulsar page --code` here."),
+      prose("li", "Each other computer of yours needs the new code: run `pulsar page --code` here, and type it on this screen there."),
       element("li", "You delete the token " + follows.token + " on GitHub. Pulsar cannot delete it."),
     );
     const keep = phoneButton("No, keep it", () => asked.replaceChildren());
@@ -199,7 +333,8 @@ async function showPhones(place) {
   adding.append(element("h3", "Add a phone"), form);
 
   whole.append(box("div", "cards", classed(adding, "box"),
-    box("div", "box", element("h3", "Phones and browsers"), devices, asked), box("div", "box", element("h3", "Computers on the page"), computers)));
+    box("div", "box", element("h3", "Phones and browsers"), devices, asked), page,
+    box("div", "box", element("h3", "Computers on the page"), computers)));
   phoneTell(devices, "Reading the phones. This takes a moment.");
   phoneTell(computers, "Asking GitHub…");
   await reload();
