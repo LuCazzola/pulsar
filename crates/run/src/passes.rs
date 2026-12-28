@@ -699,7 +699,7 @@ impl Pass<'_> {
             _ => Outcome::Success,
         };
         let ended = Ended { started: &self.started, outcome, lines: &log.lines, way: Some(&self.way), sessions: &log.sessions };
-        runs::write(self.computer, self.routine.id(), &ended)?;
+        runs::write_for(self.computer, self.routine.id(), &ended, self.preference.only)?;
         // A timer's run shows on the page between its runs and at its end: `in_a_row` and its caller see to that.
         if matches!(self.way, Way::Restless { .. }) {
             preflight::show_on_the_page(self.computer, self.routine.repo());

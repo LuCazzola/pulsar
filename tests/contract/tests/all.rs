@@ -44,6 +44,7 @@ mod state;
 mod stay;
 mod stops;
 mod task;
+mod teams;
 mod told;
 mod unreadable;
 mod update;

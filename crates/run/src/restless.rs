@@ -27,6 +27,7 @@ use crate::passes::{Deadline, LEAST, Over, Pass, Passed, Running, fresh, held};
 use crate::{after, look, preflight, stop};
 
 mod task;
+mod team;
 
 /// How long it waits after a failed pass, in seconds, and after each further one. A usage limit comes back with time.
 const WAITS: [u64; 3] = [300, 600, 900];
@@ -50,6 +51,8 @@ pub struct Asked {
     pub going_on: Option<GoingOn>,
     /// Start one more copy beside a run of this constellation that goes on.
     pub another: bool,
+    /// The agents of a team for this run alone, in place of a constellation. Empty for a constellation.
+    pub team: Vec<String>,
     /// Where there is nothing to do, or all waits for the person, wait until the time is over.
     pub stay: bool,
 }
@@ -68,33 +71,16 @@ pub fn restless(computer: &Computer, asked: &Asked) -> Result<bool> {
     if let Some(number) = asked.task {
         task::is_a_number(number)?;
     }
-    let mut routine = routines::load(computer, &format!("{}-{}", asked.repo, slug(&asked.constellation)))?;
-    if routine.constellation().is_none() {
-        return fail(format!("'{}' is not a constellation of '{}'", asked.constellation, asked.repo));
-    }
-    if asked.another && routine.copy().is_some() {
-        let original = routine.original();
-        return fail(format!(
-            "{} is a copy itself: start one more of the original, `pulsar restless {original} --another`",
-            asked.constellation
-        ));
-    }
-    if asked.going_on.is_none() && !preflight::may_start(computer, &routine)? {
-        return Ok(false);
-    }
-    // It holds the constellation to its end, so the timer's own pass is skipped meanwhile. An updated program takes over
-    // the run that it was, so it waits for the lock.
-    let running = match Running::begin(computer, routine.id(), asked.going_on.is_some())? {
-        Some(running) => running,
-        None if asked.another => {
-            let begun = copies::begin(computer, &routine)?;
-            routine = begun.routine;
-            computer.tell(format!("{} starts beside {}", routine.constellation().unwrap_or_default(), asked.constellation));
-            Running::holding(computer, routine.id(), begun.lock)
+    // A program that goes on with a team's run finds it by its name, as each other run.
+    let (routine, running) = if asked.team.is_empty() || asked.going_on.is_some() {
+        match of_constellation(computer, asked)? {
+            Some(found) => found,
+            None => return Ok(false),
         }
-        None => {
-            let name = routine.original();
-            return fail(format!("{name} runs already: `pulsar restless {name} --another` starts one more beside it"));
+    } else {
+        match of_team(computer, asked)? {
+            Some(found) => found,
+            None => return Ok(false),
         }
     };
     // Once the copy has its letter, so that the branches of its own agents are known. What it refuses starts nothing.
@@ -119,8 +105,15 @@ pub fn restless(computer: &Computer, asked: &Asked) -> Result<bool> {
     look::prefer(computer, &id, None)?;
     let stop = match &ended {
         // A run for one task ends with one line that has the task, the end and the cost, whatever the last pass recorded.
-        Ok(end) if let Some(number) = asked.task => Some((task::line(computer, &id, number, &run.since, &end.why), Outcome::Success)),
+        Ok(end) if let Some(number) = asked.task => Some((task::line(computer, &routine, number, &run.since, &end.why), Outcome::Success)),
         Ok(end) => (!end.recorded).then(|| (format!("the restless run ended: {}", end.why), Outcome::Success)),
+        // A team is shown by its last line alone, so that one names it also after a fault.
+        Err(fault)
+            if copies::is_team(&routine)
+                && let Some(number) = asked.task =>
+        {
+            Some((task::line(computer, &routine, number, &run.since, fault.first_line()), Outcome::Error))
+        }
         Err(fault) => Some((fault.first_line().to_string(), Outcome::Error)),
     };
     running.end(&asked.repo, stop)?;
@@ -128,6 +121,59 @@ pub fn restless(computer: &Computer, asked: &Asked) -> Result<bool> {
     preflight::show_on_the_page(computer, &asked.repo);
     computer.tell(format!("restless stopped: {}", ended?.why));
     Ok(true)
+}
+
+/// The constellation that a person named, or one more copy of it, with its lock. None when something is against it, which
+/// is then recorded.
+fn of_constellation<'a>(computer: &'a Computer, asked: &Asked) -> Result<Option<(Routine, Running<'a>)>> {
+    let mut routine = routines::load(computer, &format!("{}-{}", asked.repo, slug(&asked.constellation)))?;
+    if routine.constellation().is_none() {
+        return fail(format!("'{}' is not a constellation of '{}'", asked.constellation, asked.repo));
+    }
+    if asked.another && routine.copy().is_some() {
+        let original = routine.original();
+        return fail(format!(
+            "{} is a copy itself: start one more of the original, `pulsar restless {original} --another`",
+            asked.constellation
+        ));
+    }
+    if asked.going_on.is_none() && !preflight::may_start(computer, &routine)? {
+        return Ok(None);
+    }
+    // It holds the constellation to its end, so the timer's own pass is skipped meanwhile. An updated program takes over
+    // the run that it was, so it waits for the lock.
+    let running = match Running::begin(computer, routine.id(), asked.going_on.is_some())? {
+        Some(running) => running,
+        None if asked.another => {
+            let begun = copies::begin(computer, &routine)?;
+            routine = begun.routine;
+            computer.tell(format!("{} starts beside {}", routine.constellation().unwrap_or_default(), asked.constellation));
+            Running::holding(computer, routine.id(), begun.lock)
+        }
+        None => {
+            let name = routine.original();
+            return fail(format!("{name} runs already: `pulsar restless {name} --another` starts one more beside it"));
+        }
+    };
+    Ok(Some((routine, running)))
+}
+
+/// A team of the agents that a person named, with its lock. A limit that holds each run holds it back before it starts.
+fn of_team<'a>(computer: &'a Computer, asked: &Asked) -> Result<Option<(Routine, Running<'a>)>> {
+    let begun = copies::begin_team(computer, &asked.repo, &asked.team)?;
+    let routine = begun.routine;
+    let running = Running::holding(computer, routine.id(), begun.lock);
+    let may = team::limits(computer, &routine).and_then(|()| preflight::may_start(computer, &routine));
+    if !matches!(may, Ok(true)) {
+        drop(running);
+        copies::end(computer, &routine)?;
+        return may.map(|_| None);
+    }
+    computer.tell(format!("{} starts: {}", routine.constellation().unwrap_or_default(), asked.team.join(", ")));
+    if !team::has_a_reviewer(computer, &routine)? {
+        computer.tell("this team has no reviewer: its pull request waits for the reviewer of another squad");
+    }
+    Ok(Some((routine, running)))
 }
 
 /// The time that it was given: from the moment when it begins, to a time of day, or what the program before an update had.
@@ -608,6 +654,7 @@ mod tests {
                 task: None,
                 going_on,
                 another: false,
+                team: vec![],
                 stay: false,
             };
             let before = runs::of(&computer, "demo-squad").len();
@@ -644,6 +691,7 @@ mod tests {
                 task: None,
                 going_on,
                 another: false,
+                team: vec![],
                 stay: false,
             };
             let folder = tempfile::tempdir().expect("a folder");
