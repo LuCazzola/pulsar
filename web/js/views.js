@@ -172,7 +172,17 @@ export function stars(app, view, act) {
     lines.stray(view),
     !view.constellations.length && dim('No constellations yet. Tap “Edit” to make one.'),
     view.computers.map(m => [view.computers.length > 1 && computer(view, act, m), view.constellations.map((c, i) => c.at === m.at && constellation(app, view, act, c, i))]),
-    ahead(view, app.waiting.filter(p => p.repo === app.repo)).computers.map(m => m.messages && messages(app, act, m, view.computers.length > 1))];
+    ahead(view, app.waiting.filter(p => p.repo === app.repo)).computers.map(m => [m.supervisor && supervisor(app, act, m, view.computers.length > 1),
+      m.messages && messages(app, act, m, view.computers.length > 1)])];
+}
+
+// The supervisor of one computer. The page can end its time, and cannot start one: that is the person's, at that computer.
+function supervisor(app, act, m, many) {
+  const {on, until, asked} = m.supervisor, name = many ? `Supervisor: ${m.name}` : 'Supervisor';
+  const where = app.client?.local ? 'You switch it on in this app, under Repositories.' : 'You switch it on at that computer: in the pulsar app under Repositories, or with “pulsar supervisor on”.';
+  return h('div', {class: 'mrow ed', key: `supervisor ${m.at}`}, h('div', null, h('b', null, name),
+    h('small', null, !on ? `Off. ${where}` : asked ? 'It ends when that computer has your request.' : `On until ${moment(until)}. It watches, and changes nothing.`)),
+  on && !asked && acts(press('Turn off', () => act.supervisorOff(m), null, {'aria-label': `Turn off the supervisor${many ? ` of ${m.name}` : ''}`})));
 }
 
 // The switch for pulsar's own message to the phone, and the hours in which none comes.
@@ -503,7 +513,7 @@ const fold = (name, items, none, n) => h('details', {key: name}, h('summary', nu
 const DID = {another: 'One more copy', 'copy-stop': 'A stop of a copy', pause: 'Pause', resume: 'Resume', answer: 'An answer', set: 'A setting', 'run-once': 'One run', restless: 'A restless run', stop: 'Stop after this session', 'stop-round': 'Stop after this round', 'stop-undo': 'A stop undone',
   'constellation-add': 'A new constellation', 'constellation-agents': 'The agents of a constellation', 'constellation-remove': 'A constellation removed', 'constellation-back': 'A constellation back',
   rank: 'The order of the milestones', 'milestone-close': 'A milestone closed', 'milestone-due': 'The due date of a milestone', 'milestone-way': 'The branch of a milestone', 'talk-start': 'A new interview', 'talk-answer': 'An answer in an interview',
-  'talk-create': 'A milestone from an interview', 'talk-cancel': 'An interview stopped', 'ask-about': 'A question about a result', 'task-line': 'A task on another line', 'job-stop': 'A job stopped', 'job-ask': 'A question about a job', 'news-close': 'News closed', 'take-back': 'A change taken back', messages: 'Phone messages'};
+  'talk-create': 'A milestone from an interview', 'talk-cancel': 'An interview stopped', 'ask-about': 'A question about a result', 'task-line': 'A task on another line', 'job-stop': 'A job stopped', 'job-ask': 'A question about a job', 'news-close': 'News closed', 'take-back': 'A change taken back', messages: 'Phone messages', 'supervisor-off': 'The supervisor switched off'};
 const mine = (app, r) => app.sent.some(x => x.id === r.id && same(r, x.sum));
 const last = (app, view) => view.results.filter(r => r.when).sort((a, b) => a.when < b.when ? 1 : -1).slice(0, 30).map(r => line(Object.hasOwn(DID, r.what) ? DID[r.what] : 'A request that was not read',
   [moment(r.when) + on(view, r), !r.ok && 'Refused', r.text].filter(Boolean).join('. '), mine(app, r) ? 'This device' : `Not this device${r.by && r.by !== app.client.me ? `: ${r.by}` : ''}`, mine(app, r) ? 'tag' : 'tag w'));

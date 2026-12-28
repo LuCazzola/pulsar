@@ -33,6 +33,19 @@ pub fn on(computer: &Computer, repo: &str, hours: u32) -> Result<bool> {
     let Some(alone) = files::lock(computer, &supervisor::lock_name(repo), false)? else {
         return fail(format!("the supervisor of {repo} is on already: `pulsar supervisor off` ends it"));
     };
+    supervisor::set_failed(computer, repo, None)?;
+    let ran = watch(computer, repo, hours);
+    if let Err(fault) = &ran {
+        supervisor::set_failed(computer, repo, Some(&fault.to_string()))?;
+    }
+    drop(alone); // before the page, which shows whether it runs
+    preflight::show_on_the_page(computer, repo);
+    computer.tell(format!("the supervisor of {repo} is off"));
+    ran
+}
+
+/// The time itself, while the program holds the lock. Returns whether a session ran.
+fn watch(computer: &Computer, repo: &str, hours: u32) -> Result<bool> {
     let routine = routine(computer, repo, hours)?;
     // The person starts a new time: no conversation of an earlier one goes on.
     files::remove(&Cut::file(computer, routine.id()))?;
@@ -42,11 +55,9 @@ pub fn on(computer: &Computer, repo: &str, hours: u32) -> Result<bool> {
     Watch::begin(computer, repo, started.as_second(), started.as_second() + length.as_secs())?;
     computer.tell(format!("the supervisor of {repo} is on for {hours} hours: `pulsar supervisor off` ends it"));
     end_when_off(computer, repo);
+    preflight::show_on_the_page(computer, repo); // the person sees from the phone that it is on
     let ran = sessions(computer, repo, &routine, &deadline);
     let noted = Watch::over(&Watch::file(computer, repo), Timestamp::now().as_second());
-    drop(alone); // before the page, which shows whether it runs
-    preflight::show_on_the_page(computer, repo);
-    computer.tell(format!("the supervisor of {repo} is off"));
     noted.and(ran)
 }
 
@@ -63,7 +74,11 @@ fn sessions(computer: &Computer, repo: &str, routine: &Routine, deadline: &Deadl
             // A session ran, and the next one waits longer the more of them end badly.
             How::Cut | How::Timeout | How::Error | How::Blocked => (ran, failures) = (true, failures + 1),
             // Another computer has it, or a fault that the first start meets: no person waits hours to hear that.
-            _ if !ran => return Ok(false),
+            how if !ran => {
+                let why = if record.summary.is_empty() { how.to_string() } else { record.summary };
+                supervisor::set_failed(computer, repo, Some(&why))?;
+                return Ok(false);
+            }
             _ => failures += 1,
         }
         preflight::show_on_the_page(computer, repo);
@@ -80,6 +95,16 @@ pub fn off(computer: &Computer, repo: &str) -> Result<()> {
     supervisor::switch_off(computer, repo)?;
     computer.tell(format!("the supervisor of {repo} ends now"));
     Ok(())
+}
+
+/// End the time that began at `started`, which is what the person saw. A later one goes on.
+pub fn off_of(computer: &Computer, repo: &str, started: &str) -> Result<()> {
+    let watch = Watch::of(computer, repo)?.filter(|_| supervisor::is_on(computer, repo));
+    let Some(watch) = watch else { return fail(format!("no supervisor of {repo} is on at this computer, so nothing changed")) };
+    if Timestamp::from_second(watch.started).map(|moment| moment.to_string()).ok().as_deref() != Some(started) {
+        return fail("that time of the supervisor has ended. The one that is on now goes on");
+    }
+    off(computer, repo)
 }
 
 /// The routine that no team file and no timer has. It runs with the model of the planner.

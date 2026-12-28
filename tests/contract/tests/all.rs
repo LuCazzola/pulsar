@@ -10,6 +10,7 @@ mod app_phones;
 mod app_places;
 mod app_pulsar;
 mod app_repositories;
+mod app_supervisor;
 mod commands;
 mod copies;
 mod coverage;

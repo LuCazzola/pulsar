@@ -13,5 +13,6 @@
   "restless": ["constellation", "prefer", "until"],
   "run-once": ["constellation"],
   "set": ["agent", "constellation", "key", "value"],
-  "stop": ["constellation"]
+  "stop": ["constellation"],
+  "supervisor-off": ["started"]
 }

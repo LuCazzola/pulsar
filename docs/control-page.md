@@ -118,6 +118,12 @@ In a terminal, `pulsar status` prints the same for each goal, and `pulsar milest
 
 A card says when it runs: the next start, how the last run ended, how many tasks are ready for it, and the sessions and merged changes of the last 24 hours. A row with nothing to say is left out. With a computer on an older pulsar, "Last" and "Today" are left out.
 
+## The supervisor
+
+Under "Squads", each computer that has had a [supervisor](supervisor.md) on has a row for it. While it is on, the row says until when, and "Turn off" ends it. The page cannot switch it on: you do that at that computer, in the [local app](app.md#repositories) or with `pulsar supervisor on`.
+
+"Turn off" goes to the one computer of its row. It names the time that you saw, so a late or doubled request never ends one that you switched on since. A computer with an older pulsar sends no row.
+
 ## When a goal is done, and the last week
 
 A milestone with open tasks says about when they end, as a span such as "Done in 1 to 3 days". The pace is that of the tasks of this goal that merged in the last 7 days, counted from the first of them, and at least over 2 days. The span is that pace, more or less by the square root of the count of tasks. With fewer than 3 merged tasks, one more or less moves the end too much, and the page says that it is too little to say. A task that waits for you is not counted as work of the squads: the line says that it waits.

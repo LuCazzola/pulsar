@@ -330,6 +330,7 @@ const act = app.act = {
     one.back?.(); save(); draw('h2');
   },
   again(p) { p.phase = 'held'; send(p); },
+  supervisorOff(m) { ask('supervisor-off', {started: m.supervisor.started}, 'Supervisor off', {at: m.at}); },
   messages(m, on, quiet) { ask('messages', {on, quiet}, `Phone messages ${on ? 'on' : 'off'}`, {at: m.at}); },
   // One hour alone is no span yet: it waits on the screen for the other one.
   quiet(m, [from, to]) {

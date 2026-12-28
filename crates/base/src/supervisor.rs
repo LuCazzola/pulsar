@@ -140,6 +140,20 @@ pub fn switch_off(computer: &Computer, repo: &str) -> Result<()> {
     files::write_whole(&path(computer, repo, "off"), "off\n")
 }
 
+/// Why the last start ran no session, until the next start.
+pub fn failed(computer: &Computer, repo: &str) -> Option<String> {
+    files::text(&path(computer, repo, "failed")).ok().flatten().map(|why| why.trim().to_string())
+}
+
+/// Keep why a start ran no session: one that was started apart has no terminal to tell it to. None clears it.
+pub fn set_failed(computer: &Computer, repo: &str, why: Option<&str>) -> Result<()> {
+    let file = path(computer, repo, "failed");
+    match why {
+        Some(why) => files::write_whole(&file, &format!("{why}\n")),
+        None => files::remove(&file),
+    }
+}
+
 /// The id under which its runs are kept.
 pub fn id(repo: &str) -> String {
     format!("{repo}-supervisor")

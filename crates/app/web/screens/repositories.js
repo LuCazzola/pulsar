@@ -74,6 +74,20 @@ function repositoriesScreen(screen) {
     }
   };
 
+  // The program holds its lock before GitHub has said whether another computer has the supervisor. So a start is watched
+  // for some seconds, and its reason is said.
+  const supervise = async (repo, hours) => {
+    await act("/repositories/supervise", {repo, hours});
+    for (let left = 10; left > 0 && whole.isConnected !== false; left--) {
+      await new Promise((done) => setTimeout(done, 1000));
+      const {repos} = await repoAsk("GET", "/repositories/list").catch(() => ({repos: []}));
+      const now = repos.find((one) => one.repo === repo)?.supervisor;
+      if (!now?.failed || now.on) continue;
+      tell("Not done", now.failed);
+      return draw().catch((fault) => tell("No answer", fault.message));
+    }
+  };
+
   // What an act shows before its yes.
   const open = async (address, words, show) => {
     try {
@@ -87,7 +101,7 @@ function repositoriesScreen(screen) {
     const {repos, fault} = await repoAsk("GET", "/repositories/list");
     if (fault) throw new Error(fault);
     list.className = "cards";
-    list.replaceChildren(...repos.map((repo) => repoCard(repo, act, open)));
+    list.replaceChildren(...repos.map((repo) => repoCard(repo, act, open, supervise)));
     if (!repos.length) list.append(element("p", "No repository is linked on this computer yet. Press Link a repository."));
   };
 
@@ -186,7 +200,7 @@ function repositoriesScreen(screen) {
   });
 }
 
-function repoCard(one, act, open) {
+function repoCard(one, act, open, supervise) {
   const made = element("article"), panel = classed(element("div"), "said");
   const active = repoButton("", "", () => (one.paused
     ? act("/repositories/resume", {repo: one.repo, reason: one.reason})
@@ -209,6 +223,7 @@ function repoCard(one, act, open) {
       panel.replaceChildren(element("pre", text), box("div", "act", yes, keep));
     }));
   off.className = "halt";
+  made.append(supervisorPart(one, act, supervise));
   const acts = box("div", "act");
   if (one.waits) {
     acts.append(repoButton("Changed settings", one.repo, () =>
@@ -217,6 +232,27 @@ function repoCard(one, act, open) {
   acts.append(more("More for " + one.repo, off));
   made.append(acts, panel);
   return made;
+}
+
+// The supervisor of a repository: on for one of four lengths, until a time, or off. The computer checks each word.
+const LENGTHS = [4, 8, 12, 24];
+function supervisorPart(one, act, supervise) {
+  const {on, until, started, failed} = one.supervisor, lengths = box("div", "act");
+  const toggle = repoButton("", "", () => {
+    if (on) return act("/repositories/supervise-off", {repo: one.repo, started});
+    lengths.hidden = !lengths.hidden;
+    toggle.setAttribute("aria-expanded", String(!lengths.hidden));
+  });
+  toggle.className = "sw";
+  toggle.setAttribute("role", "switch");
+  toggle.setAttribute("aria-checked", String(on));
+  toggle.setAttribute("aria-label", "Supervisor: " + one.repo);
+  if (!on) toggle.setAttribute("aria-expanded", "false");
+  lengths.hidden = true;
+  lengths.append(...LENGTHS.map((hours) => repoButton(hours + " hours", "the supervisor of " + one.repo,
+    () => supervise(one.repo, hours))));
+  const said = on ? "Supervisor: on until " + until : failed ? "Supervisor: off. The last start failed: " + failed : "Supervisor: off";
+  return box("div", "supervisor", box("div", "head", classed(prose("p", said), failed && !on ? "warning" : "state"), toggle), lengths);
 }
 
 // The parts of a new value that the old one does not have are marked.

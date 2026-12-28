@@ -676,6 +676,28 @@ function cardCases() {
     assert.deepEqual(await sent(paused), set(false));
   });
 
+  it('a supervisor that is on says until when, and only its end can be asked here', async t => {
+    const supervisor = {on: true, started: '2026-12-28T06:00:00Z', until: later_on()};
+    const on = await cards(t, night(), {supervisor});
+    await on.says('It watches, and changes nothing.');
+    await on.press('Turn off the supervisor');
+    assert.deepEqual(await sent(on), {do: 'supervisor-off', started: supervisor.started});
+    await on.says('It ends when that computer has your request.');
+    const off = await cards(t, night(), {supervisor: {...supervisor, on: false}});
+    await off.says('You switch it on at that computer');
+    assert.equal(await off.js(`[...document.querySelectorAll('button')].filter(b => /supervisor/i.test(b.getAttribute('aria-label') || b.textContent)).length`), 0);
+    const older = await cards(t, night());
+    assert.ok(!(await older.text()).includes('Supervisor'), 'a state of an older pulsar says nothing of one');
+  });
+
+  it('with two computers, "off" is shown on the one where the supervisor runs', async t => {
+    const page = await cards(t, night()), started = '2026-12-28T06:00:00Z';
+    const shown = await inPage(page, 'logic', `const view = m.join([{at: 'a', state: m.read({v: 1, written: new Date().toISOString(), repo: 'me/app', supervisor: {on: true, started: '${started}'}}, 'me/app')}, {at: 'b', state: m.read({v: 1, written: new Date().toISOString(), repo: 'me/app'}, 'me/app')}]);
+      const waits = phase => m.ahead(view, [{at: 'a', phase, body: m.request('supervisor-off', {started: '${started}'})}]).computers.map(c => c.supervisor && [c.supervisor.on, c.supervisor.asked === true]);
+      return [waits('sent'), waits('silent')];`);
+    assert.deepEqual(shown, [[[true, true], null], [[true, false], null]]);
+  });
+
   it('the switch of one that starts by hand starts a run, goes back when it ends, and ends it', async t => {
     const off = await cards(t, hand());
     assert.deepEqual(await switched(off, 'Nightly run'), ['false', 'false', false]);

@@ -18,7 +18,7 @@ class Element {
 const words = node => [node.textContent, ...node.children.map(words)].join(' ').replace(/\s+/g, ' ').trim();
 const settle = () => new Promise(done => setTimeout(done, 20));
 const HOSTILE = '<img src=x onerror=alert(1)>';
-const REPO = {repo: 'demo', paused: true, reason: HOSTILE, squads: ['dream-team'], waits: true, account: {word: 'Claude account', folder: '/a', logged_in: true}};
+const REPO = {repo: 'demo', paused: true, reason: HOSTILE, squads: ['dream-team'], waits: true, account: {word: 'Claude account', folder: '/a', logged_in: true}, supervisor: {on: false, until: null, started: null, failed: null}};
 
 async function screen(answers) {
   const asked = [], made = new Element('section');
@@ -154,4 +154,27 @@ test('a link shows its steps and its question, and the answer names the question
   for (const part of ['→ Your turn: merge', 'sudo apt install x', 'Start with this plan?', HOSTILE]) assert.ok(page.shown().includes(part), part);
   const sent = await page.press('Start the link of the link');
   assert.deepEqual(sent.headers, {'X-question': '0123456789', 'X-yes': 'yes'});
+});
+
+test('the switch of the supervisor offers the four lengths, and starts the one that was pressed', async () => {
+  const page = await screen(answers());
+  assert.ok(page.shown().includes('Supervisor: off'), page.shown());
+  await page.press('Supervisor: demo');
+  for (const hours of [4, 8, 12, 24]) assert.ok(page.buttons().some(one => one.attributes['aria-label'] === `${hours} hours of the supervisor of demo`), `${hours}`);
+  const sent = await page.press('12 hours of the supervisor of demo');
+  assert.deepEqual([sent.address, sent.headers], ['/repositories/supervise', {'X-repo': 'demo', 'X-hours': '12'}]);
+});
+
+test('a supervisor that is on says until when, and its switch ends that time', async () => {
+  const supervisor = {on: true, until: '18:00', started: '2026-12-28T06:00:00Z', failed: null};
+  const page = await screen(answers({'/repositories/list': {repos: [{...REPO, supervisor}]}}));
+  assert.ok(page.shown().includes('Supervisor: on until 18:00'), page.shown());
+  const sent = await page.press('Supervisor: demo');
+  assert.deepEqual([sent.address, sent.headers], ['/repositories/supervise-off', {'X-repo': 'demo', 'X-started': encodeURIComponent(supervisor.started)}]);
+});
+
+test('a start that did not work says why, as text', async () => {
+  const supervisor = {on: false, until: null, started: null, failed: HOSTILE};
+  const page = await screen(answers({'/repositories/list': {repos: [{...REPO, supervisor}]}}));
+  assert.ok(page.shown().includes(`The last start failed: ${HOSTILE}`), page.shown());
 });

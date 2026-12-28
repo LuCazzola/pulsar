@@ -129,6 +129,11 @@ pub fn build(computer: &Computer, repo: &str, full: &str, known: &Known, depth: 
     });
     state["goal"] = json!(goal::here(computer, repo, known.goal.clone()));
     state["week"] = json!(known.week.as_ref().map(|week| week::told(computer, &history, week)));
+    // Absent where it never was on: an older page does not look for it.
+    if let Ok(Some(watch)) = Watch::of(computer, repo) {
+        let time = |second: i64| Timestamp::from_second(second).map(|moment| moment.to_string()).unwrap_or_default();
+        state["supervisor"] = json!({"on": supervisor::is_on(computer, repo), "started": time(watch.started), "until": time(watch.ends)});
+    }
     let messages = Messages::of(computer, repo)?;
     state["messages"] = json!({"on": messages.on, "quiet": messages.quiet.map(|quiet| quiet.text()).unwrap_or_default()});
     // Only while it waits: the page hides it once the moment passed. A note that cannot be read is told by the run.

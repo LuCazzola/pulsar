@@ -35,6 +35,8 @@ article h3,.rows>li,.warning{overflow-wrap:anywhere}
 .head h3{flex:1}
 .head .sw{background:var(--dim)}
 .head .sw[aria-checked=true]{background:var(--amber)}
+.supervisor .head p{flex:1;min-width:0}
+.supervisor .act{flex-wrap:wrap}
 .tag.good{color:var(--good)}
 .tag.bad{color:var(--bad)}
 .act{flex-wrap:nowrap}
