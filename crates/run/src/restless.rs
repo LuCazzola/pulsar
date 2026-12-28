@@ -24,6 +24,7 @@ use crate::look::{Sight, Wake};
 use crate::passes::{Deadline, LEAST, Over, Pass, Passed, Running, fresh, held};
 use crate::{after, look, preflight, stop};
 
+pub mod supervisor;
 mod task;
 
 /// How long it waits after a failed pass, in seconds, and after each further one. A usage limit comes back with time.

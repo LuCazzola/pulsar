@@ -7,6 +7,7 @@ use base::computer::seconds_now;
 use base::messages::Messages;
 use base::repository::COLLECT;
 use base::routines::{agent_in, in_constellation, members};
+use base::supervisor::{self, Watch};
 use base::text::{cut, json, line_of, pattern, plain_text, slug};
 use base::version::Version;
 use base::{Computer, Result, Routine, Table, claude_code, copies, files, limit, local, pause, routines, runs, tables, trouble};
@@ -415,8 +416,27 @@ fn runs_of(computer: &Computer, routines: &[Routine]) -> Result<Vec<Value>> {
             found.push((false, started, one));
         }
     }
+    found.extend(supervised(computer, routines)?);
     found.sort_by(|one, other| (other.0, &other.1).cmp(&(one.0, &one.1)));
     Ok(found.into_iter().take(RUNS_SHOWN).map(|(_, _, one)| one).collect())
+}
+
+/// The last time of the supervisor, as a run of the page: its report has a line for each part.
+fn supervised(computer: &Computer, routines: &[Routine]) -> Result<Option<(bool, String, Value)>> {
+    let Some(repo) = routines.first().map(Routine::repo) else { return Ok(None) };
+    let Some(watch) = Watch::of(computer, repo)? else { return Ok(None) };
+    let time = |second: i64| Timestamp::from_second(second).map(|moment| moment.to_string()).unwrap_or_default();
+    let on = !supervisor::is_off(computer, repo) && Timestamp::now().as_second() < watch.ends;
+    let parts = watch.report.map(|report| report.parts());
+    let said = |line: &String| json!({"agent": "supervisor", "line": line_of(line, LINE), "cost_usd": null});
+    let sessions: Vec<Value> = parts.iter().flatten().map(said).collect();
+    let line = if parts.is_some() { "It reported." } else { "No report yet." };
+    let started = time(watch.started);
+    let one = json!({
+        "constellation": "supervisor", "started": started, "ended": if on { Value::Null } else { time(watch.ends).into() },
+        "outcome": if on { "running" } else { "ok" }, "line": line, "cost_usd": null, "sessions": sessions,
+    });
+    Ok(Some((on, started, one)))
 }
 
 /// How a run ended, in the three words of the page.

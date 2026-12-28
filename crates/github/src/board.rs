@@ -11,9 +11,9 @@ use base::text::plain_line;
 use guard::trust::{Account, Written};
 use serde::{Deserialize, Serialize};
 
-use crate::runner::Runner;
 use crate::data::{Comment, Issue, Milestone, Pull};
 use crate::labels::Labels;
+use crate::runner::Runner;
 use crate::trust::Whose;
 use crate::unblock::waits_for;
 use crate::writers::comments_of;

@@ -83,9 +83,14 @@ impl Watch {
     }
 }
 
+/// The wish to end it, while it is there.
+pub fn off_file(computer: &Computer, repo: &str) -> PathBuf {
+    path(computer, repo, "off")
+}
+
 /// Whether the person switched it off.
 pub fn is_off(computer: &Computer, repo: &str) -> bool {
-    path(computer, repo, "off").exists()
+    off_file(computer, repo).exists()
 }
 
 pub fn switch_off(computer: &Computer, repo: &str) -> Result<()> {

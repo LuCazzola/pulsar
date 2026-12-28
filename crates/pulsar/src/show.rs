@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use base::repository::Clone;
 use base::routines::{self, Routine};
+use base::supervisor::{self, Watch};
 use base::text::{cut, json, plain_line};
 use base::{Computer, Fault, Result, Table, files, limit, local, pause, programs, runs, set, tables, trouble};
 use github::branches::{self, Look};
@@ -68,7 +69,7 @@ pub fn logs(computer: &Computer, id: &str, most: usize) -> Result<()> {
 
 /// What the agents run with now. A setting on a branch does nothing until it is merged, and nothing else says so.
 pub fn status(computer: &Computer, repo: &str) -> Result<()> {
-    let done = team(computer, repo);
+    let done = team(computer, repo).and_then(|()| supervised(computer, repo));
     // At the end: what was asked above can have got an answer. A fault above is often this silence, and the line says so.
     let silent = programs::silent(computer);
     if let Some(since) = silent.iter().map(|(_, since)| *since).min() {
@@ -77,6 +78,24 @@ pub fn status(computer: &Computer, repo: &str) -> Result<()> {
         computer.tell(format!("\nGitHub does not answer: no word to {} since {since}. The next run asks again", programs.join(" and ")));
     }
     done
+}
+
+/// What the supervisor of this repository reported, or until when it is on.
+fn supervised(computer: &Computer, repo: &str) -> Result<()> {
+    let Some(watch) = Watch::of(computer, repo)? else { return Ok(()) };
+    let until = Timestamp::from_second(watch.ends).map(limit::words).unwrap_or_default();
+    let over = supervisor::is_off(computer, repo) || Timestamp::now().as_second() >= watch.ends;
+    computer.tell(if over {
+        "
+supervisor: off"
+            .to_string()
+    } else {
+        format!("\nsupervisor: on until {until}")
+    });
+    for part in watch.report.iter().flat_map(|report| report.parts()) {
+        computer.tell(format!("  {}", plain_line(&part)));
+    }
+    Ok(())
 }
 
 fn team(computer: &Computer, repo: &str) -> Result<()> {
