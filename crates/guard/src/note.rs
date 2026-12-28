@@ -14,6 +14,8 @@ pub enum Role {
     Review,
     Research,
     Challenge,
+    /// It watches the other sessions, and changes no file and nothing on GitHub.
+    Supervise,
 }
 
 impl Role {
