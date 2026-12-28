@@ -239,6 +239,10 @@ fn the_page_shows_when_it_really_ended() {
     assert_eq!((&shown["ended"], &shown["outcome"]), (&json!("2027-01-15T08:00:00Z"), &json!("ok")), "{shown:#}");
     let lines: Vec<&Value> = shown["sessions"].as_array().into_iter().flatten().map(|session| &session["line"]).collect();
     assert_eq!(lines, ["Decided: nothing", "Waiting: one task", "Went wrong: nothing"], "{shown:#}");
+    // The same words as `pulsar status`.
+    let status = stage.world.pulsar(&["status"]).out;
+    let cost = shown["line"].as_str().and_then(|line| line.strip_prefix("It reported. ")).expect("its cost");
+    assert!(cost.contains("Cost:") && status.contains(cost), "{cost} in {status}");
 }
 
 #[test]
@@ -673,4 +677,47 @@ fn a_flood_of_questions_stops_it() {
     assert!(world.pulsar(&["status"]).out.contains("the runner ended the supervisor"));
     let news = std::fs::read_to_string(world.path("state/page/demo/trouble.json")).expect("a note for the person");
     assert!(news.contains("more than 10 acts in an hour"), "{news}");
+}
+
+/// Each message that went to the phone.
+fn messages(stage: &Stage) -> Vec<String> {
+    let posts = stage.world.github.requests().into_iter().filter(|one| one.method == "POST" && one.path.ends_with("/comments"));
+    posts.filter_map(|one| one.body["body"].as_str().map(str::to_string)).filter(|body| body.contains("pulsar-told report-")).collect()
+}
+
+/// The report goes to the phone after the end by `end`, and not while the supervisor is on.
+fn goes_to_the_phone(end: impl Fn(&World)) {
+    let stage = stage(world!(&config()).with_reporter());
+    let world = &stage.world;
+    assert_eq!(world.pulsar(&["set", "messages", "on"]).code, Some(0));
+    world.github.answer("GET /repos/acme/demo/git/matching-refs/pulsar/told/", 200, json!([]));
+    world.github.answer("GET /repos/acme/demo/commits", 200, json!([{"sha": "1".repeat(40)}]));
+    let report = "pulsar supervise report --decided nothing --waiting 'one task' --wrong nothing";
+    world.plays("supervisor", json!([{"calls": [call(report), call("pulsar supervise wait")], "report": "Done."}]));
+    let run = on(world);
+    world.wait_for("the report", || made(world) >= 1);
+    assert_eq!(world.pulsar(&["page-look"]).code, Some(0));
+    assert_eq!(messages(&stage), Vec::<String>::new(), "it is still on");
+    end(world);
+    ends(run);
+    let look = world.pulsar(&["page-look"]);
+    assert_eq!(look.code, Some(0), "{look:?}");
+    let sent = messages(&stage);
+    assert!(matches!(&sent[..], [text] if text.contains("Waiting: one task") && text.contains("Cost:")), "{sent:?}");
+}
+
+#[test]
+fn the_report_goes_to_the_phone_after_off() {
+    goes_to_the_phone(off);
+}
+
+#[test]
+fn the_report_goes_to_the_phone_when_the_time_is_over_by_itself() {
+    goes_to_the_phone(|world| {
+        world.wait_for("the wait", || made(world) == 2);
+        let mut watch = kept(world);
+        watch["ends"] = watch["started"].clone();
+        world.write("state/supervisor/demo.json", &watch.to_string());
+        world.pulsar(&["supervisor", "off"]);
+    });
 }

@@ -429,15 +429,17 @@ fn supervised(computer: &Computer, routines: &[Routine]) -> Result<Option<(bool,
     let time = |second: i64| Timestamp::from_second(second).map(|moment| moment.to_string()).unwrap_or_default();
     let on = supervisor::is_running(computer, repo);
     let ended = watch.ended.filter(|_| !on);
+    let spent = watch.spent(computer, repo, None, on.then(|| Timestamp::now().as_second()));
     let parts = watch.report.map(|report| report.parts());
     let said = |line: &String| json!({"agent": "supervisor", "line": line_of(line, LINE), "cost_usd": null});
     let sessions: Vec<Value> = parts.iter().flatten().map(said).collect();
-    let line = if parts.is_some() { "It reported." } else { "No report yet." };
+    let reported = if parts.is_some() { "It reported." } else { "No report yet." };
+    let line = format!("{reported} {}", spent.sentence());
     let started = time(watch.started);
     let one = json!({
         "constellation": "supervisor", "started": started, "ended": ended.map(time),
         // One that was killed noted no end, and nobody knows when it stopped.
-        "outcome": if on { "running" } else if ended.is_some() { "ok" } else { "failed" }, "line": line, "cost_usd": null, "sessions": sessions,
+        "outcome": if on { "running" } else if ended.is_some() { "ok" } else { "failed" }, "line": line, "cost_usd": spent.whole().map(runs::cents), "sessions": sessions,
     });
     Ok(Some((on, started, one)))
 }
