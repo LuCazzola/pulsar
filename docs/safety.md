@@ -190,8 +190,8 @@ What is not covered:
 | One fixed refusal | Each request without a session. It does not name pulsar, and the start page does not either. |
 | Limits | Many requests or open connections. The oldest request that is not whole goes first, so your own gets in. |
 | The owner's command | An agent session that types `pulsar open`. |
-| No secret in an answer | A tab that is looked at later. The screen Phones gets no token, no secret of the page and no 12 characters. It gets the drawing of the code, which the browser's own 12 characters open. |
-| A yes for what was shown | A yes to a plan with another number, to settings that the app did not show or that you did not open, and to settings that were merged since. A folder that is no repository or is one of pulsar's own. |
+| No secret in an answer | A tab that is looked at later. The screen Phones gets no token, no secret of the page, no code of another computer and no 12 characters. It gets the drawing of the code, which the browser's own 12 characters open. |
+| A yes for what was shown | A yes to a plan with another number, to settings that the app did not show or that you did not open, and to settings that were merged since. A yes for another private repository than the one that the screen showed. A folder that is no repository or is one of pulsar's own. |
 | A clone from the list | A clone of a repository that the last list from GitHub did not offer, and a name with a path, an option or an address in it. A folder that is there already, also a link, and one that leads into pulsar's own files. |
 | A search that only reads | A program that the git settings of a found project name. The search asks git for the address of `origin` alone, and follows no link. |
 | The accounts and the version | A request with another act, or with one key more. An account is one that the screen offered, so the app takes no path. An agent's session changes no account, ends no wait and changes no version. An update installs only a release with the owner's seal, and no older one. No answer holds a part of a login file. |
@@ -202,8 +202,8 @@ What is not covered:
 
 What it does not cover:
 
-- **A program that runs as you**, outside every box, can read the file with the code. Through the app it can link a repository, accept its settings and take one off. It can move one to another account, end a wait, update pulsar and go back a version, and do what `pulsar place` does.
-- **The browser of this computer** holds the token that you paste, and makes the 12 characters. An extension that reads your pages reads both.
+- **A program that runs as you**, outside every box, can read the file with the code. Through the app it can link a repository, accept its settings and take one off. It can set the phone page up, and put a repository on it or take it off. It can move one to another account, end a wait, update pulsar and go back a version, and do what `pulsar place` does.
+- **The browser of this computer** holds the token that you paste, and the code of another computer that you type. It makes the 12 characters. An extension that reads your pages reads all three.
 - **A box that shares the network**, such as the setup of a repository or a job at a place with `network = true`, can connect. It gets what each stranger gets.
 - **A box that sends requests without end** can slow your tab. It cannot get a session.
 - **A project whose `[sandbox] deny_read` leaves your home folder open.** Its sessions can read the file with the code while it is there, for 60 seconds at most. The app's own folder stays hidden. A code gets a session only for one who reaches the port.
@@ -366,7 +366,7 @@ What the page says under your name on GitHub calls nobody. Each `@name` and each
 
 1. Delete the device's token on [GitHub](https://github.com/settings/personal-access-tokens). Now it reaches the state repository no more. `pulsar page --devices` shows its nickname: the token is `pulsar-page-<nickname>`.
 2. On one computer, run `pulsar page --new-secret` in a terminal, and scan the new code on each device that you still have. From now on, no old device and no old request does anything there. `pulsar page --lock-out <nickname>` does the same for one device of the list, after your yes, and takes it off the list. It signs no other device in.
-3. On each other computer, once it says in `pulsar status` that the secret changed, run `pulsar page`, and type the code that `pulsar page --code` shows on the first one. Until a computer has read the note of the change, it still takes the old secret, so look there too.
+3. On each other computer, once it says in `pulsar status` that the secret changed, run `pulsar page`, or press "Type the code" on the screen Phones of the local app. Give it the code that `pulsar page --code` shows on the first one. Until a computer has read the note of the change, it still takes the old secret, so look there too.
 4. Look through "Last requests" under "Work", and undo each one that is not yours.
 
 ## If somebody steals the app's key

@@ -18,11 +18,11 @@ use serde_json::Value;
 
 /// The app of a computer, with a session.
 pub(crate) struct App {
-    port: u16,
-    session: String,
+    pub(crate) port: u16,
+    pub(crate) session: String,
 }
 
-fn request(port: u16, method: &str, address: &str, headers: &str) -> String {
+pub(crate) fn request(port: u16, method: &str, address: &str, headers: &str) -> String {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("the app listens");
     stream.set_read_timeout(Some(Duration::from_secs(120))).expect("a time");
     write!(stream, "{method} {address} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{headers}\r\n").expect("the app takes it");
@@ -66,7 +66,7 @@ fn encoded(word: &str) -> String {
 }
 
 impl App {
-    fn ask(&self, method: &str, address: &str, words: &[(&str, &str)]) -> Value {
+    pub(crate) fn ask(&self, method: &str, address: &str, words: &[(&str, &str)]) -> Value {
         let mut headers = format!("X-Session: {}\r\n", self.session);
         for (name, word) in words {
             headers.push_str(&format!("X-{name}: {}\r\n", encoded(word)));
@@ -94,7 +94,7 @@ impl App {
     }
 
     /// Link the folder, say yes to each question, and give the kinds of the questions and the last progress.
-    fn link(&self, folder: &str) -> (Vec<String>, Value) {
+    pub(crate) fn link(&self, folder: &str) -> (Vec<String>, Value) {
         assert_eq!(self.post("/link/start", &[("folder", folder)]).get("fault"), None);
         let mut asked = Vec::new();
         loop {

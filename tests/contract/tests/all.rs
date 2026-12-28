@@ -6,6 +6,7 @@
 mod account;
 mod alarms;
 mod app_accounts;
+mod app_phones;
 mod app_places;
 mod app_pulsar;
 mod app_repositories;
