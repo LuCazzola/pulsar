@@ -239,6 +239,119 @@ impl Watch {
     }
 }
 
+/// The most signs of an advice, which can hold a change as a text.
+pub const ADVICE: usize = 2000;
+/// The most signs of a reply to a message of the person.
+pub const REPLY: usize = 600;
+/// How many advices and messages are kept: the last ones.
+const KEPT: usize = 200;
+
+/// What it advised under one question.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Advice {
+    pub task: u64,
+    /// The sum of the words of the question that it advised on. New words take new advice.
+    pub sum: String,
+    pub text: String,
+    /// When, as GitHub writes a time.
+    pub when: String,
+    /// A random word that the comment holds too, noted before it is posted: a cut finds the comment by it.
+    pub id: String,
+    /// GitHub's id of the comment, to take the words away there. None until the runner heard it.
+    pub comment: Option<u64>,
+    /// The person took it back. It stays here, so that the question gets no second advice.
+    #[serde(default)]
+    pub back: bool,
+}
+
+/// What the person wrote to it, and what it replied.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Message {
+    pub id: u64,
+    pub text: String,
+    pub when: String,
+    #[serde(default)]
+    pub reply: Option<String>,
+}
+
+/// What it said to the person and heard from them. It stays over the times for which it is switched on.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Said {
+    #[serde(default)]
+    pub advice: Vec<Advice>,
+    #[serde(default)]
+    pub messages: Vec<Message>,
+}
+
+impl Said {
+    pub fn of(computer: &Computer, repo: &str) -> Result<Said> {
+        let file = path(computer, repo, "said.json");
+        let Some(text) = files::text(&file)? else { return Ok(Said::default()) };
+        serde_json::from_str(&text).map_err(|error| Fault::at(&file, format!("is damaged: {error}")))
+    }
+
+    /// Read it, work on it and keep it, with nobody else at it: the runner of the supervisor and the page's requests are
+    /// two programs.
+    pub fn change<T>(computer: &Computer, repo: &str, work: impl FnOnce(&mut Said) -> Result<T>) -> Result<T> {
+        let _alone = files::lock(computer, &format!("supervisor-said-{repo}.lock"), true)?;
+        let mut said = Said::of(computer, repo)?;
+        let done = work(&mut said)?;
+        said.keep(computer, repo)?;
+        Ok(done)
+    }
+
+    /// Write it now. Only for work inside `change`, which has to keep something before it goes on: it holds the lock.
+    pub fn keep(&mut self, computer: &Computer, repo: &str) -> Result<()> {
+        self.advice.drain(..self.advice.len().saturating_sub(KEPT));
+        self.messages.drain(..self.messages.len().saturating_sub(KEPT));
+        let text = serde_json::to_string(self).map_err(|error| Fault::new(format!("what the supervisor said: {error}")))?;
+        files::write_whole(&path(computer, repo, "said.json"), &format!("{text}\n"))
+    }
+
+    /// The advice on these words of the question of a task, taken back or not.
+    pub fn advice_on(&self, task: u64, sum: &str) -> Option<&Advice> {
+        self.advice.iter().find(|one| one.task == task && one.sum == sum)
+    }
+
+    /// The messages of the person that have no reply yet.
+    pub fn unanswered(&self) -> impl Iterator<Item = &Message> {
+        self.messages.iter().filter(|one| one.reply.is_none())
+    }
+
+    /// Keep a message of the person, under the next number.
+    pub fn tell(&mut self, text: &str, when: String) -> Result<u64> {
+        if self.unanswered().count() >= 10 {
+            return fail("10 messages wait for a reply already: wait for one");
+        }
+        let id = self.messages.last().map_or(0, |last| last.id) + 1;
+        self.messages.push(Message { id, text: text.into(), when, reply: None });
+        Ok(id)
+    }
+
+    /// Answer a message once.
+    pub fn reply(&mut self, id: u64, text: &str) -> Result<()> {
+        let Some(message) = self.messages.iter_mut().find(|one| one.id == id) else {
+            return fail(format!("there is no message {id} of the person: `pulsar supervise look` lists those that wait"));
+        };
+        if message.reply.is_some() {
+            return fail(format!("message {id} has its reply already"));
+        }
+        message.reply = Some(text.into());
+        Ok(())
+    }
+}
+
+/// Whether a text holds a sign that a person does not see, or that turns the direction of the words around it.
+pub fn has_unseen_signs(text: &str) -> bool {
+    text.chars().any(|sign| {
+        (sign.is_control() && sign != '\n' && sign != '\t')
+            || matches!(sign,
+                '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}'
+                | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}'
+                | '\u{ffa0}' | '\u{fff0}'..='\u{fffb}' | '\u{e0000}'..='\u{e0fff}')
+    })
+}
+
 /// The lock of this computer that the program holds while it runs the supervisor.
 pub fn lock_name(repo: &str) -> String {
     format!("supervisor-{repo}.lock")

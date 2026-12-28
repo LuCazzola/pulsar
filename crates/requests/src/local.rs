@@ -70,7 +70,8 @@ fn needs_github(act: &Act) -> bool {
         | Act::MilestoneDue { .. }
         | Act::MilestoneWay { .. }
         | Act::TakeBack { .. }
-        | Act::TalkCreate { .. } => true,
+        | Act::TalkCreate { .. }
+        | Act::AdviceBack { .. } => true,
         Act::Restless { prefer, .. } | Act::Another { prefer, .. } => matches!(prefer, Prefer::Milestone(_)),
         Act::Pause
         | Act::Resume
@@ -80,6 +81,7 @@ fn needs_github(act: &Act) -> bool {
         | Act::StopRound { .. }
         | Act::StopUndo { .. }
         | Act::Messages { .. }
+        | Act::WriteToWatch { .. }
         | Act::CopyStop { .. }
         | Act::ConstellationAdd { .. }
         | Act::ConstellationAgents { .. }
