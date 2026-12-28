@@ -9,9 +9,11 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use base::messages::Messages;
 use base::text::{cut, pattern, plain_line, slug};
 use base::{Fault, Result, fail, pause, routines, runs};
 use github::Asks;
+use github::ask::MESSAGES;
 use github::asking::{ANSWERS, runner};
 use github::data::Issue;
 use guard::note::Role;
@@ -233,6 +235,9 @@ impl<'a> Desk<'a> {
         if let Request::Goes {} = request {
             return self.goes();
         }
+        if let Request::Calls {} = request {
+            return self.calls();
+        }
         let challenges = matches!(request, Request::Challenge { .. });
         if (self.can == Role::Challenge) != challenges && !request.is_for_all() {
             return fail(if challenges {
@@ -262,7 +267,14 @@ impl<'a> Desk<'a> {
             Request::Job(words) => self.job(&now, &words),
             Request::Jobs { act, id } => self.jobs(&act, &id),
             Request::Goes {} => self.goes(),
+            Request::Calls {} => self.calls(),
         }
+    }
+
+    /// [`MESSAGES`] or "".
+    fn calls(&self) -> Result<String> {
+        let messages = Messages::of(self.project.computer, self.project.routine.repo())?;
+        Ok(if messages.on { MESSAGES.into() } else { String::new() })
     }
 
     /// "paused", "stops" or "": what a loop asks before each of its tries. A stop is planned for the run of a whole

@@ -76,6 +76,8 @@ export function read(raw, repo) {
     agents: rows(ready.agents, a => ({id: str(a.id), name: str(a.name) || str(a.id), ready: a.ready === true, why_not: str(a.why_not),
       models: rows(a.models, m => ({id: str(m.id), name: str(m.name) || str(m.id)})), efforts: strs(a.efforts)})),
     computer: str(list(raw.computers, obj).find(c => c.serves === true)?.name, 60),
+    // A computer from before 0.4.1 has no switch for messages.
+    messages: some(raw.messages) ? {on: raw.messages.on === true, quiet: str(raw.messages.quiet, 11)} : null,
     troubles: rows(raw.troubles, t => ({text: str(t.text), since: str(t.since), news: str(t.news, 90)})).filter(t => t.text),
     asks: rows(raw.asks, ask).filter(a => a.id),
     constellations: rows(raw.constellations, c => {
@@ -138,7 +140,7 @@ export function join(parts, now = Date.now()) {
   // A pause or a limit is one computer's own: another one that goes on tells more.
   const mine = g => g && ['paused', 'limit'].includes(g.cause);
   const goal = mine(top.goal) ? newest.find(p => all.includes(p) && p.state.goal && !mine(p.state.goal))?.state.goal ?? top.goal : top.goal;
-  return {...top, goal, week: weeks(top.week, all.map(p => p.state.week)), asks, at: newest[0].at, computers: all.map(p => ({at: p.at, name: p.state.computer || 'A computer', written: p.state.written, runner: p.state.runner, paused: p.state.paused, waits_until: p.state.waits_until, agents: p.state.agents, crew: p.state.crew, removed: p.state.removed})),
+  return {...top, goal, week: weeks(top.week, all.map(p => p.state.week)), asks, at: newest[0].at, computers: all.map(p => ({at: p.at, name: p.state.computer || 'A computer', written: p.state.written, runner: p.state.runner, paused: p.state.paused, waits_until: p.state.waits_until, messages: p.state.messages, agents: p.state.agents, crew: p.state.crew, removed: p.state.removed})),
     paused: all.every(p => p.state.paused), constellations: many('constellations'), troubles: many('troubles'), talks: many('talks'), results: many('results'), jobs: many('jobs'), places: many('places'),
     runs: many('runs').sort((a, b) => a.started < b.started ? 1 : -1),
     report: many('report').map(r => ({...r, items: r.items.filter(i => !seen.has(i.id) && seen.add(i.id)).map(i => ({...i, at: r.at}))}))};
@@ -221,6 +223,7 @@ export function ahead(state, waiting) {
     const b = p.body, c = s.constellations.find(x => x.id === b.constellation && x.at === p.at), here = s.computers.find(x => x.at === p.at), t = s.talks.find(x => x.id === b.talk), j = s.jobs.find(x => x.id === b.job && x.at === p.at);
     if (p.phase === 'failed') continue;
     if ((b.do === 'pause' || b.do === 'resume') && here && !['unsent', 'silent'].includes(p.phase)) here.asked = b.do;  // `paused` stays what the computer says
+    if (b.do === 'messages' && here) here.messages = {on: b.on, quiet: b.quiet};
     if (b.do === 'answer') s.asks = s.asks.filter(a => a.id !== b.ask);
     if (b.do === 'rank') s.milestones = b.order.flatMap((group, i) => group.map(n => s.milestones.find(m => m.number === n)).filter(Boolean).map(m => ({...m, rank: i + 1})))
       .concat(s.milestones.filter(m => !b.order.flat().includes(m.number)));

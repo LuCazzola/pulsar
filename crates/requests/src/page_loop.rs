@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use base::messages::Messages;
 use base::repository::Clone as Cached;
 use base::text::json;
 use base::{Computer, Fault, Result, computer, fail, files, pause, routines, trouble};
@@ -22,6 +23,9 @@ use crate::{Desk, Offer, planner_soon};
 /// Between two looks while somebody waits, in seconds.
 const TALK_SECONDS: f64 = 5.0;
 
+/// Between two looks for a message to the person.
+const TELL_EVERY: Duration = Duration::from_secs(50);
+
 /// For how long a look stays for a planner that does not start: a pause or a budget can hold it for longer than a process
 /// should wait. The answer keeps waiting, and a later look starts its planner.
 const PLANNER_STAYS: Duration = Duration::from_secs(3600);
@@ -31,7 +35,7 @@ const PLANNER_STAYS: Duration = Duration::from_secs(3600);
 pub fn page_look(computer: &Arc<Computer>) -> Result<()> {
     let mut setup = read_setup(computer)?;
     let shown = |setup: &Option<Setup>| setup.as_ref().map_or_else(Vec::new, Setup::repos);
-    if shown(&setup).is_empty() && apart_from(computer, &shown(&setup)).is_empty() {
+    if shown(&setup).is_empty() && apart_from(computer, &shown(&setup)).is_empty() && messaged(computer).is_empty() {
         return Ok(());
     }
     let Some(alone) = PageLock::hold(computer, false)? else { return Ok(()) };
@@ -40,7 +44,15 @@ pub fn page_look(computer: &Arc<Computer>) -> Result<()> {
     let mut tended = Tended { computer: Arc::clone(computer), alone: &alone, turns: Turns::default() };
     let mut page = None;
     let stays = Instant::now();
+    let mut told: Option<Instant> = None;
     loop {
+        if told.is_none_or(|last| last.elapsed() >= TELL_EVERY) {
+            told = Some(Instant::now());
+            for repo in messaged(computer) {
+                let sent = page::messages::tend(computer, &repo);
+                tended.apart(&repo, "messages", "The message to your phone did not go", sent);
+            }
+        }
         // First the repositories with no phone page: GitHub holds none of this up.
         let mut here = false;
         for repo in apart_from(computer, &shown(&setup)) {
@@ -85,11 +97,23 @@ pub fn page_look(computer: &Arc<Computer>) -> Result<()> {
     }
 }
 
-/// The linked repositories that the phone page does not show, and in which something waits for this computer.
-fn apart_from(computer: &Computer, shown: &[String]) -> Vec<String> {
+/// The linked repositories whose switch for messages is on.
+fn messaged(computer: &Computer) -> Vec<String> {
+    let mut repos = linked(computer);
+    repos.retain(|repo| Messages::of(computer, repo).is_ok_and(|messages| messages.on));
+    repos
+}
+
+fn linked(computer: &Computer) -> Vec<String> {
     let mut repos: Vec<String> = routines::all(computer).iter().map(|routine| routine.repo().to_string()).collect();
     repos.sort();
     repos.dedup();
+    repos
+}
+
+/// The linked repositories that the phone page does not show, and in which something waits for this computer.
+fn apart_from(computer: &Computer, shown: &[String]) -> Vec<String> {
+    let mut repos = linked(computer);
     repos.retain(|repo| !shown.contains(repo) && waits(computer, repo));
     repos
 }
