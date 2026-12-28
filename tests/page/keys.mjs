@@ -4,12 +4,17 @@ import assert from 'node:assert/strict';
 // What the Tab key can reach now, in the order of the document.
 const CONTROLS = `[...document.querySelectorAll('button, a[href], input, select, textarea, summary, [tabindex]:not([tabindex="-1"])')]
   .filter(e => !e.disabled && e.checkVisibility({visibilityProperty: true}))`;
-// Parts with a control that do not stand after the part before them: neither below it nor at its right.
+// Parts with a control that do not stand after the part before them: neither below it nor at its right. In a chart, the
+// parts are stars and their names, which overlap: there the middle of the next one is further to the right, or lower.
 const ORDER = `[document.body, ...document.body.querySelectorAll('*')].flatMap(parent => {
   const parts = [...parent.children].filter(part => C.some(c => part.contains(c))).map(part => [part, part.getBoundingClientRect()]).filter(([, r]) => r.width && r.height);
-  return parts.slice(1).filter(([, b], i) => b.top < parts[i][1].bottom - 1 && b.left < parts[i][1].right - 1).map(([part]) => part.outerHTML.slice(0, 120));
+  const back = (a, b, part) => part.ownerSVGElement ? b.left + b.width / 2 <= a.left + a.width / 2 + 1 && b.top + b.height / 2 <= a.top + a.height / 2 + 1
+    : b.top < a.bottom - 1 && b.left < a.right - 1;
+  return parts.slice(1).filter(([part, b], i) => back(parts[i][1], b, part)).map(([part]) => part.outerHTML.slice(0, 120));
 })`;
-const MARKED = `(s => s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) >= 2)(getComputedStyle(document.activeElement))`;
+// An outline, or in a chart a line around the star.
+const MARKED = `(e => (s => s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) >= 2)(getComputedStyle(e))
+  || [...e.querySelectorAll('.halo, .box')].some(x => (s => s.stroke !== 'none' && parseFloat(s.strokeWidth) >= 2)(getComputedStyle(x))))(document.activeElement)`;
 
 export async function key(page, name, number, {text, shift} = {}) {
   for (const type of ['keyDown', 'keyUp']) {
@@ -21,7 +26,7 @@ export async function key(page, name, number, {text, shift} = {}) {
 export async function walk(page, at) {
   const count = await page.js(`(window.C = ${CONTROLS}).length`);
   const all = Array.from({length: count}, (_, number) => number);
-  assert.deepEqual(await page.js(ORDER), [], `seen in another order than the Tab key takes: ${at}`);
+  const order = await page.js(ORDER);
   const unmarked = new Set();
   const go = async (shift, last) => {
     const stops = [await page.js(`C.indexOf(document.activeElement)`)];
@@ -35,9 +40,10 @@ export async function walk(page, at) {
     return stops;
   };
   await page.js(`C[0].focus()`);
-  assert.deepEqual(await go(false, count - 1), all, `the Tab key: ${at}`);
-  assert.deepEqual(await go(true, 0), all.toReversed(), `Shift+Tab: ${at}`);
-  assert.deepEqual([...unmarked], [], `no visible mark on the control with the focus: ${at}`);
+  const forth = await go(false, count - 1), back = await go(true, 0);
+  // All at once: one run of the CI then says all that is wrong.
+  assert.deepEqual({order, forth, back, unmarked: [...unmarked]}, {order: [], forth: all, back: all.toReversed(), unmarked: []},
+    `the order as seen, Tab, Shift+Tab and the visible mark: ${at}`);
 }
 
 // Chrome's own tree of names, as a screen reader gets it.

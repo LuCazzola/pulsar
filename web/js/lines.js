@@ -55,20 +55,28 @@ function layout(c, W) {
 function fork(c, width, label, chosen, pick, say) {
   const W = Math.min(900, Math.max(320, width - 24)), {H, first, lines, side, room} = layout(c, W), now = running(c), on = c.running || c.copies?.length || c.on && !c.by_hand;
   const star = (id, at, more) => { const a = c.agents.find(x => x.id === id); return a && agent(c, a, at, {label, chosen, pick, ...more}); };
+  const tone = l => {
+    const {empty, words} = say(l), live = now === l, bright = live || on && !now && !empty;
+    return {words, live, bright, hue: live ? AMBER : bright ? BLUE : GREY};
+  };
   return h('svg', {viewBox: `-12 -4 ${W + 24} ${H + 4}`, role: 'group', 'aria-label': `Agents of ${proper(c.id)}`}, dust(W, H),
     first.length > 1 && h('path', {d: path(first), fill: 'none', stroke: on ? BLUE : GREY, 'stroke-width': 1.5}),
+    // All ways under all stars. Then the fork, and after it the lines: the Tab key goes through them in that order.
     c.lines.map((l, i) => {
-      const {box: [x, y, w], way, at, gate} = lines[i], {empty, words} = say(l), live = now === l, bright = live || on && !now && !empty;
-      const hue = live ? AMBER : bright ? BLUE : GREY, d = `${way}${way ? 'L' : 'M'}${gate.join(' ')}L${at.map(p => p.join(' ')).join('L')}`, open = chosen === place(l), go = () => pick(place(l));
-      return h('g', {key: l.id},
+      const {way, at, gate} = lines[i], {live, bright, hue} = tone(l), d = `${way}${way ? 'L' : 'M'}${gate.join(' ')}L${at.map(p => p.join(' ')).join('L')}`;
+      return h('g', {key: `way ${l.id}`},
         h('path', {d, fill: 'none', stroke: hue, 'stroke-width': live ? 2.5 : 1.5, 'stroke-dasharray': bright ? null : '2 6'}),
-        live && way && h('path', {class: 'comet', d, pathLength: 100}),
-        h('g', {tabindex: 0, role: 'button', 'aria-expanded': String(open), 'aria-label': `Line ${cap(l.id)}: ${words}`, onclick: go, onkeydown: key(go)},
+        live && way && h('path', {class: 'comet', d, pathLength: 100}));
+    }),
+    c.first.map((id, i) => star(id, first[i], {lit: on, side: 'above', room: 20, fork: i === first.length - 1})),
+    c.lines.map((l, i) => {
+      const {box: [x, y, w], at} = lines[i], {words, live, bright, hue} = tone(l), open = chosen === place(l), go = () => pick(place(l));
+      return h('g', {key: l.id},
+        h('g', {tabindex: 0, role: 'button', 'aria-expanded': String(open), 'aria-label': `Line ${cap(l.id)} of ${proper(c.id)}: ${words}`, onclick: go, onkeydown: key(go)},
           h('rect', {class: 'halo', x, y, width: w, height: PILL, rx: 14, fill: live ? '#3a2c22' : '#161c44', stroke: open ? WHITE : hue, 'stroke-width': live || open ? 2 : 1.2}),
           text(x + w / 2, y + 20, 15, WHITE, cut(cap(l.id), Math.floor(w / 9)), 1), text(x + w / 2, y + 38, 13, live ? AMBER : PALE, cut(words, Math.floor(w / 6.6)))),
         l.agents.map((id, k) => star(id, at[k], {lit: bright, side, room})));
-    }),
-    c.first.map((id, i) => star(id, first[i], {lit: on, side: 'above', room: 20, fork: i === first.length - 1})));
+    }));
 }
 
 // The map of any constellation. Without lines it is the one it always was.
