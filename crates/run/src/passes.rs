@@ -816,7 +816,7 @@ fn only_held_waits(computer: &Computer, step: &Routine) -> bool {
             if review == "success" && checks != Checks::Failure || review == "failure" {
                 continue;
             }
-            if order::held_change(&gh, &policy, &pull)?.is_empty() {
+            if order::held_change(&gh, &policy, pull)?.is_empty() {
                 return Ok(false);
             }
             held = true;
