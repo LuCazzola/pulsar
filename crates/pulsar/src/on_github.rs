@@ -40,6 +40,27 @@ pub enum Supervise {
         #[arg(long)]
         text: String,
     },
+    /// Send a team to one task: a squad, or agents by name
+    Send {
+        task: u64,
+        #[arg(long, default_value = "", conflicts_with = "team", required_unless_present = "team")]
+        squad: String,
+        /// In place of a squad: agents of this repository
+        #[arg(long, value_name = "AGENTS", value_delimiter = ',', allow_hyphen_values = true)]
+        team: Vec<String>,
+        /// Why, on one line
+        #[arg(long)]
+        why: String,
+        /// What is done at the end, on one line
+        #[arg(long)]
+        done: String,
+        #[arg(long)]
+        hours: u32,
+    },
+    /// End a team that you sent, at its next safe point
+    CallBack { id: u64 },
+    /// Start a squad again whose reason to stop is gone
+    Start { squad: String },
     /// Tell the person, once for each time
     Report {
         #[arg(long)]
@@ -65,6 +86,11 @@ fn supervise(computer: &Computer, act: Supervise) -> Result<()> {
     let (what, given) = match act {
         Supervise::Look => ("look", json!({})),
         Supervise::Note { text } => ("note", json!({"text": text})),
+        Supervise::Send { task, squad, team, why, done, hours } => {
+            ("send", json!({"task": task, "squad": squad, "agents": team, "why": why, "done": done, "hours": hours}))
+        }
+        Supervise::CallBack { id } => ("call-back", json!({"id": id})),
+        Supervise::Start { squad } => ("start", json!({"squad": squad})),
         Supervise::Report { decided, waiting, wrong } => ("report", json!({"decided": decided, "waiting": waiting, "wrong": wrong})),
         Supervise::Wait => {
             let every = wait_every(variable("PULSAR_LOOK").as_deref());

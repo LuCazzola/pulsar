@@ -48,6 +48,86 @@ pub struct Watch {
     /// The sum of what it saw last, and whether that was a pause.
     #[serde(default)]
     pub seen: String,
+    /// When it did each act that changes something, in seconds since 1970: [`ACTS_AN_HOUR`] counts them.
+    #[serde(default)]
+    pub acts: Vec<i64>,
+}
+
+/// How many acts that change something a supervisor does in one hour. One more ends its time.
+pub const ACTS_AN_HOUR: usize = 12;
+/// How long a team that was sent has to say that it runs, in seconds. One that never does counts no more.
+pub const STARTS_WITHIN: i64 = 120;
+/// How many sent teams are kept: the last ones.
+const KEPT: usize = 40;
+
+/// A team that a supervisor sent to a task.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Team {
+    pub id: u64,
+    pub task: u64,
+    /// The squad, or the names of the agents.
+    pub who: String,
+    /// One line each: why, and what is done at the end.
+    pub why: String,
+    pub done: String,
+    pub hours: u32,
+    /// The start of the time of the supervisor that sent it.
+    pub watch: i64,
+    pub sent: i64,
+    /// The id of its run, and when that began. Empty until it says that it runs.
+    #[serde(default)]
+    pub run: String,
+    #[serde(default)]
+    pub since: String,
+    #[serde(default)]
+    pub called_back: bool,
+    /// The one line of its end, with what it cost.
+    #[serde(default)]
+    pub ended: Option<String>,
+}
+
+impl Team {
+    /// Its one line in the report: its task, why it was sent, and its end with the cost.
+    pub fn line(&self) -> String {
+        let end = self.ended.as_deref().unwrap_or("it goes on");
+        format!("team {} for #{}: {} (done when: {}). {end}", self.id, self.task, self.why, self.done)
+    }
+}
+
+/// What the runner keeps of the acts of supervisors. It outlasts each time: a team goes on when its supervisor ends.
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub struct Sent {
+    #[serde(default)]
+    pub teams: Vec<Team>,
+    /// Each start of a squad that was done, so that none is done twice.
+    #[serde(default)]
+    pub started: Vec<String>,
+}
+
+impl Sent {
+    pub fn of(computer: &Computer, repo: &str) -> Result<Sent> {
+        let file = path(computer, repo, "teams.json");
+        let Some(text) = files::text(&file)? else { return Ok(Sent::default()) };
+        serde_json::from_str(&text).map_err(|error| Fault::at(&file, format!("is damaged: {error}")))
+    }
+
+    /// Read, change and write it, while no other process does.
+    pub fn change<T>(computer: &Computer, repo: &str, with: impl FnOnce(&mut Sent) -> Result<T>) -> Result<T> {
+        let _alone = files::lock(computer, &format!("supervisor-teams-{repo}.lock"), true)?;
+        let mut sent = Sent::of(computer, repo)?;
+        let out = with(&mut sent)?;
+        let over = sent.teams.len().saturating_sub(KEPT);
+        sent.teams.drain(..over);
+        let over = sent.started.len().saturating_sub(KEPT);
+        sent.started.drain(..over);
+        let text = serde_json::to_string(&sent).map_err(|error| Fault::new(format!("the teams of the supervisor: {error}")))?;
+        files::write_whole(&path(computer, repo, "teams.json"), &format!("{text}\n"))?;
+        Ok(out)
+    }
+
+    pub fn team(&mut self, id: u64) -> Option<&mut Team> {
+        self.teams.iter_mut().find(|team| team.id == id)
+    }
 }
 
 fn path(computer: &Computer, repo: &str, ending: &str) -> PathBuf {
@@ -82,7 +162,7 @@ impl Watch {
     /// Switch it on until `ends`. What the time before noted is over.
     pub fn begin(computer: &Computer, repo: &str, started: i64, ends: i64) -> Result<Watch> {
         files::remove(&path(computer, repo, "off"))?;
-        let watch = Watch { started, ends, ended: None, notes: Vec::new(), report: None, seen: String::new() };
+        let watch = Watch { started, ends, ended: None, notes: Vec::new(), report: None, seen: String::new(), acts: Vec::new() };
         watch.keep(computer, repo)?;
         Ok(watch)
     }

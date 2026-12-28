@@ -143,7 +143,7 @@ A command for you is in the app, or stays in the terminal.
 | `pulsar board` | Terminal only, for now: the app has no screen of the whole repository. |
 | `pulsar handover` | Terminal only, for now: the app shows neither which squad holds a task nor which one is stuck. |
 | `pulsar supervisor` | Terminal only, for now: the app gets the switch with the list of the acts. |
-| `pulsar supervise` | A supervisor session uses it. A person does not. |
+| `pulsar supervise` | A supervisor session uses it. A person does not. Its teams stop as each run does. |
 | `pulsar runs` | Terminal only: GitHub shows the same in your browser. |
 | `pulsar record` | Terminal only: for an agent session. |
 | `pulsar unblock` | Terminal only: pulsar runs it by itself. |

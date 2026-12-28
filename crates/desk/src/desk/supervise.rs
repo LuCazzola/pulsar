@@ -1,8 +1,9 @@
-//! The acts of a supervisor: `look`, `wait`, `note` and `report`. The runner takes these from it and nothing else, so a
-//! request that is new to pulsar is refused by itself. Its token writes nothing on GitHub, and no act here does either.
+//! The acts of a supervisor: `look`, `wait`, `note` and `report`, and `send`, `call-back` and `start`, which the runner
+//! does through [`Teams`]. The runner takes these from it and nothing else, so a request that is new to pulsar is refused
+//! by itself. Its token writes nothing on GitHub.
 use std::collections::BTreeMap;
 
-use base::supervisor::{self, PART, Report, Watch};
+use base::supervisor::{self, ACTS_AN_HOUR, PART, Report, Watch};
 use base::{Result, fail, pause, routines, runs};
 use github::board::{self, Board};
 use github::labels::Labels;
@@ -13,9 +14,58 @@ use serde_json::{Value, json};
 use super::{Desk, no};
 use crate::request::Request;
 
+/// What a supervisor asks for: a team for one task.
+pub struct Order {
+    pub task: u64,
+    /// The squad, or empty for a team of `agents`.
+    pub squad: String,
+    pub agents: Vec<String>,
+    pub why: String,
+    pub done: String,
+    pub hours: u32,
+    /// The start of its own time.
+    pub watch: i64,
+}
+
+/// What starts and ends runs for a supervisor. It is the runner's part that runs constellations: it has the pause, the
+/// budget and the usage limit, which each of these passes. Each answer is one line for the session.
+pub trait Teams: std::marker::Send {
+    fn send(&self, order: &Order) -> Result<String>;
+    fn call_back(&self, id: u64) -> Result<String>;
+    fn start(&self, squad: &str) -> Result<String>;
+}
+
+/// The most hours of a team.
+const HOURS: u32 = 24;
+
+/// A name of a squad or an agent: no path, no option and one line.
+fn name(name: &str) -> Result<&str> {
+    let fits = |sign: char| sign.is_alphanumeric() || [' ', '-', '_'].contains(&sign);
+    if name.is_empty() || name.starts_with(['-', ' ']) || name.chars().count() > 60 || !name.chars().all(fits) {
+        return fail("a name of a squad or an agent has letters, digits, `-` and `_`, and begins with a letter or a digit");
+    }
+    Ok(name)
+}
+
+fn line(text: &str) -> Result<String> {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let fits = !text.is_empty() && text.chars().count() <= PART;
+    if fits { Ok(text) } else { fail(format!("--why and --done have 1 to {PART} signs each")) }
+}
+
 impl Desk<'_> {
     pub(super) fn supervises(&mut self, request: &Request) -> Result<String> {
-        if !matches!(request, Request::Look {} | Request::Wait {} | Request::Note { .. } | Request::Report { .. }) {
+        let is_an_act = matches!(
+            request,
+            Request::Look {}
+                | Request::Wait {}
+                | Request::Note { .. }
+                | Request::Report { .. }
+                | Request::Send { .. }
+                | Request::CallBack { .. }
+                | Request::Start { .. }
+        );
+        if !is_an_act {
             return fail("a supervisor session does not do this");
         }
         let (computer, repo) = (self.project.computer, self.project.routine.repo());
@@ -63,6 +113,36 @@ impl Desk<'_> {
                 watch.keep(computer, repo)?;
                 Ok("something is new: look with `pulsar supervise look`".into())
             }
+            Request::Send { task, squad, agents, why, done, hours } => {
+                guard::session::runner::decided(self.work, "supervise", 3, false).map_err(no)?;
+                match (squad.is_empty(), agents.is_empty()) {
+                    (false, true) => drop(name(squad)?),
+                    (true, false) => drop(agents.iter().map(|one| name(one)).collect::<Result<Vec<_>>>()?),
+                    _ => return fail("name a squad with `--squad`, or agents with `--team`, and not both"),
+                }
+                if !(1..=HOURS).contains(hours) {
+                    return fail(format!("--hours is 1 to {HOURS}"));
+                }
+                let order = Order {
+                    task: *task,
+                    squad: squad.clone(),
+                    agents: agents.clone(),
+                    why: line(why)?,
+                    done: line(done)?,
+                    hours: *hours,
+                    watch: watch.started,
+                };
+                self.changes(&mut watch, |teams| teams.send(&order))
+            }
+            Request::CallBack { id } => {
+                guard::session::runner::decided(self.work, "supervise", 4, false).map_err(no)?;
+                self.changes(&mut watch, |teams| teams.call_back(*id))
+            }
+            Request::Start { squad } => {
+                guard::session::runner::decided(self.work, "supervise", 5, false).map_err(no)?;
+                name(squad)?;
+                self.changes(&mut watch, |teams| teams.start(squad))
+            }
             Request::Note { text } => {
                 guard::session::runner::decided(self.work, "supervise", 1, false).map_err(no)?;
                 watch.note(text)?;
@@ -85,6 +165,22 @@ impl Desk<'_> {
             }
             _ => fail("a supervisor session does not do this"),
         }
+    }
+
+    /// An act that changes something. More of them in an hour than [`ACTS_AN_HOUR`] end the time of the supervisor.
+    fn changes(&mut self, watch: &mut Watch, act: impl FnOnce(&dyn Teams) -> Result<String>) -> Result<String> {
+        let (computer, repo) = (self.project.computer, self.project.routine.repo());
+        let Some(teams) = self.teams.as_deref() else { return fail("this runner starts no team") };
+        let now = Timestamp::now().as_second();
+        watch.acts.retain(|at| now.saturating_sub(*at) < 3600);
+        if watch.acts.len() >= ACTS_AN_HOUR {
+            supervisor::switch_off(computer, repo)?;
+            return fail(format!("{ACTS_AN_HOUR} acts in one hour are the most, so your time is over: send your report and end"));
+        }
+        let said = act(teams)?;
+        watch.acts.push(now);
+        watch.keep(computer, repo)?;
+        Ok(said)
     }
 
     /// The board of the repository, and what this computer knows of its squads. No word of a stranger is in it.

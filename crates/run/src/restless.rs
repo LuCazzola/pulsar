@@ -29,6 +29,7 @@ use crate::{after, look, preflight, stop};
 pub mod supervisor;
 mod task;
 mod team;
+pub(crate) mod teams;
 
 /// How long it waits after a failed pass, in seconds, and after each further one. A usage limit comes back with time.
 const WAITS: [u64; 3] = [300, 600, 900];
@@ -56,6 +57,8 @@ pub struct Asked {
     pub team: Vec<String>,
     /// Where there is nothing to do, or all waits for the person, wait until the time is over.
     pub stay: bool,
+    /// The number of a team that a supervisor sent, which this run is.
+    pub sent: Option<u64>,
 }
 
 /// Where the program before an update stopped in the same run.
@@ -68,6 +71,15 @@ pub struct GoingOn {
 
 /// Returns whether it ran.
 pub fn restless(computer: &Computer, asked: &Asked) -> Result<bool> {
+    let ran = run_it(computer, asked);
+    // A team that was sent says how it ended, also when it never started.
+    if let Some(number) = asked.sent {
+        teams::never_began(computer, &asked.repo, number, ran.as_ref().err())?;
+    }
+    ran
+}
+
+fn run_it(computer: &Computer, asked: &Asked) -> Result<bool> {
     let given = Given::of(asked)?;
     if let Some(number) = asked.task {
         task::is_a_number(number)?;
@@ -102,7 +114,15 @@ pub fn restless(computer: &Computer, asked: &Asked) -> Result<bool> {
     let since = since.unwrap_or_else(|| runs::time(&Zoned::now()));
     let run = Run { computer, asked, deadline: given.deadline(computer, &id)?, since, waits: waits() };
     look::prefer(computer, &id, Some((&run.preference(&routine), &asked.goal)))?;
-    let ended = run.to_its_end(routine.clone());
+    let called_back = match asked.sent {
+        Some(number) => !teams::began(computer, &asked.repo, number, &id, &run.since)?,
+        None => false,
+    };
+    let ended = if called_back {
+        Ok(End { why: "the supervisor called it back".into(), recorded: false })
+    } else {
+        run.to_its_end(routine.clone())
+    };
     look::prefer(computer, &id, None)?;
     let stop = match &ended {
         // A run for one task ends with one line that has the task, the end and the cost, whatever the last pass recorded.
@@ -117,6 +137,14 @@ pub fn restless(computer: &Computer, asked: &Asked) -> Result<bool> {
         }
         Err(fault) => Some((fault.first_line().to_string(), Outcome::Error)),
     };
+    if let Some(number) = asked.sent {
+        let line = match (&ended, asked.task) {
+            (Ok(end), Some(task)) => task::line(computer, &routine, task, &run.since, &end.why),
+            (Ok(end), None) => end.why.clone(),
+            (Err(fault), _) => fault.first_line().to_string(),
+        };
+        teams::ended(computer, &asked.repo, number, &line)?;
+    }
     running.end(&asked.repo, stop)?;
     copies::end(computer, &routine)?; // its letter is free again, and its history stays
     preflight::show_on_the_page(computer, &asked.repo);
@@ -622,6 +650,7 @@ impl Run<'_> {
         };
         new.args(self.asked.prefer.iter().map(|one| format!("--prefer={one}")));
         new.args(self.asked.stay.then_some("--stay"));
+        new.args(self.asked.sent.map(|number| format!("--sent={number}")));
         let fault = new.exec(); // it returns only when the new one did not start
         self.computer.warn(format!("{} does not start, so this program goes on: {fault}", installed.display()));
         Ok(())

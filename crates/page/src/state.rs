@@ -7,7 +7,7 @@ use base::computer::seconds_now;
 use base::messages::Messages;
 use base::repository::COLLECT;
 use base::routines::{agent_in, in_constellation, members};
-use base::supervisor::{self, Watch};
+use base::supervisor::{self, Sent, Watch};
 use base::text::{cut, json, line_of, pattern, plain_text, slug};
 use base::version::Version;
 use base::{Computer, Result, Routine, Table, claude_code, copies, files, limit, local, pause, routines, runs, tables, trouble};
@@ -431,7 +431,8 @@ fn supervised(computer: &Computer, routines: &[Routine]) -> Result<Option<(bool,
     let ended = watch.ended.filter(|_| !on);
     let parts = watch.report.map(|report| report.parts());
     let said = |line: &String| json!({"agent": "supervisor", "line": line_of(line, LINE), "cost_usd": null});
-    let sessions: Vec<Value> = parts.iter().flatten().map(said).collect();
+    let teams = Sent::of(computer, repo)?.teams.into_iter().filter(|team| team.watch == watch.started).map(|team| team.line());
+    let sessions: Vec<Value> = parts.iter().flatten().cloned().chain(teams).map(|line| said(&line)).collect();
     let line = if parts.is_some() { "It reported." } else { "No report yet." };
     let started = time(watch.started);
     let one = json!({
