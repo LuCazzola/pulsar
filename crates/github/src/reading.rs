@@ -192,7 +192,7 @@ pub fn pulls(gh: &Gh, policy: &Policy, session: Option<&Session>) -> Result<Vec<
             lines.push(format!("{number} NOT YOURS to review, another agent reviews it now"));
             continue;
         }
-        let first = order::held_branch(gh, policy, &pull.head.branch)?;
+        let first = order::held_change(gh, policy, &pull)?;
         if !first.is_empty() && policy.whose(pull) == Whose::Agent {
             lines.push(format!("{number} NOT YOURS to review, it waits: {} goes first by the person's order", order::numbers(&first)));
             continue;

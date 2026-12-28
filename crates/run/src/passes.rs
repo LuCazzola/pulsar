@@ -776,7 +776,7 @@ fn goes_to_another(computer: &Computer, step: &Routine, how: How, looked: Looked
             if free
                 && policy.is_reviewed(policy.whose(&pull))
                 && review_of(&gh, &pull.head.sha, &policy)?.0.is_empty()
-                && order::held_branch(&gh, &policy, &pull.head.branch)?.is_empty()
+                && order::held_change(&gh, &policy, &pull)?.is_empty()
             {
                 open.insert((pull.number, pull.head.sha));
             }
@@ -815,7 +815,7 @@ fn only_held_waits(computer: &Computer, step: &Routine) -> bool {
             if review == "success" && checks != Checks::Failure || review == "failure" {
                 continue;
             }
-            if order::held_branch(&gh, &policy, &pull.head.branch)?.is_empty() {
+            if order::held_change(&gh, &policy, &pull)?.is_empty() {
                 return Ok(false);
             }
             held = true;

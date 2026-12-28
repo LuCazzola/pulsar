@@ -12,8 +12,9 @@ use regex::Regex;
 use serde_json::json;
 
 use crate::Policy;
-use crate::data::{Comment, Issue};
+use crate::data::{Comment, Issue, Pull};
 use crate::labels::Labels;
+use crate::records::{blockers, ends_a_block};
 use crate::unblock::{Frees, last_word, stands_open};
 
 /// The states that a task keeps through an order, and gets back.
@@ -66,12 +67,61 @@ pub fn held_behind(github: &impl Frees, policy: &Policy, task: u64) -> Result<Ve
     Ok(held)
 }
 
-/// The same for the change on this branch, which is that of the task in its name.
-pub fn held_branch(github: &impl Frees, policy: &Policy, branch: &str) -> Result<Vec<u64>> {
-    match branch.rsplit_once("/issue-").and_then(|(_, number)| number.parse().ok()) {
-        Some(task) => held_behind(github, policy, task),
-        None => Ok(Vec::new()),
+/// The number in a branch that names an issue, such as `.../issue-5-again`, as `desk::project::issue_of` reads it.
+pub fn branch_number(branch: &str) -> Option<&str> {
+    static NAME: LazyLock<Regex> = LazyLock::new(|| pattern(r"/issue-([0-9]+)"));
+    NAME.captures(branch).and_then(|found| found.get(1)).map(|number| number.as_str())
+}
+
+/// The issues that a text closes on GitHub, in each form that GitHub reads.
+pub fn closed_by(body: &str) -> Vec<String> {
+    static NAMED: LazyLock<Regex> = LazyLock::new(|| {
+        let word = r"\b(?:fix(?:es|ed)?|close[sd]?|resolve[sd]?):?\s+";
+        pattern(&format!(r"(?i){word}(?:(?:[\w.-]+/[\w.-]+)?#|https?://github\.com/[\w.-]+/[\w.-]+/(?:issues|pull)/)([0-9]+)"))
+    });
+    NAMED.captures_iter(body).map(|found| found[1].to_string()).collect()
+}
+
+/// The tasks of a change: the one that its branch names, and each one that its text closes.
+pub fn tasks_of(pull: &Pull) -> BTreeSet<u64> {
+    let closed = closed_by(pull.body.as_deref().unwrap_or_default());
+    let named = branch_number(&pull.head.branch).map(str::to_string);
+    named.into_iter().chain(closed).filter_map(|number| number.parse().ok()).collect()
+}
+
+/// The same for an open change: what holds one of its tasks holds it.
+pub fn held_change(github: &impl Frees, policy: &Policy, pull: &Pull) -> Result<Vec<u64>> {
+    let mut held = BTreeSet::new();
+    for task in tasks_of(pull) {
+        held.extend(held_behind(github, policy, task)?);
     }
+    Ok(held.into_iter().collect())
+}
+
+/// The tasks that a task waited for also without the person's order, so an undo of the order leaves these waits. The order
+/// notes the ones from before it. The agents may name one after it.
+fn waited_without(comments: &[Comment], policy: &Policy) -> BTreeSet<u64> {
+    static NOTED: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?m)^Waited before: #(\d+)\.\r?$"));
+    let (mut ordered, mut without) = (BTreeSet::new(), BTreeSet::new());
+    for comment in comments.iter().filter(|one| policy.trusts(one.user.as_ref())) {
+        let text = comment.text();
+        if of_a_person(comment, policy) {
+            for (set, number) in lines(text) {
+                if set {
+                    ordered.insert(number);
+                } else {
+                    ordered.remove(&number);
+                    without.remove(&number);
+                }
+            }
+            without.extend(NOTED.captures_iter(text).filter_map(|found| found[1].parse::<u64>().ok()));
+        } else if ends_a_block(text) {
+            without.clear();
+        } else if let Some((Some(by), _)) = blockers(text) {
+            without.extend(by.into_iter().filter(|one| ordered.contains(one)));
+        }
+    }
+    without
 }
 
 /// `#4, #5`, for a sentence.
@@ -176,11 +226,14 @@ pub fn order(github: &impl Frees, policy: &Policy, labels: &Labels, waits_task: 
         return fail(format!("#{waits_task} waits for your answer. Answer it first. Nothing changed"));
     }
     let mut by: BTreeSet<u64> = wait.map(|wait| wait.by.into_iter().collect()).unwrap_or_default();
-    by.insert(first);
+    let waited = !by.insert(first);
     let was_line = if was.is_empty() { String::new() } else { format!(" Was: {was}.") };
     let mut body = format!("Blocked by {}.{was_line}", numbers(&by.iter().copied().collect::<Vec<_>>()));
     for one in already.iter().chain([&first]) {
         body.push_str(&format!("\nOrder: #{one} goes first."));
+    }
+    if waited {
+        body.push_str(&format!("\nWaited before: #{first}."));
     }
     // The comment holds the change already, so it comes before the label.
     github.post(&format!("/issues/{waits_task}/comments"), &json!({"body": body}))?;
@@ -191,13 +244,16 @@ pub fn order(github: &impl Frees, policy: &Policy, labels: &Labels, waits_task: 
 /// Take the order back: this one wait, and no other.
 pub fn take_back(github: &impl Frees, policy: &Policy, labels: &Labels, waits_task: u64, first: u64) -> Result<String> {
     let issue = task(github, policy, waits_task)?;
-    let mut others = put_before(&github.comments_to_believe(policy, waits_task)?, policy);
+    let comments = github.comments_to_believe(policy, waits_task)?;
+    let mut others = put_before(&comments, policy);
     if !others.remove(&first) {
         return fail(format!("you did not put #{first} before #{waits_task}. Nothing changed"));
     }
     let wait = waits(github, policy, labels, &issue)?;
     let mut body = format!("Order taken back: #{first}.");
-    let left: Vec<u64> = wait.as_ref().map(|wait| wait.by.iter().copied().filter(|one| *one != first).collect()).unwrap_or_default();
+    let stays = waited_without(&comments, policy).contains(&first);
+    let kept = |one: &u64| *one != first || stays;
+    let left: Vec<u64> = wait.as_ref().map(|wait| wait.by.iter().copied().filter(kept).collect()).unwrap_or_default();
     if let Some(wait) = wait.as_ref().filter(|_| !left.is_empty()) {
         let was = if wait.was.is_empty() { String::new() } else { format!(" Was: {}.", wait.was) };
         body.push_str(&format!("\nBlocked by {}.{was}", numbers(&left)));
@@ -207,6 +263,9 @@ pub fn take_back(github: &impl Frees, policy: &Policy, labels: &Labels, waits_ta
     }
     github.post(&format!("/issues/{waits_task}/comments"), &json!({"body": body}))?;
     let Some(wait) = wait else { return Ok(format!("#{waits_task} waits for #{first} no more")) };
+    if left.contains(&first) {
+        return Ok(format!("your order is taken back. #{waits_task} still waits for {}, as it did without the order", numbers(&left)));
+    }
     if !left.is_empty() {
         return Ok(format!("#{waits_task} waits for #{first} no more, and still for {}", numbers(&left)));
     }

@@ -147,6 +147,61 @@ fn a_held_change_is_not_reviewed_and_not_merged_and_starts_no_reviewer() {
     assert_eq!(stage.sent("PUT", "/pulls/9/merge").len(), 1);
 }
 
+/// A change is that of a task by its branch, also with a word behind the number, and by the text that closes the task.
+#[test]
+fn a_held_change_escapes_by_no_name_of_its_branch() {
+    for (number, branch) in [(9, "issue-5-again"), (5, "side")] {
+        let stage = two("in-review");
+        stage.issue(9, bot(), &["in-review"]);
+        stage.comments(9, &[]);
+        let branch = format!("agents/pulsar/builder/{branch}");
+        let sha = stage.commit(&branch, TARGET, "src/5.py", "x = 1\n");
+        let pull = Pull { number, branch: branch.clone(), sha, ..stage.work(4) };
+        ordered(&stage, "in-review");
+        stage.pulls(&[&pull]);
+        let listed = says(&stage, &["pulls"]);
+        assert!(listed.contains("it waits: #4 goes first by the person's order"), "{branch}: {listed}");
+        let says_so = stage.file(".pulsar-run/say.md", "I ran the checks: 41 tests pass.");
+        let approves = format!("pulsar verdict {number} --approve --text .pulsar-run/say.md");
+        stage.session("reviewer", vec![stage.reads(&pull.sha), says_so, refused(approves)]);
+        assert!(stage.sent("PUT", &format!("/pulls/{number}/merge")).is_empty(), "{branch}");
+    }
+}
+
+#[test]
+fn a_review_that_runs_stops_the_order_whatever_the_branch_is_called() {
+    for branch in ["issue-5", "issue-5-again", "side"] {
+        let stage = two("in-review");
+        let pull =
+            Pull { number: if branch == "side" { 5 } else { 9 }, branch: format!("agents/pulsar/builder/{branch}"), ..stage.work(5) };
+        stage.pulls(&[&pull]);
+        stage.world.lock_elsewhere(&format!("pull-{}", pull.number));
+        refuses(&stage, &["order", "5", "4"], "a session works on #5 now");
+    }
+}
+
+/// The planner made #5 wait before the person ordered the same, or names it after.
+#[test]
+fn an_undo_keeps_a_wait_that_stands_without_the_order() {
+    let planner = "Blocked by #4. Was: ready-for-agent.";
+    let stage = two("blocked");
+    stage.comments(5, &[(bot(), planner)]);
+    says(&stage, &["order", "5", "4"]);
+    let body = last(&stage, "POST", "/issues/5/comments")["body"].as_str().expect("a text").to_string();
+    assert_eq!(body, format!("{planner}\nOrder: #4 goes first.\nWaited before: #4."));
+
+    for comments in [[(bot(), planner), (owner(), body.as_str())], [(owner(), WAIT), (bot(), planner)]] {
+        let stage = two("blocked");
+        stage.comments(5, &comments);
+        let patched = stage.sent("PATCH", "/issues/5").len();
+        let said = says(&stage, &["order", "5", "4", "--undo"]);
+        assert!(said.contains("still waits for #4"), "{said}");
+        let body = last(&stage, "POST", "/issues/5/comments")["body"].as_str().expect("a text").to_string();
+        assert!(body.starts_with("Order taken back: #4.\nBlocked by #4.") && !body.contains("Order: "), "{body}");
+        assert_eq!(stage.sent("PATCH", "/issues/5").len(), patched, "the label stays");
+    }
+}
+
 /// What is approved and only waits can be held too.
 #[test]
 fn the_runner_merges_no_approved_change_that_is_held() {

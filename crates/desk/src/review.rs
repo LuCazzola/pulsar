@@ -105,7 +105,7 @@ impl Desk<'_> {
         let pull = self.reviewed(now, number, doing)?;
         let (sha, github) = (&pull.head.sha, now.hands.github());
         if now.policy.whose(&pull) == Whose::Agent {
-            let first = order::held_branch(github, &now.policy, &pull.head.branch)?;
+            let first = order::held_change(github, &now.policy, &pull)?;
             if !first.is_empty() {
                 return fail(format!(
                     "#{number} waits: {} goes first by the person's order. Take another one. Nothing was posted",
@@ -441,7 +441,7 @@ pub(crate) fn merge_one(now: &Now, number: u64) -> Result<Merging> {
     if !is_approved(github, &now.policy, sha, number, target.branch())? {
         return Ok(Merging::Left);
     }
-    let first = order::held_branch(github, &now.policy, &pull.head.branch)?;
+    let first = order::held_change(github, &now.policy, &pull)?;
     if !first.is_empty() {
         return Ok(Merging::Waits(format!("#{number} is approved and waits: {} goes first by the person's order", order::numbers(&first))));
     }

@@ -5,7 +5,7 @@ use base::{Computer, Result, fail, routines};
 use desk::{Hands, Locks, Name};
 use github::data::Pull;
 use github::labels::Labels;
-use github::order::{order as put, take_back};
+use github::order::{order as put, take_back, tasks_of};
 use github::{Gh, Policy};
 
 /// Nothing changes while a session works on the task that would wait, or reviews its change.
@@ -20,8 +20,8 @@ pub fn order(computer: &Computer, repo: &str, task: u64, first: u64, undo: bool)
 
     let pulls: Vec<Pull> = gh.all("/pulls?state=open")?;
     let of_the_task = |number: u64| {
-        let branch = |pull: &&Pull| pull.head.branch.ends_with(&format!("/issue-{task}"));
-        pulls.iter().filter(branch).any(|pull| pull.number == number)
+        let of = |pull: &&Pull| tasks_of(pull).contains(&task);
+        pulls.iter().filter(of).any(|pull| pull.number == number)
     };
     let hands = Hands::open(computer, &repo, url)?;
     for held in Locks::of(computer, &repo, "")?.held(&hands)? {
