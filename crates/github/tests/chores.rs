@@ -7,6 +7,7 @@ use github::data::{Comment, Issue};
 use github::labels::Labels;
 use github::unblock::{Frees, Unread, Waiting, release};
 use github::{Asks, Policy};
+use guard::session::Goal;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
@@ -123,6 +124,32 @@ impl Frees for Hub {
             found[key] = if key == "labels" { labels() } else { value.clone() };
         }
         Ok(found.clone())
+    }
+}
+
+/// #645: what `collect` writes is what the claim and the look at the queue take, with a closed finish line.
+#[test]
+fn what_collect_writes_is_taken_part_by_part() {
+    let text = |number: u64| {
+        let proves = "Proves: the list is sorted fast";
+        format!("## Acceptance checks\r\n\r\n## #{number}: a heading of its own\r\n\r\n{proves}\r\n")
+    };
+    let chores: Vec<Value> = [5, 6, 7]
+        .map(|number| {
+            let mut one = issue(number, APP, &["chore"]);
+            one["body"] = json!(text(number));
+            one
+        })
+        .into();
+    for count in [1, 3] {
+        let hub = Hub::of(chores[..count].to_vec());
+        assert_eq!(hub.run(false).len(), count);
+        let task = hub.open("chores").remove(0);
+        let goal = Goal { title: "First", kind: "User", login: "acme", description: "## Done when\n- the list is sorted fast" };
+        let policy = Policy::by_settings(&hub, &Table::new(), APP, 0).expect("a policy");
+        let part = |number: u64| Ok(hub.find(number));
+        let body = task["body"].as_str().expect("a text");
+        assert_eq!(goal.lacks(body, true, &Default::default(), &policy.trust, part), Ok(None), "{count} parts");
     }
 }
 

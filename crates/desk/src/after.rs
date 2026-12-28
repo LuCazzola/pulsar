@@ -14,11 +14,11 @@ use github::trust::Whose;
 use github::unblock::{Waiting, release_with};
 use github::{Asks, Policy};
 use github::{blocks, chores};
-use guard::session::Goal;
+use guard::session::{Goal, HOW_TO_ADD_A_CHORE, Lack};
 use guard::strict::{self, Chosen};
 use guard::trust::Standing;
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::commits::Commits;
 use crate::project::{Now, PREFIX, not_pushed, whole_task};
@@ -369,9 +369,18 @@ fn unqueue_unjudged(now: &Now, lines: &mut Vec<String>) -> Result<()> {
             && now.policy.standing(issue.user.as_ref()) == Some(Standing::Agents)
     });
     let constellation = constellation(now);
+    let part = |number: u64| github.get::<Value>(&format!("/issues/{number}")).map_err(|fault| fault.to_string());
     for issue in queued {
-        let Some((why, way)) = lacks(issue, &constellation) else { continue };
         let number = issue.number;
+        let (why, way) = match lacks(issue, &constellation, &now.policy, &part) {
+            Ok(Some(found)) => found,
+            Ok(None) => continue,
+            // Without an answer nothing moves: the next look asks again.
+            Err(fault) => {
+                lines.push(format!("#{number} was not judged, and stays in the queue: {}", cut(&fault, 160)));
+                continue;
+            }
+        };
         let body = format!("This task left the queue, because {why}. {way}, then queue it again.");
         // The comment comes first: a second try after a cut line finds it.
         let comments: Vec<Comment> = github.all(&format!("/issues/{number}/comments"))?;
@@ -397,36 +406,46 @@ fn goal_of(issue: &Issue) -> Option<Goal<'_>> {
     })
 }
 
-/// What a queued task of the agents lacks, and what to do, by the rules that the guard has for a claim.
-fn lacks(issue: &Issue, constellation: &Chosen) -> Option<(String, &'static str)> {
+/// What a queued task of the agents lacks, and what to do, by the rules that the guard has for a claim. Err: GitHub did not
+/// answer.
+fn lacks(
+    issue: &Issue,
+    constellation: &Chosen,
+    policy: &Policy,
+    part: impl FnMut(u64) -> std::result::Result<Value, String>,
+) -> std::result::Result<Option<(String, String)>, String> {
     let body = issue.body.as_deref().unwrap_or("").replace("\r\n", "\n");
+    let found = |why: &str, way: &str| Ok(Some((why.to_string(), way.to_string())));
     // GitHub does not tell a text that was emptied from one that was never there, and nobody can build either.
     if body.trim().is_empty() {
-        return Some(("it has no text".into(), "Write its text"));
+        return found("it has no text", "Write its text");
     }
     let goal = goal_of(issue);
-    let unread = |fault: String| (format!("the text of its milestone has a line that cannot be read: {fault}"), "Correct that line");
+    let unread = |fault: String| found(&format!("the text of its milestone has a line that cannot be read: {fault}"), "Correct that line");
     if let Some(goal) = &goal {
-        match goal.takes(&body, constellation) {
-            Ok(true) => {}
-            Ok(false) => {
+        let chores = issue.label_names().contains(&chores::CHORES);
+        match goal.lacks(&body, chores, constellation, &policy.trust, part)? {
+            None => {}
+            Some(Lack::Unproven) => {
                 let why = "the finish line of its milestone is closed, and its text proves no \"Done when\" line of it";
-                return Some((why.into(), "Write a line `Proves: <the first words of that line>` into its text"));
+                return found(why, "Write a line `Proves: <the first words of that line>` into its text");
             }
-            Err(fault) => return Some(unread(fault)),
+            Some(Lack::Part(why)) => return found(&why, &format!("Take that out of its text ({HOW_TO_ADD_A_CHORE})")),
+            Some(Lack::Unread(fault)) => return unread(fault),
         }
     }
     if !strict::has_attacks(&body) || !strict::attack_numbers(&body).is_empty() {
-        return None;
+        return Ok(None);
     }
     let chosen = match goal.map(|goal| goal.chosen()).transpose() {
         Ok(chosen) => chosen.unwrap_or_default(),
-        Err(fault) => return Some(unread(fault)),
+        Err(fault) => return unread(fault),
     };
-    (strict::SECURITY.holds(&chosen, constellation).0 == "listed").then(|| {
-        let why = "it has attack cases, security work is listed here, and they are no numbered list (`1. ...`)";
-        (why.into(), "Write that list into its text")
-    })
+    if strict::SECURITY.holds(&chosen, constellation).0 != "listed" {
+        return Ok(None);
+    }
+    let why = "it has attack cases, security work is listed here, and they are no numbered list (`1. ...`)";
+    found(why, "Write that list into its text")
 }
 
 /// False when a person opened it again after the merge, or took the change back: it stays theirs.

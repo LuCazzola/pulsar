@@ -11,7 +11,7 @@ const read = name => readFile(new URL(`../../crates/app/web/${name}`, import.met
 const SCREENS = ['needs', 'repositories', 'phones', 'board', 'places', 'accounts', 'pulsar'];
 const START = {
   needs: [{repo: 'demo', text: 'Which name?', next: 'https://github.com/acme/demo/issues/7'},
-    {repo: 'demo', text: 'pulsar paused it: a test', next: 'pulsar resume demo'}],
+    {repo: 'demo', text: 'pulsar paused it: a test', next: 'pulsar resume demo', screens: ['Repositories']}],
   news: [{repo: 'demo', text: 'A request was refused', news: 'refused', since: '2026-12-27T10:00:00Z'},
     {repo: 'tool', text: 'A run stopped', news: 'stopped', since: '2026-12-27T11:00:00Z'}],
   repos: [{name: 'demo', on: 1, constellations: 2, at_work: [], paused: false, waits_until: null, faults: []}],
@@ -112,8 +112,8 @@ describe('the keyboard of the local app', () => {
     // With no repair the button stands in the row itself, not under "More".
     const page = await on(t, 'Board');
     await arrives(page, `start.repairs = []; start.repos[0].faults = ['a new fault']`, 'a new fault');
-    await page.js(`(${button('Open the screen Repositories')}).focus()`);
-    assert.equal(await page.js(ON), 'Open the screen Repositories');
+    await page.js(`(${button('Repositories for demo: open the screen')}).focus()`);
+    assert.equal(await page.js(ON), 'Repositories for demo: open the screen');
     await page.js(`document.activeElement.click()`);
     await page.wait(`document.querySelector('.board > h2').textContent === 'Repositories'`);
     assert.equal(await page.js(ON), 'Repositories');

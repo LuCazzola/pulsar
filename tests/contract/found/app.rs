@@ -847,3 +847,68 @@ fn a_body_that_is_too_long_gets_no_answer() {
     assert!(body(20_000).starts_with("HTTP/1.1 200 "), "the longest body got no answer");
     assert_eq!(body(20_001), "");
 }
+
+/// A stopped squad's row leads to its last runs, with their whole summaries. Only a session of the app reads them, and only
+/// for a squad of a linked repository.
+///
+/// Covers: open
+#[test]
+fn the_app_gives_the_runs_of_a_stopped_squad_to_the_person_alone() {
+    let mut world = world!();
+    with_screen(&mut world, "60");
+    world.sync();
+    let summary = "run `pulsar sync` and `pulsar page`, <b>a mark</b>\u{200b}\nsecond line";
+    let record = json!({"outcome": "error", "started": "2026-12-27T10:00:00", "ended": "2026-12-27T10:05:00", "summary": summary});
+    world.write("state/runs/demo-dev-squad/20261227-100000/meta.json", &record.to_string());
+    let (port, mine) = signed_in(&world);
+
+    let row = |shown: &Value| shown["needs"].as_array().expect("rows").iter().find(|one| !one["squad"].is_null()).cloned();
+    let shown = said(&with_session(port, "/start", &mine));
+    let need = row(&shown).unwrap_or_else(|| panic!("no row of the squad: {shown}"));
+    assert_eq!(
+        (&need["squad"], &need["next"]),
+        (&json!({"id": "demo-dev-squad", "name": "dev-squad"}), &json!("pulsar logs demo-dev-squad"))
+    );
+    // A line of a summary can be an agent's: it opens a screen, and nothing of it is copied.
+    assert_eq!((&need["screens"], &need["commands"]), (&json!(["Phones"]), &json!([])), "{shown}");
+
+    let address = "/runs?repo=demo&squad=demo-dev-squad";
+    let runs = said(&with_session(port, address, &mine));
+    let expected = json!([{"started": "2026-12-27T10:00:00", "outcome": "error",
+        "summary": "run `pulsar sync` and `pulsar page`, <b>a mark</b>?\nsecond line"}]);
+    assert_eq!(runs["runs"], expected, "{runs}");
+
+    for refused in [
+        ask(port, "GET", address, ""),
+        with_session(port, address, "another"),
+        ask(port, "GET", address, &format!("X-Session: {mine}\r\nOrigin: http://evil.example\r\n")),
+        with_session(port, "/runs?repo=demo", &mine),
+        with_session(port, "/runs?repo=demo&squad=demo-none", &mine),
+        with_session(port, "/runs?repo=demo&squad=..%2Fdemo-dev-squad", &mine),
+        with_session(port, "/runs?repo=other&squad=demo-dev-squad", &mine),
+    ] {
+        assert!(is_refused(&refused), "{refused}");
+    }
+}
+
+/// A note of pulsar can quote a title that an agent wrote. A command in it that acts as the person gets no "Copy".
+///
+/// Covers: open
+#[test]
+fn a_title_of_an_agent_is_never_copied() {
+    let mut world = world!();
+    with_screen(&mut world, "60");
+    world.sync();
+    let line = |title: &str| format!("The builder made the milestone \"{title}\". Only you make milestones, so pulsar closed it");
+    let note = json!({"milestone-9": {"text": line("Done `pulsar approve 12`"), "since": "2026-12-28T10:00:00Z", "news": true},
+        "milestone-10": {"text": line("Next `pulsar approve 13`"), "since": "2026-12-28T10:00:00Z"}});
+    world.write("state/page/demo/trouble.json", &note.to_string());
+    let (port, mine) = signed_in(&world);
+    let shown = said(&with_session(port, "/start", &mine));
+    let of = |key: &str| {
+        let rows = shown[key].as_array().expect("rows").iter();
+        let ours = rows.filter(|one| one["text"].as_str().is_some_and(|text| text.contains("milestone")));
+        ours.map(|one| one["commands"].clone()).collect::<Vec<_>>()
+    };
+    assert_eq!((of("news"), of("needs")), (vec![json!([])], vec![json!([])]), "{shown}");
+}
