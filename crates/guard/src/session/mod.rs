@@ -9,7 +9,7 @@ mod memory;
 pub mod runner;
 mod written;
 
-pub use github::{CHORES, Goal};
+pub use github::{CHORES, CHORES_BEGIN, Goal, HOW_TO_ADD_A_CHORE, Lack};
 
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
