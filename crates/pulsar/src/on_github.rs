@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use base::computer::PersonsUmask;
 use base::repository::Clone;
-use base::{Computer, Fault, Result, consent, fail, files, programs, routines};
+use base::{Computer, Fault, Result, consent, fail, files, limit, pause, programs, routines};
 use clap::{ArgAction, ArgGroup, ArgMatches, Args, FromArgMatches, Subcommand, ValueEnum};
 use desk::desk::handover::{Handover, hand_over};
 use desk::{Hands, Project};
@@ -20,10 +20,13 @@ use github::loops;
 use github::milestones::{Due, Milestone};
 use github::notebook::{self, Page};
 use github::records::Record;
+use github::struggles::{self, Here};
 use github::way::Ask;
 use github::{Gh, Policy, Session, ask, milestones, pushing, reading, reply, reviews, unblock};
+use jiff::Timestamp;
 use serde::Deserialize;
 use serde_json::json;
+use session::agent;
 
 #[derive(Subcommand)]
 pub enum Command {
@@ -372,8 +375,9 @@ fn done(computer: &Computer, command: Command) -> Result<()> {
                 planner_only(session)?;
             }
             let squads = if session.is_none() { squads(computer)? } else { BTreeMap::new() };
+            let this = if session.is_none() { Some(this_computer(computer)?) } else { None };
             let board = policy(session.as_ref())
-                .and_then(|policy| board::read(&gh, &policy, &Labels::of(here)?, &squads))
+                .and_then(|policy| board::read(&gh, &policy, &Labels::of(here)?, &squads, this.as_ref(), Timestamp::now()))
                 .map_err(after("could not read the board and who wrote its texts".into()))?;
             if json {
                 let text = serde_json::to_string_pretty(&board).map_err(|error| Fault::new(format!("the board: {error}")))?;
@@ -548,6 +552,21 @@ fn squads(computer: &Computer) -> Result<BTreeMap<String, Vec<String>>> {
         }
     }
     Ok(squads)
+}
+
+/// What `pulsar board` needs of this computer to say who struggles. It is the person's, so no session is told.
+fn this_computer(computer: &Computer) -> Result<Here> {
+    let repo = routines::named_or_here(computer, "")?;
+    let (ran, mut damaged) = struggles::runs_of(computer, &routines::of(computer, &repo));
+    let account = agent::named("").and_then(|agent| agent.account(computer, &repo));
+    let limited = match account.and_then(|account| limit::until(computer, &account)) {
+        Ok(until) => until.is_some(),
+        Err(fault) => {
+            damaged.push(format!("Whether the account waits for its usage limit is not known: {}.", fault.first_line()));
+            false
+        }
+    };
+    Ok(Here { paused: pause::on(computer, &repo), limited, ran, damaged })
 }
 
 fn tell_all(computer: &Computer, lines: &[String]) {
