@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 
 use base::supervisor::{self, ADVICE, Advice, PART, REPLY, Report, Said, Watch};
+use base::text::random;
 use base::{Result, fail, pause, routines, runs};
 use github::Asks;
 use github::blocks;
@@ -150,9 +151,21 @@ impl Desk<'_> {
         }
         // Under the lock from the look to the note, so that one question gets one advice.
         Said::change(computer, repo, |said| {
-            if said.advice_on(number, sum).is_some() {
-                return fail(format!("the question on #{number} has its advice already: new words of it allow a new one"));
+            if let Some(at) = said.advice.iter().position(|one| one.task == number && one.sum == sum) {
+                let noted = &said.advice[at];
+                let posted = match noted.comment {
+                    Some(comment) => Some(comment),
+                    None => github::ask::advice_comment(now.hands.github(), number, &noted.id)?,
+                };
+                if posted.is_some() || noted.back {
+                    said.advice[at].comment = posted;
+                    said.keep(computer, repo)?;
+                    return fail(format!("the question on #{number} has its advice already: new words of it allow a new one"));
+                }
+                // The runner was cut before GitHub had it.
+                said.advice.remove(at);
             }
+            let id = random::<16>()?;
             let when = Timestamp::now().strftime("%Y-%m-%dT%H:%M:%SZ").to_string();
             // Indented, it is a block of code: nothing in it renders, and no line of it is read as one of the agents' own,
             // such as `Blocked by`.
@@ -161,11 +174,16 @@ impl Desk<'_> {
                 "**supervisor** · advice · {when}\n\nThe supervisor advises. This is not the person's answer, and the question \
                  stays open.\n\n{}\n\n{}",
                 shown.join("\n"),
-                blocks::write(blocks::ADVICE, &json!({"sum": sum}))
+                blocks::write(blocks::ADVICE, &json!({"sum": sum, "id": id}))
             );
+            // Noted first: after a cut there is one advice, which the page shows and can take back.
+            said.advice.push(Advice { task: number, sum: sum.into(), text: text.into(), when, id, comment: None, back: false });
+            said.keep(computer, repo)?;
             let posted = now.hands.github().post(&format!("/issues/{number}/comments"), &json!({"body": body}))?;
             let Some(comment) = posted["id"].as_u64() else { return fail("GitHub did not say which comment it made") };
-            said.advice.push(Advice { task: number, sum: sum.into(), text: text.into(), when, comment, back: false });
+            if let Some(noted) = said.advice.last_mut() {
+                noted.comment = Some(comment);
+            }
             Ok(format!("your advice is on #{number}. The question stays open, for the person"))
         })
     }

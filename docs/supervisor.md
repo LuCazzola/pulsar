@@ -4,11 +4,12 @@
 
 **Where the built part differs from the plan:**
 
-- `advise` posts its text as a block of code, and the page shows it from the runner's note alone. On the page "Take it back" deletes the comment: an edit would make it the person's own, which reads as their answer.
+- `advise` posts its text as a block of code, and the page shows it from the runner's note alone. On the page "Take it back" deletes the comment: an edit would make it the person's own, which reads as their answer. The runner notes an advice before it posts it, under a random id, so a cut leaves one advice that the page shows and can take back. A damaged note shows no advice, and the page says so on top.
 - A message and its reply stay on the computer and its page. `reply` posts nothing on GitHub.
 - One list of all acts, with "Take it back" for each, is not built. The page takes back an advice under its question.
 - `wait` takes no field. The runner keeps what the supervisor saw last.
-- `report` has three parts of one line each. It goes to `pulsar status` and the page's runs. It is not posted on GitHub, and not sent to the phone.
+- `report` has three parts of one line each. It goes to `pulsar status`, to the page's runs and, when the time is over, to the phone.
+- When a time is over, the runner sends one message, if `pulsar set messages on` holds. It has the three parts, the hours that it was on, the cost and the cost for each hour. A time with no report has one line that says why. Sessions that told no cost are named. The cases are in `tests/contract/found/messages.rs`.
 - `look` names the last run of each squad, and not the log of a failed one.
 - `off` ends a session at its next wait. One that goes on for 2 minutes more ends with the program.
 - `file` takes any open goal but `Issueless`, ranked or not. It is refused in a pause.
@@ -123,7 +124,7 @@ Software gives each question its kind, and no agent does (`matter` in `crates/gi
 - **A question in an agent's own words is never `work`.** One question has the form: `pulsar ask <n> --one-more-round` (`crates/github/src/ask/round.rs`). There the program writes the title, the choices and their effects, and checks the facts on GitHub.
 - **The header's two names are not checked.** The agent and the squad in it can be any word with no space. The question and its answers are pulsar's own still.
 - **A protected path counts** in another case, with `..`, as a folder above it, or as the end of its name. A word with no `.` and no `/`, such as "release", names nothing.
-- **Some names are not seen:** "the protected files", "the guard", or a letter of another alphabet that looks the same. Such a question is `fact` or `danger`, which stay with the person too.
+- **Some names are not seen:** "the protected files", "the guard", two names with a `/` between them, such as `paths.rs/call.rs`, or a letter of another alphabet that looks the same. Such a question is `fact` or `danger`, which stay with the person too.
 
 A `work` answer opens nothing, whatever it says. A protected file opens only when the person merges a change of `[protect]` and the computer accepted it.
 

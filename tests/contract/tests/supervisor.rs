@@ -246,6 +246,10 @@ fn the_page_shows_when_it_really_ended() {
     assert_eq!((&shown["ended"], &shown["outcome"]), (&json!("2027-01-15T08:00:00Z"), &json!("ok")), "{shown:#}");
     let lines: Vec<&Value> = shown["sessions"].as_array().into_iter().flatten().map(|session| &session["line"]).collect();
     assert_eq!(lines, ["Decided: nothing", "Waiting: one task", "Went wrong: nothing"], "{shown:#}");
+    // The same words as `pulsar status`.
+    let status = stage.world.pulsar(&["status"]).out;
+    let cost = shown["line"].as_str().and_then(|line| line.strip_prefix("It reported. ")).expect("its cost");
+    assert!(cost.contains("Cost:") && status.contains(cost), "{cost} in {status}");
 }
 
 #[test]
@@ -763,6 +767,79 @@ fn an_answer_to_changed_words_is_refused() {
 }
 
 #[test]
+fn a_cut_after_the_post_leaves_one_advice_that_can_be_taken_back() {
+    let mut stage = stage(world!(&config()));
+    let (page, sum) = asking(&mut stage);
+    let world = page.world;
+    // GitHub takes the comment, and the runner does not hear it.
+    world.github.answer("POST /repos/acme/demo/issues/5/comments", 500, json!({}));
+    let first = watch_in(world, vec![advise(&sum, "I would choose Yes.")]);
+    assert!(!passed(&first[0]), "{first:#?}");
+    let written = posted(world)[0].clone();
+    world.github.answer("POST /repos/acme/demo/issues/5/comments", 201, json!({"id": 78}));
+    let all = json!([
+        {"id": 1, "node_id": "C_1", "user": bot(), "body": QUESTION, "created_at": "2026-12-22T01:00:00Z"},
+        {"id": 77, "node_id": "C_77", "user": bot(), "body": written, "created_at": "2026-12-22T02:00:00Z"},
+    ]);
+    world.github.answer("GET /repos/acme/demo/issues/5/comments", 200, all);
+    let sent = posted(world).len();
+    // The page shows it before anybody looked for the comment.
+    assert_eq!(question(&page)["advice"]["text"], "I would choose Yes.");
+    let again = watch_in(world, vec![advise(&sum, "I would choose No.")]);
+    assert!(said(&again[0]).contains("has its advice"), "{}", said(&again[0]));
+    assert_eq!(posted(world).len(), sent, "no second advice");
+    world.github.answer("DELETE /repos/acme/demo/issues/comments/77", 204, Value::Null);
+    page.does("advice-back", json!({"number": 5, "head": sum}));
+    assert!(world.github.requests().iter().any(|one| one.method == "DELETE" && one.path.ends_with("/issues/comments/77")));
+    assert!(question(&page)["advice"].is_null());
+}
+
+#[test]
+fn a_cut_advice_is_taken_back_by_its_id_also_with_no_supervisor() {
+    let mut stage = stage(world!(&config()));
+    let (page, sum) = asking(&mut stage);
+    let world = page.world;
+    world.github.answer("POST /repos/acme/demo/issues/5/comments", 500, json!({}));
+    watch_in(world, vec![advise(&sum, "I would choose Yes.")]);
+    served(world, &posted(world)[0]);
+    // `served` numbers the comments from 0.
+    world.github.answer("DELETE /repos/acme/demo/issues/comments/1", 404, json!({"message": "Not Found"}));
+    page.does("advice-back", json!({"number": 5, "head": sum}));
+    assert!(world.github.requests().iter().any(|one| one.method == "DELETE" && one.path.ends_with("/issues/comments/1")));
+}
+
+#[test]
+fn an_advice_that_never_reached_github_is_sent_again_once() {
+    let mut stage = stage(world!(&config()));
+    let (page, sum) = asking(&mut stage);
+    let world = page.world;
+    world.github.answer("POST /repos/acme/demo/issues/5/comments", 500, json!({}));
+    watch_in(world, vec![advise(&sum, "I would choose Yes.")]);
+    let sent = posted(world).len();
+    world.github.answer("POST /repos/acme/demo/issues/5/comments", 201, json!({"id": 77}));
+    let again = watch_in(world, vec![advise(&sum, "I would choose No."), advise(&sum, "I would choose Yes.")]);
+    assert!(passed(&again[0]) && said(&again[1]).contains("has its advice"), "{again:#?}");
+    assert_eq!(posted(world).len(), sent + 1);
+    assert_eq!(question(&page)["advice"]["text"], "I would choose No.");
+}
+
+#[test]
+fn a_damaged_note_of_what_was_said_is_told_on_top_and_takes_no_question_away() {
+    let mut stage = stage(world!(&config()));
+    let (page, sum) = asking(&mut stage);
+    let world = page.world;
+    watch_in(world, vec![advise(&sum, "I would choose Yes.")]);
+    world.write("state/supervisor/demo.said.json", "{\"advice\": [");
+    let asked = question(&page);
+    assert!(asked["advice"].is_null() && asked["head"] == sum.as_str(), "{asked:#}");
+    let troubles = page.state()["troubles"].to_string();
+    assert!(troubles.contains("demo.said.json") && troubles.contains("is damaged"), "{troubles}");
+    world.write("state/supervisor/demo.said.json", "{}");
+    question(&page);
+    assert!(!page.state()["troubles"].to_string().contains("demo.said.json"));
+}
+
+#[test]
 fn a_forged_answer_is_no_answer() {
     let mut stage = stage(world!(&config()));
     let (page, sum) = asking(&mut stage);
@@ -827,4 +904,47 @@ fn a_message_of_the_person_gets_one_reply() {
     assert!(!passed(&done[4]) && !passed(&done[5]), "{done:#}");
     assert_eq!((&told["on"], &told["messages"][0]["reply"]), (&json!(true), &json!("Two tasks wait for you.")), "{told:#}");
     assert_eq!(told["messages"].as_array().map(Vec::len), Some(1), "the refused one was not kept: {told:#}");
+}
+
+/// Each message that went to the phone.
+fn messages(stage: &Stage) -> Vec<String> {
+    let posts = stage.world.github.requests().into_iter().filter(|one| one.method == "POST" && one.path.ends_with("/comments"));
+    posts.filter_map(|one| one.body["body"].as_str().map(str::to_string)).filter(|body| body.contains("pulsar-told report-")).collect()
+}
+
+/// The report goes to the phone after the end by `end`, and not while the supervisor is on.
+fn goes_to_the_phone(end: impl Fn(&World)) {
+    let stage = stage(world!(&config()).with_reporter());
+    let world = &stage.world;
+    assert_eq!(world.pulsar(&["set", "messages", "on"]).code, Some(0));
+    world.github.answer("GET /repos/acme/demo/git/matching-refs/pulsar/told/", 200, json!([]));
+    world.github.answer("GET /repos/acme/demo/commits", 200, json!([{"sha": "1".repeat(40)}]));
+    let report = "pulsar supervise report --decided nothing --waiting 'one task' --wrong nothing";
+    world.plays("supervisor", json!([{"calls": [call(report), call("pulsar supervise wait")], "report": "Done."}]));
+    let run = on(world);
+    world.wait_for("the report", || made(world) >= 1);
+    assert_eq!(world.pulsar(&["page-look"]).code, Some(0));
+    assert_eq!(messages(&stage), Vec::<String>::new(), "it is still on");
+    end(world);
+    ends(run);
+    let look = world.pulsar(&["page-look"]);
+    assert_eq!(look.code, Some(0), "{look:?}");
+    let sent = messages(&stage);
+    assert!(matches!(&sent[..], [text] if text.contains("Waiting: one task") && text.contains("Cost:")), "{sent:?}");
+}
+
+#[test]
+fn the_report_goes_to_the_phone_after_off() {
+    goes_to_the_phone(off);
+}
+
+#[test]
+fn the_report_goes_to_the_phone_when_the_time_is_over_by_itself() {
+    goes_to_the_phone(|world| {
+        world.wait_for("the wait", || made(world) == 2);
+        let mut watch = kept(world);
+        watch["ends"] = watch["started"].clone();
+        world.write("state/supervisor/demo.json", &watch.to_string());
+        world.pulsar(&["supervisor", "off"]);
+    });
 }

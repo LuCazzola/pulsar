@@ -330,7 +330,7 @@ const act = app.act = {
     one.back?.(); save(); draw('h2');
   },
   again(p) { p.phase = 'held'; send(p); },
-  unadvise(a) { ask('advice-back', {number: Number(a.id.slice('issue-'.length)), head: a.head}, 'Advice taken back', {at: a.at}); draw('h2'); },
+  unadvise(a) { ask('advice-back', {number: Number(a.id.slice('issue-'.length)), head: a.head}, 'Advice taken back', {at: a.advice.at}); draw('h2'); },
   write(m, text, id) { delete app.ui.text[id]; ask('write-to-watch', {text}, `To the supervisor: ${cut(text, 60)}`, {at: m.at, back: () => { app.ui.text[id] = text; }}); draw(); },
   messages(m, on, quiet) { ask('messages', {on, quiet}, `Phone messages ${on ? 'on' : 'off'}`, {at: m.at}); },
   // One hour alone is no span yet: it waits on the screen for the other one.

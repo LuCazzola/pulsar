@@ -8,9 +8,9 @@ use std::collections::BTreeSet;
 
 use base::messages::Messages;
 use base::repository::Clone as Cached;
-use base::supervisor::Watch;
+use base::supervisor::{self, Watch};
 use base::text::{cut, plain_line};
-use base::{Computer, Result, fail, files, pause, routines, tables};
+use base::{Computer, Result, fail, files, pause, routines, runs, tables};
 use desk::identity::Identity;
 use github::api::Api;
 use github::app::App;
@@ -34,6 +34,18 @@ struct Event {
     /// The same for the same thing on every look and every computer.
     key: String,
     line: String,
+    /// The lines below it, which belong to the same thing.
+    more: Vec<String>,
+    /// The person has something to do.
+    needs: bool,
+    /// The report of a time of the supervisor, which does not wait for other news.
+    report: bool,
+}
+
+impl Event {
+    fn waits(key: String, line: String) -> Event {
+        Event { key, line, more: Vec::new(), needs: true, report: false }
+    }
 }
 
 /// What the sending needs of GitHub.
@@ -55,8 +67,8 @@ fn mark(key: &str) -> String {
     format!("<!-- pulsar-told {key} -->")
 }
 
-/// Send what is new as one message, when the time for one is there.
-fn deliver(place: &impl Place, settings: Messages, events: Vec<Event>, head: &str, now: &Zoned) -> Result<()> {
+/// Send what is new as one message, when the time for one is there. It begins with `to`: who it calls, and of what.
+fn deliver(place: &impl Place, settings: Messages, events: Vec<Event>, to: &str, now: &Zoned) -> Result<()> {
     if events.is_empty() || settings.quiet.is_some_and(|quiet| quiet.holds(now.time())) {
         return Ok(());
     }
@@ -73,7 +85,8 @@ fn deliver(place: &impl Place, settings: Messages, events: Vec<Event>, head: &st
     place.owe(&owed)?;
     let due: Vec<Event> = due.into_iter().filter(|event| !said(&event.key)).collect();
     let last = sent.iter().map(|(when, _)| *when).max();
-    if due.is_empty() || last.is_some_and(|last| now.timestamp().duration_since(last) < GATHER) {
+    let gathers = !due.iter().any(|event| event.report);
+    if due.is_empty() || (gathers && last.is_some_and(|last| now.timestamp().duration_since(last) < GATHER)) {
         return Ok(());
     }
     let mut mine = Vec::new();
@@ -94,8 +107,19 @@ fn deliver(place: &impl Place, settings: Messages, events: Vec<Event>, head: &st
     if mine.is_empty() {
         return Ok(());
     }
-    let lines: Vec<String> = mine.iter().map(|event| format!("- {} {}", event.line, mark(&event.key))).collect();
-    place.post(&format!("{head}\n\n{}", lines.join("\n")))?;
+    let lines: Vec<String> = mine
+        .iter()
+        .map(|event| {
+            let more: String = event.more.iter().map(|line| format!("\n  - {line}")).collect();
+            format!("- {} {}{more}", event.line, mark(&event.key))
+        })
+        .collect();
+    let head = match (mine.iter().any(|event| event.needs), mine.iter().any(|event| event.report)) {
+        (true, true) => "needs you, and its supervisor has a report",
+        (false, true) => "has a report of its supervisor",
+        _ => "needs you",
+    };
+    place.post(&format!("{to} {head}.\n\n{}", lines.join("\n")))?;
     for event in &mine {
         owed.remove(&event.key);
     }
@@ -106,6 +130,45 @@ fn deliver(place: &impl Place, settings: Messages, events: Vec<Event>, head: &st
 fn words(text: &str) -> String {
     let plain = plain_line(text).replace('@', "(at)").replace('[', "(").replace(']', ")").replace(['<', '>'], "");
     cut(&plain, 200)
+}
+
+/// Words that a session had a say in, in a code span: there GitHub calls nobody, links nothing and renders no HTML.
+fn shown(text: &str) -> String {
+    let plain = plain_line(text).replace('@', "(at)").replace(['<', '>'], "").replace('`', "'");
+    format!("`{}`", cut(&plain, 300))
+}
+
+/// Why a time that is over has no report, as far as the runner knows.
+fn why_silent(computer: &Computer, repo: &str, watch: &Watch, next: Option<i64>) -> String {
+    if let Some(why) = &watch.stopped {
+        return why.clone();
+    }
+    if watch.ended.is_none() {
+        return "its program was stopped from outside, or the computer restarted".into();
+    }
+    if next.is_none() && supervisor::is_off(computer, repo) {
+        return "you switched it off before it reported".into();
+    }
+    let last = watch.sessions(computer, repo, next).pop().and_then(|(_, folder)| runs::record(&folder).ok().flatten());
+    match last.filter(|record| record.text("outcome") != "success") {
+        Some(record) => {
+            let first = record.text("summary").lines().next().unwrap_or_default();
+            format!("its last session ended as {}: {first}", record.text("outcome"))
+        }
+        None => "its session ended without one".into(),
+    }
+}
+
+/// The one message of a time that is over. `next` is when the time after it began.
+fn reported(computer: &Computer, repo: &str, here: &str, watch: &Watch, next: Option<i64>) -> Event {
+    let began = Timestamp::from_second(watch.started).map(base::limit::words).unwrap_or_default();
+    let mut more: Vec<String> = match &watch.report {
+        Some(report) => watch.stopped.iter().map(String::as_str).map(shown).chain(report.parts().iter().map(|part| shown(part))).collect(),
+        None => vec![format!("No report: {}", shown(&why_silent(computer, repo, watch, next)))],
+    };
+    more.push(watch.spent(computer, repo, next, None).sentence());
+    let line = format!("The time of the supervisor that began {began} is over.");
+    Event { key: format!("report-{here}-{}", watch.started), line, more, needs: watch.stopped.is_some(), report: true }
 }
 
 /// Look once at one repository, and send what is due. Nothing to do when its switch is off.
@@ -129,17 +192,27 @@ pub fn tend(computer: &Computer, repo: &str) -> Result<()> {
     }
     let mut events = Vec::new();
     let why = pause::why(computer, repo)?;
+    let here = Identity::here(computer)?;
     if !why.is_empty() {
-        let here = Identity::here(computer)?;
         let since = pause::since(computer, repo).map_or(0, |since| since.as_second());
         let line = format!("Pulsar paused itself on {}: {}. Only `pulsar resume` in a terminal ends it.", words(&here.name), words(&why));
-        events.push(Event { key: format!("pause-{}-{since}", here.id), line });
+        events.push(Event::waits(format!("pause-{}-{since}", here.id), line));
     }
-    // The runner ended a supervisor, which the person left to watch: once for each such time.
-    if let Some(watch) = Watch::of(computer, repo)?
-        && let Some(why) = &watch.stopped
-    {
-        events.push(Event { key: format!("supervisor-{}", watch.started), line: format!("{}.", words(why)) });
+    // Each time of the supervisor that is over, once. A note that is damaged stops no other message.
+    let mut damaged = None;
+    let mut note = |read: Result<Option<Watch>>| {
+        read.unwrap_or_else(|fault| {
+            damaged = Some(fault);
+            None
+        })
+    };
+    let (last, before) = (note(Watch::of(computer, repo)), note(Watch::before(computer, repo)));
+    let next = last.as_ref().map(|watch| watch.started);
+    if let Some(watch) = before {
+        events.push(reported(computer, repo, &here.id, &watch, next));
+    }
+    if let Some(watch) = last.filter(|_| !supervisor::is_running(computer, repo)) {
+        events.push(reported(computer, repo, &here.id, &watch, None));
     }
     let label = Labels::of(&clone.folder)?.name("ready-for-human");
     let open: Vec<Issue> = gh.all(&format!("/issues?state=open&labels={}", github::gh::quoted(&label)))?;
@@ -147,13 +220,14 @@ pub fn tend(computer: &Computer, repo: &str) -> Result<()> {
         let comments: Vec<Comment> = gh.all(&format!("/issues/{}/comments", issue.number))?;
         if let Some(asked) = ask::waiting(&comments, &policy).filter(|asked| !asked.called) {
             let line = format!("#{}: [{}]({})", issue.number, words(&asked.title), asked.url);
-            events.push(Event { key: format!("ask-{}", asked.comment), line });
+            events.push(Event::waits(format!("ask-{}", asked.comment), line));
         }
     }
     let owner = &policy.trust.owner().login;
-    let head = format!("@{owner}: {} needs you.", words(&routines::full_name(&url)));
+    let to = format!("@{owner}: {}", words(&routines::full_name(&url)));
     let github = GitHub { computer, repo, url: &url, gh, app: format!("{app}[bot]"), runner: Default::default() };
-    deliver(&github, settings, events, &head, &now)
+    deliver(&github, settings, events, &to, &now)?;
+    damaged.map_or(Ok(()), Err)
 }
 
 struct GitHub<'a> {
@@ -311,7 +385,14 @@ mod tests {
     fn look(github: &Here, clock: &str, keys: &[&str], quiet: &str) -> Result<()> {
         let now = at(clock);
         github.now.set(now.timestamp());
-        let events = keys.iter().map(|key| Event { key: (*key).into(), line: format!("line {key}") }).collect();
+        let events = keys
+            .iter()
+            .map(|key| Event {
+                report: key.starts_with('r'),
+                needs: !key.starts_with('r'),
+                ..Event::waits((*key).into(), format!("line {key}"))
+            })
+            .collect();
         deliver(github, Messages { on: true, quiet: Quiet::read(quiet) }, events, "head", &now)
     }
 
@@ -383,6 +464,26 @@ mod tests {
         look(&github, "12:01", &["a"], "").expect("sent");
         look(&github, "12:30", &["a"], "").expect("nothing new");
         assert_eq!(sent(&github), ["- line a"]);
+    }
+
+    #[test]
+    fn a_report_does_not_wait_and_the_head_says_what_is_in_it() {
+        let github = Here::default();
+        look(&github, "12:00", &["a"], "").expect("sent");
+        look(&github, "12:01", &["a", "r1"], "").expect("sent at once");
+        look(&github, "13:00", &["a", "r1", "r2", "b"], "").expect("sent");
+        let heads: Vec<String> = github.sent.borrow().iter().map(|(_, text)| text.lines().next().unwrap_or_default().into()).collect();
+        let whole = "head needs you, and its supervisor has a report.";
+        assert_eq!(heads, ["head needs you.", "head has a report of its supervisor.", whole]);
+        look(&github, "23:00", &["r3"], "22:00-07:00").expect("quiet");
+        assert_eq!(github.sent.borrow().len(), 3, "quiet hours hold a report too");
+    }
+
+    #[test]
+    fn words_of_a_session_call_nobody_and_stay_in_their_code_span() {
+        let said = shown("@bob `x` <!-- pulsar-told ask-1 --> [a](https://x.example)\n# head");
+        assert!(said.starts_with('`') && said.ends_with('`') && said.matches('`').count() == 2, "{said}");
+        assert!(!said.contains(['@', '<', '>', '\n']) && !said.contains(&mark("ask-1")), "{said}");
     }
 
     #[test]

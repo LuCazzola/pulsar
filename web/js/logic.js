@@ -140,8 +140,12 @@ export function join(parts, now = Date.now()) {
   const all = newest.filter((p, i) => !i || now - Date.parse(p.state.written) < GONE).sort((a, b) => a.at < b.at ? -1 : 1), top = newest[0].state;
   const many = f => all.flatMap(p => p.state[f].map(x => ({...x, at: p.at, key: `${p.at} ${x.id}`, computer: p.state.computer}))), seen = new Set(), put = new Set();
   // A question counts from each computer that is on: none of them can take one away that another one asks.
-  const asks = newest.filter((p, i) => !i || !isOld(p.state.written, now)).flatMap(p => p.state.asks.map(a => ({...a, at: p.at, computer: p.state.computer})))
-    .filter(a => { const id = JSON.stringify([a.id, a.head, a.title, a.why, a.context, a.options.map(o => o.text)]); return !put.has(id) && put.add(id); });
+  const each = newest.filter((p, i) => !i || !isOld(p.state.written, now)).flatMap(p => p.state.asks.map(a => ({...a, at: p.at, computer: p.state.computer,
+    advice: a.advice && {...a.advice, at: p.at}})));
+  // Advice is one computer's own: the question keeps it from whichever has it, and "Take it back" goes there.
+  const same = a => JSON.stringify([a.id, a.head, a.title, a.why, a.context, a.options.map(o => o.text)]);
+  const asks = each.filter(a => !put.has(same(a)) && put.add(same(a)))
+    .map(a => ({...a, advice: each.find(b => b.advice && same(b) === same(a))?.advice ?? null}));
   // A pause or a limit is one computer's own: another one that goes on tells more.
   const mine = g => g && ['paused', 'limit'].includes(g.cause);
   const goal = mine(top.goal) ? newest.find(p => all.includes(p) && p.state.goal && !mine(p.state.goal))?.state.goal ?? top.goal : top.goal;

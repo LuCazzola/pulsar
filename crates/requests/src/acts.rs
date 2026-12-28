@@ -134,18 +134,28 @@ impl<'a> Actions<'a> {
             }
             Act::AdviceBack { number, head } => {
                 // Hidden here first: then no look shows it, also when GitHub does not answer.
-                let comment = Said::change(computer, repo, |said| {
+                let noted = Said::change(computer, repo, |said| {
                     let found = said.advice.iter_mut().find(|one| one.task == number.get() && one.sum == *head);
                     Ok(found.map(|one| {
                         one.back = true;
-                        one.comment
+                        (one.id.clone(), one.comment)
                     }))
                 })?;
-                let Some(comment) = comment else { return No::because("This computer has no advice on that question.") };
+                let Some((id, comment)) = noted else { return No::because("This computer has no advice on that question.") };
                 self.github = true;
                 // Gone from GitHub, so that no later session reads it. An edit would make the comment the person's own, which
-                // would read as their answer.
-                if let Err(fault) = self.gh().delete(&format!("/issues/comments/{comment}")) {
+                // would read as their answer. Where the runner was cut, the comment is found by its id.
+                let gh = self.gh();
+                let gone = comment.map_or_else(|| github::ask::advice_comment(&gh, number.get(), &id), |comment| Ok(Some(comment)));
+                let gone = gone.and_then(|comment| {
+                    let Some(comment) = comment else { return Ok(()) };
+                    match gh.delete(&format!("/issues/comments/{comment}")) {
+                        // The person deleted it on GitHub.
+                        Err(fault) if !fault.to_string().contains("HTTP 404") => Err(fault),
+                        _ => Ok(()),
+                    }
+                });
+                if let Err(fault) = gone {
                     return No::because(format!(
                         "The advice is hidden on the page, but its comment on #{number} is still on GitHub. Send it again, or \
                          delete the comment there. {}",
