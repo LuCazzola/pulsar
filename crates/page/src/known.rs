@@ -14,6 +14,7 @@ use base::version::Version;
 use base::{Computer, Fault, Result, Routine, Table, consent, files, lines, routines, runs, tables, team, trouble};
 use desk::hands::Hands;
 use desk::locks::{Locks, Name};
+use github::ask::{Matter, matter};
 use github::blocks::{a_question_waits, said};
 use github::branches::{self, Look};
 use github::collection::Collected;
@@ -243,7 +244,11 @@ fn read(computer: &Computer, repo: &str, url: &str) -> Result<Known> {
         for number in collected {
             // A question that cannot be made holds back only itself: the rest of the state is told.
             match asker.ask(number) {
-                Ok(ask) => open.asks.extend(ask.and_then(|ask| ask.as_object().cloned())),
+                // A merge is the person's own act, so its question is never the work's.
+                Ok(ask) => open.asks.extend(ask.and_then(|ask| ask.as_object().cloned()).map(|mut ask| {
+                    ask.insert("matter".into(), json!(Matter::Danger));
+                    ask
+                })),
                 Err(fault) => unsaid.push(format!("Pulsar cannot say whether to ask about #{number}: {}", fault.first_line())),
             }
         }
@@ -375,6 +380,7 @@ impl Open {
         // Who works on what. The page does without it where GitHub takes no locks.
         let held = || Locks::of(computer, &clone.repo, "page")?.workers(&Hands::open(computer, &clone.repo, url)?);
         let workers: BTreeMap<Name, String> = held().unwrap_or_default();
+        let protected = protected(computer, clone)?;
         let mut open = Open { issues: issues.clone(), ..Open::default() };
         for mut issue in issues {
             let names = issue.label_names();
@@ -406,7 +412,11 @@ impl Open {
                 let comments = if issue.comments == Some(0) { Vec::new() } else { comments_of(gh, issue.number)? };
                 by = by_whom(&comments, policy);
                 match waiting::question(&issue, &comments, policy) {
-                    Some(waiting) => open.asks.push(question(issue.number, &waiting)?),
+                    Some(waiting) => {
+                        let comment = waiting.comment.and_then(|at| comments.get(at));
+                        let about = matter(gh, policy, issue.number, comment, &waiting.question, &protected);
+                        open.asks.push(question(issue.number, &waiting, about)?);
+                    }
                     None => now = "",
                 }
             }
@@ -468,7 +478,7 @@ fn marks(routines: &[Routine]) -> Vec<String> {
 }
 
 /// A question of an issue in the form of the page. `head` names what the person saw: an answer to another one does not count.
-fn question(number: u64, waiting: &Waiting) -> Result<Table> {
+fn question(number: u64, waiting: &Waiting, about: Matter) -> Result<Table> {
     let Ok(Value::Object(mut ask)) = serde_json::to_value(&waiting.question) else {
         return Err(Fault::new(format!("the question of #{number} has no form")));
     };
@@ -480,6 +490,7 @@ fn question(number: u64, waiting: &Waiting) -> Result<Table> {
         ("head", waiting.question.sum()),
     ];
     ask.extend(more.map(|(key, value)| (key.to_string(), value.into())));
+    ask.insert("matter".into(), json!(about));
     Ok(ask)
 }
 
@@ -501,6 +512,12 @@ fn milestones(all: Vec<Milestone>) -> Vec<Value> {
     all.iter().map(shown).collect()
 }
 
+/// The paths that only the person changes: pulsar's own, and those that this computer accepted.
+fn protected(computer: &Computer, clone: &Clone) -> Result<Vec<String>> {
+    let theirs = tables::protect_paths(&consent::accepted_config(computer, clone)?)?;
+    Ok(PROTECTED.iter().map(ToString::to_string).chain(theirs).collect())
+}
+
 fn merged(computer: &Computer, clone: &Clone, gh: &Gh, policy: &Policy, closed: &[Pull]) -> Result<Vec<Value>> {
     let mut merged: Vec<(String, &Pull)> = closed.iter().filter_map(|pull| Some((iso(pull.merged_at.as_deref()?)?, pull))).collect();
     merged.sort_by(|(one, _), (other, _)| other.cmp(one));
@@ -508,8 +525,7 @@ fn merged(computer: &Computer, clone: &Clone, gh: &Gh, policy: &Policy, closed: 
     // The page never shows the words of somebody who is not trusted. A fork's author can change a title after the merge.
     let trusted = |pull: &Pull| policy.trusts(pull.user.as_ref()) || pull.user.as_ref().is_some_and(|user| policy.trust.is_me(user));
     let writers = Writers::of_pulls(gh, policy, merged.iter().map(|(_, pull)| *pull).filter(|pull| trusted(pull)))?;
-    let theirs = tables::protect_paths(&consent::accepted_config(computer, clone)?)?;
-    let protected: Vec<String> = PROTECTED.iter().map(ToString::to_string).chain(theirs).collect();
+    let protected = protected(computer, clone)?;
     let title_of = |pull: &Pull| {
         let strange = match (trusted(pull), writers.stranger(pull.number)) {
             (false, _) => Some("opened"),

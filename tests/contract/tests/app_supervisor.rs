@@ -1,5 +1,6 @@
 //! The switch of the supervisor in the local app, and its "off" as the phone page sends it, from outside.
 use std::thread;
+use std::time::Duration;
 
 use contract::page::{now, time};
 use contract::stage::{Stage, config};
@@ -80,6 +81,7 @@ fn request_with_body(port: u16, address: &str, head: &str, body: &str) -> String
     answer
 }
 
+/// Covers: supervisor
 #[test]
 fn the_switch_starts_one_supervisor_and_off_ends_only_the_time_that_was_seen() {
     let (stage, app) = linked();
@@ -109,7 +111,10 @@ fn the_switch_starts_one_supervisor_and_off_ends_only_the_time_that_was_seen() {
 
     let done = ask_page(&app, 2, &started);
     assert_eq!(done["ok"], true, "{done}");
-    assert_eq!(card(&app)["on"], false);
+    let ending = card(&app);
+    assert_eq!((&ending["on"], &ending["ending"]), (&json!(false), &json!(true)), "{ending}");
+    // The session still has some time, and "on" says so.
+    assert!(fault(&on(&app, "demo", "4")).contains("still ends its last time"));
     let again = ask_page(&app, 3, &started);
     assert!(again["ok"] == false && again["text"].as_str().is_some_and(|text| text.contains("nothing changed")), "{again}");
     assert!(fault(&off(&app, &started)).contains("nothing changed"));
@@ -122,7 +127,9 @@ fn the_switch_starts_one_supervisor_and_off_ends_only_the_time_that_was_seen() {
         std::fs::read_to_string(world.path("started")).unwrap_or_default()
     );
 
-    // A later time goes on after the "off" of the earlier one.
+    // A later time goes on after the "off" of the earlier one. A time is named by the second of its start, so the later
+    // one starts in another second.
+    thread::sleep(Duration::from_millis(1100));
     std::fs::remove_file(world.path("go")).expect("the sign of the first session");
     assert!(on(&app, "demo", "4")["done"].is_string());
     assert!(fault(&off(&app, &started)).contains("has ended"));
@@ -132,6 +139,7 @@ fn the_switch_starts_one_supervisor_and_off_ends_only_the_time_that_was_seen() {
     over(world);
 }
 
+/// Covers: supervisor
 #[test]
 fn a_start_that_cannot_run_shows_the_reason_of_the_command() {
     let (stage, app) = linked();
@@ -146,6 +154,7 @@ fn a_start_that_cannot_run_shows_the_reason_of_the_command() {
     assert_eq!(supervisors(&stage.world), 0);
 }
 
+/// Covers: supervisor
 #[test]
 fn nothing_starts_without_a_length_a_linked_repository_and_a_session() {
     let (mut stage, app) = linked();
@@ -175,6 +184,8 @@ fn nothing_starts_without_a_length_a_linked_repository_and_a_session() {
 }
 
 /// What systemd says of a unit that is there already, as when two presses meet.
+///
+/// Covers: supervisor
 #[test]
 fn a_unit_that_is_there_already_is_said_as_on_already() {
     let world: World = world!(&config());

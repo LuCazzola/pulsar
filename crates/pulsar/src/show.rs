@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use base::repository::Clone;
 use base::routines::{self, Routine};
-use base::supervisor::{self, Watch};
+use base::supervisor::{self, Filed, Watch};
 use base::text::{cut, json, plain_line};
 use base::{Computer, Fault, Result, Table, files, limit, local, pause, programs, runs, set, tables, trouble};
 use github::branches::{self, Look};
@@ -82,13 +82,25 @@ pub fn status(computer: &Computer, repo: &str) -> Result<()> {
 
 /// What the supervisor of this repository reported, or until when it is on.
 fn supervised(computer: &Computer, repo: &str) -> Result<()> {
-    let Some(watch) = Watch::of(computer, repo)? else { return Ok(()) };
+    let (running, watch) = supervisor::seen(computer, repo, || Watch::of(computer, repo));
+    let Some(watch) = watch? else { return Ok(()) };
     let until = Timestamp::from_second(watch.ends).map(limit::words).unwrap_or_default();
-    let over = !supervisor::is_on(computer, repo);
+    let over = !running || supervisor::is_off(computer, repo);
     computer.tell(if over { "\nsupervisor: off".to_string() } else { format!("\nsupervisor: on until {until}") });
+    if let Some(why) = &watch.stopped {
+        computer.tell(format!("  {why}"));
+    }
+    for one in Filed::all(computer, repo)?.iter().filter(|one| one.at >= watch.started) {
+        if let Some(number) = one.number {
+            computer.tell(format!("  filed #{number}: {}", plain_line(&one.title)));
+        }
+    }
     for part in watch.report.iter().flat_map(|report| report.parts()) {
         computer.tell(format!("  {}", plain_line(&part)));
     }
+    // A session has some time to end after `off`, and it still counts.
+    let now = running.then(|| Timestamp::now().as_second());
+    computer.tell(format!("  {}", watch.spent(computer, repo, None, now).sentence()));
     Ok(())
 }
 

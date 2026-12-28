@@ -356,7 +356,8 @@ pub(crate) fn find(
 }
 
 impl Struggle {
-    pub(crate) fn line(&self) -> String {
+    /// One line, as `pulsar board` and the app show it.
+    pub fn line(&self) -> String {
         let who = self.task.map_or_else(|| self.name.clone().unwrap_or_default(), |task| format!("#{task}"));
         let none = if self.unknown { "not known" } else { "can help" };
         let help = self.no_help.as_ref().map_or_else(|| none.into(), |cause| format!("no help, because of {cause}"));
@@ -365,7 +366,8 @@ impl Struggle {
 }
 
 impl Repeat {
-    pub(crate) fn line(&self) -> String {
+    /// One line, as `pulsar board` and the app show it.
+    pub fn line(&self) -> String {
         format!("  {} times: {} ({})", self.times, self.says, self.by.join(", "))
     }
 }

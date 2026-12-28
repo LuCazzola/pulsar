@@ -26,6 +26,7 @@ const SCRIPT: &str = concat!(
     include_str!("../web/screens/needs.js"),
     include_str!("../web/screens/repositories.js"),
     include_str!("../web/screens/phones.js"),
+    include_str!("../web/screens/board.js"),
     include_str!("../web/screens/places.js"),
     include_str!("../web/screens/accounts.js"),
     include_str!("../web/screens/pulsar.js"),
@@ -55,6 +56,10 @@ pub trait Pulsar: Sync {
     fn phones(&self, asked: Phones<'_>) -> Result<Value>;
     /// The linked repositories: the full name of each, and its short one.
     fn repositories(&self) -> Vec<(String, String)>;
+    /// The whole of one repository, as `pulsar board` reads it, with the squads that a task can go to. It asks GitHub.
+    fn board(&self, repo: &str) -> Result<Value>;
+    /// Give a task to the builder of another squad, as `pulsar handover` does. The answer is its lines.
+    fn hand_over(&self, repo: &str, task: u64, squad: &str, why: &str) -> Result<Vec<String>>;
     /// The state of one repository, in the form of the phone page.
     fn state(&self, repo: &str) -> Result<Value>;
     /// A picture or clip of it, by the name that the state gives.
@@ -237,8 +242,8 @@ impl<'a> App<'a> {
                 && self.has_session(&asked)
                 && matches!(
                     (method, path),
-                    ("GET", "/start" | "/repositories" | "/look" | "/media" | "/web" | "/repairs")
-                        | ("POST", "/request" | "/repair" | "/refresh")
+                    ("GET", "/start" | "/repositories" | "/board" | "/look" | "/media" | "/web" | "/repairs")
+                        | ("POST", "/request" | "/repair" | "/refresh" | "/handover")
                 ) =>
             {
                 self.beside(scope, asked, stream, work);
@@ -375,6 +380,19 @@ fn work(pulsar: &dyn Pulsar, asked: &Request, stream: TcpStream) {
                 refuse(stream);
             }
         },
+        ("/board", Some(repo)) => tell(stream, pulsar.board(&repo)),
+        ("/handover", Some(repo)) => {
+            let task = asked.header("x-task").and_then(|task| task.parse().ok());
+            let (Some(task), Some(squad), Some(why)) = (task, words(asked, "x-squad"), words(asked, "x-why")) else {
+                refuse(stream);
+                return;
+            };
+            let (ok, lines) = match pulsar.hand_over(&repo, task, &squad, &why) {
+                Ok(lines) => (true, lines),
+                Err(fault) => (false, vec![fault.to_string()]),
+            };
+            json_of(stream, json!({"ok": ok, "lines": lines}));
+        }
         ("/look", Some(repo)) => match pulsar.state(&repo) {
             Ok(state) => json_of(stream, state),
             Err(_) => {

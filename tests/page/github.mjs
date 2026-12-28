@@ -48,7 +48,7 @@ export function openRequest(place, id, file, code = SECRET) {
 
 const stamp = () => new Date().toISOString().replace(/\.\d+/, '');
 
-export const question = {id: 'issue-12', kind: 'yes-no', title: 'May we?', context: ['We tried it.'], media: null, options: [{text: 'Yes', effect: 'It goes on.'}, {text: 'No', effect: 'It stops.'}], best: 0,
+export const question = {id: 'issue-12', kind: 'yes-no', title: 'May we?', context: ['We tried it.'], media: null, matter: 'protected', options: [{text: 'Yes', effect: 'It goes on.'}, {text: 'No', effect: 'It stops.'}], best: 0,
   url: 'https://github.com/me/app/issues/12', asked: stamp(), head: 'a'.repeat(40)};
 const agent = {id: 'builder', harness: 'h1', model: 'm1', effort: 'high', method: 'lion', methods: ['lion', 'duo'], max_minutes: 120, max_tasks: 3};
 
@@ -72,7 +72,8 @@ export function full() {
   const way = {branch: 'a', next: 'a', main: 'a', usual: 'a', ask: 'never', set_branch: 'a', set_next: 'a', ahead: 1, changes: [{number: 1, title: 'a', url}], fault: ''};
   return {...small, goal,
     constellations: [{...small.constellations[0], running}],
-    asks: ['yes-no', 'choice', 'text', 'merge'].map(kind => ({...question, kind, options: [option], media: chart})),
+    asks: ['yes-no', 'choice', 'text', 'merge'].map(kind => ({...question, kind, options: [option], media: chart, advice: {text: 'a', when: 'a'}})),
+    supervisor: {on: true, messages: [{text: 'a', when: 'a', reply: 'a'}, {text: 'a', when: 'a', reply: null}]},
     milestones: [{...small.milestones[0], way, ends: {waits: 1, few: false, low: 1, high: 3}}],
     week: {partial: true, goals: [{number: 7, count: 2, merged: [{number: 1, url}], sent_back: 1, uncounted: 1, cost_usd: 1, cost_partial: true, questions: 1, waited_hours: 3}]},
     tasks: [{...task, branch: 'a'}], merged: [task],

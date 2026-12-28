@@ -10,12 +10,16 @@ import {fileURLToPath} from 'node:url';
 // What the stand-in cannot answer: it has no layout, no colour, no frame and not the browser's own policy.
 const LEFT = [
   'the sentence on the first goal reads at 320 pixels, by day and by night',
+  'what a question is about reads at 320 and at 1440 pixels, by day and by night',
+  'the row of a supervisor that is on reads at 320 and at 1440 pixels, by day and by night',
+  'the advice of the supervisor and what is written to it read at 320 and 1440 pixels, by day and by night, with the keyboard alone',
   'a goal with long branch names reads at 320 pixels, in the list and on its page with the form open',
   'an address that other pages can share keeps nothing, and a frame gets no sign-in',
   'the policy blocks all other ways out, and no file makes markup or names another host',
   'the actions at the end of the page stay where they are when the line at the bottom goes',
   'the buttons of each group stand on one line, at 320, 390 and 1200 pixels',
   'text and buttons have a contrast of 4.5 to 1, by day and by night, and switches and More work with the keyboard',
+  'the Enter key opens a list on the work view, which has its rows then',
 ];
 
 const folder = mkdtempSync(join(tmpdir(), 'pulsar-quick-'));

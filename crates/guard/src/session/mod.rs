@@ -185,7 +185,7 @@ impl Doing {
 /// After it, GitHub is asked again who wrote an issue: a stranger can change it later.
 const AUTHOR_SECONDS: f64 = 300.0;
 /// What a person runs, never an agent.
-const OWNER_COMMANDS: [&str; 23] = [
+const OWNER_COMMANDS: [&str; 24] = [
     "supervisor",
     "milestone",
     "approve",
@@ -207,6 +207,7 @@ const OWNER_COMMANDS: [&str; 23] = [
     "accept",
     "place",
     "open",
+    "order",
     "tell",
     "told",
 ];
@@ -231,11 +232,14 @@ fn pulsar_calls(words: &[String]) -> impl Iterator<Item = (&str, &[String])> {
     })
 }
 
-/// The number under which the typed `supervise note` or `supervise report` is noted, for the desk to take.
+/// The number under which a typed act of a supervisor that writes something is noted, for the desk to take.
 fn written_act(args: &[String]) -> Option<u64> {
     match args.first().map(String::as_str) {
         Some("note") => Some(1),
         Some("report") => Some(2),
+        Some("file") => Some(3),
+        Some("advise") => Some(4),
+        Some("reply") => Some(5),
         _ => None,
     }
 }

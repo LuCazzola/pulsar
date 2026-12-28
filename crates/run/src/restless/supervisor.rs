@@ -1,4 +1,4 @@
-//! `pulsar supervisor on`: one session that watches a repository for some hours. It changes nothing.
+//! `pulsar supervisor on`: one session that watches a repository for some hours. It writes nothing itself: the runner does its few acts.
 //!
 //! The end is set once, when the person switches it on. A session that was cut goes on with its conversation. When one
 //! ends early in another way, a new one starts from the notes, which the runner keeps.
@@ -31,6 +31,9 @@ pub fn on(computer: &Computer, repo: &str, hours: u32) -> Result<bool> {
         return fail(format!("--hours is one of {}, not {hours}", HOURS.map(|hours| hours.to_string()).join(", ")));
     }
     let Some(alone) = files::lock(computer, &supervisor::lock_name(repo), false)? else {
+        if supervisor::is_off(computer, repo) {
+            return fail(supervisor::still_ending(repo));
+        }
         return fail(format!("the supervisor of {repo} is on already: `pulsar supervisor off` ends it"));
     };
     supervisor::set_failed(computer, repo, None)?;
@@ -97,7 +100,8 @@ pub fn off(computer: &Computer, repo: &str) -> Result<()> {
     Ok(())
 }
 
-/// End the time that began at `started`, which is what the person saw. A later one goes on.
+/// End the time that began at `started`, which is what the person saw. A later one goes on. The start is kept in whole
+/// seconds: two times that begin within one second have one name.
 pub fn off_of(computer: &Computer, repo: &str, started: &str) -> Result<()> {
     let watch = Watch::of(computer, repo)?.filter(|_| supervisor::is_on(computer, repo));
     let Some(watch) = watch else { return fail(format!("no supervisor of {repo} is on at this computer, so nothing changed")) };

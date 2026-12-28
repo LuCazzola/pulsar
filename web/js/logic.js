@@ -36,7 +36,8 @@ function media(m) {
 const asking = (a, at) => {
   const options = rows(a.options, o => ({text: str(o.text), effect: str(o.effect)})).filter(o => o.text || o.effect), kind = ['yes-no', 'choice', 'text', 'merge'].includes(a.kind) ? a.kind : 'text';
   return {id: str(a.id), kind: kind === 'choice' && !options.length ? 'text' : kind, title: str(a.title), why: str(a.why), context: strs(a.context), media: media(a.media), options,
-    best: Number.isInteger(a.best) ? a.best : null, url: at(a.url), asked: str(a.asked), head: str(a.head)};
+    best: Number.isInteger(a.best) ? a.best : null, url: at(a.url), asked: str(a.asked), head: str(a.head), matter: str(a.matter, 20),
+    advice: some(a.advice) && str(a.advice.text) ? {text: str(a.advice.text, 2000), when: str(a.advice.when, 40)} : null};
 };
 
 // An address in the data may only lead to an issue, a pull request or a milestone of this project.
@@ -78,8 +79,9 @@ export function read(raw, repo) {
     computer: str(list(raw.computers, obj).find(c => c.serves === true)?.name, 60),
     // A computer from before 0.4.1 has no switch for messages.
     messages: some(raw.messages) ? {on: raw.messages.on === true, quiet: str(raw.messages.quiet, 11)} : null,
-    // Absent where it never was on, and in a state of an older pulsar.
-    supervisor: some(raw.supervisor) ? {on: raw.supervisor.on === true, started: str(raw.supervisor.started, 40), until: str(raw.supervisor.until, 40)} : null,
+    // Absent from a computer before the supervisor. One that was never on has no times.
+    supervisor: some(raw.supervisor) ? {on: raw.supervisor.on === true, started: str(raw.supervisor.started, 40), until: str(raw.supervisor.until, 40),
+      messages: rows(raw.supervisor.messages, m => ({text: str(m.text, 1000), when: str(m.when, 40), reply: str(m.reply, 600)})).filter(m => m.text)} : null,
     troubles: rows(raw.troubles, t => ({text: str(t.text), since: str(t.since), news: str(t.news, 90)})).filter(t => t.text),
     asks: rows(raw.asks, ask).filter(a => a.id),
     constellations: rows(raw.constellations, c => {
@@ -138,8 +140,12 @@ export function join(parts, now = Date.now()) {
   const all = newest.filter((p, i) => !i || now - Date.parse(p.state.written) < GONE).sort((a, b) => a.at < b.at ? -1 : 1), top = newest[0].state;
   const many = f => all.flatMap(p => p.state[f].map(x => ({...x, at: p.at, key: `${p.at} ${x.id}`, computer: p.state.computer}))), seen = new Set(), put = new Set();
   // A question counts from each computer that is on: none of them can take one away that another one asks.
-  const asks = newest.filter((p, i) => !i || !isOld(p.state.written, now)).flatMap(p => p.state.asks.map(a => ({...a, at: p.at, computer: p.state.computer})))
-    .filter(a => { const id = JSON.stringify([a.id, a.head, a.title, a.why, a.context, a.options.map(o => o.text)]); return !put.has(id) && put.add(id); });
+  const each = newest.filter((p, i) => !i || !isOld(p.state.written, now)).flatMap(p => p.state.asks.map(a => ({...a, at: p.at, computer: p.state.computer,
+    advice: a.advice && {...a.advice, at: p.at}})));
+  // Advice is one computer's own: the question keeps it from whichever has it, and "Take it back" goes there.
+  const same = a => JSON.stringify([a.id, a.head, a.title, a.why, a.context, a.options.map(o => o.text)]);
+  const asks = each.filter(a => !put.has(same(a)) && put.add(same(a)))
+    .map(a => ({...a, advice: each.find(b => b.advice && same(b) === same(a))?.advice ?? null}));
   // A pause or a limit is one computer's own: another one that goes on tells more.
   const mine = g => g && ['paused', 'limit'].includes(g.cause);
   const goal = mine(top.goal) ? newest.find(p => all.includes(p) && p.state.goal && !mine(p.state.goal))?.state.goal ?? top.goal : top.goal;
@@ -183,7 +189,7 @@ export const reply = (a, value, runner) => ({ask: a.id, value, ...(since(runner,
 
 // Two requests about the same thing have one slot: the later one takes the place of one that still waits.
 const ABOUT = {resume: 'pause', 'stop-round': 'stop', 'stop-undo': 'stop'};
-export const slot = b => [word(ABOUT, b.do) ?? b.do, b.do === 'ask-about' ? b.id : '', b.constellation, b.agent, b.key, b.ask, b.number, b.talk, b.job, b.news].join(' ');
+export const slot = b => [word(ABOUT, b.do) ?? b.do, b.do === 'ask-about' || b.do === 'write-to-watch' ? b.id : '', b.constellation, b.agent, b.key, b.ask, b.number, b.talk, b.job, b.news].join(' ');
 
 const answered = (state, p) => {
   const b = p.body, t = state.talks.find(x => x.id === b.talk);
@@ -230,6 +236,8 @@ export function ahead(state, waiting) {
     // Still on: the computer says when it has ended.
     if (b.do === 'supervisor-off' && here?.supervisor?.started === b.started && !['unsent', 'silent'].includes(p.phase)) here.supervisor.asked = true;
     if (b.do === 'answer') s.asks = s.asks.filter(a => a.id !== b.ask);
+    if (b.do === 'advice-back') s.asks = s.asks.map(a => a.id === `issue-${b.number}` && a.head === b.head ? {...a, advice: null} : a);
+    if (b.do === 'write-to-watch' && here?.supervisor) here.supervisor = {...here.supervisor, messages: [...here.supervisor.messages, {text: b.text, when: b.made, reply: ''}]};
     if (b.do === 'rank') s.milestones = b.order.flatMap((group, i) => group.map(n => s.milestones.find(m => m.number === n)).filter(Boolean).map(m => ({...m, rank: i + 1})))
       .concat(s.milestones.filter(m => !b.order.flat().includes(m.number)));
     if (b.do === 'milestone-close') s.milestones = s.milestones.filter(m => m.number !== b.number);

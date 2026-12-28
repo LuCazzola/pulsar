@@ -109,7 +109,9 @@ const two = a => [['Yes', 'yes', /^yes\b/i], ['No', 'no', /^no\b/i]].map(([name,
 });
 const choice = o => [h('span', null, h('strong', null, o.text), o.best && h('i', null, 'Recommended')), o.effect && h('em', null, o.effect)];
 
-const asked = (a, note) => [h('h2', {tabindex: -1, class: a.title.length > 110 && 'long'}, a.title), note,
+// What a question is about, as the computer worked it out. None where an older pulsar wrote.
+const MATTERS = {work: 'A choice about the work', protected: 'Needs a file that only you change', fact: 'Asks for what you know', danger: 'Only you can decide'};
+const asked = (a, note) => [h('h2', {tabindex: -1, class: a.title.length > 110 && 'long'}, a.title), word(MATTERS, a.matter) && h('p', {class: 'tag'}, word(MATTERS, a.matter)), note,
   a.context?.length ? h('div', {class: 'ctx'}, a.context.map(x => h('p', null, x))) : a.why && dim(a.why), media(a.media)];
 
 // A merge into the default branch. The page cannot do it: the person does it on GitHub. The address is made here, from the project and the number, never from the data.
@@ -135,6 +137,7 @@ function card(app, a, id, send, more) {
   const mine = picks.find(o => ui.pick?.id === id && ui.pick.value === o.value);
   return h('article', {class: 'one', key: id},
     asked(a),
+    a.advice && advice(app, a),
     writing ? [field(app, id, 'Your answer', 3, {value: typed}), acts(press('Send', () => written(typed, v => send(v, v)), 'go'))]
       : [h('div', {class: 'pick'}, picks.map(o => press(choice(o),
         () => { ui.pick = o === mine ? null : {id, value: o.value}; redo(); }, null, {'aria-pressed': String(o === mine)}))),
@@ -142,6 +145,10 @@ function card(app, a, id, send, more) {
     h('p', {class: 'links'}, link(a.url, 'Read all of it'), !texts && press(writing ? 'Back to the choices' : 'Write instead', () => { ui.write = writing ? null : id; ui.pick = null; redo('#answer'); }, 'txt')),
     more);
 }
+
+// What the supervisor would do. It answers nothing: the choices below stay the person's.
+const advice = (app, a) => h('div', {class: 'ctx advice', key: 'advice'}, h('p', null, h('b', null, 'The supervisor advises')), h('p', {class: 'said'}, a.advice.text),
+  h('p', null, press('Take it back', () => app.act.unadvise(a), 'txt')));
 
 // What holds the first goal back, in the sentence of the computer. A cause that waits for the person has its link.
 const holds = ({goal}) => goal && h('div', {class: 'goal', key: 'goal'},
@@ -172,17 +179,23 @@ export function stars(app, view, act) {
     lines.stray(view),
     !view.constellations.length && dim('No constellations yet. Tap “Edit” to make one.'),
     view.computers.map(m => [view.computers.length > 1 && computer(view, act, m), view.constellations.map((c, i) => c.at === m.at && constellation(app, view, act, c, i))]),
-    ahead(view, app.waiting.filter(p => p.repo === app.repo)).computers.map(m => [m.supervisor && supervisor(app, act, m, view.computers.length > 1),
-      m.messages && messages(app, act, m, view.computers.length > 1)])];
+    ahead(view, app.waiting.filter(p => p.repo === app.repo)).computers.map(m => m.messages && messages(app, act, m, view.computers.length > 1)),
+    view.computers.map(m => m.supervisor && supervisor(app, view, act, m))];
 }
 
-// The supervisor of one computer. The page can end its time, and cannot start one: that is the person's, at that computer.
-function supervisor(app, act, m, many) {
-  const {on, until, asked} = m.supervisor, name = many ? `Supervisor: ${m.name}` : 'Supervisor';
+// The supervisor of one computer: what the person writes to it, and what it replied. The page can end its time, and cannot
+// start one: that is the person's, at that computer. With none on, no message is taken.
+function supervisor(app, view, act, m) {
+  const id = `watch ${m.at}`, many = view.computers.length > 1, {on, started, until} = m.supervisor;
+  const sent = ahead(view, app.waiting.filter(p => p.repo === app.repo)).computers.find(x => x.at === m.at)?.supervisor ?? m.supervisor;
   const where = app.client?.local ? 'You switch it on in this app, under Repositories.' : 'You switch it on at that computer: in the pulsar app under Repositories, or with “pulsar supervisor on”.';
-  return h('div', {class: 'mrow ed', key: `supervisor ${m.at}`}, h('div', null, h('b', null, name),
-    h('small', null, !on ? `Off. ${where}` : asked ? 'It ends when that computer has your request.' : `On until ${moment(until)}. It watches, and changes nothing.`)),
-  on && !asked && acts(press('Turn off', () => act.supervisorOff(m), null, {'aria-label': `Turn off the supervisor${many ? ` of ${m.name}` : ''}`})));
+  const state = !on ? `No supervisor is on, so it takes no message. ${where}`
+    : sent.asked ? 'It ends when that computer has your request.' : `${until ? `On until ${moment(until)}.` : 'It is on.'} It reads a message within 2 minutes.`;
+  return h('div', {class: 'mrow ed', key: id}, h('div', null, h('b', null, many ? `Supervisor: ${m.name}` : 'Supervisor'), h('small', null, state)),
+  on && started && !sent.asked && acts(press('Turn off', () => act.supervisorOff(m), null, {'aria-label': `Turn off the supervisor${many ? ` of ${m.name}` : ''}`})),
+  sent.messages.map(x => h('div', {class: 'said'}, h('p', null, h('b', null, 'You: '), x.text), h('p', {class: x.reply ? '' : 'dim'}, x.reply ? [h('b', null, 'Supervisor: '), x.reply] : 'No reply yet.'))),
+  on && [field(app, id, 'Write to the supervisor', 2, {placeholder: 'For example: how is it going?'}),
+    acts(press('Send', () => written(app.ui.text[id], v => act.write(m, v, id)), null, {'aria-label': `Send to the supervisor${many ? ` of ${m.name}` : ''}`}))]);
 }
 
 // The switch for pulsar's own message to the phone, and the hours in which none comes.
@@ -444,7 +457,7 @@ export function work(app, view, act) {
       : acts(press('Save', () => act.sure(true), 'go', {disabled: same, 'aria-label': 'Save the order'}), press('Cancel', act.stay))),
     !view.milestones.length && h('p', {class: 'dim', key: 'no'}, 'No milestones yet. Make one with the planner.'),
     !order && jobs.entry(view, act),
-    lists(app, view)];
+    lists(app, view, act)];
 }
 
 // --- The branches of a goal. A state of an older pulsar has no `way`, and then nothing is said of them.
@@ -507,24 +520,29 @@ function milestone(app, view, act, m) {
 }
 
 const line = (title, small, side, cls) => h('div', {class: 'row'}, h('div', null, h('b', null, title), small && h('small', null, small)), h('span', {class: cls}, side));
-const fold = (name, items, none, n) => h('details', {key: name}, h('summary', null, name, n > 0 && h('span', {class: 'num'}, ` (${n})`)), items.length ? items : dim(none));
+// A closed list shows its name and number, and makes no rows: hundreds of them cost a slow phone a second.
+function fold(app, act, name, rows, none, n) {
+  const open = app.ui.folds.includes(name), items = open ? rows() : [];
+  return h('details', {key: name, open, ontoggle: e => { if (e.target.open !== open) act.fold(name, e.target.open); }},
+    h('summary', null, name, n > 0 && h('span', {class: 'num'}, ` (${n})`)), open && (items.length ? items : dim(none)));
+}
 
 // What the computers did with the last requests. Who has the page's token can send one too, and GitHub names the owner then: so the others are marked.
 const DID = {another: 'One more copy', 'copy-stop': 'A stop of a copy', pause: 'Pause', resume: 'Resume', answer: 'An answer', set: 'A setting', 'run-once': 'One run', restless: 'A restless run', stop: 'Stop after this session', 'stop-round': 'Stop after this round', 'stop-undo': 'A stop undone',
   'constellation-add': 'A new constellation', 'constellation-agents': 'The agents of a constellation', 'constellation-remove': 'A constellation removed', 'constellation-back': 'A constellation back',
   rank: 'The order of the milestones', 'milestone-close': 'A milestone closed', 'milestone-due': 'The due date of a milestone', 'milestone-way': 'The branch of a milestone', 'talk-start': 'A new interview', 'talk-answer': 'An answer in an interview',
-  'talk-create': 'A milestone from an interview', 'talk-cancel': 'An interview stopped', 'ask-about': 'A question about a result', 'task-line': 'A task on another line', 'job-stop': 'A job stopped', 'job-ask': 'A question about a job', 'news-close': 'News closed', 'take-back': 'A change taken back', messages: 'Phone messages', 'supervisor-off': 'The supervisor switched off'};
+  'talk-create': 'A milestone from an interview', 'talk-cancel': 'An interview stopped', 'ask-about': 'A question about a result', 'task-line': 'A task on another line', 'job-stop': 'A job stopped', 'job-ask': 'A question about a job', 'news-close': 'News closed', 'take-back': 'A change taken back', messages: 'Phone messages', 'write-to-watch': 'A message to the supervisor', 'advice-back': 'Advice taken back', 'supervisor-off': 'The supervisor switched off'};
 const mine = (app, r) => app.sent.some(x => x.id === r.id && same(r, x.sum));
 const last = (app, view) => view.results.filter(r => r.when).sort((a, b) => a.when < b.when ? 1 : -1).slice(0, 30).map(r => line(Object.hasOwn(DID, r.what) ? DID[r.what] : 'A request that was not read',
   [moment(r.when) + on(view, r), !r.ok && 'Refused', r.text].filter(Boolean).join('. '), mine(app, r) ? 'This device' : `Not this device${r.by && r.by !== app.client.me ? `: ${r.by}` : ''}`, mine(app, r) ? 'tag' : 'tag w'));
 
-function lists(app, view) {
+function lists(app, view, act) {
   const cost = r => r.cost ? `$${r.cost.toFixed(2)}` : '';
   return h('div', {class: 'rest', key: 'rest'},
-    fold('Tasks in progress', view.tasks.map(t => line(t.title, (word(lines.WORDS, t.state) ?? cap(t.state).replaceAll('-', ' ')) + (t.by && t.by !== view.computers[0].name || view.computers.length > 1 && t.by ? `: ${t.by}` : '') + (t.branch ? `, on ${t.branch}` : ''), number(t), 'tag')), 'No task is in progress.', view.tasks.length),
-    fold('Merged', view.merged.map(t => line(t.title, moment(t.when), number(t), 'tag')), 'Nothing merged yet.', view.merged.length),
-    fold('Last requests', [...last(app, view), view.results.some(r => r.when && !mine(app, r)) && dim('Your other devices are “not this device” too. You sent none of these? Delete the token on GitHub.')].filter(Boolean), 'No request yet.', last(app, view).length),
-    fold('Runs', [...view.runs.map(r => [
+    fold(app, act, 'Tasks in progress', () => view.tasks.map(t => line(t.title, (word(lines.WORDS, t.state) ?? cap(t.state).replaceAll('-', ' ')) + (t.by && t.by !== view.computers[0].name || view.computers.length > 1 && t.by ? `: ${t.by}` : '') + (t.branch ? `, on ${t.branch}` : ''), number(t), 'tag')), 'No task is in progress.', view.tasks.length),
+    fold(app, act, 'Merged', () => view.merged.map(t => line(t.title, moment(t.when), number(t), 'tag')), 'Nothing merged yet.', view.merged.length),
+    fold(app, act, 'Last requests', () => [...last(app, view), view.results.some(r => r.when && !mine(app, r)) && dim('Your other devices are “not this device” too. You sent none of these? Delete the token on GitHub.')].filter(Boolean), 'No request yet.', last(app, view).length),
+    fold(app, act, 'Runs', () => [...view.runs.map(r => [
       line(proper(r.constellation) + on(view, r), [moment(r.started), r.line].filter(Boolean).join('. '), r.outcome === 'running' ? 'At work' : r.outcome === 'ok' ? cost(r) || 'OK' : cap(r.outcome), r.outcome === 'ok' ? 'tag' : 'tag w'),
       r.sessions.length > 0 && h('details', null, h('summary', null, 'What each agent did'), r.sessions.map(s => line(cap(s.agent), s.line, cost(s), 'tag')))]),
       view.runs.length > 0 && dim('Costs are at list price. They are not a bill.')].filter(Boolean), 'No runs yet.', view.runs.length));

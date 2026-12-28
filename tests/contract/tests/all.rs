@@ -6,6 +6,7 @@
 mod account;
 mod alarms;
 mod app_accounts;
+mod app_board;
 mod app_phones;
 mod app_places;
 mod app_pulsar;
@@ -30,6 +31,7 @@ mod kept_teams;
 mod killed;
 mod limits;
 mod loops;
+mod order;
 mod overview;
 mod page;
 mod page_live;

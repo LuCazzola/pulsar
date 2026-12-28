@@ -10,6 +10,8 @@ use guard::role::touches;
 use guard::session::{FILES, runner as memory, settle};
 use serde_json::{Value, json};
 
+use github::order::closed_by;
+
 use crate::commits::{Commits, is_whole, protected};
 use crate::hands::NotPushed;
 use crate::project::{Now, PREFIX, issue_of, not_pushed, whole_task};
@@ -38,6 +40,7 @@ impl Desk<'_> {
             }
             if self.can.writes() {
                 now.not_begun(&self.mine, issue)?;
+                now.not_ordered_behind(issue)?;
             }
             self.lock(now, Name::Issue(issue))?;
             // A rework reads what the last session left, before its first push.
@@ -250,13 +253,6 @@ impl Desk<'_> {
 
 fn shown(names: &[&str], most: usize) -> String {
     names.iter().take(most).copied().collect::<Vec<_>>().join(", ")
-}
-
-/// The issues that a text closes on GitHub, in each form that GitHub reads.
-fn closed_by(body: &str) -> Vec<String> {
-    let word = r"\b(?:fix(?:es|ed)?|close[sd]?|resolve[sd]?):?\s+";
-    let named = format!(r"(?i){word}(?:(?:[\w.-]+/[\w.-]+)?#|https?://github\.com/[\w.-]+/[\w.-]+/(?:issues|pull)/)([0-9]+)");
-    pattern(&named).captures_iter(body).map(|found| found[1].to_string()).collect()
 }
 
 /// A pull request shows what it changed, and says it in one plain sentence for the person.

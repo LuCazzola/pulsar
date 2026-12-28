@@ -215,9 +215,13 @@ requests! {
     /// `since` is the time of the news as the person saw it, so that newer news under that name stays.
     "news-close" => NewsClose { news: Name = name, since: String = matching(&SINCE) };
     /// Undo one merged change of the agents, and open its task again with the reason.
+    "take-back" => TakeBack { number: Number = number, reason: Words = words(1, 2000) };
+    /// A message to the supervisor, while one is on. It switches nothing.
+    "write-to-watch" => WriteToWatch { text: Words = words(1, 1000) };
     /// `started` is that of the time which the person saw. There is no request that switches a supervisor on.
     "supervisor-off" => SupervisorOff { started: String = matching(&SINCE) };
-    "take-back" => TakeBack { number: Number = number, reason: Words = words(1, 2000) };
+    /// Take the supervisor's advice on a question away. `head` is the question that the person saw it under.
+    "advice-back" => AdviceBack { number: Number = number, head: String = matching(&HEAD) };
 }
 
 /// The word of each request that there is.

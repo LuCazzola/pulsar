@@ -93,6 +93,12 @@ async function tenTries(t, at) {
 
 const MARKUP = '<img src=x onerror="window.hacked=1"><script>window.hacked=1</script><svg onload=window.hacked=1>';
 const LINKS = ['https://evil.example/x', 'javascript:window.hacked=1', 'https://github.com@evil.example/', 'https://github.com.evil.example/', 'http://github.com/'];
+// Opens each fold that fits. A list makes its rows only then, and a fold among them comes with them: so it goes on until none is closed.
+async function openAll(page, fits) {
+  const closed = `[...document.querySelectorAll(${JSON.stringify(fits)})].filter(d => !d.open)`;
+  for (let turn = 0; turn < 3; turn++) await page.js(`${closed}.forEach(d => { d.open = true; }); new Promise(done => setTimeout(done, 100))`);
+  assert.equal(await page.js(`${closed}.length`), 0, `a fold stayed closed: ${fits}`);
+}
 // Each text of the state becomes markup, and each address a bad one. The kind and the status stay: they choose what is drawn.
 function poison(value, key = '', turn = {n: 0}) {
   if (Array.isArray(value)) return value.map(x => poison(x, '', turn));
@@ -104,7 +110,8 @@ async function everywhere(t, at, check) {
   for (const name of ['now', 'stars', 'report', 'work', 'work/7', 'work/jobs']) {
     await tab(page, name);
     await check(page, name);
-    await page.js(`document.querySelectorAll('details').forEach(d => { d.open = true; }); document.querySelectorAll('.map g[role], .dots button').forEach(e => e.dispatchEvent(new MouseEvent('click', {bubbles: true})))`);
+    await openAll(page, 'details');
+    await page.js(`document.querySelectorAll('.map g[role], .dots button').forEach(e => e.dispatchEvent(new MouseEvent('click', {bubbles: true})))`);
     await page.js('new Promise(done => setTimeout(done, 1000))');
     await check(page, name);
   }
@@ -490,7 +497,8 @@ function moreLocks() {
     github.change({results: [...others, {id: github.requests[0].id, ok: true, text: 'Resumed.', when, do: 'resume', by: 'me', sum: '0'.repeat(40)}]});
     await page.says('somebody put another one in its place');
     await tab(page, 'work');
-    await page.wait(`document.body.textContent.includes('Not this device: mallory')`);
+    await page.press('Last requests (3)');
+    await page.wait(`!!document.querySelector('.rest .row')`);
     const marks = await page.js(`[...document.querySelectorAll('.rest .row')].filter(r => r.textContent.includes('Resumed.')).map(r => r.lastChild.textContent)`);
     assert.ok(marks.includes('Not this device'), `the request from elsewhere is not marked: ${marks}`);
   });
@@ -567,7 +575,7 @@ function moreLocks() {
     assert.deepEqual(page.errors, []);
   });
 
-  it('500 merged changes and 10 repositories draw in 1 second or less on a slow phone', async t => {
+  it('500 merged changes and 10 repositories stay cheap to draw on a slow phone', async t => {
     const url = 'https://github.com/me/app/pull/5', title = 'A change with a title as long as most are, of one line';
     const numbers = Array.from({length: 500}, (_, n) => ({number: n + 1, title, when: stamp(), url}));
     const goals = Array.from({length: 10}, (_, n) => ({...state().milestones[0], number: n + 1, short: `Goal ${n + 1}`, ends: {waits: 1, few: false, low: 2, high: 9}}));
@@ -578,12 +586,70 @@ function moreLocks() {
     await page.wait(`document.querySelector('.which select')?.querySelectorAll('option').length === 10`);
     await page.call('Emulation.setCPUThrottlingRate', {rate: 4});
     const read = await inPage(page, 'logic', `const start = performance.now(); m.join([{at: 'a', state: m.read(${JSON.stringify(large)}, 'me/app')}]); return performance.now() - start;`);
-    for (const [name, drawn] of [['report', '.week'], ['work', '.mrow']]) {
-      const draw = await page.js(`new Promise((done, fail) => { const start = performance.now(); location.hash = '${name}';
-        const look = () => { if (performance.now() - start > 10e3) return fail(new Error('never drawn')); if (!document.querySelector('${drawn}')) return setTimeout(look, 0); void document.body.offsetHeight; done(performance.now() - start); }; look(); })`);
-      assert.ok(read + draw <= 1000, `${name}: ${Math.round(read)} ms to read and ${Math.round(draw)} ms to draw`);
-      t.diagnostic(`${name}: ${Math.round(read)} ms to read, ${Math.round(draw)} ms to draw, 4 times slower than here`);
+    assert.ok(read <= 1000, `${Math.round(read)} ms to read`);
+    // A time on the wall measures the machine too (#584), so the draw is held by what it makes: each element and text. That is the same
+    // everywhere. The page's policy lets it make markup in no other way. The times are printed, beside that of a fixed piece of work.
+    const fixed = await page.js(`(start => { for (let i = 0, x = 0; i < 1e7; i++) x = (x + i) % 1009; return performance.now() - start; })(performance.now())`);
+    t.diagnostic(`${Math.round(read)} ms to read, ${Math.round(fixed)} ms for the fixed work, 4 times slower than here`);
+    await page.js(`for (const name of ['createElement', 'createElementNS', 'createTextNode']) { const make = document[name].bind(document); document[name] = (...a) => { window.made++; return make(...a); }; }`);
+    for (const [name, drawn, most] of [['report', '.week', 2100], ['work', '.mrow', 1000]]) {
+      const [draw, made] = await page.js(`new Promise((done, fail) => { window.made = 0; const start = performance.now(); location.hash = '${name}';
+        const look = () => { if (performance.now() - start > 10e3) return fail(new Error('never drawn')); if (!document.querySelector('${drawn}')) return setTimeout(look, 0); void document.body.offsetHeight; done([performance.now() - start, window.made]); }; look(); })`);
+      t.diagnostic(`${name}: ${made} elements and texts, ${Math.round(draw)} ms to draw`);
+      assert.ok(made > 0 && made <= most, `${name}: ${made} elements and texts made, ${most} at most`);
     }
+    assert.deepEqual(page.errors, []);
+  });
+
+  it('a list on the work view makes its rows only while it is open, and then it shows those of now', async t => {
+    const url = 'https://github.com/me/app/pull/5', when = stamp();
+    const merged = n => Array.from({length: n}, (_, i) => ({number: n - i, title: `Change ${n - i}`, when, url}));
+    const task = {number: 1, title: 'A task', state: 'in-progress', url}, run = {constellation: 'nightly', started: when, ended: when, outcome: 'ok', line: 'It ran.', cost_usd: 1, sessions: [{agent: 'builder', line: 'It built.', cost_usd: 1}]};
+    const results = [{id: 'o1', ok: true, text: 'Resumed.', when, do: 'resume', by: 'me'}];
+    const page = await signed(t, {github: new GitHub(state({tasks: [task], merged: merged(500), runs: [run], results}))}), {github} = page;
+    await tab(page, 'work');
+    const LISTS = ['Tasks in progress', 'Merged', 'Last requests', 'Runs'];
+    const list = name => `[...document.querySelectorAll('.rest > details')].find(d => d.firstChild.textContent.startsWith('${name}'))`;
+    const rows = (name, n) => page.wait(`[...${list(name)}.children].filter(e => e.className === 'row').length === ${n}`);
+    const said = () => page.js(`[...document.querySelectorAll('.rest > details > summary')].map(s => s.textContent)`);
+    assert.deepEqual(await said(), ['Tasks in progress (1)', 'Merged (500)', 'Last requests (1)', 'Runs (1)']);
+    assert.equal(await page.js(`document.querySelectorAll('.rest .row').length`), 0, 'a closed list has rows');
+    await page.press('Merged (500)');
+    await rows('Merged', 500);
+    for (const name of ['Tasks in progress (1)', 'Last requests (1)', 'Runs (1)']) await page.press(name);
+    for (const name of ['Tasks in progress', 'Last requests', 'Runs']) await rows(name, 1);
+    // A new state while the list is open: it stays open, with the focus, and its first row is the new one. A state holds 500 at most.
+    const first = change => page.wait(`${list('Merged')}.querySelector('.row b')?.textContent === '${change}'`);
+    await page.js(`${list('Merged')}.firstChild.focus()`);
+    github.change({merged: merged(501)});
+    await later(page, 1);
+    await first('Change 501');
+    await rows('Merged', 500);
+    assert.deepEqual(await page.js(`[${list('Merged')}.open, document.activeElement === ${list('Merged')}.firstChild]`), [true, true]);
+    for (const name of LISTS) await page.js(`${list(name)}.firstChild.click()`);
+    await page.wait(`!document.querySelector('.rest .row')`);
+    github.change({merged: merged(502), tasks: [], runs: [], results: []});
+    await later(page, 1);
+    await page.wait(`${list('Runs')}.firstChild.textContent === 'Runs'`);
+    await page.press('Merged (500)');
+    await first('Change 502');
+    await page.press('Runs');
+    await page.says('No runs yet.');
+    // Another view and back: each list is closed again, and makes nothing.
+    await tab(page, 'report');
+    await tab(page, 'work');
+    assert.equal(await page.js(`document.querySelectorAll('.rest > details[open], .rest .row').length`), 0);
+    assert.deepEqual(page.errors, []);
+  });
+
+  it('the Enter key opens a list on the work view, which has its rows then', async t => {
+    const merged = [{number: 1, title: 'A change', when: stamp(), url: 'https://github.com/me/app/pull/1'}];
+    const page = await signed(t, {github: new GitHub(state({merged}))});
+    await tab(page, 'work');
+    await page.wait(`!!document.querySelector('.rest summary')`);
+    await page.js(`[...document.querySelectorAll('.rest summary')].find(s => s.textContent === 'Merged (1)').focus()`);
+    for (const type of ['keyDown', 'keyUp']) await page.call('Input.dispatchKeyEvent', {type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, ...(type === 'keyDown' && {text: '\r'})});
+    await page.wait(`document.querySelectorAll('.rest .row').length === 1`);
     assert.deepEqual(page.errors, []);
   });
 
@@ -679,7 +745,7 @@ function cardCases() {
   it('a supervisor that is on says until when, and only its end can be asked here', async t => {
     const supervisor = {on: true, started: '2026-12-28T06:00:00Z', until: later_on()};
     const on = await cards(t, night(), {supervisor});
-    await on.says('It watches, and changes nothing.');
+    await on.says('On until');
     await on.press('Turn off the supervisor');
     assert.deepEqual(await sent(on), {do: 'supervisor-off', started: supervisor.started});
     await on.says('It ends when that computer has your request.');
@@ -688,6 +754,30 @@ function cardCases() {
     assert.equal(await off.js(`[...document.querySelectorAll('button')].filter(b => /supervisor/i.test(b.getAttribute('aria-label') || b.textContent)).length`), 0);
     const older = await cards(t, night());
     assert.ok(!(await older.text()).includes('Supervisor'), 'a state of an older pulsar says nothing of one');
+  });
+
+  it('the row of a supervisor that is on reads at 320 and at 1440 pixels, by day and by night', async t => {
+    const supervisor = {on: true, started: '2026-12-28T06:00:00Z', until: later_on()};
+    const page = await cards(t, night(), {supervisor});
+    await page.says('On until');
+    for (const width of [320, 1440]) {
+      await page.call('Emulation.setDeviceMetricsOverride', {width, height: 800, deviceScaleFactor: 1, mobile: width < 500});
+      for (const scheme of ['light', 'dark']) {
+        await page.call('Emulation.setEmulatedMedia', {features: [{name: 'prefers-color-scheme', value: scheme}]});
+        // On the screen, not cut, and with the contrast that WCAG asks for against the colour behind it.
+        const faults = await page.js(`{const light = rgb => rgb.match(/[0-9.]+/g).slice(0, 3).map(v => v / 255).map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+          const row = [...document.querySelectorAll('.mrow')].find(e => e.textContent.includes('On until'));
+          [...row.querySelectorAll('b, small, button')].map(e => {
+            const r = e.getBoundingClientRect();
+            let under = e;
+            while (under && getComputedStyle(under).backgroundColor === 'rgba(0, 0, 0, 0)') under = under.parentElement;
+            const [one, other] = [getComputedStyle(e).color, getComputedStyle(under ?? document.body).backgroundColor].map(light);
+            return {text: e.textContent.slice(0, 40), inside: r.width > 0 && r.left >= -0.5 && r.right <= ${width}.5 && e.scrollWidth <= e.clientWidth + 1, ratio: (Math.max(one, other) + 0.05) / (Math.min(one, other) + 0.05)};
+          }).filter(x => !x.inside && x.text !== '' || !(x.ratio >= 4.5));}`);
+        assert.deepEqual(faults, [], `not to read at ${width} pixels, ${scheme}`);
+      }
+    }
+    assert.deepEqual(page.errors, []);
   });
 
   it('with two computers, "off" is shown on the one where the supervisor runs', async t => {
@@ -859,7 +949,8 @@ function cardCases() {
     await page.wait(`!!document.querySelector('nav')`);
     for (const name of SCREENS) {
       await tab(page, name);
-      await page.js(`document.querySelectorAll('main details:not(.more)').forEach(d => { d.open = true; }); new Promise(done => setTimeout(done, 1000))`);
+      await openAll(page, 'main details:not(.more)');
+      await page.js('new Promise(done => setTimeout(done, 1000))');
       await check(page, `${name} at ${width}`);
     }
     assert.deepEqual(page.errors, []);
@@ -1011,6 +1102,76 @@ describe('the control page', {concurrency: 6, timeout: 120e3}, () => {
     assert.deepEqual(page.errors, []);
   });
 
+  it('what a question is about reads at 320 and at 1440 pixels, by day and by night', async t => {
+    const page = await signed(t, {github: new GitHub(state({asks: [{...question, matter: 'protected'}]}))});
+    await page.says('Needs a file that only you change');
+    for (const width of [320, 1440]) {
+      await page.call('Emulation.setDeviceMetricsOverride', {width, height: 800, deviceScaleFactor: 1, mobile: width < 500});
+      for (const scheme of ['light', 'dark']) {
+        await page.call('Emulation.setEmulatedMedia', {features: [{name: 'prefers-color-scheme', value: scheme}]});
+        assert.ok(await page.js(`matchMedia('(prefers-color-scheme: ${scheme})').matches`));
+        // On the screen, not cut, and with the contrast that WCAG asks for against the colour behind it.
+        const [shown, inside, ratio] = await page.js(`{const light = rgb => rgb.match(/[0-9.]+/g).slice(0, 3).map(v => v / 255).map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+          const tag = document.querySelector('article.one .tag'), r = tag.getBoundingClientRect();
+          let under = tag;
+          while (under && getComputedStyle(under).backgroundColor === 'rgba(0, 0, 0, 0)') under = under.parentElement;
+          const [one, other] = [getComputedStyle(tag).color, getComputedStyle(under ?? document.body).backgroundColor].map(light);
+          [r.width > 0 && r.height > 0, r.left >= -0.5 && r.right <= ${width}.5 && tag.scrollWidth <= tag.clientWidth + 1, (Math.max(one, other) + 0.05) / (Math.min(one, other) + 0.05)];}`);
+        assert.ok(shown && inside, `not to read at ${width} pixels, ${scheme}`);
+        assert.ok(ratio >= 4.5, `too faint at ${width} pixels, ${scheme}: ${ratio}`);
+      }
+    }
+    assert.deepEqual(page.errors, []);
+  });
+
+  it('the advice of the supervisor and what is written to it read at 320 and 1440 pixels, by day and by night, with the keyboard alone', async t => {
+    const advice = {text: 'I found that the two tasks share one file.\n\n    I would choose Yes. I do not know <b>how long</b> the second one takes.', when: stamp()};
+    const supervisor = {on: true, messages: [{text: 'How is it going?', when: stamp(), reply: 'Two tasks wait for you.'}]};
+    const page = await signed(t, {github: new GitHub(state({asks: [{...question, advice}], supervisor}))});
+    await page.says('The supervisor advises');
+    await page.says('<b>how long</b>');  // the words as they were written, and no markup
+    const key = async name => {
+      for (const type of ['keyDown', 'keyUp']) await page.call('Input.dispatchKeyEvent', {type, key: name, code: name, windowsVirtualKeyCode: name === 'Tab' ? 9 : 13, ...(type === 'keyDown' && name === 'Enter' && {text: '\r'})});
+    };
+    const narrow = async () => {
+      for (const width of [320, 1440]) {
+        await page.call('Emulation.setDeviceMetricsOverride', {width, height: 800, deviceScaleFactor: 1, mobile: width < 500});
+        for (const scheme of ['light', 'dark']) {
+          await page.call('Emulation.setEmulatedMedia', {features: [{name: 'prefers-color-scheme', value: scheme}]});
+          const wide = await page.js(`[...document.querySelectorAll('.advice *, .said, .said *')]
+            .filter(e => { const r = e.getBoundingClientRect(); return r.width && (r.left < -0.5 || r.right > ${width}.5); }).map(e => e.outerHTML.slice(0, 120))`);
+          assert.deepEqual(wide, [], `wider than the screen at ${width} pixels, ${scheme}`);
+        }
+      }
+    };
+    await narrow();
+    await tab(page, 'stars');
+    await page.says('Two tasks wait for you.');
+    await narrow();
+    // Send by the keyboard: from the field one Tab reaches the button.
+    await page.type('.mrow textarea', 'Which goes first?');
+    await page.js(`document.querySelector('.mrow textarea').focus()`);
+    await key('Tab');
+    await key('Enter');
+    const file = await sent(page);
+    assert.deepEqual([file.do, file.text], ['write-to-watch', 'Which goes first?']);
+    assert.deepEqual(page.errors, []);
+  });
+
+  it('with no supervisor on the page takes no message for it, and advice is taken back with one tap', async t => {
+    const github = new GitHub(state({asks: [{...question, advice: {text: 'I would choose Yes.', when: stamp()}}], supervisor: {on: false, messages: []}}));
+    const page = await signed(t, {github});
+    await tab(page, 'stars');
+    await page.says('No supervisor is on');
+    assert.equal(await page.js(`!!document.querySelector('.mrow textarea')`), false);
+    await tab(page, 'now');
+    await page.press('Take it back');
+    await page.wait(`!document.body.innerText.includes('I would choose Yes.')`);
+    const file = await sent(page);
+    assert.deepEqual([file.do, file.number, file.head], ['advice-back', Number(question.id.slice('issue-'.length)), question.head]);
+    assert.deepEqual(page.errors, []);
+  });
+
   it('a goal with long branch names reads at 320 pixels, in the list and on its page with the form open', async t => {
     const long = `agents/pulsar/${'longbranch'.repeat(9)}`, url = 'https://github.com/me/app/pull/1';
     const way = {branch: long, next: 'agents/pulsar/main', main: 'main', usual: 'agents/pulsar/main', ask: 'goal done', set_branch: long, set_next: '', ahead: 2, changes: [{number: 1, title: 'x'.repeat(90), url}], fault: ''};
@@ -1044,6 +1205,16 @@ describe('the control page', {concurrency: 6, timeout: 120e3}, () => {
     const read = await inPage(page, 'logic', `const way = ${JSON.stringify({...way, branch: 'agents/pulsar/night', next: 'agents/pulsar/main', set_branch: 'agents/pulsar/night'})};
       return m.ahead({milestones: [{number: 7, way}], asks: [], constellations: [], computers: [], talks: [], jobs: []}, [{phase: 'sent', body: {do: 'milestone-way', number: 7, branch: '', next: '', ask: 'goal done'}}]).milestones[0].way;`);
     assert.deepEqual([read.branch, read.next], ['agents/pulsar/main', 'main']);
+  });
+
+  it('each question says in words what it is about, and one of an older pulsar says nothing', async t => {
+    const words = {work: 'A choice about the work', protected: 'Needs a file that only you change', fact: 'Asks for what you know', danger: 'Only you can decide'};
+    const said = `document.querySelector('article.one .tag')?.textContent ?? ''`;
+    for (const [matter, expected] of [...Object.entries(words), [undefined, ''], ['constructor', ''], ['<b>work</b>', '']]) {
+      const page = await signed(t, {github: new GitHub(state({asks: [{...question, matter}]}))});
+      await page.says('May we?');
+      assert.equal(await page.js(said), expected, `${matter}`);
+    }
   });
 
   it('an answer leaves as one request, with the id of its question', async t => {

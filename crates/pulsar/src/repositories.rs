@@ -318,6 +318,9 @@ fn supervise(computer: &Computer, repo: &str, hours: u32) -> Result<Value> {
     }
     let on_already = || Fault::new(format!("the supervisor of {repo} is on already, so nothing started"));
     if base::supervisor::is_running(computer, repo) {
+        if base::supervisor::is_off(computer, repo) {
+            return fail(base::supervisor::still_ending(repo));
+        }
         return Err(on_already());
     }
     base::supervisor::set_failed(computer, repo, None)?;
@@ -347,6 +350,7 @@ fn supervised(computer: &Computer, repo: &str) -> Value {
     let time = |second: i64| Timestamp::from_second(second).ok();
     json!({
         "on": watch.is_some(),
+        "ending": base::supervisor::is_off(computer, repo) && base::supervisor::is_running(computer, repo),
         "until": watch.as_ref().and_then(|watch| time(watch.ends)).map(limit::words),
         "started": watch.as_ref().and_then(|watch| time(watch.started)).map(|moment| moment.to_string()),
         "failed": base::supervisor::failed(computer, repo).map(|why| plain_line(&why)),

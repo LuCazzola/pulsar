@@ -165,6 +165,12 @@ test('the switch of the supervisor offers the four lengths, and starts the one t
   assert.deepEqual([sent.address, sent.headers], ['/repositories/supervise', {'X-repo': 'demo', 'X-hours': '12'}]);
 });
 
+test('a supervisor whose last time still ends says when it can be switched on again', async () => {
+  const supervisor = {on: false, ending: true, until: null, started: null, failed: null};
+  const page = await screen(answers({'/repositories/list': {repos: [{...REPO, supervisor}]}}));
+  assert.ok(page.shown().includes('switch it on again in 2 minutes at most'), page.shown());
+});
+
 test('a supervisor that is on says until when, and its switch ends that time', async () => {
   const supervisor = {on: true, until: '18:00', started: '2026-12-28T06:00:00Z', failed: null};
   const page = await screen(answers({'/repositories/list': {repos: [{...REPO, supervisor}]}}));

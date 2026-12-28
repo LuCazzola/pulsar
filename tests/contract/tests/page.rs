@@ -39,7 +39,7 @@ fn contract() -> Value {
             "accounts": [{"id": "text", "name": "text"}],
         },
         "asks": [{"id": "text", "kind": "text", "title": "text", "context": ["text"], "options": options, "best": number, "url": "text", "asked": "time",
-                  "head": "text", "media": medium}],
+                  "head": "text", "media": medium, "matter": "text", "advice?": {"text": "text", "when": "time"}}],
         "constellations": [{
             "id": "text", "own": "yes or no", "changed": "yes or no", "does": "text", "on": "yes or no", "by_hand": "yes or no", "schedule": "text", "timezone": "text",
             "next": time, "rounds": "whole", "loop": ["text"], "first?": ["text"], "lines?": [{"id": "text", "mark": "text", "agents": ["text"]}],
@@ -76,6 +76,7 @@ fn contract() -> Value {
                   "thinking": "yes or no", "why": "text"}],
         // The state that says only why it could not be built reads no setting.
         "messages?": {"on": "yes or no", "quiet": "text"},
+        "supervisor?": {"on": "yes or no", "messages": [{"text": "text", "when": "time", "reply": {"any of": ["text", "null"]}}]},
         "places": [{"name": "text", "kind": "text", "about": "text", "jobs": "whole", "jobs_most": "number", "gpus": [{"name": "text", "gb": "number", "taken": "yes or no"}],
                     "away": "text", "needs_login": "yes or no", "ready": "yes or no"}],
     })
@@ -567,6 +568,11 @@ fn one_more_round_is_asked_in_the_words_of_pulsar_alone() {
     for part in ["**One more round**", "**Another agent takes it**", "**Drop the task**", "back 3 times", "“It drops a test.”"] {
         assert!(question.contains(part), "{part}: {question}");
     }
+    // Pulsar wrote each word of it, so the page shows it as a choice about the work.
+    world.github.answer("GET /repos/acme/demo/issues/5/comments", 200, comments(&[(bot(), &question)]));
+    let ran = page.publish();
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    assert_eq!(entry(&page.state()["asks"], "id", "issue-5")["matter"], "work");
 
     // The same question stands there once. The person's answer holds until the next send-back.
     let posted = || written(world).iter().filter(|(call, _)| call == "POST /issues/5/comments").count();
@@ -635,6 +641,7 @@ fn a_question_goes_to_the_page_and_its_answer_comes_back() {
     assert_eq!(ran.code, Some(0), "{ran:?}");
     let state = state_with(&page, &["state.asks", "state.asks[].options"]);
     let shown = entry(&state["asks"], "id", "issue-5");
+    assert_eq!(shown["matter"], "danger", "an agent wrote its words");
     assert_eq!((&shown["kind"], &shown["title"], &shown["best"]), (&json!("yes-no"), &json!("May I add a package?"), &json!(0)));
     assert_eq!(shown["options"][0], json!({"text": "Yes", "effect": "The task goes on with the package."}));
     assert_eq!(shown["context"].as_array().map(Vec::len), Some(2));

@@ -237,7 +237,7 @@ function repoCard(one, act, open, supervise) {
 // The supervisor of a repository: on for one of four lengths, until a time, or off. The computer checks each word.
 const LENGTHS = [4, 8, 12, 24];
 function supervisorPart(one, act, supervise) {
-  const {on, until, started, failed} = one.supervisor, lengths = box("div", "act");
+  const {on, ending, until, started, failed} = one.supervisor, lengths = box("div", "lengths");
   const toggle = repoButton("", "", () => {
     if (on) return act("/repositories/supervise-off", {repo: one.repo, started});
     lengths.hidden = !lengths.hidden;
@@ -249,9 +249,11 @@ function supervisorPart(one, act, supervise) {
   toggle.setAttribute("aria-label", "Supervisor: " + one.repo);
   if (!on) toggle.setAttribute("aria-expanded", "false");
   lengths.hidden = true;
-  lengths.append(...LENGTHS.map((hours) => repoButton(hours + " hours", "the supervisor of " + one.repo,
-    () => supervise(one.repo, hours))));
-  const said = on ? "Supervisor: on until " + until : failed ? "Supervisor: off. The last start failed: " + failed : "Supervisor: off";
+  const choice = (hours) => repoButton(hours + " hours", "the supervisor of " + one.repo, () => supervise(one.repo, hours));
+  // Two in a row, as each group of buttons of the app is.
+  lengths.append(box("div", "act", ...LENGTHS.slice(0, 2).map(choice)), box("div", "act", ...LENGTHS.slice(2).map(choice)));
+  const said = on ? "Supervisor: on until " + until
+    : ending ? "Supervisor: off. The last time still ends: you can switch it on again in 2 minutes at most." : failed ? "Supervisor: off. The last start failed: " + failed : "Supervisor: off";
   return box("div", "supervisor", box("div", "head", classed(prose("p", said), failed && !on ? "warning" : "state"), toggle), lengths);
 }
 

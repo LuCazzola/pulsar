@@ -1,6 +1,6 @@
 # The local app
 
-`pulsar open` opens the app in the browser of this computer. After `pulsar install`, the app menu has its icon too. It starts on what needs you now, runs your squads, and has the screens [Repositories](#repositories), [Phones](#phones), [Places](#places) and [Pulsar](#pulsar), and your [accounts](#accounts).
+`pulsar open` opens the app in the browser of this computer. After `pulsar install`, the app menu has its icon too. It starts on what needs you now, runs your squads, and has the screens [Repositories](#repositories), [Phones](#phones), [Board](#board), [Places](#places) and [Pulsar](#pulsar), and your [accounts](#accounts).
 
 The install ends with the next step: the app menu where this computer has a desktop and the icon, else `pulsar setup` in a terminal. Inside a git repository it adds no such line, because the installer goes on with the setup there.
 
@@ -13,6 +13,18 @@ The first screen shows what needs you now, in all linked repositories. All that 
 ## Squads
 
 The squads of a repository are the page of [the phone](control-page.md), with the same views. Each of its requests is done on this computer, with no wait for GitHub. A pause and a resume act at once, and each other request keeps its 5 seconds for an Undo. A repository with no phone page works too. Start, at the foot, brings you back.
+
+## Board
+
+The screen Board shows what `pulsar board` shows, for one repository at a time: the two read it with the same function. Choose the repository at the top.
+
+- **The order** is: who struggles, with the cause and whether more hands help. Then come what repeats, the questions for you, each goal with its tasks and who holds them, who works on what, what waits, the changes that share files, and the open changes. Each task, change and question leads to GitHub.
+- **When it is from.** The screen says its time. It asks GitHub when you open it, when you choose a repository, after a handover and when you press "Look again". It never asks by itself. GitHub can be slow: the rest of the app answers meanwhile.
+- **What GitHub did not give** stands first, under "Not complete". An empty part then says "Not known", never "none".
+- **Hand over.** A task that a squad holds has this button, as `pulsar handover`. Choose another squad of this computer that can build, and give a reason in one line. The screen says what moves before your yes. After it, you see the lines of the command. A refusal, such as "a session works on it", stands there in the same words, and nothing has moved.
+- **A title** that somebody who is not trusted changed is left out, as in the command. The phone page has no handover.
+
+The CI shows the screen in a Chrome, with a stand-in for the program. It checks the widths of 320, 768 and 1440 pixels, by day and by night, and the keyboard. Not tried for real: no person has looked at the screen, and no task on GitHub was handed over from the app.
 
 ## Places
 
@@ -69,7 +81,7 @@ The file is in your home folder itself, because a browser in a snap reads no hid
 - **Changed settings**, as `pulsar accept`. The button shows when a sync found settings or a new default branch that wait for your yes. So it can show some time after the merge. Open each change, then say yes. When something was merged since you looked, nothing is accepted and you look again.
 - **Take it off this computer**, under "More", as `pulsar setup remove`. You see what goes and what stays before the yes.
 
-Each repository has a switch **Supervisor**. It asks how long: 4, 8, 12 or 24 hours. It then starts what `pulsar supervisor on --hours <n>` starts, as a program of its own: it goes on after the app has stopped. The card says until when it is on. When it cannot start, the card says why, such as that another computer has it. Tap the switch again to end it, as `pulsar supervisor off` does. Only you at this computer can switch it on. See [the supervisor](supervisor.md).
+Each repository has a switch **Supervisor**. It asks how long: 4, 8, 12 or 24 hours. It then starts what `pulsar supervisor on --hours <n>` starts, as a program of its own: it goes on after the app has stopped. The card says until when it is on. When it cannot start, the card says why, such as that another computer has it. Tap the switch again to end it, as `pulsar supervisor off` does. The session then has up to 2 minutes to end. Until then the card says so, and no new time starts. Only you at this computer can switch it on. See [the supervisor](supervisor.md).
 
 ### Which projects a link offers
 
@@ -117,6 +129,7 @@ A command for you is in the app, or stays in the terminal.
 | `pulsar pause` | In the app: the places Squads and Repositories. |
 | `pulsar resume` | In the app: the places Squads and Repositories. They do not end the wait for a usage limit: the place Accounts does. |
 | `pulsar stop` | In the app: the place Squads. |
+| `pulsar order` | Terminal only, so far: which of two tasks goes first. |
 | `pulsar tell` | Terminal only, so far: a line to a squad about a task. |
 | `pulsar told` | Terminal only, so far: it lists those lines, and takes one back. |
 | `pulsar set` | In the app: the place Squads. |
@@ -142,8 +155,8 @@ A command for you is in the app, or stays in the terminal.
 | `pulsar issue` | Terminal only: GitHub shows the same in your browser. |
 | `pulsar issues` | Terminal only: GitHub shows the same in your browser. |
 | `pulsar pulls` | Terminal only: GitHub shows the same in your browser. |
-| `pulsar board` | Terminal only, for now: the app has no screen of the whole repository. |
-| `pulsar handover` | Terminal only, for now: the app shows neither which squad holds a task nor which one is stuck. |
+| `pulsar board` | The place [Board](#board). |
+| `pulsar handover` | The place [Board](#board): "Hand over" at a task that a squad holds. |
 | `pulsar supervisor` | Repositories: the switch "Supervisor" of a repository starts it for 4, 8, 12 or 24 hours, and ends it. |
 | `pulsar supervise` | A supervisor session uses it. A person does not. |
 | `pulsar runs` | Terminal only: GitHub shows the same in your browser. |

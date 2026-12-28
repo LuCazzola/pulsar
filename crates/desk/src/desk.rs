@@ -3,6 +3,7 @@
 //! A session's token writes no code, so no command of a session puts code on GitHub, however it is written. The runner takes
 //! each request outside the sandbox, checks it against GitHub and its own clone, and acts with a token that lives for this one
 //! request. Whatever goes wrong is an answer: a doubt does nothing.
+mod file;
 pub mod handover;
 mod supervise;
 
@@ -279,7 +280,16 @@ impl<'a> Desk<'a> {
         if self.can == Role::Supervise {
             return self.supervises(&request);
         }
-        if matches!(request, Request::Look {} | Request::Wait {} | Request::Note { .. } | Request::Report { .. }) {
+        if matches!(
+            request,
+            Request::Look {}
+                | Request::Wait {}
+                | Request::Advise { .. }
+                | Request::Reply { .. }
+                | Request::Note { .. }
+                | Request::Report { .. }
+                | Request::File { .. }
+        ) {
             return fail("only a `supervise` session does this");
         }
         // It asks nothing of GitHub, so each role may ask it, and in a pause too.
@@ -327,9 +337,13 @@ impl<'a> Desk<'a> {
             Request::Jobs { act, id } => self.jobs(&act, &id),
             Request::Goes {} => self.goes(),
             Request::Calls {} => self.calls(),
-            Request::Look {} | Request::Wait {} | Request::Note { .. } | Request::Report { .. } => {
-                fail("only a `supervise` session does this")
-            }
+            Request::Look {}
+            | Request::Wait {}
+            | Request::Advise { .. }
+            | Request::Reply { .. }
+            | Request::Note { .. }
+            | Request::Report { .. }
+            | Request::File { .. } => fail("only a `supervise` session does this"),
             Request::Heard {} => self.heard(false),
         }
     }
@@ -415,10 +429,22 @@ impl<'a> Desk<'a> {
     pub(crate) fn claim(&mut self, now: &Now, issue: u64) -> Result<bool> {
         memory::trusted_issue(self.work, now.hands.github(), issue, true).map_err(no)?;
         now.not_begun(&self.mine, issue)?;
+        now.not_ordered_behind(issue)?;
         self.lock(now, Name::Issue(issue))?;
         let new = memory::count_task(self.work, now.hands.github(), issue).map_err(no)?;
         self.claimed.push(issue);
         Ok(new)
+    }
+}
+
+impl Now<'_> {
+    /// Refuse a task that waits by a person's order.
+    pub(crate) fn not_ordered_behind(&self, issue: u64) -> Result<()> {
+        let first = github::order::held_behind(self.hands.github(), &self.policy, issue)?;
+        if first.is_empty() {
+            return Ok(());
+        }
+        fail(format!("#{issue} waits: {} goes first by the person's order. Take another one", github::order::numbers(&first)))
     }
 }
 

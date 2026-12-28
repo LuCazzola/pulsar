@@ -85,6 +85,34 @@ fn with_nothing_open_the_run_waits_and_takes_a_task_once_it_is_ready() {
     stop(world, run);
 }
 
+/// A look that reads the open tasks twice takes the task from one answer and its labels from the other (#595). The next look
+/// then sees another text for the same task.
+#[test]
+fn a_task_that_appears_during_a_look_starts_one_session() {
+    let stage = team(world!(&config()), |_| Vec::new());
+    let world = &stage.world;
+    let mut run = stays(world);
+    waits_for(&mut run, world, "new work");
+    looks(world, 2);
+    let ready = [stage.issue(11, bot(), &["ready-for-agent"])];
+    // The first read of a look comes after the owner's read of the repository.
+    let first_reads = || {
+        let asked = world.github.requests().into_iter().filter(|one| one.who == "owner").map(|one| one.path);
+        let asked: Vec<String> = asked.collect();
+        asked.windows(2).filter(|two| two[0] == "/repos/acme/demo" && two[1] == "/repos/acme/demo/issues").count()
+    };
+    let (before, begin) = (first_reads(), std::time::Instant::now());
+    while first_reads() == before {
+        assert!(begin.elapsed() < std::time::Duration::from_secs(60), "no look came");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    open(&stage, &ready);
+    run.until("the builder", || (sessions_of(world, "builder") == 1).then_some(()));
+    looks(world, 4);
+    assert_eq!(counts(world), (1, 1), "a second session for a task that did not change");
+    stop(world, run);
+}
+
 #[test]
 fn what_gave_no_work_starts_no_second_session_until_it_changes() {
     let stage = team(world!(&config()), |stage| vec![stage.issue(5, bot(), &["ready-for-agent"])]);

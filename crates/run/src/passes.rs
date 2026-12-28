@@ -13,7 +13,9 @@ use desk::watch::{self, Look, NoAlarm};
 use desk::{Hands, Locks, Moment, Name};
 use github::data::Pull;
 use github::milestones::Preference;
-use github::reviews::review_of;
+use github::order;
+use github::reviews::{Checks, review_of};
+use github::unblock::Frees;
 use github::{Gh, Policy};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp, Zoned};
@@ -382,6 +384,11 @@ pub(crate) struct Passed {
     pub blocked: Vec<String>,
     /// The lines of which a coder or reviewer found its work taken. Nobody looked at that work.
     pub unlooked: BTreeSet<String>,
+    /// The changes that the person's order held when a reviewer was last due, as [`look::named`]. No reviewer looked at them.
+    pub held: BTreeSet<String>,
+    /// The changes that the person ordered while a reviewer worked, as [`look::named`], also when the order has ended since.
+    /// The session may have been refused them, so a later reviewer of this pass does not make them seen.
+    pub set_aside: BTreeSet<String>,
     /// A session of a coding agent started.
     pub started: bool,
     /// A planner's round ended well.
@@ -569,6 +576,19 @@ impl Pass<'_> {
                     self.end(over, log);
                     return Ok(false);
                 }
+                // A change that the person holds starts no reviewer: each look would start one that may decide nothing.
+                let mut before = None;
+                if step.text("can") == "review" {
+                    let waiting = waiting_changes(computer, step).unwrap_or_default(); // in doubt the session looks for itself
+                    let no_other = !waiting.is_empty() && waiting.iter().all(|one| one.held);
+                    log.passed.held = waiting.iter().filter(|one| one.held).map(|one| one.name.clone()).collect();
+                    before = Some(waiting);
+                    if no_other {
+                        let agent = step.agent().unwrap_or_default();
+                        log.lines.push(format!("{agent}: each change that waits is held by the person's order"));
+                        continue;
+                    }
+                }
                 border = After::Session;
                 // As before the first start: a restless run is one start for many hours.
                 if let Some(why) = watch::look(computer, routine.repo(), routine.text("url"))?.refuses() {
@@ -592,6 +612,16 @@ impl Pass<'_> {
                 if step.text("can") == "plan" && matches!(session.how, How::Success | How::Blocked) {
                     look::planned(computer, routine.repo(), self.only.map(|only| &only.news))?;
                     log.passed.planned = true;
+                }
+                if let Some(before) = before
+                    && session.how == How::Success
+                {
+                    match waiting_changes(computer, &step) {
+                        Ok(now) => log.passed.set_aside.extend(ordered_since(&before, now)),
+                        Err(fault) => {
+                            computer.warn(format!("it is not known whether an order came meanwhile: {}", fault.first_line()));
+                        }
+                    }
                 }
                 let line = first_line(&session.summary);
                 self.tell(agent, session.how, &line);
@@ -771,7 +801,11 @@ fn goes_to_another(computer: &Computer, step: &Routine, how: How, looked: Looked
         let mut open = BTreeSet::new();
         for pull in gh.all::<Pull>("/pulls?state=open")? {
             let free = !held.iter().any(|lock| lock.name == Some(Name::Pull(pull.number)));
-            if free && policy.is_reviewed(policy.whose(&pull)) && review_of(&gh, &pull.head.sha, &policy)?.0.is_empty() {
+            if free
+                && policy.is_reviewed(policy.whose(&pull))
+                && review_of(&gh, &pull.head.sha, &policy)?.0.is_empty()
+                && order::held_change(&gh, &policy, &pull)?.is_empty()
+            {
                 open.insert((pull.number, pull.head.sha));
             }
         }
@@ -794,6 +828,48 @@ fn goes_to_another(computer: &Computer, step: &Routine, how: How, looked: Looked
         computer.warn(format!("it is not known whether another pull request waits: {}", fault.first_line()));
         false
     })
+}
+
+/// A change that waits for a reviewer, and what the person's order says of it.
+struct Change {
+    /// As [`look::named`].
+    name: String,
+    number: u64,
+    held: bool,
+    /// The person's comments that order one of its tasks, whether that wait holds still or not.
+    orders: BTreeSet<String>,
+}
+
+fn waiting_changes(computer: &Computer, step: &Routine) -> Result<Vec<Change>> {
+    let clone = Clone::open(computer, step.repo(), step.text("url"))?;
+    let gh = Gh::at(&clone.folder);
+    let policy = Policy::accepted(computer, &gh, &clone)?;
+    let mut changes = Vec::new();
+    for pull in gh.all::<Pull>("/pulls?state=open")?.iter().filter(|pull| policy.is_reviewed(policy.whose(pull))) {
+        let (review, checks) = review_of(&gh, &pull.head.sha, &policy)?;
+        if review == "success" && checks != Checks::Failure || review == "failure" {
+            continue;
+        }
+        let mut orders = BTreeSet::new();
+        let held = order::held_change_by(&gh, &policy, pull, |task| {
+            let said = gh.comments_to_believe(&policy, task)?;
+            let ordered = said.iter().filter(|comment| order::is_ordered_wait(comment, &policy));
+            orders.extend(ordered.map(|comment| comment.node_id.clone()));
+            Ok(said)
+        })?;
+        changes.push(Change { name: look::named(pull), number: pull.number, held: !held.is_empty(), orders });
+    }
+    Ok(changes)
+}
+
+/// The changes that a session may not have been free to decide: held when it ended, or ordered while it worked. It can be
+/// refused one and the order end before the session does, so what holds now is not enough. No clock is compared.
+fn ordered_since(before: &[Change], now: Vec<Change>) -> impl Iterator<Item = String> + '_ {
+    let new = |one: &Change| {
+        let known = before.iter().find(|known| known.number == one.number);
+        one.orders.iter().any(|order| known.is_none_or(|known| !known.orders.contains(order)))
+    };
+    now.into_iter().filter(move |one| one.held || new(one)).map(|one| one.name)
 }
 
 fn first_line(report: &str) -> String {
