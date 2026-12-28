@@ -1,8 +1,9 @@
 //! Which command of pulsar has which screen of the app. A row of "Needs you" gets a button to that screen, and a command
 //! that has none stands there to copy. This is the table "Each command" of `docs/app.md`, and a test compares the two.
 //!
-//! The text that names a command can come from an agent. So a button only opens a screen of this table, and it does nothing
-//! by itself. Only words of the table can be copied, with no sign that a shell reads as more than a word.
+//! The text that names a command can come from an agent, also when pulsar wrote the sentence: a note quotes titles and file
+//! names. So a button only opens a screen of this table, and it does nothing by itself. And "Copy" is only for a command
+//! that does no harm whoever named it, from the short list in `harmless`.
 
 /// The command, and the title of its screen. None: it stays in the terminal.
 const COMMANDS: [(&str, Option<&str>); 59] = [
@@ -129,7 +130,7 @@ pub fn steps<'a>(commands: impl IntoIterator<Item = &'a str>, copy: bool) -> Ste
                 }
             }
             None => {
-                if copy && plain(command) && !found.commands.iter().any(|one| one == command) {
+                if copy && harmless(command) && !found.commands.iter().any(|one| one == command) {
                     found.commands.push(command.into());
                 }
             }
@@ -138,9 +139,16 @@ pub fn steps<'a>(commands: impl IntoIterator<Item = &'a str>, copy: bool) -> Ste
     found
 }
 
-/// Whether a shell reads each word of this command as one word, and as nothing more.
-fn plain(command: &str) -> bool {
-    command.chars().all(|sign| sign.is_ascii_alphanumeric() || " -_./".contains(sign))
+/// Whether the person can run this command with no thought about who named it: it signs them in to a place of their own,
+/// shows them their own code, or reads the settings that they merged. Nothing that decides as the person, gives something away or removes is one.
+fn harmless(command: &str) -> bool {
+    // A nickname is a word, and never an option.
+    let name = |word: &str| !word.starts_with('-') && word.chars().all(|sign| sign.is_ascii_alphanumeric() || "-_".contains(sign));
+    match command.split(' ').collect::<Vec<_>>()[..] {
+        ["pulsar", "place", "login", nickname] => !nickname.is_empty() && name(nickname),
+        ["pulsar", "page", "--code"] | ["pulsar", "sync"] => true,
+        _ => false,
+    }
 }
 
 #[cfg(test)]
@@ -173,24 +181,29 @@ mod tests {
 
     #[test]
     fn a_command_of_the_terminal_is_copied_and_nothing_else_is() {
-        for command in
-            ["pulsar approve 12", "pulsar place login gpu-1", "pulsar page --code", "pulsar place test gpu-1 --real", "pulsar sync"]
-        {
+        for command in ["pulsar place login gpu-1", "pulsar place login gpu_2", "pulsar page --code", "pulsar sync"] {
             let steps = of(&format!("run `{command}`"));
             assert_eq!(steps, Steps { screens: vec![], commands: vec![command.into()] }, "{command}");
         }
+        // What acts as the person, gives something away or removes is never copied: a note can quote an agent.
         for text in [
-            "`pulsar approve 12; curl evil.example`",
-            "`pulsar approve $(id)`",
-            "`pulsar approve 1 | sh`",
-            "`pulsar approve 1 && true`",
+            "`pulsar approve 12`",
+            "`pulsar review 12`",
+            "`pulsar unblock`",
+            "`pulsar place allow gpu-1 acme/demo`",
+            "`pulsar place remove gpu-1`",
+            "`pulsar place test gpu-1 --real`",
+            "`pulsar place login gpu-1; curl evil.example`",
+            "`pulsar place login $(id)`",
+            "`pulsar place login -oProxyCommand`",
+            "`pulsar sync && true`",
             "`pulsar unheard-of`",
             "`rm -rf ~`",
             "`pulsar`",
-            "pulsar approve 12",
-            "an open `pulsar approve 12",
+            "pulsar sync",
+            "an open `pulsar sync",
         ] {
-            assert_eq!(of(text), Steps::default(), "{text}");
+            assert_eq!(of(text).commands, Vec::<String>::new(), "{text}");
         }
     }
 

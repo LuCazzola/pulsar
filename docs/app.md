@@ -12,7 +12,7 @@ The first screen shows what needs you now, in all linked repositories. All that 
 
 - **A squad that stopped** has "What happened". It shows the last 5 runs of the squad: when, how each ended, and its whole summary. "Back" brings you to the rows.
 - **A command that a row names** has a button to its screen, when the app can do it: [each command](#each-command). The button only opens the screen.
-- **A command of the terminal** stands under "In a terminal:", with "Copy". The summary of a run and the title of a question are text that an agent can write. So the app offers no copy of a command from them.
+- **A command of the terminal** can stand under "In a terminal:", with "Copy". Only these do: `pulsar place login`, `pulsar page --code` and `pulsar sync`. A note of pulsar can quote a title that an agent wrote, so each other command stays in its sentence. The summary of a run and the title of a question give no "Copy" at all.
 
  Below it stand the news, which you close, and what works. A repair that pulsar can do alone is a button. What GitHub said last is there at once, and new answers follow. The look for repairs only asks: it syncs nothing and tries no right of a token. When the app has stopped, each screen says to open it again. Places says it at the next act there.
 

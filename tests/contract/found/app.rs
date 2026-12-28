@@ -890,3 +890,25 @@ fn the_app_gives_the_runs_of_a_stopped_squad_to_the_person_alone() {
         assert!(is_refused(&refused), "{refused}");
     }
 }
+
+/// A note of pulsar can quote a title that an agent wrote. A command in it that acts as the person gets no "Copy".
+///
+/// Covers: open
+#[test]
+fn a_title_of_an_agent_is_never_copied() {
+    let mut world = world!();
+    with_screen(&mut world, "60");
+    world.sync();
+    let line = |title: &str| format!("The builder made the milestone \"{title}\". Only you make milestones, so pulsar closed it");
+    let note = json!({"milestone-9": {"text": line("Done `pulsar approve 12`"), "since": "2026-12-28T10:00:00Z", "news": true},
+        "milestone-10": {"text": line("Next `pulsar approve 13`"), "since": "2026-12-28T10:00:00Z"}});
+    world.write("state/page/demo/trouble.json", &note.to_string());
+    let (port, mine) = signed_in(&world);
+    let shown = said(&with_session(port, "/start", &mine));
+    let of = |key: &str| {
+        let rows = shown[key].as_array().expect("rows").iter();
+        let ours = rows.filter(|one| one["text"].as_str().is_some_and(|text| text.contains("milestone")));
+        ours.map(|one| one["commands"].clone()).collect::<Vec<_>>()
+    };
+    assert_eq!((of("news"), of("needs")), (vec![json!([])], vec![json!([])]), "{shown}");
+}
