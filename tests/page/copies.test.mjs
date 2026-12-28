@@ -93,3 +93,14 @@ describe('with two computers', () => {
     assert.deepEqual(view.constellations.map(c => [c.at, c.copies[0].running.stops]), [['one/app', ''], ['two/app', 'session']]);
   });
 });
+
+describe('the advice of a supervisor with two computers', () => {
+  const state = (advice, written) => read({v: 1, written, repo: 'me/app', asks: [{id: 'issue-5', head: 'abc', title: 'May we?', options: [{text: 'Yes'}], advice}]});
+  it('the question keeps it from the computer that has it, and “Take it back” goes there, whoever wrote last', () => {
+    const early = new Date(Date.now() - 60e3).toISOString(), late = new Date().toISOString();
+    for (const [one, two] of [[late, early], [early, late]]) {
+      const view = join([{at: 'one/app', state: state({text: 'I would choose Yes.', when: early}, one)}, {at: 'two/app', state: state(null, two)}]);
+      assert.deepEqual(view.asks.map(a => [a.advice?.text, a.advice?.at]), [['I would choose Yes.', 'one/app']]);
+    }
+  });
+});

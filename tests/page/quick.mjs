@@ -11,6 +11,7 @@ import {fileURLToPath} from 'node:url';
 const LEFT = [
   'the sentence on the first goal reads at 320 pixels, by day and by night',
   'what a question is about reads at 320 and at 1440 pixels, by day and by night',
+  'the advice of the supervisor and what is written to it read at 320 and 1440 pixels, by day and by night, with the keyboard alone',
   'a goal with long branch names reads at 320 pixels, in the list and on its page with the form open',
   'an address that other pages can share keeps nothing, and a frame gets no sign-in',
   'the policy blocks all other ways out, and no file makes markup or names another host',

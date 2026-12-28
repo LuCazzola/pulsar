@@ -9,6 +9,8 @@
   "messages": ["on", "quiet"],
   "news-close": ["news", "since"],
   "take-back": ["number", "reason"],
+  "write-to-watch": ["text"],
+  "advice-back": ["head", "number"],
   "pause": [],
   "restless": ["constellation", "prefer", "until"],
   "restless-stay": ["constellation", "prefer", "until"],

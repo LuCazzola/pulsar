@@ -2,6 +2,7 @@
 use base::constellations::{self, Action};
 use base::repository::Clone as Cached;
 use base::runs::{self, After};
+use base::supervisor::{self, Said};
 use base::text::first_written;
 use base::{Fault, Result, Routine, claude_code, copies, messages, pause, routines, set, tables, trouble};
 use github::{Gh, branches, data, lines, milestones};
@@ -124,6 +125,47 @@ impl<'a> Actions<'a> {
                 let said = back.take(*number, reason)?;
                 self.github = true;
                 Ok(said)
+            }
+            // It stays on this computer, so it needs no GitHub.
+            Act::WriteToWatch { text } => {
+                if !supervisor::is_on(computer, repo) {
+                    return No::because("No supervisor is on for this project, so nobody would read it. It was not kept.");
+                }
+                let when = Timestamp::now().strftime("%Y-%m-%dT%H:%M:%SZ").to_string();
+                Said::change(computer, repo, |said| said.tell(text.trim(), when))?;
+                Ok("The supervisor hears it within 2 minutes.".into())
+            }
+            Act::AdviceBack { number, head } => {
+                // Hidden here first: then no look shows it, also when GitHub does not answer.
+                let noted = Said::change(computer, repo, |said| {
+                    let found = said.advice.iter_mut().find(|one| one.task == number.get() && one.sum == *head);
+                    Ok(found.map(|one| {
+                        one.back = true;
+                        (one.id.clone(), one.comment)
+                    }))
+                })?;
+                let Some((id, comment)) = noted else { return No::because("This computer has no advice on that question.") };
+                self.github = true;
+                // Gone from GitHub, so that no later session reads it. An edit would make the comment the person's own, which
+                // would read as their answer. Where the runner was cut, the comment is found by its id.
+                let gh = self.gh();
+                let gone = comment.map_or_else(|| github::ask::advice_comment(&gh, number.get(), &id), |comment| Ok(Some(comment)));
+                let gone = gone.and_then(|comment| {
+                    let Some(comment) = comment else { return Ok(()) };
+                    match gh.delete(&format!("/issues/comments/{comment}")) {
+                        // The person deleted it on GitHub.
+                        Err(fault) if !fault.to_string().contains("HTTP 404") => Err(fault),
+                        _ => Ok(()),
+                    }
+                });
+                if let Err(fault) = gone {
+                    return No::because(format!(
+                        "The advice is hidden on the page, but its comment on #{number} is still on GitHub. Send it again, or \
+                         delete the comment there. {}",
+                        fault.first_line()
+                    ));
+                }
+                Ok("The advice is gone from the page and from the task. The question stays open.".into())
             }
             Act::AskAbout { item, text, at } => {
                 let said = self.person(login).ask_about(item, text, *at)?;

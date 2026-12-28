@@ -1,9 +1,12 @@
 # The supervisor: what it may do, and what stops it
 
-**Only a part is built:** the switches `pulsar supervisor on` and `off`, the gate, and the acts `look`, `wait`, `note`, `report` and `file`. All other acts and both pages' switches are the plan for milestone 15. A case name here is the name of a test that is there for the built part, and of a later one for the rest.
+**Only a part of it is built:** the switches `pulsar supervisor on` and `off`, the gate, and the acts `look`, `wait`, `advise`, `reply`, `note`, `report` and `file`. All other acts and both pages' switches are the plan for milestone 15. A case name here is the name of a test that is there for the built part, and of a later one for the rest.
 
 **Where the built part differs from the plan:**
 
+- `advise` posts its text as a block of code, and the page shows it from the runner's note alone. On the page "Take it back" deletes the comment: an edit would make it the person's own, which reads as their answer. The runner notes an advice before it posts it, under a random id, so a cut leaves one advice that the page shows and can take back. A damaged note shows no advice, and the page says so on top.
+- A message and its reply stay on the computer and its page. `reply` posts nothing on GitHub.
+- One list of all acts, with "Take it back" for each, is not built. The page takes back an advice under its question.
 - `wait` takes no field. The runner keeps what the supervisor saw last.
 - `report` has three parts of one line each. It goes to `pulsar status`, to the page's runs and, when the time is over, to the phone.
 - When a time is over, the runner sends one message, if `pulsar set messages on` holds. It has the three parts, the hours that it was on, the cost and the cost for each hour. A time with no report has one line that says why. Sessions that told no cost are named. The cases are in `tests/contract/found/messages.rs`.

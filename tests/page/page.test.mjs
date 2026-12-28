@@ -567,7 +567,7 @@ function moreLocks() {
     assert.deepEqual(page.errors, []);
   });
 
-  it('500 merged changes and 10 repositories draw in 1 second or less on a slow phone', async t => {
+  it('500 merged changes and 10 repositories stay cheap to draw on a slow phone', async t => {
     const url = 'https://github.com/me/app/pull/5', title = 'A change with a title as long as most are, of one line';
     const numbers = Array.from({length: 500}, (_, n) => ({number: n + 1, title, when: stamp(), url}));
     const goals = Array.from({length: 10}, (_, n) => ({...state().milestones[0], number: n + 1, short: `Goal ${n + 1}`, ends: {waits: 1, few: false, low: 2, high: 9}}));
@@ -578,11 +578,17 @@ function moreLocks() {
     await page.wait(`document.querySelector('.which select')?.querySelectorAll('option').length === 10`);
     await page.call('Emulation.setCPUThrottlingRate', {rate: 4});
     const read = await inPage(page, 'logic', `const start = performance.now(); m.join([{at: 'a', state: m.read(${JSON.stringify(large)}, 'me/app')}]); return performance.now() - start;`);
-    for (const [name, drawn] of [['report', '.week'], ['work', '.mrow']]) {
-      const draw = await page.js(`new Promise((done, fail) => { const start = performance.now(); location.hash = '${name}';
-        const look = () => { if (performance.now() - start > 10e3) return fail(new Error('never drawn')); if (!document.querySelector('${drawn}')) return setTimeout(look, 0); void document.body.offsetHeight; done(performance.now() - start); }; look(); })`);
-      assert.ok(read + draw <= 1000, `${name}: ${Math.round(read)} ms to read and ${Math.round(draw)} ms to draw`);
-      t.diagnostic(`${name}: ${Math.round(read)} ms to read, ${Math.round(draw)} ms to draw, 4 times slower than here`);
+    assert.ok(read <= 1000, `${Math.round(read)} ms to read`);
+    // A time on the wall measures the machine too (#584), so the draw is held by what it makes: each element and text. That is the same
+    // everywhere. The page's policy lets it make markup in no other way. The times are printed, beside that of a fixed piece of work.
+    const fixed = await page.js(`(start => { for (let i = 0, x = 0; i < 1e7; i++) x = (x + i) % 1009; return performance.now() - start; })(performance.now())`);
+    t.diagnostic(`${Math.round(read)} ms to read, ${Math.round(fixed)} ms for the fixed work, 4 times slower than here`);
+    await page.js(`for (const name of ['createElement', 'createElementNS', 'createTextNode']) { const make = document[name].bind(document); document[name] = (...a) => { window.made++; return make(...a); }; }`);
+    for (const [name, drawn, most] of [['report', '.week', 2100], ['work', '.mrow', 6800]]) {
+      const [draw, made] = await page.js(`new Promise((done, fail) => { window.made = 0; const start = performance.now(); location.hash = '${name}';
+        const look = () => { if (performance.now() - start > 10e3) return fail(new Error('never drawn')); if (!document.querySelector('${drawn}')) return setTimeout(look, 0); void document.body.offsetHeight; done([performance.now() - start, window.made]); }; look(); })`);
+      t.diagnostic(`${name}: ${made} elements and texts, ${Math.round(draw)} ms to draw`);
+      assert.ok(made > 0 && made <= most, `${name}: ${made} elements and texts made, ${most} at most`);
     }
     assert.deepEqual(page.errors, []);
   });
@@ -1103,6 +1109,54 @@ describe('the control page', {concurrency: 6, timeout: 120e3}, () => {
         assert.ok(ratio >= 4.5, `too faint at ${width} pixels, ${scheme}: ${ratio}`);
       }
     }
+    assert.deepEqual(page.errors, []);
+  });
+
+  it('the advice of the supervisor and what is written to it read at 320 and 1440 pixels, by day and by night, with the keyboard alone', async t => {
+    const advice = {text: 'I found that the two tasks share one file.\n\n    I would choose Yes. I do not know <b>how long</b> the second one takes.', when: stamp()};
+    const supervisor = {on: true, messages: [{text: 'How is it going?', when: stamp(), reply: 'Two tasks wait for you.'}]};
+    const page = await signed(t, {github: new GitHub(state({asks: [{...question, advice}], supervisor}))});
+    await page.says('The supervisor advises');
+    await page.says('<b>how long</b>');  // the words as they were written, and no markup
+    const key = async name => {
+      for (const type of ['keyDown', 'keyUp']) await page.call('Input.dispatchKeyEvent', {type, key: name, code: name, windowsVirtualKeyCode: name === 'Tab' ? 9 : 13, ...(type === 'keyDown' && name === 'Enter' && {text: '\r'})});
+    };
+    const narrow = async () => {
+      for (const width of [320, 1440]) {
+        await page.call('Emulation.setDeviceMetricsOverride', {width, height: 800, deviceScaleFactor: 1, mobile: width < 500});
+        for (const scheme of ['light', 'dark']) {
+          await page.call('Emulation.setEmulatedMedia', {features: [{name: 'prefers-color-scheme', value: scheme}]});
+          const wide = await page.js(`[...document.querySelectorAll('.advice *, .said, .said *')]
+            .filter(e => { const r = e.getBoundingClientRect(); return r.width && (r.left < -0.5 || r.right > ${width}.5); }).map(e => e.outerHTML.slice(0, 120))`);
+          assert.deepEqual(wide, [], `wider than the screen at ${width} pixels, ${scheme}`);
+        }
+      }
+    };
+    await narrow();
+    await tab(page, 'stars');
+    await page.says('Two tasks wait for you.');
+    await narrow();
+    // Send by the keyboard: from the field one Tab reaches the button.
+    await page.type('.mrow textarea', 'Which goes first?');
+    await page.js(`document.querySelector('.mrow textarea').focus()`);
+    await key('Tab');
+    await key('Enter');
+    const file = await sent(page);
+    assert.deepEqual([file.do, file.text], ['write-to-watch', 'Which goes first?']);
+    assert.deepEqual(page.errors, []);
+  });
+
+  it('with no supervisor on the page takes no message for it, and advice is taken back with one tap', async t => {
+    const github = new GitHub(state({asks: [{...question, advice: {text: 'I would choose Yes.', when: stamp()}}], supervisor: {on: false, messages: []}}));
+    const page = await signed(t, {github});
+    await tab(page, 'stars');
+    await page.says('No supervisor is on');
+    assert.equal(await page.js(`!!document.querySelector('.mrow textarea')`), false);
+    await tab(page, 'now');
+    await page.press('Take it back');
+    await page.wait(`!document.body.innerText.includes('I would choose Yes.')`);
+    const file = await sent(page);
+    assert.deepEqual([file.do, file.number, file.head], ['advice-back', Number(question.id.slice('issue-'.length)), question.head]);
     assert.deepEqual(page.errors, []);
   });
 

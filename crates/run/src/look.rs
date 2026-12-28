@@ -109,6 +109,11 @@ fn said<'a>(gh: &Gh, read: &'a mut BTreeMap<u64, Vec<Comment>>, task: u64) -> Re
     Ok(&read[&task])
 }
 
+/// How the work of a line begins to name a change.
+pub(crate) fn named(pull: &Pull) -> String {
+    format!("#{} {} ", pull.number, pull.head.sha)
+}
+
 /// One look. A fault says that GitHub did not answer: the caller then starts nothing and looks again.
 ///
 /// `idle` has, by line, the work for which its agents found nothing to do: it wakes nobody a second time. Work with a change
@@ -145,7 +150,7 @@ pub fn look(computer: &Computer, clone: &Clone, routine: &Routine, idle: &mut BT
         if review != "success" || checks == Checks::Failure {
             // A sent-back one waits for its author.
             if review != "failure" && !order::held_change_by(&gh, &policy, pull, |task| said(&gh, &mut read, task).cloned())?.is_empty() {
-                let of = format!("#{} {} ", pull.number, pull.head.sha);
+                let of = named(pull);
                 idle.retain(|_, noted| !noted.contains(&of));
                 ordered.push(format!("#{}", pull.number));
                 continue;

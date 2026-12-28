@@ -275,3 +275,6 @@ body:has(.space){background:#0b0e24 linear-gradient(170deg,#1b2250,#0b0e24) fixe
 #toast span{flex:1;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 #toast button{background:transparent;color:var(--blue);border:0;flex:none}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}.pulse{opacity:.3}.comet{display:none}}
+
+/* What the supervisor wrote and was written to it: the lines as they were typed. */
+.advice .said,.mrow .said{white-space:pre-wrap;overflow-wrap:anywhere}

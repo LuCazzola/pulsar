@@ -35,6 +35,22 @@ pub enum Supervise {
     Look,
     /// Return when something is new, or the time is over
     Wait,
+    /// Advise the person on the open question of a task
+    Advise {
+        number: u64,
+        /// The sum of the question, as `look` shows it
+        #[arg(long)]
+        sum: String,
+        /// What you found, what you would choose, and what you do not know
+        #[arg(long)]
+        text: String,
+    },
+    /// Reply to a message that the person wrote to you
+    Reply {
+        id: u64,
+        #[arg(long)]
+        text: String,
+    },
     /// File the cause of a trouble that repeats, as a task of a goal
     File {
         /// The number of an open goal
@@ -78,6 +94,8 @@ fn supervise(computer: &Computer, act: Supervise) -> Result<()> {
     let session = Session::needed("supervise")?;
     let (what, given) = match act {
         Supervise::Look => ("look", json!({})),
+        Supervise::Advise { number, sum, text } => ("advise", json!({"number": number, "sum": sum, "text": text})),
+        Supervise::Reply { id, text } => ("reply", json!({"id": id, "text": text})),
         Supervise::File { goal, title, text, cause } => ("file", json!({"goal": goal, "title": title, "text": text, "cause": cause})),
         Supervise::Note { text } => ("note", json!({"text": text})),
         Supervise::Report { decided, waiting, wrong } => ("report", json!({"decided": decided, "waiting": waiting, "wrong": wrong})),
