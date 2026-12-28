@@ -251,6 +251,20 @@ fn trouble_note() {
     );
 }
 
+/// What the person told the squads, in the runner's own state.
+fn told_book() {
+    let book = r#"{"last": 1, "all": [{"id": "t1", "squad": "night", "task": 5, "text": "one", "has": ["a"], "back": false}]}"#;
+    of_file(
+        "told-book",
+        &[book],
+        |computer| computer.state.join("told/demo.json"),
+        |computer| {
+            base::told::add(computer, "demo", "night", 5, "two").ok()?;
+            base::told::hear(computer, "demo", "night", "b", false).ok().map(|lines| format!("{lines:?}"))
+        },
+    );
+}
+
 // --- records of jobs ------------------------------------------------------------
 
 fn job_record() {
@@ -461,6 +475,7 @@ readers! {
     run_record: "base/src/files.rs", "base/src/runs.rs";
     run_wish: "base/src/files.rs";
     trouble_note: "base/src/trouble.rs";
+    told_book: "base/src/told.rs";
     job_record: "jobs/src/store.rs";
     job_wanted: "jobs/src/asked.rs";
     job_act: "jobs/src/asked.rs";

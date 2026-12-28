@@ -1589,3 +1589,31 @@ until [ -e '{}' ]; do sleep 0.05; done
         assert_eq!(ran.code, Some(0), "{ran:?}");
     }
 }
+
+/// The letter of a copy is free after its run. What the earlier one was told ends with it, and the original hears nothing.
+#[test]
+fn what_a_copy_was_told_ends_with_it_and_the_next_with_its_letter_does_not_hear_it() {
+    let world = team();
+    let open = json!({"number": 5, "node_id": "I_5", "title": "x", "user": bot(), "state": "open", "labels": [], "body": "the body",
+                      "milestone": null, "assignees": [], "updated_at": "2026-01-01T00:00:00Z"});
+    world.github.answer("GET /repos/acme/demo/issues/5", 200, open);
+    world.plays("zoe", json!([held(&world, "go-zoe"), idle()]));
+    world.plays("zoe-b", json!([held(&world, "go-zoe-b"), idle(), held(&world, "go-again"), idle()]));
+    let first = started(&world, &[], "zoe");
+    let second = started(&world, &["--another"], "zoe-b");
+    let told = world.pulsar(&["tell", "squad-b", "5", "zz-first-copy-zz"]);
+    assert_eq!(told.code, Some(0), "{told:?}");
+    assert!(world.pulsar(&["told"]).out.contains("zz-first-copy-zz"));
+    ends_well(&world, second, "zoe-b");
+    let listed = world.pulsar(&["told"]);
+    assert!(listed.out.contains("no text holds"), "{listed:?}");
+    let before = sessions_of(&world, "zoe-b").len();
+    let next = started(&world, &["--another"], "zoe-b");
+    world.write("go-again", "");
+    assert_eq!(next.end().code, Some(0));
+    let next_copy = sessions_of(&world, "zoe-b").split_off(before);
+    let hears = |one: &Value| one["prompt"].as_str().is_some_and(|said| said.contains("zz-first-copy-zz"));
+    assert!(!next_copy.is_empty() && !next_copy.iter().any(&hears), "{next_copy:#?}");
+    assert!(!sessions_of(&world, "zoe").iter().any(&hears), "the original hears nothing");
+    ends_well(&world, first, "zoe");
+}
