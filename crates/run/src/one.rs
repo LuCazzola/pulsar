@@ -37,7 +37,7 @@ use crate::again::{Work, cut_one, is_cut, noted};
 use crate::beside::{RENEWAL, while_it_works};
 use crate::disk::{Limits, Measuring, has_room};
 use crate::goals::Goals;
-use crate::passes::{self, Over};
+use crate::passes::{self, Deadline, Over};
 use crate::prompt::Prompt;
 use crate::spend::{Budget, Ledger};
 use crate::{look, measures, preflight, waiting};
@@ -66,7 +66,7 @@ pub struct Start<'a> {
     pub of: Option<(&'a str, String)>,
     pub preference: &'a Preference,
     /// The end of the run. A session works no longer, whatever its agent may.
-    pub deadline: Option<&'a Zoned>,
+    pub(crate) deadline: Option<&'a Deadline>,
     /// The pull request whose review the person asked for. Their own pause does not hold this session. One of pulsar itself does.
     pub asked_for: Option<u64>,
 }
@@ -393,7 +393,10 @@ impl Attempt<'_> {
         let given = routine.0.get("max_minutes").and_then(Value::as_u64).filter(|minutes| *minutes > 0).unwrap_or(USUAL);
         let minutes = given.min(60 * 24 * 7);
         let (now, own) = (Zoned::now(), Duration::from_secs(minutes * 60));
-        let left = self.start.deadline.map(|deadline| Duration::try_from(deadline.duration_since(&now)).unwrap_or_default());
+        let left = match self.start.deadline {
+            Some(deadline) => Some(deadline.left()?.unsigned_abs()),
+            None => None,
+        };
         let time = left.map_or(own, |left| left.min(own));
         let ends = SignedDuration::try_from(time).and_then(|time| now.checked_add(time));
         // The guard reads the times from the runner's note, and never from the session.

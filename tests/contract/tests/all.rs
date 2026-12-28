@@ -19,6 +19,7 @@ mod github;
 mod goal;
 mod held;
 mod isolation;
+mod jumps;
 mod kept_lines;
 mod kept_runner;
 mod kept_setup;
