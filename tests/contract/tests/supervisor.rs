@@ -1091,3 +1091,38 @@ fn the_persons_word_on_an_order_holds() {
     let done = refused(&stage, vec![order_of(5, 4)]);
     assert!(said(&done[0]).contains("their word holds"), "{}", said(&done[0]));
 }
+
+#[test]
+fn the_person_takes_back_an_order_and_it_is_not_given_again() {
+    let stage = saying();
+    stage.world.github.answer("POST /repos/acme/demo/issues/5/comments", 201, json!({"id": 1}));
+    watch(&stage, vec![order_of(5, 4)]);
+    assert!(told_book(&stage).contains("s5-4 · #5 waits for #4 · from the supervisor, because: the two touch one file"));
+    stage.issue(5, bot(), &["blocked"]);
+    stage.comments(5, &[(bot(), "Blocked by #4. Was: ready-for-agent.")]);
+    let back = stage.world.pulsar(&["told", "--back", "s5-4"]);
+    assert!(back.code == Some(0) && back.out.contains("is ready-for-agent again"), "{back:?}");
+    assert_eq!(stage.sent("PATCH", "/issues/5").last().map(|one| one["labels"].clone()), Some(json!(["ready-for-agent"])));
+    stage.comments(5, &[]);
+    let done = watch(&stage, vec![order_of(5, 4)]);
+    assert!(!passed(&done[0]) && said(&done[0]).contains("their word holds"), "{}", said(&done[0]));
+}
+
+/// A squad can copy the mark of a filed task. The list and "Take it back" go by the runner's record alone.
+#[test]
+fn a_filed_task_is_closed_when_nobody_claimed_it() {
+    let stage = filing(&[]);
+    stage.world.sync();
+    record(&stage, "a cause", Some(8));
+    stage.issue(8, bot(), &["in-progress"]);
+    stage.issue(9, bot(), &["needs-triage"]);
+    let claimed = stage.world.pulsar(&["told", "--back", "f8"]);
+    assert!(claimed.code == Some(1) && claimed.err.contains("it was claimed"), "{claimed:?}");
+    let copy = stage.world.pulsar(&["told", "--back", "f9"]);
+    assert!(copy.code == Some(1) && copy.err.contains("did not file #9"), "{copy:?}");
+    assert!(stage.sent("PATCH", "/issues/8").is_empty() && stage.sent("PATCH", "/issues/9").is_empty());
+    stage.issue(8, bot(), &["needs-triage"]);
+    let free = stage.world.pulsar(&["told", "--back", "f8"]);
+    assert!(free.code == Some(0) && free.out.contains("nobody had claimed it"), "{free:?}");
+    assert_eq!(stage.sent("PATCH", "/issues/8"), [json!({"state": "closed", "state_reason": "not_planned"})]);
+}

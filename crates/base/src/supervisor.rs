@@ -116,6 +116,9 @@ pub struct Filed {
     pub number: Option<u64>,
     pub title: String,
     pub at: i64,
+    /// When the person took it back, which closed the issue.
+    #[serde(default)]
+    pub back: Option<i64>,
 }
 
 impl Filed {
@@ -158,6 +161,11 @@ pub struct Team {
     pub since: String,
     #[serde(default)]
     pub called_back: bool,
+    /// When the supervisor called it back, and when the person did.
+    #[serde(default)]
+    pub called: Option<i64>,
+    #[serde(default)]
+    pub back: Option<i64>,
     /// The one line of its end, with what it cost.
     #[serde(default)]
     pub ended: Option<String>,
@@ -321,6 +329,12 @@ impl Acted {
     /// The tasks that an order which holds puts before this one.
     pub fn before(&self, task: u64) -> Vec<u64> {
         self.orders.iter().filter(|one| one.task == task && one.holds()).map(|one| one.first).collect()
+    }
+
+    /// The tasks that an order put before this one and the person did not take back, also when it has ended: what it gave
+    /// back when the wait ends.
+    pub fn given(&self, task: u64) -> Vec<u64> {
+        self.orders.iter().filter(|one| one.task == task && one.back.is_none()).map(|one| one.first).collect()
     }
 }
 

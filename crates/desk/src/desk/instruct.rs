@@ -6,7 +6,6 @@ use base::supervisor::{self, Acted, Ordered, PART, Watch};
 use base::text::{one_spaced, plain_line};
 use base::told::{self, KINDS, Noted, Supervisor};
 use base::{Result, fail, pause, routines};
-use github::data::Issue;
 use github::labels::Labels;
 use github::order;
 use jiff::Timestamp;
@@ -113,28 +112,6 @@ impl Desk<'_> {
             format!("#{task} waits for #{first}: nobody takes it, and its open change is neither reviewed nor merged")
         } else {
             format!("this was done already: #{task} waits for #{first}")
-        })
-    }
-
-    /// An order ends when one of its two tasks is closed, and stays ended when that one is opened again.
-    pub(super) fn end_orders(&self) -> Result<()> {
-        let (computer, repo) = (self.project.computer, self.project.routine.repo());
-        if Acted::of(computer, repo)?.orders.iter().all(|one| !one.holds()) {
-            return Ok(());
-        }
-        let now = self.project.open()?;
-        let closed = |number: u64| {
-            use github::Asks;
-            now.hands.github().get::<Issue>(&format!("/issues/{number}")).is_ok_and(|issue| issue.state == "closed")
-        };
-        Acted::change(computer, repo, |acted| {
-            let at = Timestamp::now().as_second();
-            for one in acted.orders.iter_mut().filter(|one| one.holds()) {
-                if closed(one.task) || closed(one.first) {
-                    one.closed = Some(at);
-                }
-            }
-            Ok(())
         })
     }
 }

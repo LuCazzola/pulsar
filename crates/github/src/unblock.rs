@@ -161,7 +161,7 @@ pub fn release_with(
         // Blocked by hand with no blocker named, a person releases it. The watcher of a job releases one of a job.
         let (by, was, ordered) = match waits_for(&comments, policy) {
             Ok((comment, (Some(by), was))) => {
-                let supervised = supervised.before(issue.number).iter().any(|first| by.contains(first));
+                let supervised = supervised.given(issue.number).iter().any(|first| by.contains(first));
                 (by, was, supervised || is_ordered_wait(comment, policy))
             }
             Ok((_, (None, _))) => continue,

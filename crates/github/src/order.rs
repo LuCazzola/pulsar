@@ -7,7 +7,7 @@ use std::sync::LazyLock;
 
 use base::supervisor::{Acted, Ordered as BySupervisor};
 use base::text::pattern;
-use base::{Result, fail};
+use base::{Computer, Result, fail};
 use guard::trust::Standing;
 use regex::Regex;
 use serde_json::json;
@@ -178,6 +178,24 @@ fn waited_without(comments: &[Comment], policy: &Policy) -> BTreeSet<u64> {
 pub fn whose(supervised: &Acted, tasks: impl IntoIterator<Item = u64>) -> &'static str {
     let supervisor = tasks.into_iter().any(|task| !supervised.before(task).is_empty());
     if supervisor { "the supervisor's order" } else { "the person's order" }
+}
+
+/// A supervisor's order ends when one of its two tasks is closed, and stays ended when that one is opened again. A task
+/// that GitHub does not show keeps its order.
+pub fn close_supervised(github: &impl Frees, computer: &Computer, repo: &str) -> Result<()> {
+    let holds: Vec<(u64, u64)> =
+        Acted::of(computer, repo)?.orders.iter().filter(|one| one.holds()).map(|one| (one.task, one.first)).collect();
+    let closed = |number: u64| crate::Asks::get::<Issue>(github, &format!("/issues/{number}")).is_ok_and(|issue| issue.state == "closed");
+    let over: Vec<(u64, u64)> = holds.into_iter().filter(|(task, first)| closed(*task) || closed(*first)).collect();
+    if over.is_empty() {
+        return Ok(());
+    }
+    Acted::change(computer, repo, |acted| {
+        for one in acted.orders.iter_mut().filter(|one| one.holds() && over.contains(&(one.task, one.first))) {
+            one.closed = Some(base::computer::seconds_now() as i64);
+        }
+        Ok(())
+    })
 }
 
 /// `#4, #5`, for a sentence.

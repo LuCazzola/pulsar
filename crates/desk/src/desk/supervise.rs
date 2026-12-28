@@ -115,8 +115,6 @@ impl Desk<'_> {
                 serde_json::to_string_pretty(&seen).map_err(|error| base::Fault::new(format!("the overview: {error}")))
             }
             Request::Wait {} => {
-                // An order whose task closed ends here too, with nobody's turn. One that GitHub does not show stays.
-                let _ = self.end_orders();
                 let before = watch.seen_board();
                 let before = &before;
                 let had = |part: &str| before["missing"].as_array().is_some_and(|parts| parts.iter().any(|one| one == part));

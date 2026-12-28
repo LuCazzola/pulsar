@@ -4,7 +4,7 @@
 //! starts again is the person's `pulsar run`. So each passes what each run passes. What is checked here first is what the
 //! supervisor has to hear at once.
 use base::repository::Clone;
-use base::supervisor::{Sent, Team};
+use base::supervisor::{Acted, Sent, Started, Team};
 use base::text::{plain_line, slug};
 use base::{Computer, Fault, Result, Routine, consent, fail, local, pause, routines, runs};
 use desk::desk::handover::{Handover, hand_over};
@@ -221,6 +221,7 @@ impl Teams for Sender<'_> {
             }
             if team.run.is_empty() {
                 team.called_back = true;
+                team.called = Some(Timestamp::now().as_second());
                 return Ok(format!("team {id} ends as soon as it starts"));
             }
             let Some(routine) = team.running(computer)? else { return Ok(format!("team {id} has ended already")) };
@@ -230,6 +231,7 @@ impl Teams for Sender<'_> {
                 return Ok(format!("team {id} ends already"));
             }
             runs::call_back(computer, run)?;
+            team.called = Some(Timestamp::now().as_second());
             Ok(format!("team {id} {}", runs::planned_end(computer, run, &runs::active(computer, &routine)?.unwrap_or_default())?))
         })
     }
@@ -279,6 +281,12 @@ impl Teams for Sender<'_> {
                 sent.keep(computer, repo)?;
                 return Err(fault);
             }
+            Acted::change(computer, repo, |acted| {
+                let id = acted.starts.iter().map(|one| one.id).max().unwrap_or(0).saturating_add(1);
+                let (run, squad, why) = (routine.id().to_string(), name.clone(), gone.to_string());
+                acted.starts.push(Started { id, run, squad, why, at: Timestamp::now().as_second(), back: None });
+                Ok(())
+            })?;
             Ok(format!("{name} starts again: {gone}"))
         })
     }

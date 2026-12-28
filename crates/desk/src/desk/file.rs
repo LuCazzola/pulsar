@@ -69,7 +69,7 @@ impl Desk<'_> {
             Some(at) => filed.remove(at).id,
             None => random::<16>()?,
         };
-        filed.push(Filed { cause: cause.clone(), id: id.clone(), number: None, title: title.clone(), at });
+        filed.push(Filed { cause: cause.clone(), id: id.clone(), number: None, title: title.clone(), at, back: None });
         Filed::keep(computer, repo, &filed)?;
         let label = Labels::of(self.work)?.name(STATE);
         let body = format!(

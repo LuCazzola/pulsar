@@ -404,7 +404,7 @@ fn second(value: &Value) -> Option<Option<f64>> {
 }
 
 // `$` of a pattern is the end of the text here, and not also the place before a last new line.
-static LINE_ID: LazyLock<Regex> = LazyLock::new(|| pattern("^(t[1-9][0-9]{0,8}|o[1-9][0-9]{0,8}-[1-9][0-9]{0,8})$"));
+static LINE_ID: LazyLock<Regex> = LazyLock::new(|| pattern("^([tfma][1-9][0-9]{0,8}|[os][1-9][0-9]{0,8}-[1-9][0-9]{0,8})$"));
 static JOB: LazyLock<Regex> = LazyLock::new(|| pattern("^j[0-9a-f]{8}$"));
 static SINCE: LazyLock<Regex> = LazyLock::new(|| pattern("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"));
 static HEAD: LazyLock<Regex> = LazyLock::new(|| pattern("^[0-9a-f]{40,64}$"));

@@ -202,8 +202,8 @@ fn free_ordered(now: &Now, lines: &mut Vec<String>) -> Result<()> {
     let supervised = Acted::of(now.project.computer, now.project.routine.repo())?;
     release_with(now.hands.github(), &now.policy, &labels, &Waiting::Ordered, &supervised, |number, back, by| {
         lines.push(format!("#{number} is {back} again: {} closed", github::order::numbers(by)));
-    })
-    .map(drop)
+    })?;
+    github::order::close_supervised(now.hands.github(), now.project.computer, now.project.routine.repo())
 }
 
 /// What a comment asks to take back. Only a person asks: a session comments as the agents' app.

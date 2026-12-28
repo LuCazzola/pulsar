@@ -216,6 +216,11 @@ impl<'a> Actions<'a> {
     /// What `pulsar told --back` or `pulsar order --undo` does, with the same words.
     fn line_back(&mut self, line: &str) -> Done {
         let (computer, repo) = (self.desk.computer, self.desk.repo);
+        if line.starts_with(['s', 'f', 'm', 'a']) {
+            let said = page::acted_back(computer, repo, line)?;
+            self.github |= line.starts_with(['s', 'f']);
+            return Ok(said);
+        }
         let pair = line.strip_prefix('o').and_then(|pair| pair.split_once('-'));
         let Some((task, first)) = pair else {
             let task = told::take_back(computer, repo, line)?;

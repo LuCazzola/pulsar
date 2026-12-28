@@ -162,6 +162,9 @@ fn a_squad_starts_again_when_its_reason_to_stop_is_gone() {
     assert!(said(&done[2]).contains("done already"), "{}", said(&done[2]));
     assert_eq!(started(world).len(), 1);
     assert!(started(world)[0].ends_with("run demo-one"), "{:?}", started(world));
+    // No run of it goes on here, so the person's take-back stops none, also not a later one of their own.
+    let back = world.pulsar(&["told", "--back", "a1"]);
+    assert!(back.code == Some(0) && back.out.contains("has ended, so nothing is stopped"), "{back:?}");
 }
 
 fn end_after(world: &World, run: Running, calls: usize) -> Vec<Value> {
@@ -284,6 +287,8 @@ fn a_team_runs_reports_and_is_called_back_and_a_run_of_the_person_is_not() {
     assert!(text.contains("team 1 for #5: sent back three times"), "{text}");
     assert!(text.contains("the supervisor called it back") && text.contains("It cost $"), "{text}");
     assert!(!text.contains("stopped by the person"), "{text}");
+    let back = world.pulsar(&["told", "--back", "m1"]);
+    assert!(back.code == Some(0) && back.out.contains("has ended already, so nothing is stopped"), "{back:?}");
 }
 
 /// Covers: `supervise send`

@@ -123,7 +123,7 @@ export function read(raw, repo) {
     // A computer from before 0.4.1 has no list of what the squads were told. A line with no `end` holds.
     stands: Array.isArray(raw.standing),
     standing: rows(raw.standing, x => ({id: str(x.id, 40), kind: str(x.kind, 10), by: str(x.by, 60), when: str(x.when, 40), squad: str(x.squad, 90), task: num(x.task), text: str(x.text, 600),
-      heard: x.heard === true, merged: rows(x.merged, p => ({number: num(p.number), url: at(p.url)})), end: some(x.end) ? {when: str(x.end.when, 40), how: str(x.end.how, 10)} : null})).filter(x => x.id && x.text),
+      why: str(x.why, 300), heard: x.heard === true, merged: rows(x.merged, p => ({number: num(p.number), url: at(p.url)})), end: some(x.end) ? {when: str(x.end.when, 40), how: str(x.end.how, 10)} : null})).filter(x => x.id && x.text),
     results: rows(raw.results, r => ({id: str(r.id), ok: r.ok === true, text: str(r.text), when: str(r.when), what: str(r.do), by: str(r.by, 60), sum: str(r.sum, 64)})),
   };
 }
