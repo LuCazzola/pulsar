@@ -1024,6 +1024,16 @@ describe('the control page', {concurrency: 6, timeout: 120e3}, () => {
     assert.deepEqual([read.branch, read.next], ['agents/pulsar/main', 'main']);
   });
 
+  it('each question says in words what it is about, and one of an older pulsar says nothing', async t => {
+    const words = {work: 'A choice about the work', protected: 'Needs a file that only you change', fact: 'Asks for what you know', danger: 'Only you can decide'};
+    const said = `document.querySelector('article.one .tag')?.textContent ?? ''`;
+    for (const [matter, expected] of [...Object.entries(words), [undefined, ''], ['constructor', ''], ['<b>work</b>', '']]) {
+      const page = await signed(t, {github: new GitHub(state({asks: [{...question, matter}]}))});
+      await page.says('May we?');
+      assert.equal(await page.js(said), expected, `${matter}`);
+    }
+  });
+
   it('an answer leaves as one request, with the id of its question', async t => {
     const second = {...question, id: 'issue-13', title: 'And this?', head: 'b'.repeat(40)}, page = await signed(t, {github: new GitHub(state({asks: [question, second]}))});
     await page.press('Question 2 of 2');

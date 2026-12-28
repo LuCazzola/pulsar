@@ -79,7 +79,21 @@ pub(super) fn has_form(github: &impl Asks, policy: &Policy, number: u64, comment
         return Ok(false);
     }
     let Some(asked) = Question::of(comment) else { return Ok(false) };
+    // Only one with the title and the answers of the form is worth a look at GitHub.
+    if !may_have_form(number, &asked) {
+        return Ok(false);
+    }
     Ok(written(github, policy, number)?.is_ok_and(|now| now.question == asked))
+}
+
+const ANSWERS: [&str; 3] = ["One more round", "Another agent takes it", "Drop the task"];
+
+fn title(task: u64) -> String {
+    format!("How does task #{task} go on after its send-backs?")
+}
+
+fn may_have_form(task: u64, asked: &Question) -> bool {
+    asked.title == title(task) && asked.options.iter().map(|option| option.text.as_str()).eq(ANSWERS)
 }
 
 /// Whether a branch is of this task, as `.../issue-5` and `.../issue-5-again` are.
@@ -114,31 +128,22 @@ fn form(task: u64, pull: &Pull, count: &Rounds, last: &str) -> Question {
     if !last.is_empty() {
         context.push(format!("The last review begins with this line, in an agent's words: “{last}”"));
     }
-    let choice = |text: &str, effect: String| Choice { text: text.into(), effect };
-    let options = vec![
-        choice(
-            "One more round",
-            "The planner reads your answer and puts the task back into the queue. A builder then takes it for one more round.".into(),
+    let effects = [
+        "The planner reads your answer and puts the task back into the queue. A builder then takes it for one more round.".into(),
+        format!(
+            "The planner writes your wish into the task. It moves only when you run `pulsar handover {task} --to` with a squad's name: its branch and review rounds go along."
         ),
-        choice(
-            "Another agent takes it",
-            format!(
-                "The planner writes your wish into the task. It moves only when you run `pulsar handover {task} --to` with a squad's name: its branch and review rounds go along."
-            ),
-        ),
-        choice(
-            "Drop the task",
-            format!(
-                "The planner closes the task as not planned, and nothing of #{number} is merged. #{number} can stay open until somebody closes it."
-            ),
+        format!(
+            "The planner closes the task as not planned, and nothing of #{number} is merged. #{number} can stay open until somebody closes it."
         ),
     ];
-    let title = format!("How does task #{task} go on after its send-backs?");
+    let options = ANSWERS.iter().zip(effects).map(|(text, effect)| Choice { text: (*text).into(), effect }).collect();
+    let title = title(task);
     Question { kind: Kind::Choice, title, context, options, best: None, media: None }
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::cell::RefCell;
 
     use serde::de::DeserializeOwned;
@@ -150,17 +155,17 @@ mod tests {
     use crate::trust::sample;
 
     /// One task, #5, its pull request #9 and the comments there.
-    struct Hub {
-        state: &'static str,
-        head: String,
-        comments: RefCell<Vec<Value>>,
+    pub(in crate::ask) struct Hub {
+        pub(in crate::ask) state: &'static str,
+        pub(in crate::ask) head: String,
+        pub(in crate::ask) comments: RefCell<Vec<Value>>,
     }
 
-    fn sha(digit: usize) -> String {
+    pub(in crate::ask) fn sha(digit: usize) -> String {
         digit.to_string().repeat(40)
     }
 
-    fn comment(login: &str, id: u64, body: String) -> Value {
+    pub(in crate::ask) fn comment(login: &str, id: u64, body: String) -> Value {
         json!({"node_id": "C", "user": {"login": login, "id": id, "type": "Bot"}, "body": body})
     }
 
@@ -169,12 +174,12 @@ mod tests {
     }
 
     impl Hub {
-        fn with(rounds: usize) -> Hub {
+        pub(in crate::ask) fn with(rounds: usize) -> Hub {
             let comments = (1..=rounds).map(|at| review(at, "1. `a.rs` loses a line.")).collect();
             Hub { state: "open", head: sha(rounds.max(1)), comments: RefCell::new(comments) }
         }
 
-        fn question(&self) -> std::result::Result<Question, String> {
+        pub(in crate::ask) fn question(&self) -> std::result::Result<Question, String> {
             written(self, &sample(), 5).expect("GitHub answered").map(|written| written.question)
         }
 
@@ -210,7 +215,7 @@ mod tests {
         }
     }
 
-    fn said(question: &Question) -> String {
+    pub(in crate::ask) fn said(question: &Question) -> String {
         format!("**max** · s · 2026-01-01 11:00\n\n{}", question.text(Some("own")))
     }
 

@@ -48,7 +48,7 @@ export function openRequest(place, id, file, code = SECRET) {
 
 const stamp = () => new Date().toISOString().replace(/\.\d+/, '');
 
-export const question = {id: 'issue-12', kind: 'yes-no', title: 'May we?', context: ['We tried it.'], media: null, options: [{text: 'Yes', effect: 'It goes on.'}, {text: 'No', effect: 'It stops.'}], best: 0,
+export const question = {id: 'issue-12', kind: 'yes-no', title: 'May we?', context: ['We tried it.'], media: null, matter: 'protected', options: [{text: 'Yes', effect: 'It goes on.'}, {text: 'No', effect: 'It stops.'}], best: 0,
   url: 'https://github.com/me/app/issues/12', asked: stamp(), head: 'a'.repeat(40)};
 const agent = {id: 'builder', harness: 'h1', model: 'm1', effort: 'high', method: 'lion', methods: ['lion', 'duo'], max_minutes: 120, max_tasks: 3};
 
