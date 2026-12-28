@@ -118,6 +118,20 @@ fn a_wait_returns_when_something_is_new() {
 }
 
 #[test]
+fn a_wait_returns_at_a_pause() {
+    let stage = stage(world!(&config()));
+    let world = &stage.world;
+    world.plays("supervisor", json!([{"calls": [call("pulsar supervise look"), call("pulsar supervise wait")], "report": "Done."}]));
+    let run = on(world);
+    world.wait_for("the look", || made(world) == 1);
+    assert_eq!(world.pulsar(&["pause", "demo"]).code, Some(0));
+    world.wait_for("the end of the wait", || made(world) == 2);
+    off(world);
+    ends(run);
+    assert!(said(&supervisors(world)[0]["calls"][1]).contains("something is new"));
+}
+
+#[test]
 fn a_wait_hears_that_it_is_switched_off() {
     let stage = stage(world!(&config()));
     let world = &stage.world;
