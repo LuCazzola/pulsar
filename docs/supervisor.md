@@ -5,7 +5,8 @@
 **Where the built part differs from the plan:**
 
 - `wait` takes no field. The runner keeps what the supervisor saw last.
-- `report` has three parts of one line each. It goes to `pulsar status` and the page's runs. It is not posted on GitHub, and not sent to the phone.
+- `report` has three parts of one line each. It goes to `pulsar status`, to the page's runs and, when the time is over, to the phone.
+- When a time is over, the runner sends one message, if `pulsar set messages on` holds. It has the three parts, the hours that it was on, the cost and the cost for each hour. A time with no report has one line that says why. Sessions that told no cost are named. The cases are in `tests/contract/found/messages.rs`.
 - `look` names the last run of each squad, and not the log of a failed one.
 - `send` takes one task, not a goal. A task that another squad began goes to a squad of yours, not to a team of agents.
 - `start` starts a squad again after its budget, a usage limit, a pause or a start that was held back. After each other end it is refused.
@@ -124,7 +125,7 @@ Software gives each question its kind, and no agent does (`matter` in `crates/gi
 - **A question in an agent's own words is never `work`.** One question has the form: `pulsar ask <n> --one-more-round` (`crates/github/src/ask/round.rs`). There the program writes the title, the choices and their effects, and checks the facts on GitHub.
 - **The header's two names are not checked.** The agent and the squad in it can be any word with no space. The question and its answers are pulsar's own still.
 - **A protected path counts** in another case, with `..`, as a folder above it, or as the end of its name. A word with no `.` and no `/`, such as "release", names nothing.
-- **Some names are not seen:** "the protected files", "the guard", or a letter of another alphabet that looks the same. Such a question is `fact` or `danger`, which stay with the person too.
+- **Some names are not seen:** "the protected files", "the guard", two names with a `/` between them, such as `paths.rs/call.rs`, or a letter of another alphabet that looks the same. Such a question is `fact` or `danger`, which stay with the person too.
 
 A `work` answer opens nothing, whatever it says. A protected file opens only when the person merges a change of `[protect]` and the computer accepted it.
 
@@ -138,6 +139,8 @@ The runner refuses `send` unless all of this holds:
 - No other team or squad holds the task. The runner takes the lock from the one that struggled, and hands on its notes and branch.
 - The team has an end in hours. It gets no timer and no setting.
 - The team holds no supervisor.
+
+Each team has one line in the report, and in `pulsar status`, with its end. A team that was called back names the supervisor. One whose run died says that it stopped with no report. One that did not start says so, and the same `send` then starts it again.
 
 ## What you see, and "Take it back"
 

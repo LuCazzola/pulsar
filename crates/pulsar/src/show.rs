@@ -98,8 +98,10 @@ fn supervised(computer: &Computer, repo: &str) -> Result<()> {
         computer.tell(format!("  {}", plain_line(&part)));
     }
     for team in Sent::of(computer, repo)?.teams.iter().filter(|team| team.watch == watch.started) {
-        computer.tell(format!("  {}", plain_line(&team.line())));
+        computer.tell(format!("  {}", plain_line(&team.line(computer)?)));
     }
+    let now = (!over).then(|| Timestamp::now().as_second());
+    computer.tell(format!("  {}", watch.spent(computer, repo, None, now).sentence()));
     Ok(())
 }
 

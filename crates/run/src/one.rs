@@ -19,7 +19,6 @@ use github::milestones::Preference;
 use github::reviews::MergeRules;
 use github::{Asks, Gh, Policy};
 use guard::role::PROTECTED;
-use jiff::civil::DateTime;
 use jiff::{SignedDuration, Zoned};
 use page::store::Store;
 use serde_json::Value;
@@ -57,8 +56,6 @@ const SUMMARY: usize = 500;
 const LONGEST: u64 = 5_000_000;
 /// In the folder of a run whose session goes on in the copy of an older run: the name of that folder.
 const GOES_ON: &str = "goes-on";
-/// The names of the folders of runs: when each started.
-const STARTED: &str = "%Y%m%d-%H%M%S";
 
 /// A start of one agent.
 pub struct Start<'a> {
@@ -190,7 +187,9 @@ fn record_the_stopped(computer: &Computer, id: &str) {
         if !is_folder(&folder) {
             continue;
         }
-        let Some((name, started)) = folder.file_name().and_then(|name| name.to_str()).and_then(|name| Some((name, start_of(name)?))) else {
+        let Some((name, started)) =
+            folder.file_name().and_then(|name| name.to_str()).and_then(|name| Some((name, runs::start_of(name)?.datetime().to_string())))
+        else {
             continue;
         };
         let written = match fs::symlink_metadata(folder.join("meta.json")) {
@@ -220,15 +219,9 @@ fn record_the_stopped(computer: &Computer, id: &str) {
     }
 }
 
-/// When the run of the folder `name` started, in the form of the records. None for a name that no run has.
-fn start_of(name: &str) -> Option<String> {
-    let moment = DateTime::strptime(STARTED, name.trim_end_matches('x')).ok()?;
-    Some(moment.to_string())
-}
-
 /// The folder with the notes of the session of `folder`: its own, or that of the copy that it went on in.
 fn worked_in(computer: &Computer, id: &str, folder: &Path) -> PathBuf {
-    let older = files::text(&folder.join(GOES_ON)).ok().flatten().filter(|name| start_of(name).is_some());
+    let older = files::text(&folder.join(GOES_ON)).ok().flatten().filter(|name| runs::start_of(name).is_some());
     let older = older.map(|name| runs::folder(computer, id).join(name)).filter(|older| is_folder(older));
     older.unwrap_or_else(|| folder.into())
 }

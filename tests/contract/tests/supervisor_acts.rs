@@ -282,7 +282,8 @@ fn a_team_runs_reports_and_is_called_back_and_a_run_of_the_person_is_not() {
     let status = world.pulsar(&["status"]);
     let text = status.out;
     assert!(text.contains("team 1 for #5: sent back three times"), "{text}");
-    assert!(text.contains("stopped by the person") && text.contains("It cost $"), "{text}");
+    assert!(text.contains("the supervisor called it back") && text.contains("It cost $"), "{text}");
+    assert!(!text.contains("stopped by the person"), "{text}");
 }
 
 /// Covers: `supervise send`
@@ -401,4 +402,85 @@ fn a_task_gets_no_second_team_while_the_first_one_goes_to_it() {
     let done = watch(&stage, vec![call(SEND), call(other.as_str())]);
     refuses(&done[1], "team 1 is on #5");
     assert_eq!(started(&stage.world).len(), 1);
+}
+
+/// Covers: `supervise call-back`
+/// Covers: `supervise start`
+#[test]
+fn a_call_back_is_the_supervisors_end_and_a_stop_of_the_person_during_it_is_the_persons() {
+    for by_person in [false, true] {
+        let stage = stage(world!(&config()));
+        let world = &stage.world;
+        let calls = vec![
+            call(SEND),
+            waits(world, "go"),
+            call("pulsar supervise call-back 1"),
+            waits(world, "go-on"),
+            call("pulsar supervise start one"),
+        ];
+        let run = on(world, calls);
+        world.wait_for("the send", || started(world).len() == 1);
+        world.plays("builder", json!([{"calls": [waits(world, "go-builder")], "report": "nothing to do"}]));
+        let team = start_it(world, &started(world)[0]);
+        world.wait_for("the builder", || world.sessions().iter().any(|one| one["agent"] == "builder"));
+        world.write("go", "");
+        world.wait_for("the call-back", || made(world) >= 3);
+        if by_person {
+            assert_eq!(world.pulsar(&["stop", "one"]).code, Some(0));
+        }
+        world.write("go-builder", "");
+        assert_eq!(team.end().code, Some(0));
+        world.write("go-on", "");
+        let done = end(world, run, 5);
+        let (ended, start) = if by_person {
+            ("stopped by the person", "so only the person starts it again")
+        } else {
+            ("the supervisor called it back", "the supervisor called it back")
+        };
+        let status = world.pulsar(&["status"]).out;
+        assert!(status.contains(ended), "{status}");
+        refuses(&done[4], start);
+    }
+}
+
+/// Covers: `supervise send`
+/// Covers: `status`
+#[test]
+fn a_team_that_was_killed_says_that_it_stopped_with_no_report() {
+    let stage = stage(world!(&config()));
+    let world = &stage.world;
+    let run = on(world, vec![call(SEND), waits(world, "go")]);
+    world.wait_for("the send", || started(world).len() == 1);
+    world.plays("builder", json!([{"calls": [waits(world, "go-builder")], "report": "nothing to do"}]));
+    let mut team = start_it(world, &started(world)[0]);
+    team.until("the builder", || world.sessions().iter().any(|one| one["agent"] == "builder").then_some(()));
+    drop(team); // SIGKILL
+    world.write("go-builder", "");
+    let status = world.pulsar(&["status"]).out;
+    assert!(status.contains("it stopped with no report"), "{status}");
+    world.write("go", "");
+    end(world, run, 2);
+}
+
+/// Covers: `supervise send`
+/// Covers: `status`
+#[test]
+fn a_team_that_never_began_says_so_and_the_same_send_goes_again() {
+    let stage = stage(world!(&config()));
+    let world = &stage.world;
+    let run = on(world, vec![call(SEND), waits(world, "go"), call(SEND)]);
+    // Only when the act is over: until then it holds the note, and writes it once more.
+    world.wait_for("the send", || made(world) >= 1);
+    // As two hours later: `systemd-run` answered well, and no run came.
+    let note = "state/supervisor/demo.teams.json";
+    let mut sent: Value = serde_json::from_str(&std::fs::read_to_string(world.path(note)).expect("the note")).expect("the teams");
+    let was = sent["teams"][0]["sent"].as_i64().expect("when it was sent");
+    sent["teams"][0]["sent"] = json!(was - 7200);
+    world.write(note, &sent.to_string());
+    let status = world.pulsar(&["status"]).out;
+    assert!(status.contains("it never started"), "{status}");
+    world.write("go", "");
+    let done = end(world, run, 3);
+    assert!(said(&done[2]).contains("team 2 goes to #5"), "{}", said(&done[2]));
+    assert_eq!(started(world).len(), 2);
 }

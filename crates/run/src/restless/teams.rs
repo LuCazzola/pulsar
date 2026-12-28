@@ -4,7 +4,7 @@
 //! starts again is the person's `pulsar run`. So each passes what each run passes. What is checked here first is what the
 //! supervisor has to hear at once.
 use base::repository::Clone;
-use base::supervisor::{STARTS_WITHIN, Sent, Team};
+use base::supervisor::{Sent, Team};
 use base::text::{plain_line, slug};
 use base::{Computer, Fault, Result, Routine, consent, fail, local, pause, routines, runs};
 use desk::desk::handover::{Handover, hand_over};
@@ -19,7 +19,7 @@ use github::{Gh, Policy};
 use jiff::Timestamp;
 
 use super::{task, team};
-use crate::{preflight, stop};
+use crate::preflight;
 
 /// How many teams run at once, where the person set no other number.
 const TEAMS: u64 = 2;
@@ -118,16 +118,11 @@ impl<'a> Sender<'a> {
         Ok(())
     }
 
-    /// The teams that the supervisor sent and that have not ended. One that never said that it runs counts for a while.
+    /// The teams that the supervisor sent and that have not ended.
     fn going<'s>(&self, sent: &'s Sent) -> Result<Vec<&'s Team>> {
         let mut going = Vec::new();
-        for one in sent.teams.iter().filter(|one| one.ended.is_none()) {
-            let is_going = if one.run.is_empty() {
-                Timestamp::now().as_second().saturating_sub(one.sent) < STARTS_WITHIN
-            } else {
-                note_of(self.computer, one)?.is_some()
-            };
-            if is_going {
+        for one in &sent.teams {
+            if one.goes(self.computer)? {
                 going.push(one);
             }
         }
@@ -144,14 +139,6 @@ fn noted(summary: &str, end: &str) -> bool {
     })
 }
 
-/// The note of the run of this team, while it goes on. Another run under the same id is none of the supervisor's.
-fn note_of(computer: &Computer, team: &Team) -> Result<Option<Routine>> {
-    let Ok(routine) = routines::load(computer, &team.run) else { return Ok(None) };
-    let began = runs::active(computer, &routine)?.and_then(|note| runs::began(&note));
-    let same = runs::noted_since(computer, &team.run).is_some_and(|since| since == team.since);
-    Ok((began.is_some() && same).then_some(routine))
-}
-
 impl Teams for Sender<'_> {
     fn send(&self, order: &Order) -> Result<String> {
         let (computer, repo, number) = (self.computer, self.repo.as_str(), order.task);
@@ -159,7 +146,8 @@ impl Teams for Sender<'_> {
         let who = if order.squad.is_empty() { order.agents.join(",") } else { order.squad.clone() };
         Sent::change(computer, repo, |sent| {
             let same = |one: &&Team| {
-                one.watch == order.watch && one.task == number && one.who == who && one.why == order.why && one.done == order.done
+                let asked = one.watch == order.watch && one.task == number && one.who == who;
+                asked && one.why == order.why && one.done == order.done && !one.never_started()
             };
             if let Some(one) = sent.teams.iter().find(same) {
                 return Ok(format!("this was done already: it is team {}", one.id));
@@ -228,14 +216,21 @@ impl Teams for Sender<'_> {
             if team.ended.is_some() {
                 return Ok(format!("team {id} has ended already"));
             }
+            if team.never_started() {
+                return Ok(format!("team {id} never started"));
+            }
             if team.run.is_empty() {
                 team.called_back = true;
                 return Ok(format!("team {id} ends as soon as it starts"));
             }
-            match note_of(computer, team)? {
-                Some(routine) => stop::plan(computer, &routine, runs::After::Session),
-                None => Ok(format!("team {id} has ended already")),
+            let Some(routine) = team.running(computer)? else { return Ok(format!("team {id} has ended already")) };
+            // A stop that the person planned stays theirs.
+            let run = routine.id();
+            if runs::wish(computer, run)?.is_some() || runs::taken_path(computer, run).exists() {
+                return Ok(format!("team {id} ends already"));
             }
+            runs::call_back(computer, run)?;
+            Ok(format!("team {id} {}", runs::planned_end(computer, run, &runs::active(computer, &routine)?.unwrap_or_default())?))
         })
     }
 

@@ -53,8 +53,12 @@ pub(crate) fn is_ordered_wait(comment: &Comment, policy: &Policy) -> bool {
 
 /// The tasks that hold this one now: a person put each before it, and it is open still.
 pub fn held_behind(github: &impl Frees, policy: &Policy, task: u64) -> Result<Vec<u64>> {
+    behind(github, policy, github.comments_to_believe(policy, task))
+}
+
+fn behind(github: &impl Frees, policy: &Policy, comments: Result<Vec<Comment>>) -> Result<Vec<u64>> {
     let mut held = Vec::new();
-    let comments = match github.comments_to_believe(policy, task) {
+    let comments = match comments {
         // A branch can name an issue that GitHub does not have: nobody ordered that one.
         Err(fault) if ["HTTP 404", "HTTP 410"].iter().any(|gone| fault.to_string().contains(gone)) => return Ok(Vec::new()),
         said => said?,
@@ -91,9 +95,19 @@ pub fn tasks_of(pull: &Pull) -> BTreeSet<u64> {
 
 /// The same for an open change: what holds one of its tasks holds it.
 pub fn held_change(github: &impl Frees, policy: &Policy, pull: &Pull) -> Result<Vec<u64>> {
+    held_change_by(github, policy, pull, |task| github.comments_to_believe(policy, task))
+}
+
+/// [`held_change`] for who has its own way to the comments of a task, such as a look that reads each task once.
+pub fn held_change_by(
+    github: &impl Frees,
+    policy: &Policy,
+    pull: &Pull,
+    mut comments: impl FnMut(u64) -> Result<Vec<Comment>>,
+) -> Result<Vec<u64>> {
     let mut held = BTreeSet::new();
     for task in tasks_of(pull) {
-        held.extend(held_behind(github, policy, task)?);
+        held.extend(behind(github, policy, comments(task))?);
     }
     Ok(held.into_iter().collect())
 }

@@ -23,7 +23,7 @@ use jiff::{SignedDuration, Timestamp, Zoned};
 use serde_json::{Value, json};
 
 use crate::look::{Sight, Wake};
-use crate::passes::{Deadline, LEAST, Over, Pass, Passed, Running, fresh, held, held_reviews};
+use crate::passes::{Deadline, LEAST, Over, Pass, Passed, Running, fresh, held};
 use crate::{after, look, preflight, stop};
 
 pub mod supervisor;
@@ -271,9 +271,6 @@ struct Rest {
     idle: BTreeMap<String, String>,
     /// A run that stays came to where another one ends: its look decides what starts.
     resting: bool,
-    /// The changes that the person's order held when a pass started. No look shows an order, so when one of them is free
-    /// again, the work that was noted as idle counts as new.
-    held: BTreeSet<u64>,
 }
 
 impl Rest {
@@ -287,19 +284,11 @@ impl Rest {
         let note = base::files::note(&path);
         base::files::remove(&path)?;
         let resting = note.get("resting").and_then(Value::as_bool).unwrap_or_default();
-        Ok(Rest { idle: base::tables::get(&note, "idle"), resting, held: base::tables::get(&note, "held") })
-    }
-
-    /// Forget what was noted as idle once a change that was held is held no more. In doubt the note stays.
-    fn wake_the_freed(&mut self, computer: &Computer, routine: &Routine) {
-        if !self.held.is_empty() && held_reviews(computer, routine).is_ok_and(|now| !self.held.is_subset(&now)) {
-            self.idle.clear();
-            self.held.clear();
-        }
+        Ok(Rest { idle: base::tables::get(&note, "idle"), resting })
     }
 
     fn hand_over(&self, computer: &Computer, id: &str) -> Result<()> {
-        let note = json!({"idle": self.idle, "resting": self.resting, "held": self.held});
+        let note = json!({"idle": self.idle, "resting": self.resting});
         base::files::write_whole(&Rest::path(computer, id), &note.to_string())
     }
 }
@@ -385,8 +374,7 @@ impl Run<'_> {
                         if stays {
                             forget_the_last_round(self.computer, routine.repo())?;
                         }
-                        rest.wake_the_freed(self.computer, &routine);
-                        match self.look(&routine, &rest.idle, &mut said) {
+                        match self.look(&routine, &mut rest.idle, &mut said) {
                             Ok(Sight::Wake(found)) if decides => {
                                 wake = Some(found);
                                 None
@@ -414,19 +402,13 @@ impl Run<'_> {
                     }
                     let since = since.get_or_insert_with(|| runs::time(&Zoned::now())).clone();
                     if self.wait_for_work(&routine, passes, Waiting { since, what })? {
-                        return end("stopped by the person");
+                        return end(&self.stopped(&routine));
                     }
                     self.go_on_as_the_new_program(&routine, passes, stays.then_some(&rest))?;
                     continue;
                 }
             }
             since = None;
-            // Asked before and after the pass: an order can end or come while it goes on.
-            let held_now = || {
-                let noted = stays || look::waits(self.computer, &routine);
-                if noted { held_reviews(self.computer, &routine).unwrap_or_default() } else { BTreeSet::new() }
-            };
-            let mut ordered = held_now();
             passes = passes.saturating_add(1);
             let began = Zoned::now();
             let passed = match synced {
@@ -436,7 +418,6 @@ impl Run<'_> {
                 }
                 Err(fault) => self.failed(&routine, &fault, Outcome::PreflightFailed, failures)?,
             };
-            ordered.extend(held_now());
             let limited = matches!(passed.over, Some(Over::Limited(_)));
             if let Some(over) = passed.over
                 && !limited
@@ -444,7 +425,7 @@ impl Run<'_> {
                 return Ok(End { why: over.to_string(), recorded: true });
             }
             if stop::ends(self.computer, routine.id(), After::Round)? {
-                return end("stopped by the person");
+                return end(&self.stopped(&routine));
             }
             if passed.worked {
                 failures = 0;
@@ -468,16 +449,14 @@ impl Run<'_> {
                 let why = format!("its last pass had only failures, and the next starts at {next}");
                 self.say_it_waits(&routine, passes, why, &began)?;
                 if self.stopped_during(wait, &routine)? {
-                    return end("stopped by the person");
+                    return end(&self.stopped(&routine));
                 }
             } else if let Some(wake) = wake.filter(|_| passed.blocked.is_empty()) {
                 // A waiting copy does not end here: what gave no work wakes it no more.
                 rest.idle.extend(wake.lines.into_iter().filter(|(line, _)| !passed.unlooked.contains(line)));
-                rest.held.extend(ordered);
             } else if stays && passed.blocked.is_empty() {
                 // Here another run ends. This one notes what the pass saw, so that only a change starts a session again.
                 rest.resting = true;
-                rest.held.extend(ordered);
                 if let Some(there) = there {
                     rest.idle.extend(there.lines.into_iter().filter(|(line, _)| !passed.unlooked.contains(line)));
                     if passed.planned {
@@ -495,7 +474,7 @@ impl Run<'_> {
             if (!passed.started || passed.taken && !passed.worked) && waits {
                 let what = "its next look: the last pass had nothing that it could start".into();
                 if self.wait_for_work(&routine, passes, Waiting { since: runs::time(&Zoned::now()), what })? {
-                    return end("stopped by the person");
+                    return end(&self.stopped(&routine));
                 }
             }
             self.go_on_as_the_new_program(&routine, passes, stays.then_some(&rest))?;
@@ -515,7 +494,7 @@ impl Run<'_> {
         task::look(self.computer, &clone, routine, number)
     }
 
-    fn look(&self, routine: &Routine, idle: &BTreeMap<String, String>, said: &mut BTreeSet<String>) -> Result<Sight> {
+    fn look(&self, routine: &Routine, idle: &mut BTreeMap<String, String>, said: &mut BTreeSet<String>) -> Result<Sight> {
         let clone = Clone::open(self.computer, routine.repo(), routine.text("url"))?;
         self.after_work(&clone, routine, said); // first, so that the look sees what it merged and freed
         look::look(self.computer, &clone, routine, idle)
@@ -591,6 +570,11 @@ impl Run<'_> {
         Ok(Passed { failed: true, ..Passed::default() })
     }
 
+    /// Who ends it, when it takes a planned end.
+    fn stopped(&self, routine: &Routine) -> String {
+        Over::stopped(self.computer, routine.id()).to_string()
+    }
+
     /// A usage limit holds each session of the account, so the next pass waits until it ends. A stop, a pause and `pulsar
     /// resume` end the wait within seconds. Returns why the run is over, when it is.
     fn wait_for_the_limit(&self, routine: &Routine, passes: u32) -> Result<Option<String>> {
@@ -610,7 +594,7 @@ impl Run<'_> {
                 self.say_it_waits(routine, passes, Over::Limited(until).to_string(), &Zoned::now())?;
             }
             if stop::ends(self.computer, routine.id(), After::Round)? {
-                return Ok(Some("stopped by the person".into()));
+                return Ok(Some(self.stopped(routine)));
             }
             let left = Duration::try_from(until.duration_since(Timestamp::now())).unwrap_or_default();
             std::thread::sleep(left.min(LOOK));

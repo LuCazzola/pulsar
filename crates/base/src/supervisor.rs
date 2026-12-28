@@ -4,9 +4,11 @@
 //! is a file of its own: the command that writes it is another process than the one that serves the session.
 use std::path::{Path, PathBuf};
 
+use jiff::{Timestamp, Zoned};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
-use crate::{Computer, Fault, Result, fail, files};
+use crate::{Computer, Fault, Result, Routine, fail, files, routines, runs};
 
 /// The hours for which a person can switch it on.
 pub const HOURS: [u32; 4] = [4, 8, 12, 24];
@@ -56,6 +58,50 @@ pub struct Watch {
     /// Why the runner ended this time, when it did.
     #[serde(default)]
     pub stopped: Option<String>,
+}
+
+/// What one time cost, from the records of its sessions.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Spent {
+    /// How long it was on. None when nobody noted when it ended.
+    pub hours: Option<f64>,
+    /// The sum of what its sessions told. None when none told a cost, and one or more should have.
+    pub usd: Option<f64>,
+    /// When each session started that told no cost.
+    pub silent: Vec<String>,
+}
+
+/// The most sessions with no cost that the sentence names.
+const NAMED: usize = 3;
+
+impl Spent {
+    /// What the sum is, when it is all of it.
+    pub fn whole(&self) -> Option<f64> {
+        self.usd.filter(|_| self.silent.is_empty())
+    }
+
+    /// In words, as the message, `pulsar status` and the page give it. A cost that nobody told is never a 0.
+    pub fn sentence(&self) -> String {
+        let on = match self.hours {
+            Some(hours) if hours < 1.0 => format!("On for {:.0} minutes.", hours * 60.0),
+            Some(hours) => format!("On for {hours:.1} hours."),
+            None => "How long it was on is not known.".into(),
+        };
+        let least = if self.silent.is_empty() { "" } else { "at least " };
+        let cost = match (self.usd, self.hours.filter(|hours| *hours > 0.0)) {
+            (Some(usd), Some(hours)) => format!("Cost: {least}${usd:.2}, {least}${:.2} for each hour.", usd / hours),
+            (Some(usd), None) => format!("Cost: {least}${usd:.2}."),
+            (None, _) => "Cost: not known.".into(),
+        };
+        if self.silent.is_empty() {
+            return format!("{on} {cost}");
+        }
+        let count = self.silent.len();
+        let which = if count == 1 { "session told no cost: the one" } else { "sessions told no cost: those" };
+        let named = self.silent.iter().take(NAMED).map(String::as_str).collect::<Vec<_>>().join(", ");
+        let more = if count > NAMED { format!(" and {} more", count - NAMED) } else { String::new() };
+        format!("{on} {cost} {count} {which} of {named}{more}.")
+    }
 }
 
 /// A task that the supervisor filed, as the runner noted it. It stays over all times: a cause is filed once while its
@@ -118,10 +164,39 @@ pub struct Team {
 }
 
 impl Team {
-    /// Its one line in the report: its task, why it was sent, and its end with the cost.
-    pub fn line(&self) -> String {
-        let end = self.ended.as_deref().unwrap_or("it goes on");
-        format!("team {} for #{}: {} (done when: {}). {end}", self.id, self.task, self.why, self.done)
+    /// The routine of its run, while that goes on. Another run under the same id is none of the supervisor's. A run that
+    /// died is noted here as ended from outside, as at each other look.
+    pub fn running(&self, computer: &Computer) -> Result<Option<Routine>> {
+        let Ok(routine) = routines::load(computer, &self.run) else { return Ok(None) };
+        let began = runs::active(computer, &routine)?.and_then(|note| runs::began(&note));
+        let same = runs::noted_since(computer, &self.run).is_some_and(|since| since == self.since);
+        Ok((began.is_some() && same).then_some(routine))
+    }
+
+    /// It has not said yet that it runs, and it still can.
+    fn starting(&self) -> bool {
+        self.ended.is_none() && self.run.is_empty() && Timestamp::now().as_second().saturating_sub(self.sent) < STARTS_WITHIN
+    }
+
+    /// No run of it ever began, and none will count any more.
+    pub fn never_started(&self) -> bool {
+        self.run.is_empty() && !self.starting()
+    }
+
+    /// Whether it still counts: it starts, or its run goes on.
+    pub fn goes(&self, computer: &Computer) -> Result<bool> {
+        Ok(self.ended.is_none() && (self.starting() || self.running(computer)?.is_some()))
+    }
+
+    /// Its one line in the report: its task, why it was sent, and its end with the cost. A team that left no end says so.
+    pub fn line(&self, computer: &Computer) -> Result<String> {
+        let end = match &self.ended {
+            Some(end) => end.as_str(),
+            None if self.goes(computer)? => "it goes on",
+            None if self.run.is_empty() => "it never started: `pulsar logs` says why",
+            None => "it stopped with no report: `pulsar logs` says why",
+        };
+        Ok(format!("team {} for #{}: {} (done when: {}). {end}", self.id, self.task, self.why, self.done))
     }
 }
 
@@ -177,6 +252,38 @@ impl Watch {
         Watch::read(&Watch::file(computer, repo))
     }
 
+    /// The one before the present one, which a new time does not take away: its report may not have gone yet.
+    pub fn before(computer: &Computer, repo: &str) -> Result<Option<Watch>> {
+        Watch::read(&path(computer, repo, "before.json"))
+    }
+
+    /// The records of the sessions of this time: each folder with when it started. `next` is when the time after it began.
+    pub fn sessions(&self, computer: &Computer, repo: &str, next: Option<i64>) -> Vec<(Zoned, PathBuf)> {
+        let started = |folder: PathBuf| {
+            let noted = runs::record(&folder).ok().flatten().and_then(|record| runs::moment(record.text("started")));
+            let started = noted.or_else(|| runs::start_of(folder.file_name()?.to_str()?))?;
+            let second = started.timestamp().as_second();
+            (second >= self.started && next.is_none_or(|next| second < next)).then_some((started, folder))
+        };
+        runs::of(computer, &id(repo)).into_iter().filter_map(started).collect()
+    }
+
+    /// What it cost. `now` is given while it runs.
+    pub fn spent(&self, computer: &Computer, repo: &str, next: Option<i64>, now: Option<i64>) -> Spent {
+        let hours = now.or(self.ended).map(|end| (end - self.started).max(0) as f64 / 3600.0);
+        let (mut usd, mut silent) = (None, Vec::new());
+        for (started, folder) in self.sessions(computer, repo, next) {
+            let record = runs::record(&folder).ok().flatten();
+            match record.as_ref().and_then(|record| record.table().get("cost_usd").and_then(Value::as_f64)) {
+                Some(cost) => usd = Some(usd.unwrap_or(0.0) + cost),
+                None if record.as_ref().is_some_and(|record| runs::NEVER_BEGAN.contains(&record.text("outcome"))) => {}
+                None => silent.push(started.strftime("%Y-%m-%d %H:%M").to_string()),
+            }
+        }
+        let usd = usd.or_else(|| silent.is_empty().then_some(0.0));
+        Spent { hours, usd, silent }
+    }
+
     /// Where it is kept.
     pub fn file(computer: &Computer, repo: &str) -> PathBuf {
         path(computer, repo, "json")
@@ -199,6 +306,9 @@ impl Watch {
     /// Switch it on until `ends`. What the time before noted is over.
     pub fn begin(computer: &Computer, repo: &str, started: i64, ends: i64) -> Result<Watch> {
         files::remove(&path(computer, repo, "off"))?;
+        if let Some(last) = files::text(&Watch::file(computer, repo))? {
+            files::write_whole(&path(computer, repo, "before.json"), &last)?;
+        }
         let watch =
             Watch { started, ends, ended: None, notes: Vec::new(), report: None, seen: String::new(), acts: Vec::new(), stopped: None };
         watch.keep(computer, repo)?;
@@ -271,4 +381,31 @@ pub fn switch_off(computer: &Computer, repo: &str) -> Result<()> {
 /// The id under which its runs are kept.
 pub fn id(repo: &str) -> String {
     format!("{repo}-supervisor")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_time_keeps_the_one_before_it() {
+        let home = tempfile::tempdir().expect("a folder");
+        let folder = home.path();
+        let timer = crate::systemd::Systemd { units: folder.join("units"), live: false };
+        let computer = Computer::at(folder, folder.join("state"), folder.join("config"), timer, Vec::new());
+        assert_eq!(Watch::before(&computer, "demo").expect("none"), None);
+        let first = Watch::begin(&computer, "demo", 100, 200).expect("on");
+        let second = Watch::begin(&computer, "demo", 300, 400).expect("on");
+        assert_eq!(Watch::before(&computer, "demo").expect("read"), Some(first));
+        assert_eq!(Watch::of(&computer, "demo").expect("read"), Some(second));
+    }
+
+    #[test]
+    fn a_cost_that_nobody_told_is_no_zero() {
+        let spent = |usd, silent: &[&str]| Spent { hours: Some(2.0), usd, silent: silent.iter().map(|one| (*one).into()).collect() };
+        assert_eq!(spent(Some(0.0), &[]).sentence(), "On for 2.0 hours. Cost: $0.00, $0.00 for each hour.");
+        let none = spent(None, &["a", "b", "c", "d"]);
+        assert_eq!(none.sentence(), "On for 2.0 hours. Cost: not known. 4 sessions told no cost: those of a, b, c and 1 more.");
+        assert_eq!((none.whole(), spent(Some(1.0), &["a"]).whole()), (None, None));
+    }
 }
