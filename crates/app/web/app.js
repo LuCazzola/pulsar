@@ -190,6 +190,7 @@ async function start() {
   wider.setAttribute("aria-expanded", "false");
   const buttons = [];
   const show = (chosen) => {
+    const pressed = document.activeElement;
     place.replaceChildren(element("h2", chosen.title));
     chosen.show(place, state);
     menu.className = "menu";
@@ -197,6 +198,11 @@ async function start() {
     for (const button of buttons) button.setAttribute("aria-current", String(button.textContent === chosen.title));
     // A screen under "More" is named by it while the menu is closed.
     wider.setAttribute("aria-current", String(screens.indexOf(chosen) >= FIRST));
+    // The button that chose the screen can be gone, or hidden with the menu: the keyboard goes to what names the screen.
+    if (pressed && pressed !== document.body && (!pressed.isConnected || !pressed.getClientRects().length)) {
+      const own = buttons[screens.indexOf(chosen)];
+      (own.getClientRects().length ? own : wider).focus();
+    }
   };
   openScreen = show;
   for (const [number, one] of screens.entries()) {
@@ -204,7 +210,8 @@ async function start() {
     if (number >= FIRST) button.className = "later";
     buttons.push(button);
   }
-  menu.append(...buttons, wider);
+  // "More" stands before what it opens, so the Tab key goes through the menu as it is seen.
+  menu.append(...buttons.slice(0, FIRST), wider, ...buttons.slice(FIRST));
   const logo = element("img");
   logo.alt = "";
   const top = box("div", "in top", logo, element("b", "Pulsar"), element("small", "version " + state.version));
