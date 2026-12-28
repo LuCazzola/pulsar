@@ -60,6 +60,20 @@ pub enum Request {
     Goes {},
     /// Whether pulsar sends the person a message of its own, so that a question does not call them itself. It only reads.
     Calls {},
+    /// The overview, for a supervisor. This and the three below are its acts, and no other role has them.
+    Look {},
+    /// Whether something new is there since it looked last.
+    Wait {},
+    /// A text that the runner keeps for the next session of the supervisor.
+    Note {
+        text: String,
+    },
+    /// What the supervisor tells the person, once.
+    Report {
+        decided: String,
+        waiting: String,
+        wrong: String,
+    },
     /// What the person told this squad and the session does not have yet. It is an answer of its own, so that no other
     /// answer changes.
     Heard {},

@@ -4,6 +4,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 use base::computer::PersonsUmask;
+use base::computer::variable;
 use base::repository::Clone;
 use base::{Computer, Fault, Result, consent, fail, files, limit, pause, programs, routines};
 use clap::{ArgAction, ArgGroup, ArgMatches, Args, FromArgMatches, Subcommand, ValueEnum};
@@ -29,7 +30,65 @@ use serde_json::json;
 use session::agent;
 
 #[derive(Subcommand)]
+pub enum Supervise {
+    /// The overview of the repository
+    Look,
+    /// Return when something is new, or the time is over
+    Wait,
+    /// Keep a text for the next session of the supervisor
+    Note {
+        #[arg(long)]
+        text: String,
+    },
+    /// Tell the person, once for each time
+    Report {
+        #[arg(long)]
+        decided: String,
+        #[arg(long)]
+        waiting: String,
+        /// What went wrong
+        #[arg(long)]
+        wrong: String,
+    },
+}
+
+/// Between two asks of a wait, in seconds: news is heard within 2 minutes, also when the answer of GitHub is slow.
+const WAIT_EVERY: u64 = 60;
+
+fn wait_every(given: Option<&str>) -> std::time::Duration {
+    std::time::Duration::from_secs(given.and_then(|text| text.trim().parse().ok()).unwrap_or(WAIT_EVERY))
+}
+
+/// Ask the runner for this act. A wait asks again and again, so that the model has no turn while nothing is new.
+fn supervise(computer: &Computer, act: Supervise) -> Result<()> {
+    let session = Session::needed("supervise")?;
+    let (what, given) = match act {
+        Supervise::Look => ("look", json!({})),
+        Supervise::Note { text } => ("note", json!({"text": text})),
+        Supervise::Report { decided, waiting, wrong } => ("report", json!({"decided": decided, "waiting": waiting, "wrong": wrong})),
+        Supervise::Wait => {
+            let every = wait_every(variable("PULSAR_LOOK").as_deref());
+            loop {
+                let news = session.ask("wait", json!({}))?;
+                if !news.is_empty() {
+                    computer.tell(news);
+                    return Ok(());
+                }
+                std::thread::sleep(every);
+            }
+        }
+    };
+    computer.tell(session.ask(what, given)?);
+    Ok(())
+}
+
+#[derive(Subcommand)]
 pub enum Command {
+    /// The acts of a supervisor (for a supervisor session)
+    Supervise {
+        #[command(subcommand)]
+        act: Supervise,
+    },
     /// An issue or pull request, with the text of trusted people only
     Issue { number: u64 },
     /// The open issues that trusted people opened
@@ -350,6 +409,7 @@ fn done(computer: &Computer, command: Command) -> Result<()> {
         Policy::here(computer, &gh, session)
     };
     match command {
+        Command::Supervise { act } => supervise(computer, act)?,
         Command::Issue { number } => {
             let shown = policy(Session::here()?.as_ref()).and_then(|policy| reading::issue(&gh, &policy, number));
             computer.tell(shown.map_err(after(format!("could not read #{number} and its authors, so nothing of it is shown")))?);
@@ -610,4 +670,15 @@ fn milestone(computer: &Computer, gh: &Gh, action: MilestoneAction) -> Result<()
     let address = milestones::write(computer, gh, &milestone, number)?;
     computer.tell(format!("{} \"{}\": {address}", if number.is_some() { "edited" } else { "created" }, milestone.title));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_wait_asks_once_a_minute() {
+        assert_eq!(wait_every(None), std::time::Duration::from_secs(60));
+        assert_eq!(wait_every(Some("1")), std::time::Duration::from_secs(1));
+    }
 }

@@ -661,15 +661,16 @@ impl Pass<'_> {
     }
 
     /// When the oldest run of this constellation that goes on now started: `[budget] run_usd` holds for all copies together.
+    /// A run is all its passes, so this one counts from its `since` and not from the present pass.
     fn family_started(&self) -> Result<Zoned> {
-        let mut oldest = self.started.clone();
+        let (Way::Start { since, .. } | Way::Restless { since, .. }) = &self.way;
+        let mut oldest = runs::moment(since).map_or_else(|| self.started.clone(), |since| since.min(self.started.clone()));
         // Its own start is known. A look at its own note would take a run without the lock for one that died.
         for id in copies::running(self.computer, self.routine).into_iter().filter(|id| id != self.routine.id()) {
             let Ok(routine) = routines::load(self.computer, &id) else { continue };
             let note = runs::active(self.computer, &routine)?;
-            let started = note.and_then(|note| tables::text(&note, "started").parse::<jiff::civil::DateTime>().ok());
-            if let Some(started) = started.and_then(|started| started.to_zoned(jiff::tz::TimeZone::system()).ok()) {
-                oldest = oldest.min(started);
+            if let Some(since) = note.and_then(|note| runs::began_at(&note)) {
+                oldest = oldest.min(since);
             }
         }
         Ok(oldest)
@@ -699,7 +700,7 @@ impl Pass<'_> {
             _ => Outcome::Success,
         };
         let ended = Ended { started: &self.started, outcome, lines: &log.lines, way: Some(&self.way), sessions: &log.sessions };
-        runs::write(self.computer, self.routine.id(), &ended)?;
+        runs::write_for(self.computer, self.routine.id(), &ended, self.preference.only)?;
         // A timer's run shows on the page between its runs and at its end: `in_a_row` and its caller see to that.
         if matches!(self.way, Way::Restless { .. }) {
             preflight::show_on_the_page(self.computer, self.routine.repo());

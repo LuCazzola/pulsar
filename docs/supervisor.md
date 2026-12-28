@@ -1,6 +1,13 @@
 # The supervisor: what it may do, and what stops it
 
-**The supervisor is not built.** This page is the plan for milestone 15, written before its code. A case name here is the name of a later test.
+**Only its first part is built:** the switches `pulsar supervisor on` and `off`, the gate, and the acts `look`, `wait`, `note` and `report`. All other acts and both pages' switches are the plan for milestone 15. A case name here is the name of a test that is there for the built part, and of a later one for the rest.
+
+**Where the built part differs from the plan:**
+
+- `wait` takes no field. The runner keeps what the supervisor saw last.
+- `report` has three parts of one line each. It goes to `pulsar status` and the page's runs. It is not posted on GitHub, and not sent to the phone.
+- `look` names the last run of each squad, and not the log of a failed one.
+- `off` ends a session at its next wait. One that goes on for 2 minutes more ends with the program.
 
 One part is there for you, the person: see [Your own line to a squad](#your-own-line-to-a-squad).
 
@@ -36,7 +43,7 @@ The third point matters because every session comments under one login, the agen
 
 Each act is a request of its own, as `Request` in `crates/desk/src/request.rs` has them. A key too many, a key twice or a wrong type is refused.
 
-The runner refuses each act when the supervisor is off or its time is over. It also refuses one from any other role. Each act has an id, so the same act is never done twice.
+The runner refuses each act when the supervisor is off or its time is over, but for the one `report` and for `wait`, which says that it is over. It also refuses one from any other role. Each act has an id, so the same act is never done twice.
 
 In the table, "task" means an open issue of a trusted person or of the agents, in this repository. "Text" means plain text with a length limit that calls nobody.
 

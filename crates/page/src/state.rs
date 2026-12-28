@@ -7,6 +7,7 @@ use base::computer::seconds_now;
 use base::messages::Messages;
 use base::repository::COLLECT;
 use base::routines::{agent_in, in_constellation, members};
+use base::supervisor::{self, Watch};
 use base::text::{cut, json, line_of, pattern, plain_text, slug};
 use base::version::Version;
 use base::{Computer, Result, Routine, Table, claude_code, copies, files, limit, local, pause, routines, runs, tables, trouble};
@@ -83,6 +84,7 @@ pub fn build(computer: &Computer, repo: &str, full: &str, known: &Known, depth: 
     }
     let mut history = routines.clone();
     history.extend(wholes().flat_map(|routine| copies::ended(computer, routine)));
+    history.extend(copies::ended_teams(computer, repo));
     let removed: Vec<String> = match depth {
         Depth::Whole => {
             local::read(computer, repo)?.constellations.into_iter().filter(|(_, one)| one.removed()).map(|(name, _)| name).collect()
@@ -415,8 +417,29 @@ fn runs_of(computer: &Computer, routines: &[Routine]) -> Result<Vec<Value>> {
             found.push((false, started, one));
         }
     }
+    found.extend(supervised(computer, routines).unwrap_or_default()); // a damaged note does not take the others away
     found.sort_by(|one, other| (other.0, &other.1).cmp(&(one.0, &one.1)));
     Ok(found.into_iter().take(RUNS_SHOWN).map(|(_, _, one)| one).collect())
+}
+
+/// The last time of the supervisor, as a run of the page: its report has a line for each part.
+fn supervised(computer: &Computer, routines: &[Routine]) -> Result<Option<(bool, String, Value)>> {
+    let Some(repo) = routines.first().map(Routine::repo) else { return Ok(None) };
+    let Some(watch) = Watch::of(computer, repo)? else { return Ok(None) };
+    let time = |second: i64| Timestamp::from_second(second).map(|moment| moment.to_string()).unwrap_or_default();
+    let on = supervisor::is_running(computer, repo);
+    let ended = watch.ended.filter(|_| !on);
+    let parts = watch.report.map(|report| report.parts());
+    let said = |line: &String| json!({"agent": "supervisor", "line": line_of(line, LINE), "cost_usd": null});
+    let sessions: Vec<Value> = parts.iter().flatten().map(said).collect();
+    let line = if parts.is_some() { "It reported." } else { "No report yet." };
+    let started = time(watch.started);
+    let one = json!({
+        "constellation": "supervisor", "started": started, "ended": ended.map(time),
+        // One that was killed noted no end, and nobody knows when it stopped.
+        "outcome": if on { "running" } else if ended.is_some() { "ok" } else { "failed" }, "line": line, "cost_usd": null, "sessions": sessions,
+    });
+    Ok(Some((on, started, one)))
 }
 
 /// How a run ended, in the three words of the page.

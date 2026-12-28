@@ -104,6 +104,7 @@ for 8 hours without pause. One more squad beside it, with tasks and priorities o
 `pulsar restless dev-squad --another --hours 8`.
 One squad for one task alone, which ends with it: `pulsar restless dev-squad --another --hours 4 --task 42`.
 A squad that stays for the night, and goes on when you answer: `pulsar restless dev-squad --hours 8 --stay`.
+A task that needs another mix of roles gets a team of single agents, which is gone afterwards: `pulsar restless --team scientist,builder --hours 4 --task 42`.
 
 ## Why the page is safe
 
@@ -155,6 +156,7 @@ In a terminal, in the repo's folder. `pulsar --help` lists the rest.
 | `pulsar tell <squad> <task> <text>` | Tells a squad that works one thing about a task. It hears it before its next step |
 | `pulsar told`, `told --back <id>` | What you told the squads and still holds; takes one back |
 | `pulsar pause`, `pulsar resume` | Stops and restarts every agent of the repo |
+| `pulsar supervisor on --hours <4, 8, 12 or 24>`, `pulsar supervisor off` | Starts one session that watches the repository, keeps notes and reports to you. It changes nothing. `pulsar status` and the page show its report |
 | `pulsar review <pr>` | Reviews one pull request now, also in your own pause. It then merges nothing |
 | `pulsar approve <pr>` | Your own approval, with no review |
 | `pulsar accept` | Shows settings that somebody else changed in the repo, and lets this computer use them |
