@@ -20,6 +20,8 @@ pass  a token for research sessions cannot write code
 pass  a token for research sessions cannot post a commit status
 pass  a token for challenge sessions cannot write code
 pass  a token for challenge sessions cannot post a commit status
+pass  a token for supervise sessions cannot write code
+pass  a token for supervise sessions cannot post a commit status
 pass  the runner's own token may write code
 pass  the runner's own token may post a commit status
 pass  the agents push over https, as the app
