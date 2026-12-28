@@ -1,4 +1,5 @@
 //! The commands with which a session and a person read and write GitHub.
+use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -7,13 +8,16 @@ use base::repository::Clone;
 use base::{Computer, Fault, Result, fail, files, programs, routines};
 use clap::{ArgAction, ArgGroup, ArgMatches, Args, FromArgMatches, Subcommand, ValueEnum};
 use github::ask::{Draft, Kind};
+use github::board;
 use github::branches;
+use github::labels::Labels;
 use github::loops;
 use github::milestones::{Due, Milestone};
 use github::notebook::{self, Page};
 use github::records::Record;
 use github::way::Ask;
 use github::{Gh, Policy, Session, ask, milestones, pushing, reading, reply, reviews, unblock};
+use serde::Deserialize;
 use serde_json::json;
 
 #[derive(Subcommand)]
@@ -31,6 +35,12 @@ pub enum Command {
     },
     /// The open pull requests, and whose each one is
     Pulls,
+    /// This repository at a look: goals, who works on what, what waits, and which open changes touch the same files
+    Board {
+        /// As typed data
+        #[arg(long)]
+        json: bool,
+    },
     /// The runs of the CI, and what failed in one
     Runs {
         #[arg(long, default_value = "")]
@@ -311,6 +321,22 @@ pub fn run(computer: &Computer, command: Command) -> Result<()> {
             let lines = policy(session.as_ref()).and_then(|policy| reading::pulls(&gh, &policy, session.as_ref()));
             tell_all(computer, &lines.map_err(after("could not read the pull requests and their authors".into()))?);
         }
+        Command::Board { json } => {
+            let session = Session::here()?;
+            if let Some(session) = &session {
+                planner_only(session)?;
+            }
+            let squads = if session.is_none() { squads(computer)? } else { BTreeMap::new() };
+            let board = policy(session.as_ref())
+                .and_then(|policy| board::read(&gh, &policy, &Labels::of(here)?, &squads))
+                .map_err(after("could not read the board and who wrote its texts".into()))?;
+            if json {
+                let text = serde_json::to_string_pretty(&board).map_err(|error| Fault::new(format!("the board: {error}")))?;
+                computer.tell(text);
+            } else {
+                tell_all(computer, &board.lines());
+            }
+        }
         Command::Runs { log: Some(run), .. } => computer.tell(reading::log(&Session::needed("runs --log")?, run)?),
         Command::Runs { branch, limit, log: None } => {
             let lines = policy(Session::here()?.as_ref()).and_then(|policy| reading::runs(&gh, &policy, &branch, limit));
@@ -413,6 +439,33 @@ pub fn run(computer: &Computer, command: Command) -> Result<()> {
         Command::Approve { number, commit } => computer.tell(reviews::approve(&gh, number, commit.as_deref())?),
     }
     Ok(())
+}
+
+/// A session that does the work, or judges it, has its own task and its own list. The planner alone looks at the whole.
+fn planner_only(session: &Session) -> Result<()> {
+    #[derive(Deserialize)]
+    struct Role {
+        can: String,
+    }
+    if session.read::<Role>()?.can == "plan" {
+        return Ok(());
+    }
+    fail("`pulsar board` is for a person and for a planner session. Your work is in `pulsar issues` and `pulsar pulls`")
+}
+
+/// The constellations of this computer that have each agent. They are the person's settings, so no session is told.
+fn squads(computer: &Computer) -> Result<BTreeMap<String, Vec<String>>> {
+    let mut squads = BTreeMap::<String, Vec<String>>::new();
+    for routine in routines::of(computer, &routines::named_or_here(computer, "")?) {
+        let Some(constellation) = routine.constellation() else { continue };
+        for member in routine.names("agents") {
+            let of_it = squads.entry(routines::agent_in(&member).to_string()).or_default();
+            if !of_it.iter().any(|one| one == constellation) {
+                of_it.push(constellation.to_string());
+            }
+        }
+    }
+    Ok(squads)
 }
 
 fn tell_all(computer: &Computer, lines: &[String]) {
