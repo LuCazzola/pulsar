@@ -2,6 +2,7 @@
 //!
 //! A copy waits when it was started beside a run, and the first run waits while a copy goes on. A session starts only for a
 //! task that nobody else holds, a pull request that waits, a red target branch that nobody repairs, or news for the planner.
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
 use base::lines::{self, Line};
@@ -9,13 +10,13 @@ use base::repository::Clone;
 use base::{Computer, Result, Routine, copies, files, routines};
 use desk::hands::Hands;
 use desk::locks::{Locks, Name};
-use github::data::{Issue, Pull};
+use github::data::{Comment, Issue, Pull};
 use github::lines::marks;
 use github::milestones::{self, Preference};
 use github::reviews::{Checks, review_of};
 use github::unblock::waits_for;
 use github::writers::comments_of;
-use github::{Gh, Policy};
+use github::{Gh, Policy, order};
 use serde_json::{Value, json};
 
 use crate::passes::{self, Part};
@@ -100,10 +101,19 @@ fn seen(computer: &Computer, repo: &str) -> BTreeSet<String> {
     base::tables::get(&files::note(&note_path(computer, repo)), "seen")
 }
 
+/// The comments of a task, which one look reads once.
+fn said<'a>(gh: &Gh, read: &'a mut BTreeMap<u64, Vec<Comment>>, task: u64) -> Result<&'a Vec<Comment>> {
+    if let Entry::Vacant(new) = read.entry(task) {
+        new.insert(comments_of(gh, task)?);
+    }
+    Ok(&read[&task])
+}
+
 /// One look. A fault says that GitHub did not answer: the caller then starts nothing and looks again.
 ///
-/// `idle` has, by line, the work for which its agents found nothing to do: it wakes nobody a second time.
-pub fn look(computer: &Computer, clone: &Clone, routine: &Routine, idle: &BTreeMap<String, String>) -> Result<Sight> {
+/// `idle` has, by line, the work for which its agents found nothing to do: it wakes nobody a second time. Work with a change
+/// that is held now is forgotten: nobody looked at that change.
+pub fn look(computer: &Computer, clone: &Clone, routine: &Routine, idle: &mut BTreeMap<String, String>) -> Result<Sight> {
     let gh = Gh::at(&clone.folder);
     let policy = Policy::accepted(computer, &gh, clone)?;
     let (repo, url) = (routine.repo(), routine.text("url"));
@@ -124,6 +134,8 @@ pub fn look(computer: &Computer, clone: &Clone, routine: &Routine, idle: &BTreeM
 
     // The pull requests that wait for the reviewer or for their author.
     let mut pulls = Vec::new();
+    // `ordered`: the changes that the person's order holds, which are no work.
+    let (mut ordered, mut read) = (Vec::new(), BTreeMap::new());
     let mut a_repair = false;
     // An approved one whose checks still run: the runner merges it when they end.
     let mut unchecked = false;
@@ -131,6 +143,13 @@ pub fn look(computer: &Computer, clone: &Clone, routine: &Routine, idle: &BTreeM
         a_repair |= pull.head.branch.ends_with("/repair");
         let (review, checks) = review_of(&gh, &pull.head.sha, &policy)?;
         if review != "success" || checks == Checks::Failure {
+            // A sent-back one waits for its author.
+            if review != "failure" && !order::held_change_by(&gh, &policy, pull, |task| said(&gh, &mut read, task).cloned())?.is_empty() {
+                let of = format!("#{} {} ", pull.number, pull.head.sha);
+                idle.retain(|_, noted| !noted.contains(&of));
+                ordered.push(format!("#{}", pull.number));
+                continue;
+            }
             let issue = pull.head.branch.rsplit_once("/issue-").and_then(|(_, number)| number.parse().ok());
             let taken = elsewhere(Name::Pull(pull.number)) || issue.is_some_and(|issue| elsewhere(Name::Issue(issue)));
             // With its checks: when they end, it is new work for a reviewer that found nothing to do.
@@ -192,14 +211,13 @@ pub fn look(computer: &Computer, clone: &Clone, routine: &Routine, idle: &BTreeM
             news.insert(format!("new #{number}"));
         }
         if has(issue, "ready-for-human")
-            && let Some(last) = comments_of(&gh, number)?.last()
+            && let Some(last) = said(&gh, &mut read, number)?.last()
             && policy.may_answer(last.user.as_ref())
         {
             news.insert(format!("answer #{number} {}", last.node_id));
         }
         if has(issue, "blocked") {
-            let comments = comments_of(&gh, number)?;
-            let by = waits_for(&comments, &policy).ok().and_then(|(_, (by, _))| by);
+            let by = waits_for(said(&gh, &mut read, number)?, &policy).ok().and_then(|(_, (by, _))| by);
             if let Some(by) = &by
                 && !by.is_empty()
                 && by.iter().all(|by| !open.contains_key(by))
@@ -238,11 +256,18 @@ pub fn look(computer: &Computer, clone: &Clone, routine: &Routine, idle: &BTreeM
     let waiting: Vec<u64> = blocked.iter().map(|(number, _)| *number).filter(|number| !on_person.contains(number)).collect::<Vec<_>>();
     // A task in review with no pull request that waits is approved, and the person merges it.
     let in_review = trusted.iter().any(|issue| has(issue, "in-review"));
-    let anything = !moving.is_empty() || !pulls.is_empty() || red || !blocked.is_empty() || !on_person.is_empty() || in_review || unchecked;
+    let anything = !moving.is_empty()
+        || !pulls.is_empty()
+        || red
+        || !blocked.is_empty()
+        || !on_person.is_empty()
+        || in_review
+        || unchecked
+        || !ordered.is_empty();
     if !anything {
         return Ok(Sight::AsToday);
     }
-    if moving.is_empty() && waiting.is_empty() && pulls.is_empty() && !red && !unchecked && !(plans && unseen) {
+    if moving.is_empty() && waiting.is_empty() && pulls.is_empty() && ordered.is_empty() && !red && !unchecked && !(plans && unseen) {
         return Ok(Sight::Done);
     }
     let said: BTreeSet<u64> = moving.into_iter().chain(waiting).collect();
@@ -252,6 +277,7 @@ pub fn look(computer: &Computer, clone: &Clone, routine: &Routine, idle: &BTreeM
         (true, false) => "a pull request that another one has".into(),
         (true, true) if red => "the repair of the target branch".into(),
         (true, true) if unchecked => "the checks of an approved pull request".into(),
+        (true, true) if !ordered.is_empty() => format!("a change that your order holds: {}", ordered.join(", ")),
         (true, true) => "the next planning round".into(),
     }))
 }

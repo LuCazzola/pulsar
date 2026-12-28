@@ -45,12 +45,16 @@ impl App {
     }
 
     pub(crate) fn request(&self, method: &str, address: &str, headers: &[(&str, &str)]) -> (u16, String) {
+        self.exchange(method, address, headers, "")
+    }
+
+    fn exchange(&self, method: &str, address: &str, headers: &[(&str, &str)], body: &str) -> (u16, String) {
         let mut stream = TcpStream::connect(format!("127.0.0.1:{}", self.port)).expect("the app listens");
         let mut asked = format!("{method} {address} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n", self.port);
         for (name, value) in headers {
             asked += &format!("{name}: {value}\r\n");
         }
-        stream.write_all(format!("{asked}\r\n").as_bytes()).expect("the request goes");
+        stream.write_all(format!("{asked}\r\n{body}").as_bytes()).expect("the request goes");
         let mut answer = String::new();
         stream.read_to_string(&mut answer).expect("an answer");
         let status = answer.split(' ').nth(1).and_then(|status| status.parse().ok()).expect("a status");
@@ -73,6 +77,12 @@ impl App {
     pub(crate) fn send(&self, act: &Value) -> (u16, String) {
         let encoded: String = act.to_string().bytes().map(|byte| format!("%{byte:02X}")).collect();
         self.request("POST", "/act", &[("X-Session", &self.session), ("X-Act", &encoded)])
+    }
+
+    /// A request of the squads, with its body.
+    pub(crate) fn send_body(&self, address: &str, body: &str) -> (u16, String) {
+        let length = body.len().to_string();
+        self.exchange("POST", address, &[("X-Session", &self.session), ("Content-Length", &length)], body)
     }
 
     /// Whether the act went well, and what it said.

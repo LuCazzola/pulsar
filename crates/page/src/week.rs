@@ -273,9 +273,6 @@ impl Cost {
     }
 }
 
-/// A record with one of these ends and no cost is of a start that the coding agent never saw, so it spent nothing.
-const NEVER_BEGAN: [&str; 5] = ["preflight-failed", "setup-failed", "budget", "busy", "paused"];
-
 /// What the sessions of this computer cost in the last week: for each of the `goals`, and for no one of them, such as a
 /// review or a plan, which notes no task. A session with several tasks gives each the same part.
 fn costs(computer: &Computer, routines: &[Routine], of_task: &BTreeMap<u64, u64>, goals: &BTreeSet<u64>) -> (BTreeMap<u64, Cost>, Cost) {
@@ -291,7 +288,7 @@ fn costs(computer: &Computer, routines: &[Routine], of_task: &BTreeMap<u64, u64>
             continue;
         }
         let cost = record.table().get("cost_usd").and_then(Value::as_f64);
-        if cost.is_none() && NEVER_BEGAN.contains(&record.text("outcome")) {
+        if cost.is_none() && runs::NEVER_BEGAN.contains(&record.text("outcome")) {
             continue;
         }
         let tasks: Vec<u64> = tables::get(record.table(), "tasks");
