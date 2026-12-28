@@ -1,4 +1,4 @@
-//! `pulsar supervisor on`: one session that watches a repository for some hours. It changes nothing.
+//! `pulsar supervisor on`: one session that watches a repository for some hours. It writes nothing itself: the runner does its few acts.
 //!
 //! The end is set once, when the person switches it on. A session that was cut goes on with its conversation. When one
 //! ends early in another way, a new one starts from the notes, which the runner keeps.

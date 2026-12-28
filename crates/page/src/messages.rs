@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 
 use base::messages::Messages;
 use base::repository::Clone as Cached;
+use base::supervisor::Watch;
 use base::text::{cut, plain_line};
 use base::{Computer, Result, fail, files, pause, routines, tables};
 use desk::identity::Identity;
@@ -133,6 +134,12 @@ pub fn tend(computer: &Computer, repo: &str) -> Result<()> {
         let since = pause::since(computer, repo).map_or(0, |since| since.as_second());
         let line = format!("Pulsar paused itself on {}: {}. Only `pulsar resume` in a terminal ends it.", words(&here.name), words(&why));
         events.push(Event { key: format!("pause-{}-{since}", here.id), line });
+    }
+    // The runner ended a supervisor, which the person left to watch: once for each such time.
+    if let Some(watch) = Watch::of(computer, repo)?
+        && let Some(why) = &watch.stopped
+    {
+        events.push(Event { key: format!("supervisor-{}", watch.started), line: format!("{}.", words(why)) });
     }
     let label = Labels::of(&clone.folder)?.name("ready-for-human");
     let open: Vec<Issue> = gh.all(&format!("/issues?state=open&labels={}", github::gh::quoted(&label)))?;

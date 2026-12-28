@@ -113,7 +113,7 @@ enum Command {
         #[arg(long, hide = true, default_value_t = 0)]
         cycle: u32,
     },
-    /// Switch the supervisor of a repository on or off: one session that watches it and changes nothing
+    /// Switch the supervisor of a repository on or off: one session that watches it and may file a task
     Supervisor {
         #[command(subcommand)]
         action: Supervisor,

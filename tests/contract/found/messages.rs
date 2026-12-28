@@ -97,6 +97,24 @@ fn pulsars_own_pause_goes_with_its_reason_and_a_persons_pause_goes_as_none() {
 }
 
 #[test]
+fn a_supervisor_that_the_runner_ended_goes_as_one_message() {
+    let world = world!().with_reporter();
+    world.sync();
+    assert_eq!(world.pulsar(&["set", "messages", "on"]).code, Some(0));
+    let at = |path: &str| format!("GET /repos/{REPOSITORY}{path}");
+    world.github.answer(&at("/git/matching-refs/pulsar/told/"), 200, json!([]));
+    world.github.answer(&at("/commits"), 200, json!([{"sha": "1".repeat(40)}]));
+    let why = "the runner ended the supervisor: it asked for more than 10 acts in an hour";
+    let watch = json!({"started": 1_800_000_000, "ends": 1_800_014_400, "stopped": why});
+    world.write("state/supervisor/demo.json", &watch.to_string());
+
+    assert_eq!(world.pulsar(&["page-look"]).code, Some(0));
+    let posted = world.github.requests().into_iter().filter(|one| one.method == "POST" && one.path.ends_with("/comments"));
+    let texts: Vec<String> = posted.map(|one| one.body["body"].as_str().unwrap_or_default().to_string()).collect();
+    assert!(matches!(&texts[..], [text] if text.contains(why)), "{texts:?}");
+}
+
+#[test]
 fn a_switch_that_is_off_sends_nothing_and_a_wrong_time_changes_nothing() {
     let world = world!().with_reporter();
     world.sync();
