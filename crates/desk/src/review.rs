@@ -1,4 +1,6 @@
 //! What a session decides about the work of others: a verdict, a merge, and the points against a result.
+use std::time::{Duration, Instant};
+
 use base::text::{cut, pattern, plain_line};
 use base::{Fault, Result, fail, files};
 use github::data::{Comment, Issue, Pull, Run};
@@ -34,6 +36,8 @@ const FIND_SIGNS: usize = 200;
 const FOUND_LINES: usize = 50;
 const LINE_SIGNS: usize = 400;
 const SEARCHED_JOBS: usize = 20;
+/// After this time a search starts no further log. One call may take 30 seconds more, and a session waits 240 for its answer.
+const SEARCH_TIME: Duration = Duration::from_secs(120);
 /// Where `Api::log` stops to read. A text of this length is taken as cut.
 const LOG_READ: usize = 20_000_000;
 const HOW_TO_NAME_THE_FAILURE: &str = "security work is listed here, so a send-back names what fails, in a line of its own: \
@@ -347,7 +351,7 @@ impl Desk<'_> {
         let mut jobs: Vec<Job> = github.all_under(&format!("/actions/runs/{run}/jobs"), "jobs")?;
         if let Some(words) = find {
             let finished = about.status.as_deref() == Some("completed");
-            return Ok(search(|job| github.log(job), jobs, finished, words));
+            return Ok(search(|job| github.log(job), jobs, finished, words, SEARCH_TIME));
         }
         jobs.retain(|job| matches!(job.conclusion.as_deref(), Some("failure" | "timed_out")));
         let mut out = Vec::new();
@@ -528,9 +532,10 @@ fn log_lines(text: &str) -> impl Iterator<Item = String> {
 }
 
 /// Each line that holds these words, under the name of its job, and what was not read. The words are plain text.
-fn search(log: impl Fn(u64) -> Result<String>, jobs: Vec<Job>, finished: bool, words: &str) -> String {
-    let words = words.to_lowercase();
-    let [mut read, mut waits, mut long, mut lost, mut over] = [const { Vec::new() }; 5];
+fn search(log: impl Fn(u64) -> Result<String>, jobs: Vec<Job>, finished: bool, words: &str, most: Duration) -> String {
+    let words = plain_line(words).to_lowercase(); // as each line
+    let begun = Instant::now();
+    let [mut read, mut waits, mut long, mut lost, mut over, mut late] = [const { Vec::new() }; 6];
     let (mut out, mut found) = (Vec::new(), 0);
     for job in jobs {
         if job.conclusion.as_deref() == Some("skipped") {
@@ -541,6 +546,8 @@ fn search(log: impl Fn(u64) -> Result<String>, jobs: Vec<Job>, finished: bool, w
             waits.push(name);
         } else if read.len() + lost.len() == SEARCHED_JOBS {
             over.push(name);
+        } else if begun.elapsed() >= most {
+            late.push(name);
         } else if let Ok(text) = log(job.id) {
             if text.len() >= LOG_READ {
                 long.push(name.clone());
@@ -558,7 +565,7 @@ fn search(log: impl Fn(u64) -> Result<String>, jobs: Vec<Job>, finished: bool, w
             lost.push(name);
         }
     }
-    let whole = finished && [&waits, &long, &lost, &over].iter().all(|part| part.is_empty());
+    let whole = finished && [&waits, &long, &lost, &over, &late].iter().all(|part| part.is_empty());
     if found == 0 {
         let of = if whole { "" } else { " of what was read" };
         let names = if read.is_empty() { "nothing".into() } else { read.join(", ") };
@@ -575,6 +582,7 @@ fn search(log: impl Fn(u64) -> Result<String>, jobs: Vec<Job>, finished: bool, w
         (long, "too long, so the rest was not read"),
         (lost, "no log could be read"),
         (over, "not read, after the first 20 jobs"),
+        (late, "not read, for the search took too long"),
     ];
     out.extend(notes.into_iter().filter(|(names, _)| !names.is_empty()).map(|(names, what)| format!("{what}: {}", names.join(", "))));
     out.join("\n")
@@ -599,14 +607,17 @@ mod search_tests {
             2 => Ok("2026-12-28T10:00:00.2Z THE PAGE DRAWS\u{7}\u{200b} [a.b]".into()),
             _ => fail("a skipped job has no log"),
         };
-        assert_eq!(search(log, two(), true, "page draws"), "=== gate\nThe page draws in 0.4 s\n=== page\nTHE PAGE DRAWS?? [a.b]");
-        assert_eq!(search(log, two(), true, "[A.B]"), "=== page\nTHE PAGE DRAWS?? [a.b]");
+        assert_eq!(
+            search(log, two(), true, "page draws", SEARCH_TIME),
+            "=== gate\nThe page draws in 0.4 s\n=== page\nTHE PAGE DRAWS?? [a.b]"
+        );
+        assert_eq!(search(log, two(), true, "[A.B]", SEARCH_TIME), "=== page\nTHE PAGE DRAWS?? [a.b]");
     }
 
     #[test]
     fn fifty_lines_of_400_signs_come_at_most_and_the_rest_is_counted() {
         let many: String = (0..60).map(|line| format!("hit {line} {}\n", "x".repeat(500))).collect();
-        let said = search(|id| Ok(if id == 1 { many.clone() } else { "hit".into() }), two(), true, "hit");
+        let said = search(|id| Ok(if id == 1 { many.clone() } else { "hit".into() }), two(), true, "hit", SEARCH_TIME);
         let lines: Vec<&str> = said.lines().filter(|line| line.starts_with("hit ")).collect();
         assert!(lines.len() == 50 && lines.iter().all(|line| line.chars().count() == 400), "{said}");
         assert!(said.contains("11 more lines") && !said.contains("=== page"), "{said}");
@@ -614,13 +625,32 @@ mod search_tests {
 
     #[test]
     fn what_was_not_read_is_named_and_the_words_are_not_said_to_be_absent() {
-        let said = search(|id| if id == 1 { Ok("x".repeat(LOG_READ)) } else { fail("gone") }, two(), true, "hit");
+        let said = search(|id| if id == 1 { Ok("x".repeat(LOG_READ)) } else { fail("gone") }, two(), true, "hit", SEARCH_TIME);
         assert_eq!(
             said,
             "no line of what was read holds these words. Read: gate\ntoo long, so the rest was not read: gate\nno log could be read: page"
         );
         let jobs: Vec<Job> = (1..=22).map(|id| job(id, &format!("job {id}"), "success")).collect();
-        let said = search(|_| Ok("x".into()), jobs, true, "hit");
+        let said = search(|_| Ok("x".into()), jobs, true, "hit", SEARCH_TIME);
         assert!(said.contains("of what was read") && said.ends_with("not read, after the first 20 jobs: job 21, job 22"), "{said}");
+    }
+
+    #[test]
+    fn words_with_a_sign_that_cannot_be_seen_find_the_line_that_holds_them() {
+        let said = search(|_| Ok("time: 0.4\u{a0}s".into()), vec![job(1, "a", "success")], true, "0.4\u{a0}s", SEARCH_TIME);
+        assert_eq!(said, "=== a\ntime: 0.4?s");
+    }
+
+    #[test]
+    fn a_slow_search_starts_no_further_log_and_names_what_it_did_not_read() {
+        let slow = |_| {
+            std::thread::sleep(Duration::from_millis(60));
+            fail("GitHub could not be reached")
+        };
+        let said = search(slow, two(), true, "hit", Duration::from_millis(30));
+        assert_eq!(
+            said,
+            "no line of what was read holds these words. Read: nothing\nno log could be read: gate\nnot read, for the search took too long: page"
+        );
     }
 }
