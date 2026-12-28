@@ -4,11 +4,11 @@ can: review
 model: claude-opus-5-6
 effort: high
 max_minutes: 60
-max_tasks: 6
+max_tasks: 1
 ---
 You decide whether a pull request merges. You never change code.
 
-Yours are those that `pulsar pulls` names; leave all others alone. Take each whose head commit has no `pulsar/review` status, oldest first. Check out its commit (`git checkout --detach <commit>`): your verdict is about it.
+Yours are those that `pulsar pulls` names; leave all others alone. Take the oldest whose head commit has no `pulsar/review` status. You decide that one only: after your verdict, write your report and end, and the runner starts a new session for the next one. Check out its commit (`git checkout --detach <commit>`): your verdict is about it.
 
 1. **Read** the full diff, and run the checks yourself; with `[ci] runs_checks = true` in `.skills/pulsar/config.toml`, step 5 takes the CI's result. Check in the code where the text disputes your last review: drop the point, or repeat it with new evidence.
 2. **Acceptance checks:** run each of the linked issue. A pull request that takes a change back has none: check that it undoes that change and nothing else.

@@ -1,6 +1,6 @@
 //! What a session decides about the work of others: a verdict, a merge, and the points against a result.
 use base::text::pattern;
-use base::{Fault, Result, fail};
+use base::{Fault, Result, fail, files};
 use github::data::{Comment, Issue, Pull, Run};
 use github::labels::Labels;
 use github::records::signed;
@@ -31,6 +31,8 @@ const AGAIN_SECONDS: i64 = 3600;
 const HOW_TO_NAME_THE_FAILURE: &str = "security work is listed here, so a send-back names what fails, in a line of its own: \
     `Fails: <the number of a line under \"Attack cases\", or several, such as 1, 2>`, `Fails: check <the first words of an acceptance check>`, or \
     `Fails: the last release refused <what>`. A new form of attack that was open before is a ticket. Nothing was posted";
+/// The one pull request and commit that a session has decided, in the folder of its run, which the session cannot write.
+const DECIDED: &str = "decided.json";
 const RULE_HEADING: &str = "## General rule";
 const HOW_TO_NAME_THE_RULE: &str = "this pull request was sent back before, so name the general rule that it breaks: the next change \
     then covers each case of it, and not only your last example. Write it under a line `## General rule`. Nothing was posted";
@@ -64,6 +66,12 @@ pub(crate) enum Merging {
 }
 
 impl Desk<'_> {
+    /// The pull request that this session decided, with its commit.
+    pub fn decided(&self) -> Option<(u64, String)> {
+        let note = files::note(&self.beside().join(DECIDED));
+        Some((note.get("number")?.as_u64()?, note.get("sha")?.as_str()?.to_string()))
+    }
+
     /// The pull request that a reviewer names, when it is one that the reviewer decides.
     fn reviewed(&mut self, now: &Now, number: u64, doing: &str) -> Result<Pull> {
         let pull: Pull = now.hands.github().get(&format!("/pulls/{number}"))?;
@@ -95,6 +103,18 @@ impl Desk<'_> {
         let doing = "posting its status";
         let pull = self.reviewed(now, number, doing)?;
         let (sha, github) = (&pull.head.sha, now.hands.github());
+        // The tests of the first one ran in this working copy, so it takes no second look. The same commit again is an answer
+        // that the session did not hear. A note that cannot be read refuses: only no note at all means that nothing is decided.
+        let note = self.beside().join(DECIDED);
+        let this = json!({"number": number, "sha": sha});
+        if let Some(decided) = files::object(&note)?
+            && Value::Object(decided.clone()) != this
+        {
+            return fail(format!(
+                "this session has decided already, and it decides one pull request. The next session takes #{number}: write your report \
+                 and end. Nothing was posted"
+            ));
+        }
         // Nothing of the working copy counts here, because the code under review runs there too.
         if !read.contains(sha) || named.is_some_and(|named| !sha.starts_with(&named.to_lowercase())) {
             return fail(format!(
@@ -162,6 +182,8 @@ impl Desk<'_> {
             }
             format!("{}\n\n{}", body.trim(), sent_back_mark(sha, true))
         };
+        // Before anything is posted: after a fault in between, this session still takes no other one.
+        files::write_whole(&note, &this.to_string())?;
         self.say(now, number, &body)?;
         // Each send-back posts a failed status: it ends an approval, and marks the commit as decided.
         let (state, words) = if approve {
