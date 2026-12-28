@@ -50,14 +50,20 @@ impl Tasks<'_> {
     /// open issue of a trusted person or of the agents, and no person, no other computer and no other copy of a constellation
     /// works on it. `copy` is the letter of the one that asks, and `wanted` picks the marks.
     pub fn waiting(&self, copy: Option<&str>, wanted: impl Fn(&str) -> bool) -> Result<BTreeMap<String, usize>> {
-        Ok(self.takeable(copy, wanted)?.into_iter().map(|(mark, numbers)| (mark, numbers.len())).collect())
+        let open = self.gh.all("/issues?state=open")?;
+        Ok(self.takeable(&open, copy, wanted)?.into_iter().map(|(mark, numbers)| (mark, numbers.len())).collect())
     }
 
-    /// The same tasks by their numbers.
-    pub(crate) fn takeable(&self, copy: Option<&str>, wanted: impl Fn(&str) -> bool) -> Result<BTreeMap<String, Vec<u64>>> {
+    /// The same tasks by their numbers, among these open issues. Who also needs their labels reads them once and gives them here:
+    /// a second read can have another answer.
+    pub(crate) fn takeable(
+        &self,
+        issues: &[Issue],
+        copy: Option<&str>,
+        wanted: impl Fn(&str) -> bool,
+    ) -> Result<BTreeMap<String, Vec<u64>>> {
         let labels = lines::labels(self.clone.text(AZIMUTH)?.as_deref());
         let known = marks(&routines::of(self.computer, self.repo));
-        let issues: Vec<Issue> = self.gh.all("/issues?state=open")?;
         let free = |issue: &&Issue| issue.pull_request.is_none() && !issue.is_assigned() && self.policy.trusts(issue.user.as_ref());
         let waits = |issue: &Issue| Some((issue.number, waits_with(issue, &known, &labels)?));
         let found: Vec<(u64, &str)> = issues.iter().filter(free).filter_map(waits).filter(|(_, mark)| wanted(mark)).collect();
