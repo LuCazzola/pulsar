@@ -26,9 +26,12 @@ export async function key(page, name, number, {text, shift} = {}) {
 export async function walk(page, at) {
   const count = await page.js(`(window.C = ${CONTROLS}).length`);
   const all = Array.from({length: count}, (_, number) => number);
-  // At the end of the page, a bar that sticks to the bottom of the window stands in its own place.
-  await page.js(`scrollTo(0, document.body.scrollHeight)`);
-  const order = await page.js(ORDER);
+  // A bar that sticks to an edge of the window lies over what is near it. It is measured in its own place.
+  const order = await page.js(`{const stuck = [...document.querySelectorAll('body *')].filter(e => getComputedStyle(e).position === 'sticky');
+    stuck.forEach(e => { e.style.position = 'static'; });
+    const found = ${ORDER};
+    stuck.forEach(e => { e.style.position = ''; });
+    found;}`);
   const unmarked = new Set();
   const go = async (shift, last) => {
     const stops = [await page.js(`C.indexOf(document.activeElement)`)];

@@ -8,7 +8,7 @@ import {named, openAll, walk} from './keys.mjs';
 
 const WEB = fileURLToPath(new URL('../../web', import.meta.url));
 
-describe('the views by keyboard', {concurrency: 2, timeout: 240e3}, () => {
+describe('the views by keyboard', {timeout: 240e3}, () => {
   let chrome, site;
   before(async () => { chrome = new Browser(); site = await serve(WEB); });
   after(async () => { site?.close(); await chrome?.close(); });
