@@ -430,10 +430,18 @@ pub(crate) fn over(computer: &Computer, id: &str, process: impl FnOnce() -> Opti
 
 /// When the run of this note began, in the form of the page's times: it keeps that over all its passes and rounds.
 pub fn began(note: &Table) -> Option<String> {
+    Some(crate::trouble::time(began_at(note)?.timestamp()))
+}
+
+/// The same moment on this computer's clock. A note of an older program has no `since`: then it is the start of its pass.
+pub fn began_at(note: &Table) -> Option<Zoned> {
     let since = Some(tables::text(note, "since")).filter(|since| !since.is_empty()).unwrap_or(tables::text(note, "started"));
-    let zone = jiff::tz::TimeZone::system();
-    let moment = since.parse::<jiff::civil::DateTime>().ok()?.to_zoned(zone).ok()?.timestamp();
-    Some(crate::trouble::time(moment))
+    moment(since)
+}
+
+/// A [`time`] read back.
+pub fn moment(time: &str) -> Option<Zoned> {
+    time.parse::<jiff::civil::DateTime>().ok()?.to_zoned(jiff::tz::TimeZone::system()).ok()
 }
 
 /// What the note of this run says of its start, also between two processes of one run, when nobody holds its lock.
@@ -542,6 +550,17 @@ mod tests {
     use std::process::Command;
 
     use super::*;
+
+    /// A note of an older program has no `since`, and its run still has a start.
+    #[test]
+    fn a_run_began_at_its_since_and_else_at_the_start_of_its_pass() {
+        let began = |note: Value| began_at(note.as_object().expect("a table")).map(|moment| time(&moment));
+        let (since, started) = ("2026-12-24T22:00:00", "2026-12-25T03:00:00");
+        assert_eq!(began(serde_json::json!({"since": since, "started": started})).as_deref(), Some(since));
+        assert_eq!(began(serde_json::json!({"started": started})).as_deref(), Some(started));
+        assert_eq!(began(serde_json::json!({"since": "", "started": started})).as_deref(), Some(started));
+        assert_eq!(began(serde_json::json!({})), None);
+    }
 
     #[test]
     fn a_process_is_the_run_only_with_its_own_start_and_until_it_ends() {

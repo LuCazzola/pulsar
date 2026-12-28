@@ -240,6 +240,67 @@ fn a_restless_run_goes_on_as_the_program_that_replaced_it() {
     }
 }
 
+/// An agent `zoe` in the constellation `squad` with these further lines, where one run may cost $1. Each session costs $0.40,
+/// and takes more than a second: so no two passes share the second of a session.
+fn costly(more: &str) -> World {
+    let world = world!(&format!("{}[budget]\nrun_usd = 1\n", contract::world::CONFIG));
+    world.agent("zoe", "code");
+    world.constellation("squad", &format!("agents = [\"zoe\"]\n{more}"));
+    world.sync();
+    let session = json!({"report": "Did it.", "cost": 0.4, "sleep": 1.1});
+    // Without a limit that holds, the run would end at the last one.
+    world.plays("zoe", json!([session, session, session, session, session, idle()]));
+    world
+}
+
+const SPENT: &str = "budget: this run reached its budget ($1.20 of $1)";
+
+fn summaries_of(world: &World) -> String {
+    let runs = world.runs("demo-squad");
+    runs.iter().filter_map(|run| run["summary"].as_str()).collect::<Vec<_>>().join("\n")
+}
+
+/// `[budget] run_usd` counts a run from its start, over all its passes. The next run starts at 0.
+#[test]
+fn the_budget_of_a_run_holds_over_all_its_passes() {
+    let world = costly("");
+    for run in [1, 2] {
+        let ran = world.pulsar(&["restless", "squad", "--hours", "1"]);
+        assert_eq!((ran.code, world.sessions().len()), (Some(0), 3 * run), "run {run}: {ran:?}");
+        assert!(summaries_of(&world).contains(SPENT), "{}", summaries_of(&world));
+        world.plays("zoe", json!([{"report": "Did it.", "cost": 0.4, "sleep": 1.1}]));
+    }
+}
+
+/// The runs that follow one another at a timer's start are one run.
+#[test]
+fn the_budget_of_a_timers_start_holds_over_all_its_runs() {
+    let world = costly("runs = 6\n");
+    let ran = world.pulsar(&["run", "demo-squad"]);
+    assert_eq!(world.sessions().len(), 3, "{ran:?}");
+    assert!(summaries_of(&world).contains(SPENT), "{}", summaries_of(&world));
+}
+
+/// An update of pulsar in the middle of a run gives it no new budget.
+#[test]
+fn the_budget_of_a_run_holds_after_an_update_of_the_program() {
+    let world = costly("");
+    let session = json!({"report": "Did it.", "cost": 0.4, "sleep": 1.1});
+    world.plays("zoe", json!([held(&world, "Did it."), session, session, session, idle()]));
+    let installed = world.pulsar(&["install"]);
+    assert_eq!(installed.code, Some(0), "{installed:?}");
+    let run = world.start_installed(&["restless", "squad", "--hours", "1"]);
+    world.wait_for("the first session", || world.sessions().len() == 1);
+    world.replace_installed();
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    world.write("go", "");
+    let ran = run.end();
+    assert!(world.path("new").exists(), "the new program never started: {ran:?}");
+    // The held session tells no cost of its own, so three more are the limit.
+    assert!(summaries_of(&world).contains("this run reached its budget"), "{}", summaries_of(&world));
+    assert!(world.sessions().len() <= 4, "{}: {ran:?}", world.sessions().len());
+}
+
 /// The planner puts a task on a line with its label, so the label is there before the planner works.
 #[test]
 fn a_planner_finds_the_labels_of_the_lines() {
