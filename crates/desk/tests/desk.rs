@@ -3041,7 +3041,7 @@ fn what_a_person_takes_back_gets_a_pull_request_that_undoes_that_change_alone() 
     let body = opened[0]["body"].as_str().expect("a text");
     assert!(body.starts_with("Takes back #9.") && body.contains("It is too slow."), "{body}");
     assert_eq!(taken.files(UNDOES), "GOALS.md\nsrc/base.py");
-    assert!(taken.said()[0].starts_with("Blocked by #20."), "{:?}", taken.said());
+    assert!(taken.said()[0].starts_with("Blocked by #20. Was: ready-for-agent."), "{:?}", taken.said());
     assert_eq!(taken.moved(), None, "the task stays blocked");
 
     // The pull request is open, and the runner said so: a later pass does nothing more.
@@ -3158,4 +3158,33 @@ fn a_take_back_that_is_approved_merges_and_closes_no_task() {
     assert!(said.starts_with("#9 merged"), "{said}");
     assert_eq!(stage.sent("PUT", "/pulls/9/merge").len(), 1);
     assert!(stage.sent("PATCH", "/issues/7").is_empty());
+}
+
+/// The task was still open at the tap, so GitHub has no `reopened` event of it. The merged change closes it no more.
+#[test]
+fn a_task_that_was_taken_back_before_it_was_closed_stays_open() {
+    let taken = TakenBack::new("src/7.py");
+    taken.stage.answers("/issues/7/events", json!([]));
+    assert_eq!(taken.pass(), ["#20 undoes #9, and #7 waits for it"]);
+    assert!(taken.stage.sent("PATCH", "/issues/7").is_empty());
+}
+
+/// `pulsar unblock` can come before the runner's pass, once the undoing pull request has ended. The task ends as ready all
+/// the same, and the person hears how it ended.
+#[test]
+fn a_task_that_unblock_freed_first_still_hears_how_the_take_back_ended() {
+    for (merged, says) in [(true, "is undone"), (false, "by hand")] {
+        let taken = TakenBack::new("src/7.py");
+        assert_eq!(taken.pass().len(), 1);
+        let waits = taken.said().pop().expect("a comment");
+        assert!(waits.starts_with("Blocked by #20. Was: ready-for-agent."), "{waits}");
+        taken.pulls(&[taken.pull(20, UNDOES, "closed", merged)]);
+        let comments = json!([comment_of(owner(), &ask_block()), comment_of(bot(), &waits), comment_of(bot(), "Unblocked: #20 closed.")]);
+        taken.stage.answers("/issues/7/comments", comments);
+        taken.stage.answers("/issues", json!([issue_of(7, owner(), &["ready-for-agent"], "open")]));
+        assert_eq!(taken.pass(), ["#7 is ready: the pull request that undoes #9 ended"]);
+        assert!(taken.stage.sent("PATCH", "/issues/7").is_empty(), "it is ready already");
+        let end = taken.said().pop().expect("a comment");
+        assert!(end.contains(says), "{end}");
+    }
 }
