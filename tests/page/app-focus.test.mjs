@@ -18,7 +18,8 @@ const START = {
   repairs: [{repo: 'demo', act: 'page-timer', words: 'run `pulsar page`'}], unread: [],
 };
 // The program of the cases: a case changes `ANSWERS`, and the next look of the screen reads it. A "Close" takes its news away.
-const STAND = `window.ANSWERS = ${JSON.stringify({'/state': {version: '9.9.9'}, '/start': START, '/repositories': [['acme/demo', 'demo']]})};
+const STAND = `window.ANSWERS = ${JSON.stringify({'/state': {version: '9.9.9'}, '/start': START, '/repositories': [['acme/demo', 'demo']],
+  '/repositories/list': {repos: []}, '/link': {running: false, steps: []}})};
 window.looks = 0;
 window.get = window.post = async address => { if (address === '/start') window.looks++; return JSON.stringify(window.ANSWERS[address] ?? {}); };
 window.call = async (address, how = {}) => {
@@ -117,6 +118,8 @@ describe('the keyboard of the local app', () => {
     await page.wait(`document.querySelector('.board > h2').textContent === 'Repositories'`);
     assert.equal(await page.js(ON), 'Repositories');
     assert.equal(await page.js(`document.activeElement.parentElement.className`), 'menu');
+    await page.says('No repository is linked on this computer yet');
+    assert.equal(await page.js(ON), 'Repositories');
     assert.deepEqual(page.errors, []);
   });
 });
