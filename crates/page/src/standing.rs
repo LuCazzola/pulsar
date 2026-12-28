@@ -172,11 +172,9 @@ pub(crate) fn shown(computer: &Computer, repo: &str, standing: &Standing) -> Res
             "text": format!("#{} waits for #{}", one.task, one.first), "heard": false, "merged": [],
             "end": end.map(|(when, how)| json!({"when": iso_or_empty(when), "how": how})),
         });
-        // A second order of the same two tasks takes the place of the one that was taken back.
-        lines.retain(|(_, _, old)| old["id"] != line["id"] || old["end"].is_null());
-        if !lines.iter().any(|(_, _, old)| old["id"] == line["id"] && end.is_some()) {
-            lines.push((end.is_none(), key, line));
-        }
+        // A later order of the same two tasks takes the place of one that ended.
+        lines.retain(|(_, _, old)| old["id"] != line["id"]);
+        lines.push((end.is_none(), key, line));
     }
     lines.sort_by(|one, other| (other.0, &other.1).cmp(&(one.0, &one.1)));
     Ok(lines.into_iter().map(|(_, _, line)| line).collect())

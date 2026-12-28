@@ -528,7 +528,8 @@ const ENDED = {back: 'Taken back', closed: 'Ended with a closed task', gone: 'En
 function told(app, view, act) {
   return view.standing.map(x => {
     const order = x.kind === 'order', who = !order ? 'You' : x.by || 'A person', what = order ? `${who} set this order` : `${who} told ${proper(x.squad)} about #${x.task}`;
-    const sent = app.waiting.some(p => p.body.do === 'line-back' && p.body.line === x.id && p.at === x.at);
+    // One that was refused leaves the button, and the note on top says why.
+    const sent = app.waiting.some(p => p.body.do === 'line-back' && p.body.line === x.id && p.at === x.at && p.phase !== 'failed');
     return h('div', {class: 'row told', key: x.key}, h('div', null,
       h('b', null, x.text),
       h('small', null, [what, moment(x.when)].filter(Boolean).join(', ') + on(view, x)),
