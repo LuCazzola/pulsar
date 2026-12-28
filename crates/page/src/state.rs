@@ -439,7 +439,8 @@ fn supervised(computer: &Computer, routines: &[Routine]) -> Result<Option<(bool,
     let one = json!({
         "constellation": "supervisor", "started": started, "ended": ended.map(time),
         // One that was killed noted no end, and nobody knows when it stopped.
-        "outcome": if on { "running" } else if ended.is_some() { "ok" } else { "failed" }, "line": line, "cost_usd": spent.whole().map(runs::cents), "sessions": sessions,
+        "outcome": if on { "running" } else if ended.is_some() { "ok" } else { "failed" }, "line": line,
+        "cost_usd": spent.whole().map(runs::cents), "sessions": sessions,
     });
     Ok(Some((on, started, one)))
 }
