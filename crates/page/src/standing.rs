@@ -225,7 +225,8 @@ fn acts(computer: &Computer, repo: &str, standing: &Standing) -> Result<Vec<Line
         if !goes && !fresh(at) {
             continue;
         }
-        let text = format!("sent {} to #{} for {} hours", one.who, one.task, one.hours);
+        let target = one.target();
+        let text = format!("sent {} to {target} for {} hours", one.who, one.hours);
         let end = match (one.back, one.called) {
             (Some(when), _) => Some((when, "back")),
             (None, Some(_)) => Some((one.sent, "called")),
@@ -234,7 +235,7 @@ fn acts(computer: &Computer, repo: &str, standing: &Standing) -> Result<Vec<Line
         lines.push(act(format!("m{}", one.id), "send", one.sent, "", one.task, text, &one.why, end));
         // A call-back is an act of its own, with nothing to take back.
         if let Some(called) = one.called {
-            let text = format!("called back {} from #{}", one.who, one.task);
+            let text = format!("called back {} from {target}", one.who);
             lines.push(act(format!("c{}", one.id), "call-back", called, "", one.task, text, &one.why, Some((called, "called"))));
         }
     }
@@ -302,7 +303,7 @@ pub(crate) fn shown(computer: &Computer, repo: &str, standing: &Standing) -> Res
 
 #[cfg(test)]
 mod tests {
-    use base::supervisor::Ordered;
+    use base::supervisor::{Ordered, Team};
     use base::systemd::Systemd;
 
     use super::*;
@@ -385,6 +386,24 @@ mod tests {
         let lines = shown(&computer, "demo", &Standing { filed_closed: closed, ..Standing::default() }).expect("the list");
         let filed = lines.iter().find(|one| one["id"] == "f20").expect("its line");
         assert_eq!(filed["end"]["how"], "closed");
+    }
+
+    #[test]
+    fn a_team_of_a_goal_is_named_by_its_goal() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let at = folder.path();
+        let computer = Computer::at(at, at.join("state"), at.join("config"), Systemd { units: at.join("units"), live: false }, vec![]);
+        let now = Timestamp::now().as_second();
+        Sent::change(&computer, "demo", |sent| {
+            let team = Team { id: 1, goal: 3, who: "night".into(), hours: 2, sent: now, called: Some(now), ..Team::default() };
+            sent.teams.push(team);
+            sent.keep(&computer, "demo")
+        })
+        .expect("kept");
+        let lines = shown(&computer, "demo", &Standing::default()).expect("the list");
+        let mut texts: Vec<_> = lines.iter().map(|one| one["text"].as_str().unwrap_or("")).collect();
+        texts.sort_unstable();
+        assert_eq!(texts, ["called back night from goal #3", "sent night to goal #3 for 2 hours"]);
     }
 
     #[test]
