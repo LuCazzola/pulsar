@@ -3,6 +3,7 @@
 //! A failed pass does not end it, such as one with a spent usage limit or a cut line: it waits, longer each time, and goes on.
 //! When the limit's message says when it ends, the run waits until then instead.
 //! It ends at its deadline, by a person, by the budget, and after a pass that found nothing to do. The record says which.
+//! A run that stays waits where another one would end for lack of work, and looks at GitHub as a waiting copy does.
 use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::process::CommandExt;
 use std::process::Command;
@@ -19,6 +20,7 @@ use github::milestones::Preference;
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp, Zoned};
+use serde_json::{Value, json};
 
 use crate::look::{Sight, Wake};
 use crate::passes::{Deadline, LEAST, Over, Pass, Passed, Running, fresh, held};
@@ -49,6 +51,8 @@ pub struct Asked {
     pub going_on: Option<GoingOn>,
     /// Start one more copy beside a run of this constellation that goes on.
     pub another: bool,
+    /// Where there is nothing to do, or all waits for the person, wait until the time is over.
+    pub stay: bool,
 }
 
 /// Where the program before an update stopped in the same run.
@@ -186,6 +190,43 @@ struct End {
     recorded: bool,
 }
 
+/// What a run remembers between two passes about work that gave nothing.
+#[derive(Default)]
+struct Rest {
+    /// The work by line for which its agents found nothing to do.
+    idle: BTreeMap<String, String>,
+    /// A run that stays came to where another one ends: its look decides what starts.
+    resting: bool,
+}
+
+impl Rest {
+    /// Where a run that stays leaves this for the program that goes on with it. No session can write in the state folder.
+    fn path(computer: &Computer, id: &str) -> std::path::PathBuf {
+        computer.state.join("restless").join(format!("{id}.rest.json"))
+    }
+
+    fn taken_over(computer: &Computer, id: &str) -> Result<Rest> {
+        let path = Rest::path(computer, id);
+        let note = base::files::note(&path);
+        base::files::remove(&path)?;
+        let resting = note.get("resting").and_then(Value::as_bool).unwrap_or_default();
+        Ok(Rest { idle: base::tables::get(&note, "idle"), resting })
+    }
+
+    fn hand_over(&self, computer: &Computer, id: &str) -> Result<()> {
+        let note = json!({"idle": self.idle, "resting": self.resting});
+        base::files::write_whole(&Rest::path(computer, id), &note.to_string())
+    }
+}
+
+/// The look starts no planner for 30 minutes after a round. A run that stays answers the person within one look, so it
+/// forgets when the last round ended. What that round saw stays noted, so nothing wakes a planner a second time.
+fn forget_the_last_round(computer: &Computer, repo: &str) -> Result<()> {
+    let path = computer.state.join("planned").join(format!("{repo}.json"));
+    let seen: Vec<String> = base::tables::get(&base::files::note(&path), "seen");
+    base::files::write_whole(&path, &json!({"at": 0, "seen": seen}).to_string())
+}
+
 struct Run<'a> {
     computer: &'a Computer,
     asked: &'a Asked,
@@ -210,8 +251,14 @@ impl Run<'_> {
         let mut passes = self.asked.going_on.as_ref().map_or(0, |before| before.passes);
         // In a row. Only the first of them is recorded as a fault of its own: a night without a line is one, and not forty.
         let mut failures = 0;
-        // The work by line for which its agents found nothing to do, and since when this copy waits.
-        let (mut idle, mut since) = (BTreeMap::new(), None);
+        // A run for one task ends with its task, also when it was asked to stay.
+        let stays = self.asked.stay && self.asked.task.is_none();
+        let mut rest = match self.asked.going_on {
+            Some(_) if stays => Rest::taken_over(self.computer, routine.id())?,
+            _ => Rest::default(),
+        };
+        // Since when it waits.
+        let mut since = None;
         // What the program's own work between two looks said last.
         let mut said = BTreeSet::new();
         // How the task stood when its agents found nothing to do on it, and how it stands at the last look.
@@ -228,9 +275,11 @@ impl Run<'_> {
                 }
                 Err(fault) => Err(fault),
             };
-            let mut wake = None;
-            // A run for one task looks at its task before each pass. Another one looks when it waits for work.
-            let looks = self.asked.task.is_some() || look::waits(self.computer, &routine);
+            // What the look found to start, and what was there before a pass that starts each agent anyway.
+            let (mut wake, mut there) = (None, None);
+            // A run for one task looks at its task before each pass. Another one looks when it waits for work, and one
+            // that stays looks always: it has to know what a pass that gave nothing had seen.
+            let looks = stays || self.asked.task.is_some() || look::waits(self.computer, &routine);
             // A run for one task never runs a pass without its look: that pass would start each agent, also the planner.
             if synced.is_ok() && looks && (self.asked.task.is_some() || !pause::on(self.computer, routine.repo())) {
                 let what = match self.asked.task {
@@ -245,23 +294,43 @@ impl Run<'_> {
                         }
                         Err(fault) => Some(format!("an answer of GitHub, which did not come: {}", fault.first_line())),
                     },
-                    None => match self.look(&routine, &idle, &mut said) {
-                        Ok(Sight::AsToday) => None,
-                        Ok(Sight::Wake(found)) => {
-                            wake = Some(found);
-                            None
+                    None => {
+                        // Else the pass starts each agent, as in a run that does not stay.
+                        let decides = rest.resting || look::waits(self.computer, &routine);
+                        if stays {
+                            forget_the_last_round(self.computer, routine.repo())?;
                         }
-                        Ok(Sight::Wait(what)) => Some(what),
-                        Ok(Sight::Done) => return end("each open task is done or waits for the person"),
-                        Err(fault) => Some(format!("an answer of GitHub, which did not come: {}", fault.first_line())),
-                    },
+                        match self.look(&routine, &rest.idle, &mut said) {
+                            Ok(Sight::Wake(found)) if decides => {
+                                wake = Some(found);
+                                None
+                            }
+                            Ok(Sight::Wake(found)) => {
+                                there = Some(found);
+                                None
+                            }
+                            Ok(Sight::Wait(_)) if rest.resting && !rest.idle.is_empty() => {
+                                Some("a change of its work: its agents found nothing to do".into())
+                            }
+                            Ok(Sight::Wait(what)) if decides => Some(what),
+                            Ok(Sight::Done) if stays && decides => Some("your answer: each open task is done or waits for you".into()),
+                            Ok(Sight::Done) if decides => return end("each open task is done or waits for the person"),
+                            Ok(Sight::AsToday) if rest.resting => Some("new work: nothing is open".into()),
+                            Ok(Sight::AsToday | Sight::Wait(_) | Sight::Done) => None,
+                            Err(fault) => Some(format!("an answer of GitHub, which did not come: {}", fault.first_line())),
+                        }
+                    }
                 };
-                if let Some(what) = what {
+                if let Some(mut what) = what {
+                    if stays {
+                        let until = self.deadline.shown()?;
+                        what = format!("{what}. It stays until {}", until.strftime("%d %B, %H:%M"));
+                    }
                     let since = since.get_or_insert_with(|| runs::time(&Zoned::now())).clone();
                     if self.wait_for_work(&routine, passes, Waiting { since, what })? {
                         return end("stopped by the person");
                     }
-                    self.go_on_as_the_new_program(&routine, passes)?;
+                    self.go_on_as_the_new_program(&routine, passes, stays.then_some(&rest))?;
                     continue;
                 }
             }
@@ -286,7 +355,7 @@ impl Run<'_> {
             }
             if passed.worked {
                 failures = 0;
-                idle.clear();
+                rest = Rest::default();
             } else if limited || passed.failed && held(self.computer, &routine).is_ok_and(|until| until.is_some()) {
                 // The next turn waits until the limit ends.
             } else if !passed.failed && passed.blocked.is_empty() && self.asked.task.is_some() {
@@ -311,7 +380,16 @@ impl Run<'_> {
                 }
             } else if let Some(wake) = wake.filter(|_| passed.blocked.is_empty()) {
                 // A waiting copy does not end here: what gave no work wakes it no more.
-                idle.extend(wake.lines.into_iter().filter(|(line, _)| !passed.unlooked.contains(line)));
+                rest.idle.extend(wake.lines.into_iter().filter(|(line, _)| !passed.unlooked.contains(line)));
+            } else if stays && passed.blocked.is_empty() {
+                // Here another run ends. This one notes what the pass saw, so that only a change starts a session again.
+                rest.resting = true;
+                if let Some(there) = there {
+                    rest.idle.extend(there.lines.into_iter().filter(|(line, _)| !passed.unlooked.contains(line)));
+                    if passed.planned {
+                        look::planned(self.computer, routine.repo(), Some(&there.news))?;
+                    }
+                }
             } else {
                 let why = if passed.blocked.is_empty() { "every agent reports nothing to do".into() } else { passed.blocked.join("; ") };
                 return Ok(End { why, recorded: true });
@@ -319,14 +397,14 @@ impl Run<'_> {
             // The one floor of a waiting copy: after a pass that started no session, whatever the reason, comes a wait. So
             // passes never follow one another with nothing between them. The same holds after a pass in which an agent found
             // its work taken and none did any: that line is not noted as seen.
-            let waits = self.asked.task.is_some() || look::waits(self.computer, &routine);
+            let waits = stays || self.asked.task.is_some() || look::waits(self.computer, &routine);
             if (!passed.started || passed.taken && !passed.worked) && waits {
                 let what = "its next look: the last pass had nothing that it could start".into();
                 if self.wait_for_work(&routine, passes, Waiting { since: runs::time(&Zoned::now()), what })? {
                     return end("stopped by the person");
                 }
             }
-            self.go_on_as_the_new_program(&routine, passes)?;
+            self.go_on_as_the_new_program(&routine, passes, stays.then_some(&rest))?;
         }
         // The last pass can have finished the task just as the time ran out.
         if let Some(number) = self.asked.task
@@ -476,7 +554,7 @@ impl Run<'_> {
     ///
     /// Until the new one has the lock, nobody holds it. The note of the run stays there, and names this process, which the new
     /// one is too. When the process ends before that, the next look at the constellation records that its run died.
-    fn go_on_as_the_new_program(&self, routine: &Routine, passes: u32) -> Result<()> {
+    fn go_on_as_the_new_program(&self, routine: &Routine, passes: u32, rest: Option<&Rest>) -> Result<()> {
         let installed = self.computer.installed();
         let is_installed = self.computer.program().is_ok_and(|program| program == installed);
         let same = || Some(installed.canonicalize().ok()? == std::env::current_exe().ok()?);
@@ -485,6 +563,9 @@ impl Run<'_> {
         }
         let note = self.deadline.note(&Moment::now()?, Timestamp::now());
         base::files::write_whole(&handed_over(self.computer, routine.id()), &note.to_string())?;
+        if let Some(rest) = rest {
+            rest.hand_over(self.computer, routine.id())?;
+        }
         self.computer.tell("the program was updated: the restless run goes on with the new one");
         let mut new = Command::new(&installed);
         new.args(["restless", routine.constellation().unwrap_or_default(), "--repo", routine.repo()]);
@@ -494,6 +575,7 @@ impl Run<'_> {
             None => new.arg(format!("--goal={}", self.asked.goal)),
         };
         new.args(self.asked.prefer.iter().map(|one| format!("--prefer={one}")));
+        new.args(self.asked.stay.then_some("--stay"));
         let fault = new.exec(); // it returns only when the new one did not start
         self.computer.warn(format!("{} does not start, so this program goes on: {fault}", installed.display()));
         Ok(())
@@ -502,11 +584,9 @@ impl Run<'_> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use base::files;
     use base::systemd::Systemd;
-    use serde_json::json;
-
-    use super::*;
 
     /// The ends that come between two passes, so no pass can record them. Going on after an update asks for no preflight.
     #[test]
@@ -529,6 +609,7 @@ mod tests {
                 task: None,
                 going_on,
                 another: false,
+                stay: false,
             };
             let before = runs::of(&computer, "demo-squad").len();
             assert_eq!(restless(&computer, &asked), Ok(true));
@@ -564,6 +645,7 @@ mod tests {
                 task: None,
                 going_on,
                 another: false,
+                stay: false,
             };
             let folder = tempfile::tempdir().expect("a folder");
             let at = |name: &str| folder.path().join(name);

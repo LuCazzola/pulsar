@@ -77,6 +77,9 @@ enum Command {
         /// Start one more copy beside the one that runs, with a letter of its own
         #[arg(long)]
         another: bool,
+        /// Do not end when there is nothing to do or all waits for you: wait, and go on until the time is over
+        #[arg(long)]
+        stay: bool,
         #[arg(long, default_value = "")]
         repo: String,
         /// What this run is for, in words for its agents
@@ -485,10 +488,10 @@ fn run(computer: &Arc<Computer>, command: Command) -> Result<ExitCode> {
         Command::Doctor { path, plugin, repair } => doctor::doctor(computer, &path, plugin.as_deref(), repair)?.ends(),
         Command::Sync { path } => sync::in_checkout(computer, &path)?.ends(),
         Command::Run { id } => passes::run(computer, &id)?.ends(),
-        Command::Restless { constellation, hours, another, repo, goal, prefer, task, ends, until, cycle } => {
+        Command::Restless { constellation, hours, another, stay, repo, goal, prefer, task, ends, until, cycle } => {
             let repo = routines::named_or_here(computer, &repo)?;
             let going_on = (!until.is_empty()).then_some(GoingOn { until, passes: cycle });
-            restless::restless(computer, &Asked { repo, constellation, hours, ends, goal, prefer, task, going_on, another })?.ends()
+            restless::restless(computer, &Asked { repo, constellation, hours, ends, goal, prefer, task, going_on, another, stay })?.ends()
         }
         Command::Supervisor { .. } if base::computer::in_session_of_an_agent() => {
             return fail("`pulsar supervisor` is the owner's; an agent session does not run it");
