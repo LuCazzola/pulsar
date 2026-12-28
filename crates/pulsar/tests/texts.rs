@@ -302,3 +302,12 @@ fn each_command_for_a_person_is_in_the_page_of_the_app() {
     let less: String = page.lines().filter(|line| !line.starts_with("| `pulsar open` |")).map(|line| format!("{line}\n")).collect();
     assert_eq!(without_a_row(&mut known, &less), ["open"]);
 }
+
+/// A command that waits for its place in the app says why, and not only that it waits.
+#[test]
+fn no_row_of_the_page_of_the_app_says_so_far_or_for_now() {
+    let page = fs::read_to_string(root().join("docs/app.md")).expect("the page");
+    let waits =
+        |line: &&str| line.starts_with("| `pulsar ") && ["so far", "for now"].iter().any(|words| line.to_lowercase().contains(words));
+    assert_eq!(page.lines().filter(waits).collect::<Vec<_>>(), Vec::<&str>::new());
+}
