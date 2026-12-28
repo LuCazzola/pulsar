@@ -116,7 +116,11 @@ fn the_switch_starts_one_supervisor_and_off_ends_only_the_time_that_was_seen() {
     over(world);
     assert_eq!(supervisors(world), 1, "two presses, and one supervisor");
     // It runs in a unit of its own, so it goes on after the app has stopped.
-    assert!(std::fs::read_to_string(world.path("started")).unwrap_or_default().contains("--unit=pulsar-supervisor-demo "), "{}", std::fs::read_to_string(world.path("started")).unwrap_or_default());
+    assert!(
+        std::fs::read_to_string(world.path("started")).unwrap_or_default().contains("--unit=pulsar-supervisor-demo "),
+        "{}",
+        std::fs::read_to_string(world.path("started")).unwrap_or_default()
+    );
 
     // A later time goes on after the "off" of the earlier one.
     std::fs::remove_file(world.path("go")).expect("the sign of the first session");
@@ -146,7 +150,12 @@ fn a_start_that_cannot_run_shows_the_reason_of_the_command() {
 fn nothing_starts_without_a_length_a_linked_repository_and_a_session() {
     let (mut stage, app) = linked();
     for hours in ["0", "5", "48", "-4", "four"] {
-        let answer = request(app.port, "POST", "/repositories/supervise", &format!("X-Session: {}\r\nX-Repo: demo\r\nX-Hours: {hours}\r\n", app.session));
+        let answer = request(
+            app.port,
+            "POST",
+            "/repositories/supervise",
+            &format!("X-Session: {}\r\nX-Repo: demo\r\nX-Hours: {hours}\r\n", app.session),
+        );
         assert!(answer.contains("404 ") || answer.contains("\"fault\""), "{hours}: {answer}");
     }
     assert!(fault(&on(&app, "other", "4")).contains("other"));
