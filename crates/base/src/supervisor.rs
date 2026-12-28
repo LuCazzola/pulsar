@@ -97,7 +97,7 @@ impl Watch {
     /// What GitHub had a say in, when it looked last. Null before the first look.
     pub fn seen_board(&self) -> serde_json::Value {
         let mut seen: serde_json::Value = serde_json::from_str(&self.seen).unwrap_or_default();
-        seen["board"].take()
+        seen.get_mut("board").map(serde_json::Value::take).unwrap_or_default()
     }
 
     pub fn note(&mut self, text: &str) -> Result<()> {
