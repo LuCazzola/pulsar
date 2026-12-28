@@ -10,7 +10,7 @@ const phoneTell = (place, text) => place.replaceChildren(prose("p", text));
 const phoneButton = (text, click, type = "button") => {
   const made = element("button", text);
   made.type = type;
-  if (click) made.addEventListener("click", click);
+  if (click) onPress(made, click);
   return made;
 };
 const phoneField = (label, type) => {
@@ -94,15 +94,19 @@ function computerList(found) {
 function onThePage(found, draw) {
   const whole = element("div"), asked = element("div"), list = element("ul"), buttons = [];
   asked.setAttribute("aria-live", "polite");
+  asked.tabIndex = -1;
   const [nameLabel, name] = phoneField("This computer’s name on the page (optional)", "text");
   name.required = false;
   name.value = found.name;
-  const hold = (held) => {
-    for (const button of buttons) button.disabled = held;
+  const holdAll = (held) => {
+    for (const button of buttons) waits(button, held);
   };
-  const send = async (address, headers, waits) => {
-    hold(true);
-    phoneTell(asked, waits);
+  const send = async (address, headers, says) => {
+    holdAll(true);
+    // A "yes" under the list is gone while it waits, so the keyboard goes to what the app says.
+    const inside = asked.contains(document.activeElement);
+    phoneTell(asked, says);
+    if (inside) asked.focus();
     const encoded = Object.fromEntries(Object.entries(headers).map(([key, value]) => [key, encodeURIComponent(value)]));
     try {
       return await phones("POST", address, encoded);
@@ -110,22 +114,24 @@ function onThePage(found, draw) {
       phoneTell(asked, fault.message);
       return null;
     } finally {
-      hold(false);
+      holdAll(false);
     }
   };
-  // A question with its two answers. The keyboard starts at the one that changes nothing.
-  const confirm = (title, text, yesWords, noWords, act) => {
+  // A question with its two answers. The keyboard starts at the one that changes nothing, when it is still on `from`.
+  const confirm = (from, title, text, yesWords, noWords, act) => {
     const yes = phoneButton(yesWords, act), no = phoneButton(noWords, () => asked.replaceChildren());
+    const here = stillOn(from, asked);
     asked.replaceChildren(element("h3", title), element("p", text), box("div", "act", yes, no));
-    no.focus();
+    if (here) no.focus();
   };
   // `said`: what to tell when it is done, where "is on the page" is no news.
   const put = async (repo, create, code, said) => {
+    const from = document.activeElement;
     const answer = await send("/phones/page/on", {"X-Repo": repo, "X-Name": name.value, "X-Create": create, "X-Page-Code": code},
       "Putting " + repo + " on the page. This waits for GitHub and can take some minutes.");
     if (!answer) return;
     if (answer.needs === "repository") {
-      confirm("Make a private repository?",
+      confirm(from, "Make a private repository?",
         "Pulsar makes the private repository " + answer.repository + " on your GitHub account. It holds what the page shows.",
         "Yes, make it", "No, make nothing", () => put(repo, answer.repository, code, said));
     } else if (answer.needs === "code") {
@@ -143,19 +149,21 @@ function onThePage(found, draw) {
         typed.value = "";
         return put(repo, create, given, said);
       });
+      const here = stillOn(from, asked);
       asked.replaceChildren(form);
-      typed.focus();
+      if (here) typed.focus();
     } else {
-      await draw([said || answer.done, answer.note]);
+      await draw([said || answer.done, answer.note], from, asked);
     }
   };
   const takeOff = async (repo) => {
+    const from = document.activeElement;
     const answer = await send("/phones/page/off", {"X-Repo": repo}, "Taking " + repo + " off the page. This waits for GitHub.");
-    if (answer) await draw([answer.done, answer.note]);
+    if (answer) await draw([answer.done, answer.note], from, asked);
   };
   for (const {repo, on} of found.repos) {
     const act = phoneButton(on ? "Take off" : "Put on the page", () => on
-      ? confirm("Take " + repo + " off the page?", "The page shows " + repo + " no more, and sends it no more requests from this computer.",
+      ? confirm(act, "Take " + repo + " off the page?", "The page shows " + repo + " no more, and sends it no more requests from this computer.",
         "Yes, take it off", "No, keep it", () => takeOff(repo))
       : put(repo, "", ""));
     act.className = "single";
@@ -200,8 +208,8 @@ function onThePage(found, draw) {
 async function showPhones(place) {
   const whole = classed(element("div"), "phones");
   place.append(whole);
-  // `said`: what the act that led here did.
-  const draw = async (said = []) => {
+  // `said`: what the act that led here did. `from`: where its press left the keyboard.
+  const draw = async (said = [], ...from) => {
     let found;
     try {
       found = await phones("GET", "/phones/page");
@@ -213,12 +221,11 @@ async function showPhones(place) {
     news.setAttribute("role", "status");
     news.append(...said.filter(Boolean).map((text) => prose("p", text)));
     const page = classed(onThePage(found, draw), "box");
-    whole.replaceChildren(news, page);
-    // The button that had the focus is gone, so the keyboard goes on from the news.
-    if (said.length) {
-      news.tabIndex = -1;
-      news.focus();
-    }
+    news.tabIndex = -1;
+    // The button that had the keyboard is gone, so it goes on from the news. Where the person moved it, it stays.
+    const here = said.length && stillOn(...from);
+    anew(whole, news, () => whole.replaceChildren(news, page));
+    if (here) news.focus();
     if (found.set_up) await showDevices(whole, page);
   };
   await draw();
@@ -229,10 +236,12 @@ async function showDevices(whole, page) {
   const adding = element("div"), asked = element("div"), devices = element("div"), computers = element("div");
   devices.setAttribute("aria-live", "polite");
   asked.setAttribute("aria-live", "polite");
+  devices.tabIndex = asked.tabIndex = -1;
 
   const reload = async () => {
     try {
-      devices.replaceChildren(deviceList(await phones("GET", "/phones"), lock));
+      const found = await phones("GET", "/phones");
+      anew(devices, devices, () => devices.replaceChildren(deviceList(found, lock)));
     } catch (fault) {
       phoneTell(devices, fault.message);
     }
@@ -257,19 +266,24 @@ async function showDevices(whole, page) {
     const keep = phoneButton("No, keep it", () => asked.replaceChildren());
     keep.setAttribute("aria-label", "No, keep " + name);
     const yes = phoneButton("Yes, lock out", async () => {
-      yes.disabled = keep.disabled = true;
+      waits(yes, true);
+      waits(keep, true);
       asked.append(element("p", "Locking out " + name + ". This waits for GitHub."));
+      // What the app says takes the place of the question, and of the keyboard that is still on it.
+      const tell = (...said) => {
+        const here = stillOn(yes, keep);
+        asked.replaceChildren(...said);
+        if (here) (said[1] ?? asked).focus();
+      };
       try {
         const done = await phones("POST", "/phones/lock-out", {"X-Name": name});
-        asked.replaceChildren(
+        tell(
           element("p", name + " is locked out. Now delete the token " + done.token + " on GitHub."),
           githubLink("Open the tokens on GitHub", done.tokens),
           ...done.notes.map((note) => element("p", note)),
         );
-        // The button that had the focus is gone, so the keyboard goes on from the next step.
-        asked.children[1].focus();
       } catch (fault) {
-        phoneTell(asked, fault.message);
+        tell(prose("p", fault.message));
       }
       await reload();
     });
@@ -307,11 +321,11 @@ async function showDevices(whole, page) {
   form.append(nameLabel, make, link, tokenLabel, show, shown);
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
-    if (!good()) return;
+    if (waiting(show) || !good()) return;
     const letters = newLetters(), pasted = token.value.trim(), device = name.value;
     // The token leaves the field at once.
     token.value = "";
-    show.disabled = true;
+    waits(show, true);
     phoneTell(shown, "Pulsar tries what the token may do. This can take some minutes.");
     try {
       // A header holds no other signs, and a token has none.
@@ -328,13 +342,16 @@ async function showDevices(whole, page) {
     } catch (fault) {
       phoneTell(shown, fault.message);
     }
-    show.disabled = false;
+    waits(show, false);
   });
   adding.append(element("h3", "Add a phone"), form);
 
+  // The part with the repositories moves into the cards, and keeps the keyboard.
+  const at = document.activeElement, held = page.contains(at);
   whole.append(box("div", "cards", classed(adding, "box"),
     box("div", "box", element("h3", "Phones and browsers"), devices, asked), page,
     box("div", "box", element("h3", "Computers on the page"), computers)));
+  if (held) at.focus();
   phoneTell(devices, "Reading the phones. This takes a moment.");
   phoneTell(computers, "Asking GitHub…");
   await reload();

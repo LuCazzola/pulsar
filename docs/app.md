@@ -10,6 +10,8 @@ It runs in the background, and stops after 30 minutes without a request. A tab t
 
 Each screen works with the keyboard alone. When "Needs you" draws new data, the keyboard stays on the button of the same thing, and an open "More" stays open. When that thing is gone, the keyboard goes to the row at its place.
 
+A button that waits for pulsar or GitHub keeps the keyboard. It looks switched off, a screen reader hears that it is, and a second press does nothing. When the answer takes the button away, the keyboard goes to what the app says. When you moved the keyboard elsewhere in the meantime, the answer leaves it there. A button that waits for something of yours is switched off, such as "Use these settings" before you opened each change.
+
 The CI checks the keyboard of each screen in a Chrome, with a stand-in for the program: Needs you, Squads, Repositories, Phones, Board, Places, Accounts and Pulsar. It does so at 320 and 1440 pixels. Tab and Shift+Tab reach each control in the order in which you see it, each shows its mark, and each has a name. The views inside a squad are the page of the phone, which has cases of its own. Not tried for real: no person has used the app by keyboard or with a screen reader.
 
 ## Needs you
@@ -151,7 +153,7 @@ A command for you is in the app, or stays in the terminal.
 | `pulsar accept` | Repositories: open each change, then say yes. |
 | `pulsar account` | The place Accounts. A folder that pulsar does not find stays in the terminal. |
 | `pulsar available` | Terminal only: it answers another program. |
-| `pulsar app` | Repositories: a link makes the app where it is missing. A key from a file stays in the terminal. |
+| `pulsar app` | Repositories: a link makes the app where it is missing. A key from a file (`--key`) stays in the terminal, and the row says so. |
 | `pulsar agent` | Terminal only: it checks a file that you write. |
 | `pulsar team` | Terminal only: it writes and reads a file for a colleague. |
 | `pulsar verify` | Terminal only: it checks a checkout that you work in. |

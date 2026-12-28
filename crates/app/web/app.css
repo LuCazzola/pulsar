@@ -45,6 +45,8 @@ article h3,.rows>li,.warning{overflow-wrap:anywhere}
 .act>.more{flex:0 0 auto;min-width:0}
 .act>.more:only-child{margin-left:auto}
 .single{justify-self:start;max-width:100%}
+/* A button that waits keeps the keyboard, and looks as one that is switched off. */
+button[aria-disabled=true]{background:var(--line);border-color:var(--line);color:var(--dim);cursor:default}
 .apart{border-top:1px solid var(--line);padding-top:12px}
 article section{display:grid;gap:8px;margin-top:4px}
 article section:empty{display:none}

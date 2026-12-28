@@ -217,6 +217,8 @@ class Element extends Node {
   get outerHTML() { return write(this); }
 }
 for (const name of ['id', 'name', 'target', 'rel', 'src', 'alt', 'title', 'placeholder']) Object.defineProperty(Element.prototype, name, {get() { return this.getAttribute(name) ?? ''; }, set(text) { this.setAttribute(name, text); }});
+// What a script gives a tab index can take the focus.
+Object.defineProperty(Element.prototype, 'tabIndex', {get() { return Number(this.getAttribute('tabindex') ?? (this.matches(FOCUS) ? 0 : -1)); }, set(number) { this.setAttribute('tabindex', String(number)); }});
 for (const [name, attribute] of [...['disabled', 'open', 'hidden', 'muted', 'required', 'inert'].map(x => [x, x]), ['readOnly', 'readonly']]) Object.defineProperty(Element.prototype, name, {get() { return this.hasAttribute(attribute); }, set(yes) { if (yes) this.setAttribute(attribute, ''); else this.removeAttribute(attribute); }});
 
 function write(node) {

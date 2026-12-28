@@ -11,11 +11,19 @@ function pulsarScreen(screen) {
   screen.append(said, box("div", "cards", part("Version", version), part("Update", update, updated), part("Way back", back, went)),
     box("section", "part", element("h3", "Health check"), health, checked, found));
   let drawn = "", buttons = [], timer;
+  // The acts that were sent and have no answer yet, and those that run. The buttons of both wait.
+  const sent = new Set(), running = {work: false, health: false};
+  const kind = (act) => (act === "health" ? "health" : "work");
+  const mark = () => {
+    for (const made of buttons) if (made.kind) waits(made, sent.has(made.kind) || running[made.kind]);
+  };
   // The acts whose end the screen did not show yet, with the region that says it.
-  const waits = new Map();
+  const ends = new Map();
 
-  const button = (text, label, act) => {
+  // `of`: the kind of act that the button waits for.
+  const button = (text, label, act, of) => {
     const made = control(text, label, act);
+    made.kind = of;
     buttons.push(made);
     return made;
   };
@@ -43,26 +51,23 @@ function pulsarScreen(screen) {
     }
     version.replaceChildren(...made);
   };
-  const updatePart = (data, busy) => {
+  const updatePart = (data) => {
     const made = [element("p", "An update takes the plugin of the account in " + data.account + ".")];
-    const look = button("Look for an update", "Look for an update", () => ask("look-for-update"));
-    look.disabled = busy;
+    const look = button("Look for an update", "Look for an update", () => ask("look-for-update"), "work");
     made.push(acts(look));
     const last = data.found;
     if (last && !last.newer) made.push(element("p", "There is no newer version than " + last.there + "."));
     if (last && last.newer) {
-      const take = button("Update to " + last.newer, "Update to " + last.newer, () => ask("update"));
-      take.disabled = busy;
+      const take = button("Update to " + last.newer, "Update to " + last.newer, () => ask("update"), "work");
       made.push(element("p", "Version " + last.newer + " is new."), element("pre", last.news.join("\n")), acts(take),
         element("p", "A run that goes on keeps its version."));
     }
     update.replaceChildren(...made);
     lines(updated, data.work, ["Look for an update", "Update"]);
   };
-  const backPart = (data, busy) => {
+  const backPart = (data) => {
     if (data.back) {
-      const go = button("Go back to " + data.back, "Go back to version " + data.back, () => ask("go-back"));
-      go.disabled = busy;
+      const go = button("Go back to " + data.back, "Go back to version " + data.back, () => ask("go-back"), "work");
       back.replaceChildren(acts(go));
     } else {
       back.replaceChildren(element("p", "There is no version before this one on this computer, so there is no way back."));
@@ -88,9 +93,8 @@ function pulsarScreen(screen) {
     return made;
   };
   const healthPart = (data) => {
-    const check = button("Run the health check", "Run the health check", () => ask("health"));
+    const check = button("Run the health check", "Run the health check", () => ask("health"), "health");
     const now = data.health;
-    check.disabled = !!(now && now.running);
     health.replaceChildren(acts(check));
     let count = "";
     found.replaceChildren();
@@ -110,26 +114,32 @@ function pulsarScreen(screen) {
   // The keyboard is nowhere when its button went away, or waits for the end of its act.
   const nowhere = () => !document.activeElement || document.activeElement === document.body;
   const draw = (data) => {
+    running.work = !!(data.work && data.work.ok === null);
+    running.health = !!(data.health && data.health.running);
     const text = JSON.stringify(data);
     if (text !== drawn) { // the focus stays where nothing changed
       drawn = text;
       const at = document.activeElement;
-      const held = buttons.includes(at) ? at.getAttribute("aria-label") : null;
+      const held = buttons.includes(at) ? at : null;
+      // A button that is gone leaves the keyboard to what its part says.
+      const says = !held ? null : update.contains(held) ? updated : back.contains(held) ? went : health.contains(held) || found.contains(held) ? checked : said;
       buttons = [];
-      const busy = !!(data.work && data.work.ok === null);
       versionPart(data);
-      updatePart(data, busy);
-      backPart(data, busy);
+      updatePart(data);
+      backPart(data);
       healthPart(data);
-      const again = held && buttons.find((one) => one.getAttribute("aria-label") === held);
+      mark();
+      const again = held && buttons.find((one) => one.getAttribute("aria-label") === held.getAttribute("aria-label"));
       if (again) again.focus();
+      else if (held) says.focus();
     }
-    // The end of an act comes at no click: it takes the keyboard from nowhere else.
-    const running = {work: !!(data.work && data.work.ok === null), health: !!(data.health && data.health.running)};
-    for (const [act, region] of waits) {
+    mark();
+    // The end of an act comes at no click: it takes the keyboard from nowhere, or from the button that started the act.
+    for (const [act, {region, label}] of ends) {
       if (running[act]) continue;
-      waits.delete(act);
-      if (nowhere()) region.focus();
+      ends.delete(act);
+      const at = document.activeElement, stayed = buttons.includes(at) && at.getAttribute("aria-label") === label;
+      if (nowhere() || (stayed && region.children.length)) region.focus();
     }
   };
   // The app stops after a time with no request, and an open tab does not see it: each request can find nobody there.
@@ -145,14 +155,21 @@ function pulsarScreen(screen) {
     if (runs && said.isConnected) timer = setTimeout(() => look().catch(gone), 500);
   };
   const ask = async (act) => {
+    if (sent.has(kind(act))) return;
+    const label = document.activeElement?.getAttribute?.("aria-label"); // of the button that was pressed
+    sent.add(kind(act));
+    mark();
     try {
       const answer = await window.send({act});
       said.replaceChildren(...(answer.ok ? [] : [prose("p", answer.lines.join(" "))]));
       const region = act === "health" ? checked : act === "go-back" ? went : updated;
-      if (answer.ok) waits.set(act === "health" ? "health" : "work", region);
+      if (answer.ok) ends.set(kind(act), {region, label});
       await look();
     } catch {
       gone();
+    } finally {
+      sent.delete(kind(act));
+      mark();
     }
   };
   look().catch(gone);

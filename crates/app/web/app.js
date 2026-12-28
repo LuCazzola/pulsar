@@ -76,11 +76,45 @@ async function dress(logo) {
 
 const json = async (address, how) => (await window.call(address, how)).json();
 const about = (address, values) => address + "?" + Object.entries(values).map(([k, v]) => k + "=" + encodeURIComponent(v)).join("&");
+// A button that waits for an answer is not switched off: the browser would take the keyboard from it. It says that it
+// waits, looks switched off, and takes no press.
+const waits = (button, on) => {
+  if (on) button.setAttribute("aria-disabled", "true");
+  else button.removeAttribute("aria-disabled");
+};
+const waiting = (button) => button.getAttribute("aria-disabled") === "true";
+const onPress = (button, act) => button.addEventListener("click", (event) => {
+  if (!waiting(button)) act(event);
+});
+// The button waits while `work` goes on.
+const hold = async (button, work) => {
+  waits(button, true);
+  try {
+    return await work();
+  } finally {
+    waits(button, false);
+  }
+};
+// Whether an answer can move the keyboard: it is nowhere, or still on one of `places`. Where the person moved it, it stays.
+const stillOn = (...places) => !document.activeElement || document.activeElement === document.body || places.includes(document.activeElement);
+const nameOf = (one) => one.getAttribute("aria-label") || one.textContent;
+// Draws what is inside `part` anew. The keyboard that was in it goes to the control of the same name, or to `else_`.
+const anew = (part, other, draw) => {
+  const at = document.activeElement, held = at && part.contains(at) ? nameOf(at) : null;
+  draw();
+  if (held === null) return;
+  const again = [...part.querySelectorAll("button, summary, a, input, select, textarea")].find((one) => nameOf(one) === held);
+  if (again) {
+    const closed = again.closest("details");
+    if (closed && again.tagName !== "SUMMARY") closed.open = true;
+    again.focus();
+  } else if (stillOn()) other.focus();
+};
 const control = (text, label, act) => {
   const made = element("button", text);
   made.type = "button";
   made.setAttribute("aria-label", label);
-  made.addEventListener("click", act);
+  onPress(made, act);
   return made;
 };
 
