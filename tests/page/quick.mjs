@@ -21,6 +21,7 @@ const LEFT = [
   'text and buttons have a contrast of 4.5 to 1, by day and by night, and switches and More work with the keyboard',
   'the forms of restless and of a team read at 320 and at 1440 pixels, by day and by night, and start with the keyboard alone',
   'the Enter key opens a list on the work view, which has its rows then',
+  'a press waits until its button stands still, and names a button that never does',
 ];
 
 const folder = mkdtempSync(join(tmpdir(), 'pulsar-quick-'));

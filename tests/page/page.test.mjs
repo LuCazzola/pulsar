@@ -709,6 +709,25 @@ function moreLocks() {
     assert.deepEqual(page.errors, []);
   });
 
+  it('a press waits until its button stands still, and names a button that never does', async t => {
+    const page = await signed(t);
+    // From the first look on, a button goes down one step at each frame. Its first step comes before a click can, so a click on the place of the first look misses.
+    const moving = (name, steps) => page.js(`{const b = document.createElement('button'), at = Element.prototype.getClientRects; let step = 0;
+      b.textContent = '${name}'; b.style.cssText = 'position: fixed; left: 0; top: 0; z-index: 9999';
+      const go = () => { b.style.top = 100 * (++step % 7) + 'px'; if (step < ${steps}) requestAnimationFrame(go); };
+      b.getClientRects = () => { const seen = at.call(b); if (!step) queueMicrotask(go); return seen; };
+      b.onclick = () => { window.pressed = '${name}'; }; document.body.append(b);}`);
+    await moving('Run away', 6);
+    await page.press('Run away');
+    await page.wait(`window.pressed === 'Run away'`);
+    await page.js(`document.querySelectorAll('body > button').forEach(b => b.remove())`);
+    await moving('Never still', Infinity);
+    page.patience = 1;
+    await assert.rejects(page.press('Never still'), /“Never still” never stood still/);
+    assert.equal(await page.js(`window.pressed`), 'Run away');
+    assert.deepEqual(page.errors, []);
+  });
+
   it('the Enter key opens a list on the work view, which has its rows then', async t => {
     const merged = [{number: 1, title: 'A change', when: stamp(), url: 'https://github.com/me/app/pull/1'}];
     const page = await signed(t, {github: new GitHub(state({merged}))});
