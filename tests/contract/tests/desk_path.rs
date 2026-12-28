@@ -302,6 +302,7 @@ fn a_planner_sees_the_board_and_a_builder_does_not() {
     let read = stage.session("planner", vec![does("pulsar board"), does("pulsar board --json")]);
     assert!(read[0].contains("#5 [ready-for-agent]") && !read[0].contains("NOT COMPLETE"), "{}", read[0]);
     assert!(read[1].contains("\"number\": 5"), "{}", read[1]);
+    assert!(read[0].contains("Who struggles") && read[0].contains("are not told to a session"), "{}", read[0]);
     // Nothing of this computer: no folder, and no name of the constellation that has the agents.
     let folder = stage.world.path("").display().to_string();
     for said in &read {

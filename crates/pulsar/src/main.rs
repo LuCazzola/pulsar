@@ -71,7 +71,18 @@ enum Command {
     Run { id: String },
     /// Run a constellation pass after pass, until its time is over or nothing is left to do
     Restless {
-        constellation: String,
+        #[arg(required_unless_present = "team")]
+        constellation: Option<String>,
+        /// In place of a constellation: agents of this repository that work together on one task, in this order
+        #[arg(
+            long,
+            value_name = "AGENTS",
+            value_delimiter = ',',
+            allow_hyphen_values = true,
+            requires = "task",
+            conflicts_with_all = ["constellation", "another"]
+        )]
+        team: Vec<String>,
         #[arg(long)]
         hours: Option<f64>,
         /// Start one more copy beside the one that runs, with a letter of its own
@@ -467,10 +478,12 @@ fn run(computer: &Arc<Computer>, command: Command) -> Result<ExitCode> {
         Command::Doctor { path, plugin, repair } => doctor::doctor(computer, &path, plugin.as_deref(), repair)?.ends(),
         Command::Sync { path } => sync::in_checkout(computer, &path)?.ends(),
         Command::Run { id } => passes::run(computer, &id)?.ends(),
-        Command::Restless { constellation, hours, another, stay, repo, goal, prefer, task, ends, until, cycle } => {
+        Command::Restless { constellation, team, hours, another, stay, repo, goal, prefer, task, ends, until, cycle } => {
             let repo = routines::named_or_here(computer, &repo)?;
             let going_on = (!until.is_empty()).then_some(GoingOn { until, passes: cycle });
-            restless::restless(computer, &Asked { repo, constellation, hours, ends, goal, prefer, task, going_on, another, stay })?.ends()
+            let constellation = constellation.unwrap_or_default();
+            restless::restless(computer, &Asked { repo, constellation, hours, ends, goal, prefer, task, going_on, another, team, stay })?
+                .ends()
         }
         Command::Review { pr, repo } => review::review(computer, &routines::named_or_here(computer, &repo)?, pr)?.ends(),
         Command::List => show::list(computer)?.ends(),
