@@ -74,6 +74,9 @@ pub enum Request {
         waiting: String,
         wrong: String,
     },
+    /// What the person told this squad and the session does not have yet. It is an answer of its own, so that no other
+    /// answer changes.
+    Heard {},
     /// The end of the log of each failed job of a run of the CI.
     Log {
         run: u64,
@@ -166,6 +169,7 @@ mod tests {
             r#"{"number": 9, "sha": null, "approve": true, "body": "x", "do": "verdict"}"#,
             r#"{"do": "held"}"#,
             r#"{"do": "calls"}"#,
+            r#"{"do": "heard"}"#,
             r#"{"do": "jobs", "act": "state", "id": "x"}"#,
             r#"{"do": "jobs", "act": "places"}"#,
             r#"{"do": "job", "sha": "x", "run": ["true"]}"#,

@@ -130,6 +130,7 @@ fn kept(computer: &Computer, repo: &str) -> String {
         ("the work folders of its sessions", format!("scratch/{repo}")),
         ("the caches of its builds", format!("caches/{repo}")),
         ("your pause of it", format!("paused/{repo}")),
+        ("what you told its squads", format!("told/{repo}.json")),
     ];
     let there = notes.into_iter().map(|(what, path)| (what, computer.state.join(path))).filter(|(_, path)| path.exists());
     there.map(|(what, path)| format!("\n  {what}: {}", path.display())).collect()

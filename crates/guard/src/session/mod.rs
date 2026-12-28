@@ -185,7 +185,7 @@ impl Doing {
 /// After it, GitHub is asked again who wrote an issue: a stranger can change it later.
 const AUTHOR_SECONDS: f64 = 300.0;
 /// What a person runs, never an agent.
-const OWNER_COMMANDS: [&str; 21] = [
+const OWNER_COMMANDS: [&str; 23] = [
     "supervisor",
     "milestone",
     "approve",
@@ -207,6 +207,8 @@ const OWNER_COMMANDS: [&str; 21] = [
     "accept",
     "place",
     "open",
+    "tell",
+    "told",
 ];
 /// What may stand in one command with a verdict: none of them starts a program of the working copy.
 const BESIDE_A_DECISION: [&str; 7] = ["cd", "cat", "echo", "printf", "mkdir", "head", "tail"];

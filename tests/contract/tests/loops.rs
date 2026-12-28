@@ -14,6 +14,11 @@ const PLAN: &str = "## Question\\nIs more better?\\n## Known\\nNo.\\n## Experime
 /// One session of the student: each command as the model types it, unless it starts with "in:", which a program of the
 /// session runs. What each one said.
 fn session(stage: &Stage, commands: &[String]) -> Vec<String> {
+    session_of(stage, "demo-student", commands, || ())
+}
+
+/// The same in a run of `run`, whose session waits until `meanwhile` is done.
+fn session_of(stage: &Stage, run: &str, commands: &[String], meanwhile: impl FnOnce()) -> Vec<String> {
     let call = |(at, command): (usize, &String)| match command.strip_prefix("in:") {
         Some(script) => {
             let name = format!("step{at}.sh");
@@ -23,8 +28,14 @@ fn session(stage: &Stage, commands: &[String]) -> Vec<String> {
         None => json!({"tool": "Bash", "input": {"command": command}}),
     };
     let calls: Vec<Value> = commands.iter().enumerate().map(call).collect();
-    stage.world.plays("student", json!([{"calls": calls, "report": "Done.\nLeft: nothing."}]));
-    let ran = stage.world.pulsar(&["run", "demo-student"]);
+    stage.world.plays("student", json!([{"until": "go", "calls": calls, "report": "Done.\nLeft: nothing."}]));
+    let _ = std::fs::remove_file(stage.world.path("go"));
+    let before = stage.world.sessions().len();
+    let going = stage.world.start(&["run", run]);
+    stage.world.wait_for("the session", || stage.world.sessions().len() > before);
+    meanwhile();
+    stage.world.write("go", "");
+    let ran = going.end();
     let session = stage.world.sessions().pop().unwrap_or_else(|| panic!("no session: {ran:?}"));
     let done = session["calls"].as_array().expect("its calls");
     assert_eq!(done.len(), commands.len(), "{ran:?}");
@@ -81,6 +92,38 @@ fn a_loop_keeps_a_better_try_on_the_branch_and_ends_by_a_stop_and_a_pause() {
         let _ = std::fs::remove_file(file);
     }
     assert_eq!(stage.tip(MINE), kept);
+}
+
+/// A loop reads the runner's word before each try, and pushes by itself. A text of the person waits meanwhile: the loop
+/// goes on as before, and the next command that the model reads brings the text.
+#[test]
+fn a_loop_goes_on_while_a_text_of_the_person_waits() {
+    let stage = Stage::new(world!(&config()));
+    stage.world.constellation("solo", "agents = [\"student\"]\n");
+    stage.world.sync();
+    stage.commit("main", "main", "eval.sh", "cat model.txt\n");
+    stage.commit("main", "main", "model.txt", "1\n");
+    let open = stage.issue(5, bot(), &["in-progress"]);
+    stage.world.github.answer("GET /repos/acme/demo/issues", 200, json!([open]));
+    stage.comments(5, &[]);
+    let claim = format!("in:git switch -q -c {MINE}");
+    let go_on = format!("in:git switch -q -c {MINE} origin/{MINE}");
+    let plan = format!("in:printf '{PLAN}' > .pulsar-run/plan.md");
+    session(&stage, &[claim.clone(), plan, "pulsar notebook 5 --plan .pulsar-run/plan.md".into()]);
+    let plan = last_sent(&stage, "POST", "/issues/5/comments");
+    stage.comments(5, &[(bot(), &plan)]);
+    session(&stage, &[claim, "pulsar loop 5 --start".into()]);
+    let start = last_sent(&stage, "PATCH", "/issues/comments/1");
+    stage.comments(5, &[(bot(), &plan), (bot(), &start)]);
+
+    let tries = ["pulsar loop 5 --try 'two'", "pulsar record 5 --done 'Tried.' --left 'Nothing.'"];
+    let commands = [go_on, "in:echo 2 > model.txt".into(), tries[0].into(), tries[1].into()];
+    let said = session_of(&stage, "demo-solo", &commands, || {
+        let ran = stage.world.pulsar(&["tell", "solo", "5", "try three next"]);
+        assert_eq!(ran.code, Some(0), "{ran:?}");
+    });
+    assert!(said[2].contains("kept as") && !said[2].contains("try three next"), "{said:?}");
+    assert!(said[3].contains("try three next"), "{said:?}");
 }
 
 /// Look at the jobs until the one that started last has ended and the runner told of it.
