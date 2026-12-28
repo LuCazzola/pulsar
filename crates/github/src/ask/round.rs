@@ -103,7 +103,7 @@ fn form(task: u64, pull: &Pull, count: &Rounds, last: &str) -> Question {
         choice(
             "Drop the task",
             format!(
-                "The planner closes #{task} as not planned, and nothing of #{number} is merged. #{number} can stay open until somebody closes it."
+                "The planner closes the task as not planned, and nothing of #{number} is merged. #{number} can stay open until somebody closes it."
             ),
         ),
     ];
