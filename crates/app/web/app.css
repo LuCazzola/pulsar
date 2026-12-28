@@ -27,8 +27,13 @@ nav.menu.open .later{display:block;flex-basis:100%;text-align:left;padding-inlin
 
 /* Short things stand side by side where the screen has the width. */
 .cards,.rows{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(320px,100%),1fr));gap:16px;align-items:start;list-style:none;margin:0 0 16px;padding:0}
+/* Outside a card, the parts of a part keep that distance too. A margin of blocks adds nothing to a wider one. */
+.part>*+*{margin-top:10px}
+.part>button{display:block} /* so its margins and those of a heading make one distance */
 .cards>article,.rows>li,.box{display:grid;gap:10px;align-content:start;background:var(--bg);border-radius:20px;padding:16px}
 .box{margin-bottom:16px}
+/* A screen puts a part that it draws anew in a plain element of its own: the distance of a card holds through it. */
+.box>div:not([class]),.box>.said{display:grid;gap:10px}
 .box:empty,.said:empty{display:none}
 article h3,.rows>li,.warning{overflow-wrap:anywhere}
 .head{display:flex;gap:10px;align-items:center;justify-content:space-between}
@@ -48,9 +53,9 @@ article h3,.rows>li,.warning{overflow-wrap:anywhere}
 .apart{border-top:1px solid var(--line);padding-top:12px}
 article section{display:grid;gap:8px;margin-top:4px}
 article section:empty{display:none}
-article h4{margin:0}
+article h4,.box h4{margin:0}
 .look{display:grid;gap:12px}
-.look .last{display:grid;gap:4px}
+.look .last{display:grid;gap:6px}
 .jobs{list-style:none;padding:0;display:grid;gap:8px}
 .jobs li{display:flex;gap:10px;align-items:center;justify-content:space-between}
 .jobs button{flex:none}
