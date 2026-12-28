@@ -120,6 +120,10 @@ export function read(raw, repo) {
       hours: num(j.hours), most: num(j.most), files: num(j.files), progress: Array.isArray(j.progress) && num(j.progress[1]) > 0 ? [num(j.progress[0]), j.progress[1]] : null, stopping: j.stopping === true,
       say: said(j.say), thinking: j.thinking === true, why: str(j.why, 400)})).filter(j => j.id),
     places: rows(raw.places, p => ({id: str(p.name, 40), name: str(p.name, 40), about: str(p.about, 300), jobs: num(p.jobs), most: num(p.jobs_most), gpus: rows(p.gpus, g => g.taken === true), ready: p.ready === true, away: str(p.away), login: p.needs_login === true})).filter(p => p.id),
+    // A computer from before 0.4.1 has no list of what the squads were told. A line with no `end` holds.
+    stands: Array.isArray(raw.standing),
+    standing: rows(raw.standing, x => ({id: str(x.id, 40), kind: str(x.kind, 10), by: str(x.by, 60), when: str(x.when, 40), squad: str(x.squad, 90), task: num(x.task), text: str(x.text, 600),
+      heard: x.heard === true, merged: rows(x.merged, p => ({number: num(p.number), url: at(p.url)})), end: some(x.end) ? {when: str(x.end.when, 40), how: str(x.end.how, 10)} : null})).filter(x => x.id && x.text),
     results: rows(raw.results, r => ({id: str(r.id), ok: r.ok === true, text: str(r.text), when: str(r.when), what: str(r.do), by: str(r.by, 60), sum: str(r.sum, 64)})),
   };
 }
@@ -151,7 +155,11 @@ export function join(parts, now = Date.now()) {
   // A pause or a limit is one computer's own: another one that goes on tells more.
   const mine = g => g && ['paused', 'limit'].includes(g.cause);
   const goal = mine(top.goal) ? newest.find(p => all.includes(p) && p.state.goal && !mine(p.state.goal))?.state.goal ?? top.goal : top.goal;
-  return {...top, goal, week: weeks(top.week, all.map(p => p.state.week)), asks, at: newest[0].at, computers: all.map(p => ({at: p.at, name: p.state.computer || 'A computer', written: p.state.written, runner: p.state.runner, paused: p.state.paused, waits_until: p.state.waits_until, messages: p.state.messages, supervisor: p.state.supervisor, can: !!p.state.teams, agents: p.state.agents, crew: p.state.crew, removed: p.state.removed})),
+  // An order is on GitHub, so each computer tells the same one: it counts once, from the newest state. A text of `tell` is each computer's own.
+  const orders = new Set(), standing = newest.filter(p => all.includes(p)).flatMap(p => p.state.standing.map(x => ({...x, at: p.at, key: `${p.at} ${x.id}`, computer: p.state.computer})))
+    .filter(x => x.kind !== 'order' || !orders.has(x.id) && orders.add(x.id))
+    .sort((a, b) => !!a.end - !!b.end || (b.end?.when ?? b.when).localeCompare(a.end?.when ?? a.when));
+  return {...top, goal, standing, stands: all.some(p => p.state.stands), week: weeks(top.week, all.map(p => p.state.week)), asks, at: newest[0].at, computers: all.map(p => ({at: p.at, name: p.state.computer || 'A computer', written: p.state.written, runner: p.state.runner, paused: p.state.paused, waits_until: p.state.waits_until, messages: p.state.messages, supervisor: p.state.supervisor, can: !!p.state.teams, agents: p.state.agents, crew: p.state.crew, removed: p.state.removed})),
     paused: all.every(p => p.state.paused), teams: all.flatMap(p => (p.state.teams ?? []).map(t => ({...t, at: p.at, key: `${p.at} ${t.id}`}))), constellations: many('constellations'), troubles: many('troubles'), talks: many('talks'), results: many('results'), jobs: many('jobs'), places: many('places'),
     runs: many('runs').sort((a, b) => a.started < b.started ? 1 : -1),
     report: many('report').map(r => ({...r, items: r.items.filter(i => !seen.has(i.id) && seen.add(i.id)).map(i => ({...i, at: r.at}))}))};
@@ -191,7 +199,7 @@ export const reply = (a, value, runner) => ({ask: a.id, value, ...(since(runner,
 
 // Two requests about the same thing have one slot: the later one takes the place of one that still waits.
 const ABOUT = {resume: 'pause', 'stop-round': 'stop', 'stop-undo': 'stop'};
-export const slot = b => [word(ABOUT, b.do) ?? b.do, b.do === 'ask-about' || b.do === 'write-to-watch' ? b.id : '', b.constellation, b.agent, b.key, b.ask, b.number, b.task, b.talk, b.job, b.news].join(' ');
+export const slot = b => [word(ABOUT, b.do) ?? b.do, b.do === 'ask-about' || b.do === 'write-to-watch' ? b.id : '', b.constellation, b.agent, b.key, b.ask, b.number, b.task, b.talk, b.job, b.news, b.line].join(' ');
 
 const answered = (state, p) => {
   const b = p.body, t = state.talks.find(x => x.id === b.talk);

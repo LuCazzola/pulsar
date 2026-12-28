@@ -9,6 +9,7 @@
   "messages": ["on", "quiet"],
   "news-close": ["news", "since"],
   "take-back": ["number", "reason"],
+  "line-back": ["line"],
   "write-to-watch": ["text"],
   "advice-back": ["head", "number"],
   "pause": [],

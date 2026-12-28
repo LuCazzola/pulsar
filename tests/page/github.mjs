@@ -80,6 +80,7 @@ export function full() {
     runs: [{constellation: 'a', started: 'a', ended: 'a', outcome: 'a', line: 'a', cost_usd: 1, sessions: [{agent: 'a', line: 'a', cost_usd: 1}]}],
     talks: ['asking', 'draft', 'failed', 'thinking'].map(status => ({id: 'a', about: 'a', wish: 'a', status, count: 1, why: 'a', ask: {kind: 'choice', title: 'a', options: [option], best: 0}, draft: {short: 'a', plain: 'a', done_when: ['a'], due: 'a', tasks: 1}})),
     report: [{constellation: 'nightly', line: 'a', items: [result, {...result, id: 'r2', media: {kind: 'image', alt: 'a', file: 'a'}}]}],
+    standing: ['tell', 'order'].map((kind, k) => ({id: `a${k}`, kind, by: 'a', when: 'a', squad: 'a', task: 1, text: 'a', heard: true, merged: [{number: 1, url}], end: k ? {when: 'a', how: 'a'} : null})),
     results: [true, false].map(ok => ({id: 'a', ok, text: 'a', when: 'a', do: 'a', by: 'a'})),
     jobs: ['running', 'failed'].map(now => ({id: 'j0000000a', name: 'a', issue: 5, place: 'a', state: now, note: 'a', gpus: 1, progress: [4, 10], asked: 'a', started: 'a', ended: 'a', hours: 4, most: 6, files: 0, stopping: false, say, thinking: false, why: 'a'})),
     places: [{name: 'a', kind: 'ssh', about: 'a', jobs: 0, jobs_most: 1, gpus: [], away: 'a', needs_login: false, ready: true}],

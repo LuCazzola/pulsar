@@ -98,3 +98,5 @@ mark{background:var(--amber);color:var(--ink);border-radius:4px}
   .cards>article,.rows>li,.box{padding:12px}
   .act>button,.act>a{font-size:14px;padding-inline:4px}
 }
+/* The keyboard goes to a row whose button is gone, and the row shows it. */
+.rows>li:focus-visible{outline:3px solid var(--blue);outline-offset:2px}

@@ -34,6 +34,7 @@ use crate::goal::{self, Blocks, Goal, Seen};
 use crate::merge_ask::Asker;
 use crate::plain::{LINE, words_of};
 use crate::report::{Item, Moved, by_whom, items};
+use crate::standing::{self, Standing};
 use crate::times::{iso, iso_or_empty};
 use crate::week::{self, Week};
 
@@ -69,6 +70,9 @@ pub struct Known {
     /// The `Blocked by` lines that were read, so that the next look asks for the changed ones only.
     #[serde(default)]
     pub(crate) blocks: Blocks,
+    /// The orders of the person, and what stands beside their texts.
+    #[serde(default)]
+    pub(crate) standing: Standing,
 }
 
 /// An open issue in one of the states of the work.
@@ -327,7 +331,9 @@ fn read(computer: &Computer, repo: &str, url: &str) -> Result<Known> {
         Ok(ask.map(|ask| (tables::text(ask, "asked").into(), tables::text(ask, "url").into())))
     };
     let goal = seen.goal(&mut blocks, asked_of)?;
+    let standing = standing::read(computer, repo, &gh, &policy, &open.issues, &pulls[open_pulls..], before.standing)?;
     Ok(Known {
+        standing,
         goal,
         week,
         blocks,

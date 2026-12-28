@@ -13,7 +13,7 @@ use github::trust::Whose;
 use github::unblock::{Waiting, release};
 use github::{Asks, Policy};
 use github::{blocks, chores};
-use guard::session::{CHORES, Goal};
+use guard::session::Goal;
 use guard::strict::{self, Chosen};
 use guard::trust::Standing;
 use serde::Deserialize;
@@ -69,7 +69,14 @@ pub fn collect_chores(project: &Project, red: bool) -> Vec<String> {
         let now = project.open()?;
         let azimuth = now.clone.text(".skills/azimuth/azimuth.toml")?;
         let labels = Labels::noted(&labels(azimuth.as_deref()));
-        chores::collect(now.hands.github(), &now.policy, &labels, red, |chore, into| {
+        // The chores task has no `Proves:` line of its own, so only a chore that its milestone takes can be a part of it. A
+        // milestone with a line that cannot be read takes none.
+        let constellation = constellation(&now);
+        let takes = |chore: &Issue| {
+            let body = chore.body.as_deref().unwrap_or("");
+            goal_of(chore).is_none_or(|goal| goal.takes(body, &constellation) == Ok(true))
+        };
+        chores::collect(now.hands.github(), &now.policy, &labels, red, takes, |chore, into| {
             lines.push(format!("#{chore} is part of the chores task #{into}"));
         })
     };
@@ -357,8 +364,7 @@ fn unqueue_unjudged(now: &Now, lines: &mut Vec<String>) -> Result<()> {
             && issue.label_names().contains(&&*ready)
             && now.policy.standing(issue.user.as_ref()) == Some(Standing::Agents)
     });
-    let constellation: Chosen =
-        STRICT.iter().filter_map(|(key, _)| Some((key.to_string(), now.project.routine.0.get(*key)?.as_str()?.to_string()))).collect();
+    let constellation = constellation(now);
     for issue in queued {
         let Some((why, way)) = lacks(issue, &constellation) else { continue };
         let number = issue.number;
@@ -374,6 +380,19 @@ fn unqueue_unjudged(now: &Now, lines: &mut Vec<String>) -> Result<()> {
     Ok(())
 }
 
+/// What the constellation sets of the rules that a milestone can set too.
+fn constellation(now: &Now) -> Chosen {
+    STRICT.iter().filter_map(|(key, _)| Some((key.to_string(), now.project.routine.0.get(*key)?.as_str()?.to_string()))).collect()
+}
+
+/// The milestone of an issue, as the rules of a task read it.
+fn goal_of(issue: &Issue) -> Option<Goal<'_>> {
+    issue.milestone.as_ref().map(|one| {
+        let (kind, login) = one.creator.as_ref().map_or(("", ""), |by| (by.kind.as_str(), by.login.as_str()));
+        Goal { title: &one.title, kind, login, description: one.description.as_deref().unwrap_or("") }
+    })
+}
+
 /// What a queued task of the agents lacks, and what to do, by the rules that the guard has for a claim.
 fn lacks(issue: &Issue, constellation: &Chosen) -> Option<(String, &'static str)> {
     let body = issue.body.as_deref().unwrap_or("").replace("\r\n", "\n");
@@ -381,12 +400,9 @@ fn lacks(issue: &Issue, constellation: &Chosen) -> Option<(String, &'static str)
     if body.trim().is_empty() {
         return Some(("it has no text".into(), "Write its text"));
     }
-    let goal = issue.milestone.as_ref().map(|one| {
-        let (kind, login) = one.creator.as_ref().map_or(("", ""), |by| (by.kind.as_str(), by.login.as_str()));
-        Goal { title: &one.title, kind, login, description: one.description.as_deref().unwrap_or("") }
-    });
+    let goal = goal_of(issue);
     let unread = |fault: String| (format!("the text of its milestone has a line that cannot be read: {fault}"), "Correct that line");
-    if let Some(goal) = goal.as_ref().filter(|_| !issue.label_names().contains(&CHORES)) {
+    if let Some(goal) = &goal {
         match goal.takes(&body, constellation) {
             Ok(true) => {}
             Ok(false) => {

@@ -21,7 +21,15 @@ const ALONE: [&str; 2] = ["Prio:CRITICAL", "Prio:HIGH"];
 const LONGEST: usize = 60_000;
 
 /// `said` hears of each chore that moved. With `red` the target branch is red, and any chore can be its repair: none moves.
-pub fn collect(github: &impl Frees, policy: &Policy, labels: &Labels, red: bool, mut said: impl FnMut(u64, u64)) -> Result<()> {
+/// `takes`: whether the milestone of a chore takes its text. One that it does not take stays a task of its own.
+pub fn collect(
+    github: &impl Frees,
+    policy: &Policy,
+    labels: &Labels,
+    red: bool,
+    takes: impl Fn(&Issue) -> bool,
+    mut said: impl FnMut(u64, u64),
+) -> Result<()> {
     if red {
         return Ok(());
     }
@@ -39,6 +47,7 @@ pub fn collect(github: &impl Frees, policy: &Policy, labels: &Labels, red: bool,
             && !names.iter().any(|name| ALONE.contains(name))
             && issue.milestone.is_some()
             && issue.body.as_deref().is_some_and(fits)
+            && takes(issue)
     };
     let found: Vec<&Issue> = open.iter().filter(new).collect();
     if found.is_empty() {

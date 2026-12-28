@@ -73,6 +73,9 @@ function project() {
     jobs: [job('j0000000a', 'Learn the wind from ten years of tides', {issue: 33, progress: [42, 120], started: ago(130), hours: 6, most: 9}),
       job('j0000000b', 'Compare three gauges', {issue: 34, state: 'done', started: ago(900), ended: ago(780), files: 12, say: [{who: 'person', text: 'Which gauge is the best one?', when: ago(700)}, {who: 'agent', text: 'The second one. Its largest error is 4 cm.', when: ago(699)}]})],
     places: [spot('attic', 'One GPU. Free at night.', {jobs: 1, gpus: [{name: 'Example GPU', gb: 24, taken: true}]}), spot('harbour', 'A cluster. The queue takes some hours.', {kind: 'slurm', gpus: []})],
+    standing: [{id: 't2', kind: 'tell', by: '', when: ago(90), squad: 'dream-team', task: 27, text: 'Keep the old colours of the water.', heard: true, merged: [{number: 30, url: at + 'pull/30'}], end: null},
+      {id: 'o34-32', kind: 'order', by: 'you', when: ago(400), squad: '', task: 34, text: '#34 waits for #32', heard: false, merged: [], end: null},
+      {id: 't1', kind: 'tell', by: '', when: ago(3000), squad: 'code-gardeners', task: 29, text: 'Leave the harbour names alone.', heard: true, merged: [], end: {when: ago(1400), how: 'back'}}],
     messages: {on: false, quiet: ''}, talks: [], results: [{id: 'other', ok: true, text: 'Resumed.', when: ago(190), do: 'resume', by: 'example'}],
   };
 }
@@ -116,6 +119,7 @@ function apply(s, b) {
     case 'milestone-way': { const w = s.milestones.find(m => m.number === b.number).way; Object.assign(w, {set_branch: b.branch, set_next: b.next, ask: b.ask, branch: b.branch || 'agents/pulsar/main', next: b.next || (b.branch ? 'agents/pulsar/main' : 'main'), ahead: 0, changes: [], fault: ''}); return 'Saved. Tasks at work keep their branch.'; }
     case 'ask-about': s.report.flatMap(r => r.items).find(i => i.id === b.item).say.push({who: 'person', text: (b.at == null ? '' : `At ${b.at.toFixed(1)} s: `) + b.text, when: ago(0)}); return 'Your question is there.';
     case 'take-back': return 'Its task is open again with your reason.';
+    case 'line-back': s.standing.find(x => x.id === b.line).end = {when: ago(0), how: 'back'}; return 'It is taken back.';
     case 'messages': s.messages = {on: b.on, quiet: b.quiet}; return 'Saved.';
     case 'news-close': s.troubles = s.troubles.filter(x => x.news !== b.news); return 'It is closed.';
     case 'job-stop': j.stopping = true; LATER.push([Date.now() + 5000, () => Object.assign(j, {state: 'stopped', note: 'the person stopped it on the page', ended: ago(0)})]); return 'It is being stopped.';
