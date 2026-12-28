@@ -296,7 +296,7 @@ impl Run<'_> {
                     None => {
                         // Else the pass starts each agent, as in a run that does not stay.
                         let decides = rest.resting || look::waits(self.computer, &routine);
-                        if rest.resting {
+                        if stays {
                             forget_the_last_round(self.computer, routine.repo())?;
                         }
                         match self.look(&routine, &rest.idle, &mut said) {

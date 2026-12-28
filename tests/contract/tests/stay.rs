@@ -204,3 +204,47 @@ fn a_session_cannot_start_a_run_that_stays() {
     assert!(call["allowed"] == false || call["result"]["ok"] == false, "{call:#}");
     assert_eq!(counts(world), (1, 0));
 }
+
+fn asks_the_person(stage: &Stage) -> Value {
+    stage.comments(8, &[(bot(), "A question.")]);
+    stage.issue(8, bot(), &["ready-for-human"])
+}
+
+/// Covers: restless
+/// A copy waits from its first look. The planner of the first run had its round a moment ago.
+#[test]
+fn an_answer_reaches_a_copy_that_stays_within_one_look() {
+    let stage = team(world!(&config()), |stage| vec![stage.issue(5, bot(), &["ready-for-agent"]), asks_the_person(stage)]);
+    let world = &stage.world;
+    world.plays("builder", json!([{"until": "go", "calls": [], "report": "nothing to do"}]));
+    world.plays("planner-b", json!([idle()]));
+    world.plays("builder-b", json!([idle()]));
+    let mut first = world.start(&["restless", "dev", "--hours", "1"]);
+    first.until("the builder", || (sessions_of(world, "builder") == 1).then_some(()));
+    let mut second = world.start(&["restless", "dev", "--another", "--hours", "1", "--stay"]);
+    let note = world.path("state/active/demo-dev-b.json");
+    second.until("the copy to wait", || std::fs::read_to_string(&note).unwrap_or_default().contains("waiting_since").then_some(()));
+    assert_eq!(sessions_of(world, "planner-b"), 0);
+    stage.comments(8, &[(bot(), "A question."), (owner(), "Yes, go on.")]);
+    second.until("the planner of the copy", || (sessions_of(world, "planner-b") == 1).then_some(()));
+    world.write("go", "");
+    assert_eq!(world.pulsar(&["stop", "dev-b"]).code, Some(0));
+    assert_eq!(second.end().code, Some(0));
+}
+
+/// Covers: restless
+#[test]
+fn an_answer_that_the_planner_saw_starts_no_further_round() {
+    let stage = team(world!(&config()), |stage| {
+        let issue = asks_the_person(stage);
+        stage.comments(8, &[(bot(), "A question."), (owner(), "Yes, go on.")]);
+        vec![issue]
+    });
+    let world = &stage.world;
+    world.plays("planner", json!([{"report": "Planned."}, idle()]));
+    let mut run = stays(world);
+    run.until("two rounds", || (sessions_of(world, "planner") >= 2).then_some(()));
+    looks(world, 8);
+    assert_eq!(sessions_of(world, "planner"), 2, "one that worked, one that found nothing");
+    stop(world, run);
+}
