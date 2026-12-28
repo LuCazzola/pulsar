@@ -11,7 +11,7 @@ const entry = (title, sentences, acts, commands = []) => {
 };
 // The words of one repository come first, so a person who reads by ear hears whose it is.
 const list = (title, rows, none) => {
-  const made = box("section", "part", element("h3", title));
+  const made = box("section", "part", ...(title ? [element("h3", title)] : []));
   const items = classed(element("ul"), "rows");
   items.append(...rows);
   made.append(rows.length ? items : classed(element("p", none), "state"));
@@ -114,7 +114,7 @@ addScreen("Needs you", (place) => {
       [[squadState(r), r.waits_until ? "waits for its usage limit" : "", ...r.faults].filter(Boolean).join(". ")], [squadsOf(r.name)]));
     const none = "No repository is linked. Link one on the screen Repositories.";
     out.replaceChildren(
-      list("Needs you now", needRows(data, act), "Nothing waits for you."),
+      list("", needRows(data, act), "Nothing waits for you."), // the screen's title says what this is
       list("News", news, "No news."),
       list("What works", works, none),
       ...data.unread.map((file) => element("p", "Cannot be read: " + file)));

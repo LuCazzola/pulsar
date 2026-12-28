@@ -46,8 +46,8 @@ fn started(path: &Path) -> Result<Version> {
 }
 
 /// `pulsar install`: this program becomes the installed one, and a terminal finds it. The installed program itself stays:
-/// only `pulsar update` replaces it, by a sealed release.
-pub fn install(computer: &Computer) -> Result<()> {
+/// only `pulsar update` replaces it, by a sealed release. True when the app menu has pulsar's icon now.
+pub fn install(computer: &Computer) -> Result<bool> {
     let installed = computer.installed();
     let me = std::env::current_exe().map_err(|error| Fault::at(Path::new(MYSELF), error))?;
     if versions(computer).canonicalize().is_ok_and(|versions| me.starts_with(versions)) {
@@ -62,8 +62,7 @@ pub fn install(computer: &Computer) -> Result<()> {
         computer.tell(format!("installed {}, version {}, from {}", installed.display(), Version::mine(), me.display()));
     }
     link_for_terminal(computer)?;
-    icon_in_the_menu(computer);
-    Ok(())
+    Ok(icon_in_the_menu(computer))
 }
 
 /// `pulsar update`: the coding agent updates its plugin, and what that plugin brings becomes the installed program.
@@ -576,25 +575,27 @@ pub fn in_terminal(computer: &Computer) -> Option<PathBuf> {
     (link.is_symlink() && claude_code::same(&link, &computer.installed())).then_some(link)
 }
 
-/// A computer whose menu cannot be written has the program all the same.
-fn icon_in_the_menu(computer: &Computer) {
-    if let Err(fault) = menu_entry(computer) {
+/// A computer whose menu cannot be written has the program all the same. True when the icon is there.
+fn icon_in_the_menu(computer: &Computer) -> bool {
+    menu_entry(computer).unwrap_or_else(|fault| {
         computer.warn(format!("the app menu gets no icon: {fault}"));
-    }
+        false
+    })
 }
 
 /// The line by which an entry of the app menu is known as pulsar's own.
 const OURS: &str = "X-Pulsar=app";
 
-/// The icon in the app menu, which opens the local app. Each install writes the same two files again.
-fn menu_entry(computer: &Computer) -> Result<()> {
+/// The icon in the app menu, which opens the local app. Each install writes the same two files again. False when another
+/// program's entry stays in its place.
+fn menu_entry(computer: &Computer) -> Result<bool> {
     let data = variable("XDG_DATA_HOME").map(PathBuf::from).filter(|folder| folder.is_absolute());
     let data = data.unwrap_or_else(|| computer.home.join(".local/share"));
     let entry = data.join("applications/pulsar.desktop");
     let there = fs::symlink_metadata(&entry).is_ok();
     if there && !fs::read_to_string(&entry).is_ok_and(|text| text.lines().any(|line| line == OURS)) {
         computer.tell(format!("{} is not of pulsar, so it stays: the app menu gets no icon", entry.display()));
-        return Ok(());
+        return Ok(false);
     }
     // A quoted word of `Exec` takes a `\` before these, and the file reads each `\` once more.
     let mut program = String::new();
@@ -615,7 +616,7 @@ fn menu_entry(computer: &Computer) -> Result<()> {
         fs::create_dir_all(folder).map_err(|error| Fault::at(folder, error))?;
         files::write_whole(&file, text)?;
     }
-    Ok(())
+    Ok(true)
 }
 
 /// A star with its two beams.

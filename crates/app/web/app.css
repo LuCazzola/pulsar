@@ -21,6 +21,8 @@ nav.menu.open .later{display:block;flex-basis:100%;text-align:left;padding-inlin
   nav.menu button.later{display:block}
   nav.menu .wider{display:none}
   .board{width:100%;margin:0}
+  /* The frame is as wide as the menu and the cards: the logo starts where the words of the menu do. */
+  #app>.sky .top{max-width:1178px;margin:0;padding-inline:23px 24px}
 }
 
 /* Short things stand side by side where the screen has the width. */
@@ -41,6 +43,14 @@ article h3,.rows>li,.warning{overflow-wrap:anywhere}
 .act>.more:only-child{margin-left:auto}
 .single{justify-self:start;max-width:100%}
 .apart{border-top:1px solid var(--line);padding-top:12px}
+article section{display:grid;gap:8px;margin-top:4px}
+article section:empty{display:none}
+article h4{margin:0}
+.look{display:grid;gap:12px}
+.look .last{display:grid;gap:4px}
+.jobs{list-style:none;padding:0;display:grid;gap:8px}
+.jobs li{display:flex;gap:10px;align-items:center;justify-content:space-between}
+.jobs button{flex:none}
 .cmd{display:flex;gap:8px;align-items:center;background:var(--soft);border-radius:12px;padding:4px 4px 4px 12px}
 .cmd code{flex:1;overflow-wrap:anywhere;user-select:all}
 .cmd button{flex:none}
@@ -66,6 +76,8 @@ th,td{text-align:left;padding:6px 4px;border-bottom:1px solid var(--line);overfl
 /* A step of a link has a mark and a colour, and the one that waits for the person stands out. */
 .steps{list-style:none;padding:0;display:grid;gap:8px}
 .steps li{display:grid;gap:4px;padding:8px 10px;border-radius:12px}
+.steps li:has(.mark){grid-template-columns:auto minmax(0,1fr)}
+.steps li:has(.mark)>:not(.mark,strong){grid-column:2}
 .mark{font-weight:700;margin-right:6px}
 .done .mark{color:var(--good)}
 .failed .mark,.failed strong{color:var(--bad)}

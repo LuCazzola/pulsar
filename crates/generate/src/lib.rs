@@ -1,5 +1,6 @@
 //! Made-up input for the tests of other crates. One seed gives the same input on each computer, so that a failed input can be
 //! made again. Only tests depend on this crate.
+pub mod hostile;
 pub mod shell;
 
 /// Numbers that look random and are the same for one seed.

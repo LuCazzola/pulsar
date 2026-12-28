@@ -30,6 +30,7 @@ const ANSWERS = {
   '/link/where': {folder: `/home/${LONG}`, shown: `/home/${LONG}`, there: false, same: false},
   '/phones': {devices: [{name: LONG, ends: '2027-01-01', standing: 'signed-in', last: 'today'}], unnamed: null},
   '/phones/computers': {computers: [{name: LONG, seen: null}]},
+  '/phones/page': {set_up: true, secret: false, repos: [{repo: LONG, on: true}, {repo: 'demo', on: false}], name: LONG},
   '/places': {faults: [], damaged: [], work: null, list: [{name: LONG, kind: 'ssh', engine: 'podman', network: true, about: LONG,
     state: 'ready', why: null, login: null, used: 12, active: 1, tested: 'passed', verdict: [],
     limits: [{name: 'jobs', meaning: 'jobs at the same time', value: 1, missing: false},
@@ -39,7 +40,10 @@ const ANSWERS = {
   '/accounts': {repos: [{repo: LONG, word: 'Claude account', folder: `/home/${LONG}`, usual: true, logged_in: true, login_step: '',
     others: [`/home/${LONG}-two`], meaning: 'On a subscription it is no bill.', today_usd: 1,
     spending: {rows: [{name: LONG, today: '$1.00 (an estimate: 3 told no cost)', week: '$2.00'}], budget: 'The budget of a day is $5.00.', today_usd: 1, budget_usd: 5},
-    wait: {until: '27 December, 19:00', repos: [LONG]}}]},
+    wait: {until: '27 December, 19:00', repos: [LONG]}},
+    {repo: 'demo', word: 'Claude account', folder: '/home/a/.claude', usual: true, logged_in: false,
+      login_step: `Run in a terminal, and log in: CLAUDE_CONFIG_DIR=/home/${LONG} claude`, others: [], spending: {rows: [], budget: null}, wait: null}]},
+  '/repositories/look': {look: '1', repo: `acme/${LONG}`, commit: '0123456', branch: null, changes: ['model of the builder', 'time of the builder']},
   '/pulsar': {running: '9.9.9', installed: '9.9.7', again: `/home/${LONG}${LONG}/bin/pulsar update --back`, back: '9.9.8',
     account: `/home/${LONG}${LONG}${LONG}/.claude`,
     found: {there: '10.0.0', newer: '11.0.0', news: ['new since 10.0.0:', `- ${LONG.repeat(8)}`]},
@@ -50,6 +54,8 @@ const ANSWERS = {
 
 const SHOWN = `e => e.getBoundingClientRect().width && getComputedStyle(e).visibility !== 'hidden'`;
 const WIDE = width => `[...document.querySelectorAll('body *')].filter(e => { const r = e.getBoundingClientRect(); return r.width && (r.left < -0.5 || r.right > ${width}.5); }).map(e => e.outerHTML.slice(0, 120))`;
+// What the measures of the details use.
+const HELP = `const box = e => e.getBoundingClientRect(), all = of => [...document.querySelectorAll(of)].filter(${SHOWN});`;
 // The buttons of a group that do not stand on one line, are low, or cut their label.
 const ROWS = `[...document.querySelectorAll('.act')].filter(${SHOWN}).flatMap(group => {
   const parts = [...group.children].filter(${SHOWN});
@@ -96,24 +102,31 @@ window.call = async address => ({json: async () => JSON.parse(await window.get(a
     if (folder) await rm(folder, {recursive: true, force: true});
   });
 
+  // A screen of the menu with all that it holds: what is closed at first is open too.
+  async function screen(t, title) {
+    const page = await Page.open(chrome, `${site.address}/index.html`);
+    t.after(() => page.close());
+    await page.wait(`!!document.querySelector('.menu')`);
+    await page.js(`[...document.querySelectorAll('.menu button')].find(e => e.textContent === ${JSON.stringify(title)}).click()`);
+    await page.wait(`document.querySelector('.board > h2').textContent === ${JSON.stringify(title)}`);
+    await page.wait(`!document.querySelector('.board').textContent.includes('This takes a moment')`);
+    // What is closed at first is measured open too.
+    await page.js(`document.querySelectorAll('.board button[aria-expanded=false]').forEach(e => e.click()); document.querySelectorAll('.board details:not(.more)').forEach(e => e.open = true)`);
+    if (title === 'Repositories') {
+      const press = name => `[...document.querySelectorAll('.board button')].find(e => (e.getAttribute('aria-label') ?? e.textContent) === ${JSON.stringify(name)})`;
+      await page.wait(`!!${press(`Link it of ada/tool in /h/tool`)}`);
+      await page.js(`${press('From GitHub')}.click()`);
+      await page.wait(`!!${press('Pick of ada/site')}`);
+      await page.js(`${press('Pick of ada/site')}.click()`);
+      await page.wait(`!!${press('Clone and link of ada/site')}`);
+      await page.wait(`!!document.querySelector('.steps .mark') && !!document.querySelector('.board article')`);
+    }
+    return page;
+  }
+
   for (const title of TITLES) {
     it(`${title} at 320, 768 and 1440 pixels, by day and by night`, async t => {
-      const page = await Page.open(chrome, `${site.address}/index.html`);
-      t.after(() => page.close());
-      await page.wait(`!!document.querySelector('.menu')`);
-      await page.js(`[...document.querySelectorAll('.menu button')].find(e => e.textContent === ${JSON.stringify(title)}).click()`);
-      await page.wait(`document.querySelector('.board > h2').textContent === ${JSON.stringify(title)}`);
-      await page.wait(`!document.querySelector('.board').textContent.includes('This takes a moment')`);
-      // What is closed at first is measured open too.
-      await page.js(`document.querySelectorAll('.board button[aria-expanded=false]').forEach(e => e.click()); document.querySelectorAll('.board details:not(.more)').forEach(e => e.open = true)`);
-      if (title === 'Repositories') {
-        const press = name => `[...document.querySelectorAll('.board button')].find(e => (e.getAttribute('aria-label') ?? e.textContent) === ${JSON.stringify(name)})`;
-        await page.wait(`!!${press(`Link it of ada/tool in /h/tool`)}`);
-        await page.js(`${press('From GitHub')}.click()`);
-        await page.wait(`!!${press('Pick of ada/site')}`);
-        await page.js(`${press('Pick of ada/site')}.click()`);
-        await page.wait(`!!${press('Clone and link of ada/site')}`);
-      }
+      const page = await screen(t, title);
       for (const width of [320, 768, 1440]) {
         for (const scheme of ['light', 'dark']) {
           await page.call('Emulation.setDeviceMetricsOverride', {width, height: 900, deviceScaleFactor: 1, mobile: width < 700});
@@ -127,5 +140,97 @@ window.call = async address => ({json: async () => JSON.parse(await window.get(a
       }
       assert.deepEqual(page.errors, []);
     });
+  }
+
+  // The details of #533, each as a distance or a line. All that is off comes out at once, with the width.
+  const measure = async (t, title, code, widths = [320, 1440], first = '') => {
+    const page = await screen(t, title);
+    if (first) {
+      await page.js(first);
+      await page.wait(`[...document.querySelectorAll('.board article button')].some(e => e.textContent === 'Use these settings')`);
+    }
+    const off = [];
+    for (const width of widths) {
+      await page.call('Emulation.setDeviceMetricsOverride', {width, height: 900, deviceScaleFactor: 1, mobile: width < 700});
+      off.push(...(await page.js(`(() => { ${HELP} ${code} })()`)).map(said => `${said} at ${width}`));
+    }
+    assert.deepEqual(off, []);
+  };
+  const CHANGED = `[...document.querySelectorAll('.board article button')].find(e => e.textContent === 'Changed settings').click()`;
+
+  it('a mark of a step stands in front of its name, with the words below the name', t => measure(t, 'Repositories', `
+    if (all('.steps .mark').length !== 3) return ['the steps are not shown'];
+    return all('.mark').flatMap(mark => {
+      const name = mark.parentElement.querySelector('strong'), words = name.nextElementSibling;
+      const [m, n, w] = [mark, name, words].map(box), off = [];
+      if (Math.abs(m.top - n.top) > 4 || m.right > n.left + 0.5) off.push('the mark is not in front of ' + name.textContent);
+      if (w.top < n.bottom - 1 || Math.abs(w.left - n.left) > 1) off.push('the words are not below ' + name.textContent);
+      return off;
+    });`));
+
+  it('the changed settings keep their buttons apart, and the sentence near its button', t => measure(t, 'Repositories', `
+    const opens = all('.board article button').filter(e => e.textContent === 'Open');
+    const yes = all('.board article button').find(e => e.textContent === 'Use these settings');
+    const why = all('.board article p').find(e => e.textContent === 'Open 2 more first.');
+    const off = [];
+    if (opens.length !== 2 || !yes || !why) return ['the changed settings are not shown'];
+    if (box(opens[1]).top - box(opens[0]).bottom < 8) off.push('the two Open buttons touch');
+    const near = box(why).top - box(yes).bottom, far = box(yes).top - box(opens[1]).bottom;
+    if (near < 0 || near > 8 || far < near + 6) off.push('the sentence is ' + near + ' from its button, and the button ' + far + ' from the list');
+    return off;`, [320, 1440], CHANGED));
+
+  it('Stop stands at the right end of its job, apart from the text', t => measure(t, 'Places', `
+    const stops = all('.board li button').filter(e => e.textContent === 'Stop');
+    if (!stops.length) return ['no job can be stopped'];
+    return stops.flatMap(stop => {
+      const item = stop.closest('li'), range = document.createRange(), off = [];
+      range.setStart(item, 0);
+      range.setEndBefore(stop);
+      const b = box(stop);
+      if (Math.abs(box(item).right - b.right) > 1) off.push('Stop is not at the right end');
+      if ([...range.getClientRects()].some(r => r.right > b.left - 8 && r.bottom > b.top && r.top < b.bottom)) off.push('Stop touches the text');
+      return off;
+    });`));
+
+  it('the usage limit has its paragraphs apart, and its headings near their text', t => measure(t, 'Accounts', `
+    const off = [];
+    if (all('.board article h4').length !== 3) off.push('the headings are not shown');
+    for (const head of all('.board article h4')) {
+      const section = head.parentElement, over = section.previousElementSibling, next = head.nextElementSibling;
+      const above = box(head).top - box(over).bottom, below = box(next).top - box(head).bottom;
+      if (above > 16 || below > 10) off.push(head.textContent + ' has ' + above + ' above and ' + below + ' below');
+      if (head.textContent !== 'Usage limit') continue;
+      const parts = [...section.querySelectorAll(':scope > p')];
+      if (parts.length !== 3) off.push('the usage limit has ' + parts.length + ' paragraphs');
+      parts.slice(1).forEach((part, i) => { if (box(part).top - box(parts[i]).bottom < 6) off.push('paragraphs of the usage limit touch'); });
+    }
+    return off;`));
+
+  it('from 1000 pixels the logo lines up with the menu, and the version with the cards', t => measure(t, 'Repositories', `
+    const text = e => { const range = document.createRange(); range.selectNodeContents(e); return range.getBoundingClientRect(); };
+    const logo = box(document.querySelector('.sky img')).left, menu = text(document.querySelector('.menu button')).left;
+    const version = text(document.querySelector('.sky small')).right, cards = Math.max(...all('.board .cards > article').map(e => box(e).right));
+    const off = [];
+    if (Math.abs(logo - menu) > 1) off.push('the logo is at ' + logo + ' and the menu at ' + menu);
+    if (Math.abs(version - cards) > 1) off.push('the version ends at ' + version + ' and the cards at ' + cards);
+    return off;`, [1000, 1440]));
+
+  it('Needs you has one heading that says so', t => measure(t, 'Needs you', `
+    const heads = all('.board h2, .board h3').map(e => e.textContent).filter(words => words.startsWith('Needs you'));
+    return heads.length === 1 ? [] : ['the headings are ' + heads.join(', ')];`));
+
+  it('the command for a login stands in a box with Copy', t => measure(t, 'Accounts', `
+    const code = all('.board .cmd code').find(e => e.textContent.endsWith(' claude'));
+    return code && code.parentElement.querySelector('button').textContent === 'Copy' ? [] : ['no box with Copy holds the command'];`));
+
+  // Also for a screen that comes later: no button stands against another one.
+  for (const title of TITLES) {
+    it(`no two buttons of ${title} touch`, t => measure(t, title, `
+      const buttons = all('.board button, .board summary, .board a.btn').filter(e => !e.closest('details.more > div'));
+      return buttons.flatMap((one, i) => buttons.slice(i + 1).filter(two => {
+        const a = box(one), b = box(two);
+        return Math.max(a.left - b.right, b.left - a.right) < 4 && Math.max(a.top - b.bottom, b.top - a.bottom) < 4;
+      }).map(two => one.textContent + ' touches ' + two.textContent));`,
+    [320, 1440], title === 'Repositories' ? CHANGED : ''));
   }
 });

@@ -226,7 +226,8 @@ pub fn give_site(computer: &Computer, org: &str, wait: std::time::Duration, pers
 /// A new secret for the page, after a device was lost: no device and no request of the old one does anything here any more,
 /// nor on another computer once it has read the note. Returns the setup, whose devices all sign in again.
 pub fn new_secret(computer: &Computer, person: &Person) -> Result<Setup> {
-    let shown = Setup::read(computer)?.filter(|setup| !setup.repos().is_empty());
+    // With the last repository off the page, the devices stay signed in, so one of them can still be lost.
+    let shown = Setup::read(computer)?.filter(|setup| !setup.state_repo().is_empty());
     let Some(setup) = shown else { return fail("the control page is not set up here: run `pulsar page`") };
     let old = Secret::need(computer)?;
     let late = publish::change_secret(computer, &setup, &old, &Secret::new()?)?;

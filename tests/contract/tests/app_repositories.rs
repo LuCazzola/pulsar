@@ -1,14 +1,16 @@
 //! The screens Repositories and Link of the local app, from outside: a link up to the last gate, and each yes that must
 //! not count.
 use std::fs;
-use std::io::{Read, Write};
-use std::net::TcpStream;
+use std::io::{ErrorKind, Read, Write};
+use std::net::{Shutdown, TcpStream};
 use std::os::unix::fs::PermissionsExt;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use contract::world::BOB;
 use contract::{World, world};
+use generate::Seeded;
+use generate::hostile;
 
 use crate::kept_setup::{as_cloned_with, assert_git_rights, assert_rights, checkout_and_own, login_with_scopes, touch, with_umask};
 use regex::Regex;
@@ -16,11 +18,11 @@ use serde_json::Value;
 
 /// The app of a computer, with a session.
 pub(crate) struct App {
-    port: u16,
-    session: String,
+    pub(crate) port: u16,
+    pub(crate) session: String,
 }
 
-fn request(port: u16, method: &str, address: &str, headers: &str) -> String {
+pub(crate) fn request(port: u16, method: &str, address: &str, headers: &str) -> String {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("the app listens");
     stream.set_read_timeout(Some(Duration::from_secs(120))).expect("a time");
     write!(stream, "{method} {address} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{headers}\r\n").expect("the app takes it");
@@ -64,7 +66,7 @@ fn encoded(word: &str) -> String {
 }
 
 impl App {
-    fn ask(&self, method: &str, address: &str, words: &[(&str, &str)]) -> Value {
+    pub(crate) fn ask(&self, method: &str, address: &str, words: &[(&str, &str)]) -> Value {
         let mut headers = format!("X-Session: {}\r\n", self.session);
         for (name, word) in words {
             headers.push_str(&format!("X-{name}: {}\r\n", encoded(word)));
@@ -92,7 +94,7 @@ impl App {
     }
 
     /// Link the folder, say yes to each question, and give the kinds of the questions and the last progress.
-    fn link(&self, folder: &str) -> (Vec<String>, Value) {
+    pub(crate) fn link(&self, folder: &str) -> (Vec<String>, Value) {
         assert_eq!(self.post("/link/start", &[("folder", folder)]).get("fault"), None);
         let mut asked = Vec::new();
         loop {
@@ -293,6 +295,88 @@ fn pause_resume_and_taking_off_do_what_the_screen_showed() {
     assert_eq!(app.post("/repositories/remove", &[("repo", "demo"), ("seen", seen)]).get("fault"), None);
     assert!(!world.path("units/pulsar-demo-dream-team.timer").exists());
     assert_eq!(app.ask("GET", "/repositories/list", &[])["repos"], Value::Array(Vec::new()));
+}
+
+/// What the app says to these bytes, "" when it drops them. The writing side closes, so a request that is not whole ends.
+fn raw(port: u16, bytes: &[u8]) -> String {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("the app listens");
+    stream.set_read_timeout(Some(Duration::from_secs(20))).expect("a time");
+    // The app may drop a request before it has all of it.
+    let _ = stream.write_all(bytes);
+    let _ = stream.shutdown(Shutdown::Write);
+    let mut answer = Vec::new();
+    if let Err(error) = stream.read_to_end(&mut answer) {
+        assert!(!matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut), "no end of the answer to {bytes:?}");
+    }
+    String::from_utf8_lossy(&answer).into_owned()
+}
+
+/// The requests with words of their own: the method, the address, the header that holds them, "" for the body, good words, and
+/// the other headers that the request needs to reach their reader.
+const OWN: [(&str, &str, &str, &str, &str); 3] = [
+    ("POST", "/act", "X-Act", r#"{"act":"stop","job":"j0123abcd"}"#, ""),
+    ("POST", "/repositories/accept", "X-Look", "0123456789abcdef", "X-Branch: \r\n"),
+    ("POST", "/request?repo=demo", "", r#"{"v":1,"do":"pause","id":"0b5f3d9a-1111-2222-3333-444455556666"}"#, ""),
+];
+
+/// Generated requests, as `crates/generate` breaks a good one. Without the session, each gets the one refusal or nothing.
+#[test]
+fn a_broken_request_gets_the_one_refusal_and_the_app_goes_on() {
+    // With a linked repository: without one, `/request` ends before it reads its body.
+    let (_world, app) = linked();
+    let port = app.port;
+    let whole = |method: &str, address: &str, more: &str| format!("{method} {address} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{more}\r\n");
+    let refusal = raw(port, whole("GET", "/state", "X-Session: wrong\r\n").as_bytes());
+    assert!(refusal.starts_with("HTTP/1.1 404 ") && refusal.ends_with("\r\n\r\nNot found.\n"), "{refusal}");
+    let goods = |session: &str| {
+        let with = format!("X-Session: {session}\r\n");
+        [
+            whole("GET", "/state", &with),
+            whole("GET", "/places", &with),
+            whole("POST", "/session", "X-Code: 0123456789abcdef\r\n"),
+            whole("POST", "/act", &format!("{with}X-Act: %7B%22act%22%3A%22test%22%7D\r\n")),
+            whole("POST", "/repositories/accept", &format!("{with}X-Look: 1\r\nX-Branch: \r\n")),
+            whole("POST", "/request?repo=demo", &format!("{with}Content-Length: 2\r\n")) + "{}",
+        ]
+    };
+    // A request of `OWN` with a valid session, and these bytes as its words.
+    let with_words = |own: usize, given: &[u8]| {
+        let (method, address, header, _, more) = OWN[own];
+        let session = format!("X-Session: {}\r\n{more}", app.session);
+        if header.is_empty() {
+            let head = format!("{session}Content-Length: {}\r\n", given.len());
+            [whole(method, address, &head).into_bytes(), given.to_vec()].concat()
+        } else {
+            let value: String = given.iter().map(|byte| format!("%{byte:02X}")).collect();
+            whole(method, address, &format!("{session}{header}: {value}\r\n")).into_bytes()
+        }
+    };
+    // Unbroken, each gets past every refusal. Else the broken ones would try nothing.
+    for (own, (_, address, _, good, _)) in OWN.iter().enumerate() {
+        let answer = raw(port, &with_words(own, good.as_bytes()));
+        assert!(answer.starts_with("HTTP/1.1 200 "), "{address} with good words: {answer}");
+    }
+    let strange = goods("wrong");
+    let number = |name: &str| std::env::var(name).ok().map(|value| value.parse::<u64>().expect("a number"));
+    let (start, many) = (number("GENERATE_SEED").unwrap_or(1), 600);
+    for seed in start..start + many {
+        let mut seeded = Seeded::new(seed);
+        let good = seeded.below(strange.len());
+        let input = hostile::broken(&mut seeded, strange[good].as_bytes());
+        let answer = raw(port, &input);
+        let page = input.starts_with(b"GET / ") && answer.starts_with("HTTP/1.1 200 ");
+        let said = String::from_utf8_lossy(&input[..input.len().min(300)]).into_owned();
+        assert!(answer.is_empty() || answer == refusal || page, "seed {seed}: {said:?} got {answer}");
+        // With the session, a whole request reaches the reader of its words. So an empty answer is a fault, such as a panic.
+        let own = seed as usize % OWN.len();
+        let (_, address, _, good, _) = OWN[own];
+        let broken = hostile::broken(&mut seeded, good.as_bytes());
+        let broken = &broken[..broken.len().min(2_000)];
+        let answer = raw(port, &with_words(own, broken));
+        let said = String::from_utf8_lossy(broken).into_owned();
+        assert!(answer.starts_with("HTTP/1.1 "), "seed {seed}, {address} with {said:?}: no answer");
+    }
+    assert!(app.ask("GET", "/state", &[])["version"].is_string(), "the app is gone");
 }
 
 #[test]

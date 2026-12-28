@@ -468,6 +468,14 @@ fn asked_of_phones<'a>(method: &str, address: &str, asked: &'a Request) -> Optio
         ("POST", "/phones/form") => Phones::Form { name: name()? },
         ("POST", "/phones/add") => Phones::Add { name: name()?, token: asked.header("x-token")?, letters: asked.header("x-letters")? },
         ("POST", "/phones/lock-out") => Phones::LockOut { name: name()? },
+        ("GET", "/phones/page") => Phones::Page,
+        ("POST", "/phones/page/on") => Phones::PutOn {
+            repo: words(asked, "x-repo")?,
+            name: words(asked, "x-name").unwrap_or_default(),
+            create: words(asked, "x-create").unwrap_or_default(),
+            code: words(asked, "x-page-code").unwrap_or_default(),
+        },
+        ("POST", "/phones/page/off") => Phones::TakeOff { repo: words(asked, "x-repo")? },
         _ => return None,
     })
 }
