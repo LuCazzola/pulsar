@@ -702,8 +702,11 @@ function moreLocks() {
     assert.equal(await page.js(`document.querySelectorAll('.rest .row').length`), 0, 'a closed list has rows');
     await page.press('Merged (500)');
     await rows('Merged', 500);
-    for (const name of ['Tasks in progress (1)', 'Last requests (1)', 'Runs (1)']) await page.press(name);
-    for (const name of ['Tasks in progress', 'Last requests', 'Runs']) await rows(name, 1);
+    // The rows of a list move the lists below down: the next press waits for them.
+    for (const name of ['Tasks in progress', 'Last requests', 'Runs']) {
+      await page.press(`${name} (1)`);
+      await rows(name, 1);
+    }
     // A new state while the list is open: it stays open, with the focus, and its first row is the new one. A state holds 500 at most.
     const first = change => page.wait(`${list('Merged')}.querySelector('.row b')?.textContent === '${change}'`);
     await page.js(`${list('Merged')}.firstChild.focus()`);
@@ -725,6 +728,25 @@ function moreLocks() {
     await tab(page, 'report');
     await tab(page, 'work');
     assert.equal(await page.js(`document.querySelectorAll('.rest > details[open], .rest .row').length`), 0);
+    assert.deepEqual(page.errors, []);
+  });
+
+  it('a press waits until its button stands still, and names a button that never does', async t => {
+    const page = await signed(t);
+    // From the first look on, a button goes down one step at each frame. Its first step comes before a click can, so a click on the place of the first look misses.
+    const moving = (name, steps) => page.js(`{const b = document.createElement('button'), at = Element.prototype.getClientRects; let step = 0;
+      b.textContent = '${name}'; b.style.cssText = 'position: fixed; left: 0; top: 0; z-index: 9999';
+      const go = () => { b.style.top = 100 * (++step % 7) + 'px'; if (step < ${steps}) requestAnimationFrame(go); };
+      b.getClientRects = () => { const seen = at.call(b); if (!step) queueMicrotask(go); return seen; };
+      b.onclick = () => { window.pressed = '${name}'; }; document.body.append(b);}`);
+    await moving('Run away', 6);
+    await page.press('Run away');
+    await page.wait(`window.pressed === 'Run away'`);
+    await page.js(`document.querySelectorAll('body > button').forEach(b => b.remove())`);
+    await moving('Never still', Infinity);
+    page.patience = 1;
+    await assert.rejects(page.press('Never still'), /“Never still” never stood still/);
+    assert.equal(await page.js(`window.pressed`), 'Run away');
     assert.deepEqual(page.errors, []);
   });
 
