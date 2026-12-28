@@ -34,6 +34,7 @@ use crate::merge_ask::Asker;
 use crate::plain::{LINE, words_of};
 use crate::report::{Item, Moved, by_whom, items};
 use crate::times::{iso, iso_or_empty};
+use crate::week::{self, Week};
 
 const MERGED_SHOWN: usize = 20;
 const TASKS_SHOWN: usize = 100;
@@ -61,6 +62,9 @@ pub struct Known {
     /// What holds the first goal back, as GitHub says it.
     #[serde(default)]
     pub goal: Option<Goal>,
+    /// The last week of each goal. None where GitHub did not give it, or an older pulsar wrote.
+    #[serde(default)]
+    pub(crate) week: Option<Week>,
     /// The `Blocked by` lines that were read, so that the next look asks for the changed ones only.
     #[serde(default)]
     pub(crate) blocks: Blocks,
@@ -246,7 +250,7 @@ fn read(computer: &Computer, repo: &str, url: &str) -> Result<Known> {
     }
     trouble::note(computer, repo, "merge-question", &unsaid.join(" "), Some(1))?;
     open.asks.sort_by(|one, other| tables::text(one, "asked").cmp(tables::text(other, "asked")));
-    let closed: Vec<Pull> = gh.get("/pulls?state=closed&sort=updated&direction=desc&per_page=100")?;
+    let (closed, cut_short) = week::closed(&gh)?;
     let merged = merged(computer, &clone, &gh, &policy, &closed)?;
     let open_pulls = pulls.len();
     pulls.extend(closed);
@@ -279,13 +283,28 @@ fn read(computer: &Computer, repo: &str, url: &str) -> Result<Known> {
             one["way"] = json!(way);
         }
     }
+    let before = last_said(&computer.state.join("page").join(repo).join("github.json"));
+    let seen = week::Seen {
+        policy: &policy,
+        closed: &pulls[open_pulls..],
+        cut_short,
+        open: &open.issues,
+        asks: &open.asks,
+        milestones: &mut milestones,
+    };
+    // A week that cannot be counted holds back only itself, and what was counted before stays.
+    let (week, why) = match week::read(&gh, seen, before.week.as_ref()) {
+        Ok(week) => (Some(week), String::new()),
+        Err(fault) => (before.week.clone(), format!("Pulsar cannot count the last week. {}", fault.first_line())),
+    };
+    trouble::note(computer, repo, "week", &why, Some(1))?;
     let claims = claims(&clone);
     for task in &mut open.tasks {
         let goal = open.issues.iter().find(|issue| issue.number == task.number).and_then(|issue| issue.milestone.as_ref());
         task.branch = look.of_task(task.number, goal.map(|goal| goal.number), &ways);
         task.agents = claims.get(&task.number).cloned().unwrap_or_default();
     }
-    let mut blocks = last_said(&computer.state.join("page").join(repo).join("github.json")).blocks;
+    let mut blocks = before.blocks;
     let seen = Seen {
         computer,
         clone: &clone,
@@ -305,6 +324,7 @@ fn read(computer: &Computer, repo: &str, url: &str) -> Result<Known> {
     let goal = seen.goal(&mut blocks, asked_of)?;
     Ok(Known {
         goal,
+        week,
         blocks,
         asks: open.asks,
         milestones,

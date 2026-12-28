@@ -508,6 +508,9 @@ const NO_CASE: &[&str] = &[
     "requests/src/person.rs",
     "run/src/look.rs",
     "run/src/one.rs",
+    // Its own count of a run's time, for the program that replaces it. No session can write there. One that cannot be read counts
+    // as none: the run then goes by its time of day.
+    "run/src/restless.rs",
     "session/src/cut.rs",
     "session/src/reach.rs",
     "session/src/scratch.rs",

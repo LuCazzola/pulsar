@@ -57,6 +57,12 @@ const wayOf = (w, at) => some(w) ? {branch: str(w.branch, LONGEST_BRANCH), next:
 const work = (r, at) => some(r) ? {agent: str(r.agent), since: str(r.since), does: str(r.does), url: at(r.url), restless_until: str(r.restless_until),
   stops: typeof r.stops === 'string' ? r.stops : r.stopping === true ? 'session' : '', undo: typeof r.stops === 'string', branch: str(r.branch, LONGEST_BRANCH), run: str(r.run, 40), prefer: str(r.prefer, 300)} : null;
 
+// About when the open tasks of a goal end. Nothing for a finished one, or from an older pulsar.
+const endsOf = e => some(e) ? {waits: num(e.waits), few: e.few === true, low: num(e.low), high: num(e.high)} : null;
+// The last week of each goal. A cost that is not known is null, and never 0.
+const weekOf = (w, at) => some(w) ? {partial: w.partial === true, other: num(w.other_usd, null), other_partial: w.other_partial === true, goals: rows(w.goals, g => ({number: num(g.number), count: num(g.count), merged: rows(g.merged, p => ({number: num(p.number), url: at(p.url)})),
+  sent_back: num(g.sent_back), uncounted: num(g.uncounted), cost: num(g.cost_usd, null), cost_partial: g.cost_partial === true, questions: num(g.questions), waited: num(g.waited_hours)}))} : null;
+
 // `repo`: the project that the file stands under.
 export function read(raw, repo) {
   raw = obj(raw);
@@ -88,7 +94,8 @@ export function read(raw, repo) {
     }).filter(c => c.id),
     crew: rows(raw.crew, a => ({id: str(a.id), can: str(a.can), does: str(a.does)})).filter(a => a.id), removed: strs(raw.removed),
     milestones: rows(raw.milestones, m => ({number: num(m.number), short: str(m.short) || str(m.title), title: str(m.title), plain: str(m.plain),
-      done_when: strs(m.done_when), done: num(m.done), total: num(m.total), due: str(m.due, 10), rank: num(m.rank), url: at(m.url), way: wayOf(m.way, at)})),
+      done_when: strs(m.done_when), done: num(m.done), total: num(m.total), due: str(m.due, 10), rank: num(m.rank), url: at(m.url), way: wayOf(m.way, at), ends: endsOf(m.ends)})),
+    week: weekOf(raw.week, at),
     tasks: rows(raw.tasks, t => ({number: num(t.number), title: str(t.title), state: str(t.state), url: at(t.url), by: str(t.by, 90), mark: str(t.mark, 40), branch: str(t.branch, LONGEST_BRANCH)})),
     merged: rows(raw.merged, t => ({number: num(t.number), title: str(t.title), when: str(t.when), url: at(t.url),
       back: t.back && {shipped: t.back.shipped === true, conflict: t.back.conflict === true, later: rows(t.back.later, l => ({number: num(l.number), title: str(l.title)}))}})),
@@ -111,6 +118,16 @@ export function read(raw, repo) {
   };
 }
 
+// What GitHub knows of the week, with the costs of each computer added up: each one knows its own sessions only.
+function weeks(week, others) {
+  if (!week) return week;
+  const rest = others.filter(w => w), told = rest.filter(w => w.other !== null);
+  return {...week, other: told.length ? told.reduce((sum, w) => sum + w.other, 0) : null, other_partial: rest.some(w => w.other_partial), goals: week.goals.map(g => {
+    const all = others.map(w => w?.goals.find(x => x.number === g.number)).filter(x => x), known = all.filter(x => x.cost !== null);
+    return {...g, cost: known.length ? known.reduce((sum, x) => sum + x.cost, 0) : null, cost_partial: known.length > 0 && all.some(x => x.cost_partial)};
+  })};
+}
+
 // One view of the project from each of the person's computers. What GitHub knows comes from the newest one; what a computer does is its own, with its place `at`.
 export function join(parts, now = Date.now()) {
   // A time that is still to come is not true, so that state is the last one to believe.
@@ -124,7 +141,7 @@ export function join(parts, now = Date.now()) {
   // A pause or a limit is one computer's own: another one that goes on tells more.
   const mine = g => g && ['paused', 'limit'].includes(g.cause);
   const goal = mine(top.goal) ? newest.find(p => all.includes(p) && p.state.goal && !mine(p.state.goal))?.state.goal ?? top.goal : top.goal;
-  return {...top, goal, asks, at: newest[0].at, computers: all.map(p => ({at: p.at, name: p.state.computer || 'A computer', written: p.state.written, runner: p.state.runner, paused: p.state.paused, waits_until: p.state.waits_until, messages: p.state.messages, agents: p.state.agents, crew: p.state.crew, removed: p.state.removed})),
+  return {...top, goal, week: weeks(top.week, all.map(p => p.state.week)), asks, at: newest[0].at, computers: all.map(p => ({at: p.at, name: p.state.computer || 'A computer', written: p.state.written, runner: p.state.runner, paused: p.state.paused, waits_until: p.state.waits_until, messages: p.state.messages, agents: p.state.agents, crew: p.state.crew, removed: p.state.removed})),
     paused: all.every(p => p.state.paused), constellations: many('constellations'), troubles: many('troubles'), talks: many('talks'), results: many('results'), jobs: many('jobs'), places: many('places'),
     runs: many('runs').sort((a, b) => a.started < b.started ? 1 : -1),
     report: many('report').map(r => ({...r, items: r.items.filter(i => !seen.has(i.id) && seen.add(i.id)).map(i => ({...i, at: r.at}))}))};
@@ -301,6 +318,29 @@ export function preferred(prefer, milestones) {
   if (!prefer) return null;
   if (prefer.startsWith('*')) return prefer.slice(1);
   return milestones.find(m => m.title === prefer)?.number ?? null;
+}
+
+// --- About when a goal is done, and its last week, in words.
+const plural = (n, one, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
+export function doneBy(e) {
+  if (!e) return '';
+  const waits = e.waits ? `${plural(e.waits, 'task')} ${e.waits === 1 ? 'waits' : 'wait'} for you` : '';
+  const span = e.few ? 'Too little to say when it is done' : !e.low ? ''
+    : e.high <= 1 ? 'Done in about a day' : e.low === e.high ? `Done in about ${e.low} days` : `Done in ${e.low} to ${e.high} days`;
+  return [span, waits].filter(Boolean).join('. ');
+}
+// What the sessions cost that no open goal has, such as reviews and plans. Nothing when there was none.
+export function otherCost({other, other_partial: partial}) {
+  if (other === null) return partial ? 'The cost of other sessions, such as reviews and plans, is not known.' : '';
+  return `Other sessions, such as reviews and plans, cost ${partial ? 'at least ' : ''}$${other.toFixed(2)}${partial ? ', some told no cost' : ''}.`;
+}
+// One line each: what was merged, how often it was sent back, what it cost, and how long questions waited.
+export function weekly(g) {
+  const back = g.uncounted ? `Sent back ${plural(g.sent_back, 'time')}, with ${plural(g.uncounted, 'change')} not counted yet` : `Sent back ${plural(g.sent_back, 'time')}`;
+  const cost = g.cost === null ? 'Cost not known' : `${g.cost_partial ? 'At least' : 'Cost'} $${g.cost.toFixed(2)}${g.cost_partial ? ', some sessions told no cost' : ''}`;
+  const hours = g.waited < 1 ? 'under an hour' : g.waited < 48 ? plural(Math.round(g.waited), 'hour') : plural(Math.round(g.waited / 24), 'day');
+  return [g.count ? `${plural(g.count, 'change')} merged` : 'Nothing was merged', g.count > 0 && back, cost,
+    g.questions ? `${plural(g.questions, 'question')} waited ${hours} for you` : 'No question waited for you'].filter(Boolean);
 }
 
 // --- Times.

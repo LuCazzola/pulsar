@@ -289,3 +289,24 @@ fn work_that_was_sent_back_goes_to_review_again_with_a_new_commit_only() {
     let line = format!("#5     an agent's, review: none, checks: success, head {next}");
     assert!(said[1].contains(&line), "nobody would review it: {}", said[1]);
 }
+
+/// Covers: `board`
+#[test]
+fn a_planner_sees_the_board_and_a_builder_does_not() {
+    let stage = Stage::new(world!(&config()));
+    let open = stage.issue(5, bot(), &["ready-for-agent"]);
+    stage.world.github.answer("GET /repos/acme/demo/issues", 200, json!([open]));
+    stage.world.github.answer("GET /repos/acme/demo/milestones", 200, json!([]));
+    stage.world.github.answer("GET /repos/acme/demo/git/matching-refs/heads/agents/pulsar/", 200, json!([]));
+    stage.pulls(&[]);
+    let read = stage.session("planner", vec![does("pulsar board"), does("pulsar board --json")]);
+    assert!(read[0].contains("#5 [ready-for-agent]") && !read[0].contains("NOT COMPLETE"), "{}", read[0]);
+    assert!(read[1].contains("\"number\": 5"), "{}", read[1]);
+    // Nothing of this computer: no folder, and no name of the constellation that has the agents.
+    let folder = stage.world.path("").display().to_string();
+    for said in &read {
+        assert!(!said.contains(folder.trim_end_matches('/')) && !said.contains("night"), "{said}");
+    }
+    let refused = stage.session("builder", vec![does("pulsar board 2>&1 || true")]);
+    assert!(refused[0].contains("is for a person and for a planner session") && !refused[0].contains("#5 ["), "{}", refused[0]);
+}

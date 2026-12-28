@@ -138,6 +138,7 @@ A command for you is in the app, or stays in the terminal.
 | `pulsar issue` | Terminal only: GitHub shows the same in your browser. |
 | `pulsar issues` | Terminal only: GitHub shows the same in your browser. |
 | `pulsar pulls` | Terminal only: GitHub shows the same in your browser. |
+| `pulsar board` | Terminal only, for now: the app has no screen of the whole repository. |
 | `pulsar runs` | Terminal only: GitHub shows the same in your browser. |
 | `pulsar record` | Terminal only: for an agent session. |
 | `pulsar unblock` | Terminal only: pulsar runs it by itself. |
