@@ -19,11 +19,14 @@ const ANSWERS = {
   '/state': {version: '9.9.9'},
   '/start': {needs: [{repo: LONG, text: 'Which name?', next: 'https://github.com/acme/demo/issues/7'},
     {repo: LONG, text: 'Which port?', next: 'https://github.com/acme/demo/issues/8'},
-    {repo: LONG, text: 'pulsar paused it: a test', next: `pulsar resume ${LONG}`}, {repo: LONG, text: 'It stopped', next: `pulsar logs ${LONG}`}],
+    {repo: LONG, text: 'pulsar paused it: a test', next: `pulsar resume ${LONG}`, screens: ['Repositories']}, {repo: LONG, text: `${LONG} stopped: run pulsar page`, next: `pulsar logs ${LONG}`, squad: {id: LONG, name: LONG}, screens: ['Phones'], commands: []},
+    {repo: LONG, text: 'The token ends', next: 'pulsar status', squad: null, screens: [], commands: [`pulsar place login ${LONG}`]}],
   news: [{repo: LONG, text: 'A request was refused', news: 'refused', since: '2026-12-27T10:00:00Z'}],
   repos: [{name: LONG, on: 1, constellations: 2, at_work: ['builder'], paused: false, waits_until: null, faults: []}],
   repairs: [{repo: LONG, act: 'page-timer', words: 'run `pulsar page`'}], unread: []},
   '/repositories': [[`acme/${LONG}`, LONG]],
+  '/runs': {runs: [{started: '2026-12-27T10:00:00', outcome: 'preflight-failed', summary: `${LONG.repeat(8)}\nhttps://evil.example/${LONG.repeat(4)}`},
+    {started: null, outcome: 'success', summary: ''}]},
   '/repairs': {},
   '/board': {when: '2026-12-28T07:00:00Z', struggling: [`#5: sent back 3 times ${LONG.repeat(4)}. More hands: can help.`], repeating: [`3 times: ${LONG.repeat(4)} (${LONG})`],
     builders: [{squad: `${LONG}-squad`, agent: 'gardener'}],
@@ -192,7 +195,7 @@ window.call = async address => ({json: async () => JSON.parse(await window.get(a
     assert.ok(found.length >= await page.js(`C.length`), `the tree of names misses controls: ${at}`);
     assert.deepEqual(found.filter(one => !one.name), [], `with no name: ${at}`);
     // Buttons with one name must do one thing. These do: they copy that command, or lead to that place.
-    const names = found.filter(one => buttons.includes(one.kind) && !/^(Copy |Open the squads of |Open the screen Repositories$)/.test(one.name)).map(one => one.name);
+    const names = found.filter(one => buttons.includes(one.kind) && !/^(Copy |Open the squads of )/.test(one.name)).map(one => one.name);
     assert.deepEqual(names.filter((name, i) => names.indexOf(name) !== i), [], `two buttons with one name: ${at}`);
     assert.deepEqual(await page.js(`[...Map.groupBy(document.querySelectorAll('a[href]'), a => a.getAttribute('aria-label') ?? a.textContent)]
       .filter(([, links]) => new Set(links.map(a => a.href)).size > 1).map(([name]) => name)`), [], `two links with one name: ${at}`);
@@ -249,6 +252,22 @@ window.call = async address => ({json: async () => JSON.parse(await window.get(a
       assert.deepEqual(page.errors, []);
     });
   }
+
+  it('What happened of a stopped squad reads at 320 and 1440 pixels, by day and by night', async t => {
+    const page = await screen(t, 'Needs you');
+    await page.js(`[...document.querySelectorAll('.board button')].find(e => e.textContent === 'What happened').click()`);
+    await page.wait(`!!document.querySelector('.board pre')`);
+    for (const width of [320, 1440]) {
+      for (const scheme of ['light', 'dark']) {
+        await page.call('Emulation.setDeviceMetricsOverride', {width, height: 900, deviceScaleFactor: 1, mobile: width < 700});
+        await page.call('Emulation.setEmulatedMedia', {features: [{name: 'prefers-color-scheme', value: scheme}]});
+        assert.deepEqual(await page.js(WIDE(width)), [], `wider than the window at ${width}, ${scheme}`);
+        assert.deepEqual(await page.js(FAINT), [], `text that is hard to read at ${width}, ${scheme}`);
+      }
+    }
+    assert.equal(await page.js(`document.activeElement.textContent`), 'Back', 'the keyboard is not on Back');
+    assert.deepEqual(page.errors, []);
+  });
 
   // The details of #533, each as a distance or a line. All that is off comes out at once, with the width.
   const measure = async (t, title, code, widths = [320, 1440], first = '') => {

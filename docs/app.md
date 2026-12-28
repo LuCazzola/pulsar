@@ -14,7 +14,13 @@ The CI checks the keyboard of each screen in a Chrome, with a stand-in for the p
 
 ## Needs you
 
-The first screen shows what needs you now, in all linked repositories. All that is wrong with one repository is one row, and a question of an agent is a row of its own. Below it stand the news, which you close, and what works. A repair that pulsar can do alone is a button. What GitHub said last is there at once, and new answers follow. The look for repairs only asks: it syncs nothing and tries no right of a token. When the app has stopped, each screen says to open it again. Places says it at the next act there.
+The first screen shows what needs you now, in all linked repositories. All that is wrong with one repository is one row, and a question of an agent is a row of its own.
+
+- **A squad that stopped** has "What happened". It shows the last 5 runs of the squad: when, how each ended, and its whole summary. "Back" brings you to the rows.
+- **A command that a row names** has a button to its screen, when the app can do it: [each command](#each-command). The button only opens the screen.
+- **A command of the terminal** can stand under "In a terminal:", with "Copy". Only these do: `pulsar place login`, `pulsar page --code` and `pulsar sync`. A note of pulsar can quote a title that an agent wrote, so each other command stays in its sentence. The summary of a run and the title of a question give no "Copy" at all.
+
+ Below it stand the news, which you close, and what works. A repair that pulsar can do alone is a button. What GitHub said last is there at once, and new answers follow. The look for repairs only asks: it syncs nothing and tries no right of a token. When the app has stopped, each screen says to open it again. Places says it at the next act there.
 
 ## Squads
 
@@ -128,9 +134,9 @@ A command for you is in the app, or stays in the terminal.
 | `pulsar run` | In the app: the place Squads. |
 | `pulsar restless` | In the app: the place Squads. Under "Restless", also one task alone and a squad that stays. "Put a team together" is below the squads. |
 | `pulsar review` | Terminal only: you start it to check one pull request. |
-| `pulsar open` | It opens the app. |
+| `pulsar open` | It opens the app. Needs you is its first screen. |
 | `pulsar list` | In the app: the place Squads. |
-| `pulsar logs` | Terminal only: the report under Squads says what each run did. |
+| `pulsar logs` | In the app: the place Needs you, under "What happened" at a squad that stopped. The report under Squads says what each run did. |
 | `pulsar status` | In the app: the place Needs you. The settings in use stay in the terminal: they are for a person who changes the files that they name. |
 | `pulsar pause` | In the app: the places Squads and Repositories. |
 | `pulsar resume` | In the app: the places Squads and Repositories. They do not end the wait for a usage limit: the place Accounts does. |
@@ -164,7 +170,7 @@ A command for you is in the app, or stays in the terminal.
 | `pulsar board` | The place [Board](#board). |
 | `pulsar handover` | The place [Board](#board): "Hand over" at a task that a squad holds. |
 | `pulsar supervisor` | Repositories: the switch "Supervisor" of a repository starts it for 4, 8, 12 or 24 hours, and ends it. |
-| `pulsar supervise` | A supervisor session uses it. A person does not. Its teams stop as each run does. |
+| `pulsar supervise` | Terminal only: a supervisor session uses it, and a person does not. Its teams stop as each run does. |
 | `pulsar runs` | Terminal only: GitHub shows the same in your browser. |
 | `pulsar record` | Terminal only: for an agent session. |
 | `pulsar unblock` | Terminal only: pulsar runs it by itself. |
