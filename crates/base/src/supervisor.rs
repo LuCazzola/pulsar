@@ -113,8 +113,7 @@ impl Watch {
 
 /// The most signs of an advice, which can hold a change as a text.
 pub const ADVICE: usize = 2000;
-/// The most signs of a message of the person, and of the reply to it.
-pub const MESSAGE: usize = 1000;
+/// The most signs of a reply to a message of the person.
 pub const REPLY: usize = 600;
 /// How many advices and messages are kept: the last ones.
 const KEPT: usize = 200;

@@ -46,6 +46,8 @@ fn each_kind() -> Vec<(&'static str, Value)> {
         ("messages", json!({"on": true, "quiet": "22:00-07:00"})),
         ("news-close", json!({"news": "settings-taken", "since": "2026-12-01T00:00:00Z"})),
         ("take-back", json!({"number": 30, "reason": "words-of-a-thief"})),
+        ("write-to-watch", json!({"text": "words-of-a-thief"})),
+        ("advice-back", json!({"number": 5, "head": "a".repeat(40)})),
         ("another", json!({"constellation": "nightly", "until": hours(8.0), "prefer": null, "after": "2026-12-01T00:00:00Z"})),
         ("copy-stop", json!({"constellation": "nightly", "started": "2026-12-01T00:00:00Z", "undo": false})),
     ]
@@ -77,7 +79,9 @@ fn forged(place: &str, id: &str, text: &str) -> Vec<u8> {
 /// GitHub.
 fn all(page: &Page) -> Vec<(String, String)> {
     let mut found = Vec::new();
-    for name in ["config", "units", "state/paused", "state/routines", "state/stop", "state/jobs", "state/page/demo/talks"] {
+    for name in
+        ["config", "units", "state/paused", "state/routines", "state/stop", "state/jobs", "state/page/demo/talks", "state/supervisor"]
+    {
         let mut left = vec![page.world.path(name)];
         while let Some(path) = left.pop() {
             if path.is_dir() {
