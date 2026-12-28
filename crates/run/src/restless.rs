@@ -79,9 +79,7 @@ pub fn refusal(computer: &Computer, repo: &str, constellation: &str, team: &[Str
     } else {
         let members = copies::team_as_asked(computer, repo, team)?;
         let mut known = members.clone();
-        known.0.insert("agents".into(), team.into());
-        known.0.remove("constellation");
-        known.0.insert("constellation".into(), "team".into());
+        known.0.insert("agents".into(), team.into()); // those of the team have no routine yet
         (members, known)
     };
     let problems = preflight::problems(computer, &known);

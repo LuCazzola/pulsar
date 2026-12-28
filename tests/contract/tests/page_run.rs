@@ -145,7 +145,7 @@ fn a_team_stands_on_the_page_with_its_task_and_stop_and_leaves_a_line_with_the_c
     let page = stage.world.with_page();
     let world = page.world;
     let command = format!("until [ -e '{}' ]; do sleep 0.05; done", world.path("go").display());
-    world.plays("builder", json!([{"report": "nothing to do", "calls": [{"tool": "Bash", "input": {"command": command}}]}]));
+    world.plays("builder-b", json!([{"report": "nothing to do", "calls": [{"tool": "Bash", "input": {"command": command}}]}]));
     let mut run = world.start(&["restless", "--team", "builder", "--task", "5", "--hours", "1"]);
     run.until("the session", || (!world.sessions().is_empty()).then_some(()));
     assert_eq!(page.publish().code, Some(0));
@@ -167,4 +167,36 @@ fn a_team_stands_on_the_page_with_its_task_and_stop_and_leaves_a_line_with_the_c
     let last = state["runs"].as_array().expect("runs").iter().filter(|run| run["constellation"] == "team-b");
     let lines: Vec<&str> = last.filter_map(|run| run["line"].as_str()).collect();
     assert!(lines.iter().any(|line| line.contains("task #5") && line.contains("It cost $")), "{lines:#?}");
+}
+
+/// Covers: `restless`
+#[test]
+fn the_limit_of_copies_holds_a_second_team_back() {
+    let mut stage = repository(world!(&config()));
+    let issue = stage.issue(5, bot(), &["ready-for-agent"]);
+    let page = stage.world.with_page();
+    let world = page.world;
+    assert_eq!(page.publish().code, Some(0)); // the computer writes its repository first
+    let command = format!("until [ -e '{}' ]; do sleep 0.05; done", world.path("go").display());
+    world.plays("builder-b", json!([{"report": "nothing to do", "calls": [{"tool": "Bash", "input": {"command": command}}]}]));
+    let mut run = world.start(&["restless", "--team", "builder", "--task", "5", "--hours", "1"]);
+    run.until("the session", || (!world.sessions().is_empty()).then_some(()));
+    // At the top of the file of the person, before its tables.
+    let settings = std::fs::read_to_string(world.path("config/demo.toml")).unwrap_or_default();
+    world.write("config/demo.toml", &format!("copies = 1\n{settings}"));
+    let id = page.asks("team", team(json!(["reviewer"]), 5));
+    world.wait_for("the answer", || {
+        page.look();
+        page.publish();
+        page.result(&id).is_some()
+    });
+    let said = page.result(&id).expect("a result");
+    assert!(!said.0 && said.1.contains("teams run at once at most"), "{said:?}");
+    assert!(starts(world).is_empty(), "{:#?}", starts(world));
+    // The task is closed, so the run of the team ends.
+    let mut closed = issue;
+    closed["state"] = "closed".into();
+    world.github.answer("GET /repos/acme/demo/issues/5", 200, closed);
+    world.write("go", "");
+    assert_eq!(run.end().code, Some(0));
 }
