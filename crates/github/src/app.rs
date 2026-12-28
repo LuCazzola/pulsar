@@ -27,10 +27,12 @@ pub enum Role {
     Plan,
     Research,
     Challenge,
+    /// The one session that watches the others. What it wants done is a request to the runner.
+    Supervise,
 }
 
 impl Role {
-    pub const ALL: [Role; 5] = [Role::Code, Role::Review, Role::Plan, Role::Research, Role::Challenge];
+    pub const ALL: [Role; 6] = [Role::Code, Role::Review, Role::Plan, Role::Research, Role::Challenge, Role::Supervise];
 
     /// As in `can = "<name>"` of an agent's file.
     pub fn name(self) -> &'static str {
@@ -40,6 +42,7 @@ impl Role {
             Role::Plan => "plan",
             Role::Research => "research",
             Role::Challenge => "challenge",
+            Role::Supervise => "supervise",
         }
     }
 
@@ -52,7 +55,7 @@ impl Role {
     /// A pull request is read-only too: GitHub lets who may write one merge a base into its branch, and that writes code.
     /// With no write of a status, no review passes but through the runner.
     fn permissions(self) -> Value {
-        let issues = if self == Role::Challenge { "read" } else { "write" };
+        let issues = if matches!(self, Role::Challenge | Role::Supervise) { "read" } else { "write" };
         json!({"contents": "read", "issues": issues, "pull_requests": "read", "statuses": "read", "checks": "read", "actions": "read"})
     }
 }
@@ -318,7 +321,7 @@ mod tests {
             let may = role.permissions();
             let writes: Vec<&String> =
                 may.as_object().expect("a table").iter().filter(|(_, right)| *right != "read").map(|(name, _)| name).collect();
-            assert_eq!(writes, if role == Role::Challenge { vec![] } else { vec!["issues"] }, "{role:?}");
+            assert_eq!(writes, if matches!(role, Role::Challenge | Role::Supervise) { vec![] } else { vec!["issues"] }, "{role:?}");
         }
     }
 }

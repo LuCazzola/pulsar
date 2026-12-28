@@ -1401,6 +1401,32 @@ fn nothing_goes_to_github_in_a_pause_but_a_review_that_a_person_started() {
     [verdict(&good, true), comment(9), json!({"do": "held"})].iter().for_each(|request| reviewer.refused(request, "is paused"));
 }
 
+/// Also those that each other role may ask. Its own acts get a list of their own, and what is not in it stays refused.
+#[test]
+fn a_supervisor_asks_for_nothing_that_another_role_has() {
+    let stage = Stage::new();
+    let work = stage.finished(9);
+    stage.pulls(&[&work]);
+    stage.issue(5, bot(), &["bug", "ready-for-agent"]);
+    let supervisor = stage.session("overseer", "supervise");
+    let asked = [
+        json!({"do": "held"}),
+        json!({"do": "goes"}),
+        json!({"do": "jobs", "act": "list"}),
+        json!({"do": "log", "run": 1}),
+        json!({"do": "take", "what": "issue-5"}),
+        json!({"do": "comment", "number": 5, "body": "**overseer** · night 1 · now\n\nx"}),
+        json!({"do": "challenge", "number": 5, "body": "- With seed 2 it gives 0.61"}),
+        json!({"do": "drop", "branch": work.branch}),
+        json!({"do": "merge", "number": 9}),
+        verdict(&work, true),
+    ];
+    for request in &asked {
+        supervisor.refused(request, "a supervisor session does not do this");
+    }
+    assert!(stage.sent("POST", "").is_empty() && stage.sent("PUT", "").is_empty() && stage.sent("PATCH", "").is_empty());
+}
+
 #[test]
 fn the_one_who_challenges_writes_points_once_and_nothing_else() {
     let stage = Stage::new();
