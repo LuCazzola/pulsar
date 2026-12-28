@@ -31,6 +31,7 @@ impl Desk<'_> {
         if self.can != Role::Review {
             let (files, what) = what.strip_prefix(FILES).map_or((false, what), |rest| (true, rest));
             let Some(issue) = number(what) else { return Ok(String::new()) };
+            self.in_run(Some(issue))?; // first, so that the refusal says which task the run is for
             // Its branch holds nobody's work any more: no lock, and no task of this session.
             if files && now.is_over(&self.mine, issue)? {
                 return Ok(String::new());
@@ -79,6 +80,9 @@ impl Desk<'_> {
         let Request::Push { branch, sha, was, new, force, dry } = request else { return fail("this is no push") };
         self.is_for(&[Role::Code, Role::Research])?;
         self.own_branch(now, branch)?;
+        if !*dry {
+            self.in_run(issue_of(branch)?)?;
+        }
         let commits = Commits::with(now.hands.tray()?, &now.clone)?;
         let sha = if sha.is_empty() && *dry { commits.tip(&now.clone.default) } else { sha.clone() };
         if !is_whole(&sha) || !was.is_empty() && !is_whole(was) {
@@ -166,6 +170,7 @@ impl Desk<'_> {
     pub(crate) fn pull(&mut self, now: &Now, branch: &str, title: &str, body: &str) -> Result<String> {
         self.is_for(&[Role::Code])?;
         self.own_branch(now, branch)?;
+        self.in_run(issue_of(branch)?)?;
         let (title, body) = (one_spaced(title), body.trim());
         let target = now.target_of(issue_of(branch)?)?;
         let sha = now.tip(branch);
@@ -230,6 +235,7 @@ impl Desk<'_> {
         if !pattern(&format!("^{PREFIX}{word}/{word}$")).is_match(branch) || branch.ends_with('\n') || now.is_shut(branch) {
             return fail(format!("only a work branch, `{PREFIX}<agent>/<name>`, can be deleted"));
         }
+        self.in_run(issue_of(branch)?)?;
         let sha = now.tip(branch);
         if sha.is_empty() {
             return Ok(format!("{branch} is not on GitHub"));

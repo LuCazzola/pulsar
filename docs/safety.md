@@ -92,6 +92,8 @@ A session and the setup command get none of your tokens, and no variable that le
 
 **Copies.** Only a person starts a second copy of a constellation: the guard refuses `pulsar restless` in a session. The most that run at once stands in the person's own file, which no repository and no session writes. A copy gets no right that its original has not, and `[budget]`, a pause and `free_gb` hold for all of them together.
 
+**A run for one task.** The limit of `restless --task` is the runner's: it refuses each request to it about another task, whatever the prompt or a text of the task says. A session's own token can still write labels and comments on other issues, as in each run.
+
 ## Strangers wait
 
 Anyone can open an issue, comment, or send a pull request from a fork on a public repo. Pulsar asks GitHub who wrote each text, and never trusts what the text says.

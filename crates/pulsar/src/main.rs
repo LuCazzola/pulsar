@@ -86,6 +86,9 @@ enum Command {
         /// for in place of the ranking
         #[arg(long, value_name = "MILESTONE", allow_hyphen_values = true)]
         prefer: Vec<String>,
+        /// One task alone, by the number of its issue: the run takes no other, and ends with it
+        #[arg(long, value_name = "NUMBER", conflicts_with_all = ["prefer", "goal"])]
+        task: Option<u64>,
         /// The control page sets this: an end by a time of day, in place of `--hours`
         #[arg(long, hide = true, default_value = "", conflicts_with = "hours")]
         ends: String,
@@ -461,10 +464,10 @@ fn run(computer: &Arc<Computer>, command: Command) -> Result<ExitCode> {
         Command::Doctor { path, plugin, repair } => doctor::doctor(computer, &path, plugin.as_deref(), repair)?.ends(),
         Command::Sync { path } => sync::in_checkout(computer, &path)?.ends(),
         Command::Run { id } => passes::run(computer, &id)?.ends(),
-        Command::Restless { constellation, hours, another, repo, goal, prefer, ends, until, cycle } => {
+        Command::Restless { constellation, hours, another, repo, goal, prefer, task, ends, until, cycle } => {
             let repo = routines::named_or_here(computer, &repo)?;
             let going_on = (!until.is_empty()).then_some(GoingOn { until, passes: cycle });
-            restless::restless(computer, &Asked { repo, constellation, hours, ends, goal, prefer, going_on, another })?.ends()
+            restless::restless(computer, &Asked { repo, constellation, hours, ends, goal, prefer, task, going_on, another })?.ends()
         }
         Command::Review { pr, repo } => review::review(computer, &routines::named_or_here(computer, &repo)?, pr)?.ends(),
         Command::List => show::list(computer)?.ends(),
