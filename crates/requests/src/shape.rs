@@ -177,6 +177,16 @@ requests! {
     "set" => Set { constellation: Name = name, setting[agent key value]: Setting = setting };
     "run-once" => RunOnce { constellation: Name = name };
     "restless" => Restless { constellation: Name = name, until: Timestamp = moment, prefer: Prefer = prefer };
+    /// As `restless`, and it waits where another run ends for lack of work.
+    "restless-stay" => RestlessStay { constellation: Name = name, until: Timestamp = moment, prefer: Prefer = prefer };
+    /// One squad for one task alone.
+    "restless-task" => RestlessTask { constellation: Name = name, task: Number = number, until: Timestamp = moment };
+    /// A team of single agents of this repository, in this order, for one task.
+    "team" => Team {
+        agents: Vec<Name> = |value| agents(value).filter(|agents| !agents.is_empty()),
+        task: Number = number,
+        until: Timestamp = moment,
+    };
     "stop" => Stop { constellation: Name = name };
     "stop-round" => StopRound { constellation: Name = name };
     "stop-undo" => StopUndo { constellation: Name = name };
@@ -216,6 +226,8 @@ requests! {
     "news-close" => NewsClose { news: Name = name, since: String = matching(&SINCE) };
     /// Undo one merged change of the agents, and open its task again with the reason.
     "take-back" => TakeBack { number: Number = number, reason: Words = words(1, 2000) };
+    /// Take back one line of the list: a text of `pulsar tell`, or an order of two tasks.
+    "line-back" => LineBack { line: String = matching(&LINE_ID) };
     /// A message to the supervisor, while one is on. It switches nothing.
     "write-to-watch" => WriteToWatch { text: Words = words(1, 1000) };
     /// `started` is that of the time which the person saw. There is no request that switches a supervisor on.
@@ -392,6 +404,7 @@ fn second(value: &Value) -> Option<Option<f64>> {
 }
 
 // `$` of a pattern is the end of the text here, and not also the place before a last new line.
+static LINE_ID: LazyLock<Regex> = LazyLock::new(|| pattern("^(t[1-9][0-9]{0,8}|o[1-9][0-9]{0,8}-[1-9][0-9]{0,8})$"));
 static JOB: LazyLock<Regex> = LazyLock::new(|| pattern("^j[0-9a-f]{8}$"));
 static SINCE: LazyLock<Regex> = LazyLock::new(|| pattern("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"));
 static HEAD: LazyLock<Regex> = LazyLock::new(|| pattern("^[0-9a-f]{40,64}$"));

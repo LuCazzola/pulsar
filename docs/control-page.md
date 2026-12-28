@@ -118,7 +118,7 @@ In a terminal, `pulsar status` prints the same for each goal, and `pulsar milest
 
 - Under a question, "The supervisor advises" says what [the supervisor](supervisor.md) found and what it would choose. The choices stay yours. "Take it back" removes the advice from the page and deletes its comment on GitHub.
 - While a supervisor is on, you can write to it under "Constellations". It reads a message within 2 minutes, and its reply shows there. With none on, the page says so and takes no message.
-- Under "Constellations", each computer that has had a [supervisor](supervisor.md) on has a row for it. While it is on, the row says until when, and "Turn off" ends it. The page cannot switch it on: you do that at that computer, in the [local app](app.md#repositories) or with `pulsar supervisor on`.
+- Under "Constellations", each computer has a row for its [supervisor](supervisor.md). While it is on, the row says until when, and "Turn off" ends it. The page cannot switch it on: you do that at that computer, in the [local app](app.md#repositories) or with `pulsar supervisor on`.
 - "Turn off" goes to the one computer of its row. It names the time that you saw, so a late or doubled request never ends one that you switched on since. A computer with an older pulsar sends no row.
 
 ## A card of a constellation
@@ -153,6 +153,10 @@ The page never merges. "OK" opens the pull request on GitHub, in a new tab, and 
 | You change a setting | The request waits 5 seconds for "Undo". If you leave the page, it goes out at once. |
 | You tap the switch of a constellation | With a timer, on means that it runs at its times. By hand, on starts a run now, and the switch goes off when the run has ended. Off ends the run after its present session, and also stops a timer. |
 | A switch is in the middle | Your computer does not have the request yet. A ring turns, and the card says "Turning on" or "Turning off". After a minute it says when your computer was last seen. A tap takes the request back. The Restless switch does the same. |
+| You start "Restless" with one task | "What it works on" has the open tasks that a squad can take. The squad takes that task alone, and ends with it (`pulsar restless --task`). |
+| You tick "Stay until the time is over" | The squad waits where it would end for lack of work, and the card says for what (`--stay`). |
+| You tap "Put a team together" | You tick agents of this project, choose one task and an end. The page says when the team has no reviewer. The team has its own card with its task, end and stop, and goes away with its run. Its last line with the cost is under "Runs" (`--team`). |
+| Your computer refuses one of these | The page says why, and nothing starts: a task that is closed, a stranger's, held by another squad or waiting for you, an agent that is not there, a pause, a spent budget or a usage limit. With an older Pulsar on the computer the page offers none of the three, and says to update. |
 | You tap plus or minus at "Copies at work" | Plus starts one more copy, with the end and the priority of the first. A run with no end gives it tomorrow at 08:00. Minus stops the newest copy after its session. At the limit the card says why plus is off, and the page cannot change the limit (`copies` in `~/.config/pulsar/<repo>.toml`). With an older Pulsar on the computer it names the update. |
 | A constellation has copies | They share its card, each with its letter, end, priority, task and stop. A stop names the run by its start, so a late one never stops a later copy with the same letter. A copy that ended leaves the card, and its runs stay in the report under its letter. |
 | You make, change or remove a constellation | It holds for one computer, in `~/.config/pulsar/<repo>.toml`. No file of the repository changes. One that runs must stop first. |
@@ -173,6 +177,9 @@ The page never merges. "OK" opens the pull request on GitHub, in a new tab, and 
 | You tap "Take it back" at a merged change of the report | The page says what follows and asks for your reason. The second tap sends it. The task opens again with your reason, and waits. At the next pass the runner opens a pull request that undoes that one change, for the usual review. |
 | Later work stands on the change | The page lists it before the second tap. No pull request opens: a builder undoes the change by hand. So it is too when the reviewer sends the undoing one back. |
 | The change is in your main branch | Pulsar never changes it there. A link leads to GitHub. The computer refuses a request for it, whatever the page showed. |
+| You open "Told to the squads" under "Work" | One list of your `pulsar tell` lines and your `pulsar order` orders that hold: who gave each, when, for which squad or task, and its text. A line that a session has already says so, and names the changes of that task that were merged since. What ended in the last 7 days stands below, with its end. Older lines are gone. |
+| A computer cannot read its file of `pulsar tell` lines | It sends no list, and never an empty one. A note on top names the file and the error. The rest of the page works as before. |
+| You tap "Take it back" there | A second tap sends it. Your computer does what `pulsar told --back` or `pulsar order --undo` does, with the same words. A line that ended meanwhile is not taken back, and the page says why. No code is undone: "Take it back" at a merged change does that. |
 | You ask about a result | The next planner session answers, on GitHub and in the report. For a video, the question keeps the moment. |
 | A result has a picture or a video | It loads when it comes into view. Videos have no sound, and do not start alone if your device asks for less motion. |
 | The computer is off | The request waits on GitHub for 24 hours, and runs when the computer is back. After 3 minutes the page says that nobody answered. |

@@ -320,6 +320,11 @@ pub fn run_line(run: &Table, most: usize) -> String {
         }
         return line_of(summary.lines().find_map(|line| line.strip_prefix("budget: ")).unwrap_or(summary), most);
     }
+    // A record with no pass, such as the last line of a run for one task, says what it has to say itself.
+    let summary = tables::text(run, "summary");
+    if sessions.is_empty() && !run.contains_key("run") && !summary.is_empty() {
+        return line_of(summary, most);
+    }
     let worked = |line: &&str| !line.is_empty() && !line.to_lowercase().starts_with("nothing to do");
     let last = sessions.iter().rev().map(|one| tables::text(one, "line")).find(worked);
     last.map_or_else(|| "Nothing to do.".into(), |line| line_of(line, LINE))
@@ -336,6 +341,7 @@ mod tests {
         let worked = json!([session("max", "success", "Did **it**"), session("ada", "success", "Nothing to do now")]);
         assert_eq!(line(json!({"outcome": "success", "sessions": worked})), "Did it");
         assert_eq!(line(json!({"outcome": "success", "sessions": []})), "Nothing to do.");
+        assert_eq!(line(json!({"outcome": "success", "summary": "It cost $1", "sessions": []})), "It cost $1");
         let bad = json!([session("max", "busy", ""), session("ada", "timeout", "")]);
         assert_eq!(line(json!({"outcome": "error", "summary": "x", "sessions": bad})), "ada: timeout");
         assert_eq!(line(json!({"outcome": "budget", "summary": "a\nbudget: 5 dollars are spent", "sessions": []})), "5 dollars are spent");
