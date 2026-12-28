@@ -16,11 +16,14 @@ const REPO = {repo: LONG, paused: false, reason: '', waits: true, squads: [LONG]
 const ANSWERS = {
   '/state': {version: '9.9.9'},
   '/start': {needs: [{repo: LONG, text: 'Which name?', next: 'https://github.com/acme/demo/issues/7'},
-    {repo: LONG, text: 'pulsar paused it: a test', next: `pulsar resume ${LONG}`}, {repo: LONG, text: 'It stopped', next: `pulsar logs ${LONG}`}],
+    {repo: LONG, text: 'pulsar paused it: a test', next: `pulsar resume ${LONG}`}, {repo: LONG, text: `${LONG} stopped: run pulsar page`, next: `pulsar logs ${LONG}`, squad: {id: LONG, name: LONG}, screens: ['Phones'], commands: []},
+    {repo: LONG, text: 'The token ends', next: 'pulsar status', squad: null, screens: [], commands: [`pulsar place login ${LONG}`]}],
   news: [{repo: LONG, text: 'A request was refused', news: 'refused', since: '2026-12-27T10:00:00Z'}],
   repos: [{name: LONG, on: 1, constellations: 2, at_work: ['builder'], paused: false, waits_until: null, faults: []}],
   repairs: [{repo: LONG, act: 'page-timer', words: 'run `pulsar page`'}], unread: []},
   '/repositories': [[`acme/${LONG}`, LONG]],
+  '/runs': {runs: [{started: '2026-12-27T10:00:00', outcome: 'preflight-failed', summary: `${LONG.repeat(8)}\nhttps://evil.example/${LONG.repeat(4)}`},
+    {started: null, outcome: 'success', summary: ''}]},
   '/board': {when: '2026-12-28T07:00:00Z', struggling: [`#5: sent back 3 times ${LONG.repeat(4)}. More hands: can help.`], repeating: [`3 times: ${LONG.repeat(4)} (${LONG})`],
     builders: [{squad: `${LONG}-squad`, agent: 'gardener'}],
     board: {missing: [`GitHub did not answer: ${LONG.repeat(3)}.`], unseen: [LONG.repeat(3)], left_out: [9], agents: [{name: LONG, squads: [LONG], tasks: [5], changes: [8]}],
@@ -148,6 +151,22 @@ window.call = async address => ({json: async () => JSON.parse(await window.get(a
       assert.deepEqual(page.errors, []);
     });
   }
+
+  it('What happened of a stopped squad reads at 320 and 1440 pixels, by day and by night', async t => {
+    const page = await screen(t, 'Needs you');
+    await page.js(`[...document.querySelectorAll('.board button')].find(e => e.textContent === 'What happened').click()`);
+    await page.wait(`!!document.querySelector('.board pre')`);
+    for (const width of [320, 1440]) {
+      for (const scheme of ['light', 'dark']) {
+        await page.call('Emulation.setDeviceMetricsOverride', {width, height: 900, deviceScaleFactor: 1, mobile: width < 700});
+        await page.call('Emulation.setEmulatedMedia', {features: [{name: 'prefers-color-scheme', value: scheme}]});
+        assert.deepEqual(await page.js(WIDE(width)), [], `wider than the window at ${width}, ${scheme}`);
+        assert.deepEqual(await page.js(FAINT), [], `text that is hard to read at ${width}, ${scheme}`);
+      }
+    }
+    assert.equal(await page.js(`document.activeElement.textContent`), 'Back', 'the keyboard is not on Back');
+    assert.deepEqual(page.errors, []);
+  });
 
   // The details of #533, each as a distance or a line. All that is off comes out at once, with the width.
   const measure = async (t, title, code, widths = [320, 1440], first = '') => {

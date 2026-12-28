@@ -847,3 +847,46 @@ fn a_body_that_is_too_long_gets_no_answer() {
     assert!(body(20_000).starts_with("HTTP/1.1 200 "), "the longest body got no answer");
     assert_eq!(body(20_001), "");
 }
+
+/// A stopped squad's row leads to its last runs, with their whole summaries. Only a session of the app reads them, and only
+/// for a squad of a linked repository.
+///
+/// Covers: open
+#[test]
+fn the_app_gives_the_runs_of_a_stopped_squad_to_the_person_alone() {
+    let mut world = world!();
+    with_screen(&mut world, "60");
+    world.sync();
+    let summary = "run `pulsar sync` and `pulsar page`, <b>a mark</b>\u{200b}\nsecond line";
+    let record = json!({"outcome": "error", "started": "2026-12-27T10:00:00", "ended": "2026-12-27T10:05:00", "summary": summary});
+    world.write("state/runs/demo-dev-squad/20261227-100000/meta.json", &record.to_string());
+    let (port, mine) = signed_in(&world);
+
+    let row = |shown: &Value| shown["needs"].as_array().expect("rows").iter().find(|one| !one["squad"].is_null()).cloned();
+    let shown = said(&with_session(port, "/start", &mine));
+    let need = row(&shown).unwrap_or_else(|| panic!("no row of the squad: {shown}"));
+    assert_eq!(
+        (&need["squad"], &need["next"]),
+        (&json!({"id": "demo-dev-squad", "name": "dev-squad"}), &json!("pulsar logs demo-dev-squad"))
+    );
+    // A line of a summary can be an agent's: it opens a screen, and nothing of it is copied.
+    assert_eq!((&need["screens"], &need["commands"]), (&json!(["Phones"]), &json!([])), "{shown}");
+
+    let address = "/runs?repo=demo&squad=demo-dev-squad";
+    let runs = said(&with_session(port, address, &mine));
+    let expected = json!([{"started": "2026-12-27T10:00:00", "outcome": "error",
+        "summary": "run `pulsar sync` and `pulsar page`, <b>a mark</b>?\nsecond line"}]);
+    assert_eq!(runs["runs"], expected, "{runs}");
+
+    for refused in [
+        ask(port, "GET", address, ""),
+        with_session(port, address, "another"),
+        ask(port, "GET", address, &format!("X-Session: {mine}\r\nOrigin: http://evil.example\r\n")),
+        with_session(port, "/runs?repo=demo", &mine),
+        with_session(port, "/runs?repo=demo&squad=demo-none", &mine),
+        with_session(port, "/runs?repo=demo&squad=..%2Fdemo-dev-squad", &mine),
+        with_session(port, "/runs?repo=other&squad=demo-dev-squad", &mine),
+    ] {
+        assert!(is_refused(&refused), "{refused}");
+    }
+}

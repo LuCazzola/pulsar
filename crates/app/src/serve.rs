@@ -60,6 +60,8 @@ pub trait Pulsar: Sync {
     fn board(&self, repo: &str) -> Result<Value>;
     /// Give a task to the builder of another squad, as `pulsar handover` does. The answer is its lines.
     fn hand_over(&self, repo: &str, task: u64, squad: &str, why: &str) -> Result<Vec<String>>;
+    /// The last runs of one squad of a repository, the newest first. None for a name that is no squad of it.
+    fn runs(&self, repo: &str, squad: &str) -> Option<Value>;
     /// The state of one repository, in the form of the phone page.
     fn state(&self, repo: &str) -> Result<Value>;
     /// A picture or clip of it, by the name that the state gives.
@@ -242,7 +244,7 @@ impl<'a> App<'a> {
                 && self.has_session(&asked)
                 && matches!(
                     (method, path),
-                    ("GET", "/start" | "/repositories" | "/board" | "/look" | "/media" | "/web" | "/repairs")
+                    ("GET", "/start" | "/repositories" | "/board" | "/look" | "/runs" | "/media" | "/web" | "/repairs")
                         | ("POST", "/request" | "/repair" | "/refresh" | "/handover")
                 ) =>
             {
@@ -396,6 +398,12 @@ fn work(pulsar: &dyn Pulsar, asked: &Request, stream: TcpStream) {
         ("/look", Some(repo)) => match pulsar.state(&repo) {
             Ok(state) => json_of(stream, state),
             Err(_) => {
+                refuse(stream);
+            }
+        },
+        ("/runs", Some(repo)) => match value("squad").and_then(|squad| pulsar.runs(&repo, &squad)) {
+            Some(runs) => json_of(stream, runs),
+            None => {
                 refuse(stream);
             }
         },
