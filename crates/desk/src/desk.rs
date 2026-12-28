@@ -227,6 +227,10 @@ impl<'a> Desk<'a> {
         if self.trial && !is_trial(&request) {
             return fail("this is the login test of `pulsar verify`, which changes nothing");
         }
+        // First of all, because some requests below pass for each role. The acts of a supervisor get a list of their own here.
+        if self.can == Role::Supervise {
+            return fail("a supervisor session does not do this");
+        }
         // It asks nothing of GitHub, so each role may ask it, and in a pause too.
         if let Request::Jobs { act, id } = &request {
             return self.jobs(act, id);
