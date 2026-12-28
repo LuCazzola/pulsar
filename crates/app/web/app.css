@@ -37,6 +37,7 @@ article h3,.rows>li,.warning{overflow-wrap:anywhere}
 .head .sw[aria-checked=true]{background:var(--amber)}
 .tag.good{color:var(--good)}
 .tag.bad{color:var(--bad)}
+.handover{display:grid;gap:10px}
 .act{flex-wrap:nowrap}
 .act>button,.act>a{padding-inline:8px}
 .act>.more{flex:0 0 auto;min-width:0}

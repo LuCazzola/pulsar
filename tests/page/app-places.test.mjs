@@ -10,7 +10,7 @@ import {Browser, Page, serve} from './browser.mjs';
 const read = name => readFile(new URL(`../../crates/app/web/${name}`, import.meta.url), 'utf8');
 // As the program puts them together: the style of the page with no font, then the layout of the app.
 const style = async () => (await read('../../../web/page.css')).split('\n').filter(line => !line.startsWith('@font-face')).join('\n') + await read('app.css');
-const SCREENS = ['needs', 'repositories', 'phones', 'places', 'accounts', 'pulsar'];
+const SCREENS = ['needs', 'repositories', 'phones', 'board', 'places', 'accounts', 'pulsar'];
 const LONG = 'x'.repeat(40);
 const REPO = `${'o'.repeat(39)}/${'r'.repeat(60)}`;
 const ANSWERS = {

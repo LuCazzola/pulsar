@@ -16,6 +16,7 @@ use page::store::Store;
 use serde_json::{Value, json};
 use setup::doctor::{self, Act, Found, Line, Repair};
 
+use crate::on_github::{board_of, handover};
 use crate::repositories::Repositories;
 use crate::{phones, terminal};
 
@@ -53,6 +54,7 @@ pub fn serve(computer: &Computer) -> Result<()> {
         repairs: Mutex::default(),
         looked: Mutex::default(),
         update: Mutex::default(),
+        moving: Mutex::default(),
         repositories: Repositories::new(),
     };
     app::serve(computer, &here, env!("CARGO_PKG_VERSION"), shorter.map_or(app::IDLE, |time| time.min(app::IDLE)))
@@ -69,6 +71,8 @@ struct Here<'a> {
     looked: Mutex<Option<Instant>>,
     /// What the last look for an update found.
     update: Mutex<Option<install::Look>>,
+    /// Held while a task moves to another squad.
+    moving: Mutex<()>,
     repositories: Repositories,
 }
 
@@ -228,6 +232,39 @@ impl app::Pulsar for Here<'_> {
             }
         }
         all.into_iter().collect()
+    }
+
+    fn board(&self, repo: &str) -> Result<Value> {
+        // The app of a person alone: a session is told by `pulsar board` what its role may see.
+        if in_session_of_an_agent() {
+            return fail("the board of this computer is the owner's; an agent's session does not read it");
+        }
+        let board = board_of(self.computer, &self.checkout(repo), Some(repo), None)?;
+        // The squads with a builder, which is where a task can go.
+        let builders: Vec<Value> = routines::of(self.computer, repo)
+            .iter()
+            .filter_map(|routine| {
+                let members = routines::members(self.computer, routine).ok()?;
+                let builder = members.iter().find(|member| member.text("can") == "code")?;
+                Some(json!({"squad": routine.constellation()?, "agent": builder.agent()?}))
+            })
+            .collect();
+        Ok(json!({
+            "when": jiff::Timestamp::now().to_string(),
+            "struggling": board.struggles.iter().map(|one| one.line().trim().to_string()).collect::<Vec<_>>(),
+            "repeating": board.repeats.iter().map(|one| one.line().trim().to_string()).collect::<Vec<_>>(),
+            "builders": builders,
+            "board": board,
+        }))
+    }
+
+    fn hand_over(&self, repo: &str, task: u64, squad: &str, why: &str) -> Result<Vec<String>> {
+        if why.trim().is_empty() || why.contains(char::is_control) {
+            return fail("give the reason in one line");
+        }
+        // One at a time: a second press waits, and then finds that the task has moved.
+        let _one = self.moving.lock().unwrap_or_else(PoisonError::into_inner);
+        handover(self.computer, repo, task, squad, why.trim())
     }
 
     fn state(&self, repo: &str) -> Result<Value> {
