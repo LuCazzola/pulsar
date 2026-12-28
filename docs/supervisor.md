@@ -1,9 +1,12 @@
 # The supervisor: what it may do, and what stops it
 
-**Only its first part is built:** the switches `pulsar supervisor on` and `off`, the gate, and the acts `look`, `wait`, `note` and `report`. All other acts and both pages' switches are the plan for milestone 15. A case name here is the name of a test that is there for the built part, and of a later one for the rest.
+**Only a part of it is built:** the switches `pulsar supervisor on` and `off`, the gate, and the acts `look`, `wait`, `advise`, `reply`, `note` and `report`. All other acts and both pages' switches are the plan for milestone 15. A case name here is the name of a test that is there for the built part, and of a later one for the rest.
 
 **Where the built part differs from the plan:**
 
+- `advise` posts its text as a block of code, and the page shows it from the runner's note alone. On the page "Take it back" deletes the comment: an edit would make it the person's own, which reads as their answer.
+- A message and its reply stay on the computer and its page. `reply` posts nothing on GitHub.
+- One list of all acts, with "Take it back" for each, is not built. The page takes back an advice under its question.
 - `wait` takes no field. The runner keeps what the supervisor saw last.
 - `report` has three parts of one line each. It goes to `pulsar status` and the page's runs. It is not posted on GitHub, and not sent to the phone.
 - `look` names the last run of each squad, and not the log of a failed one.

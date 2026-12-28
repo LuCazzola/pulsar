@@ -193,6 +193,8 @@ mod tests {
             "{}",
             r#"{"do": "merge"}"#,
             r#"{"do": "delete", "branch": "main"}"#,
+            // `no_answer_while_it_may_only_advise`: there is no act that answers.
+            r#"{"do": "answer", "number": 5, "sum": "x", "text": "yes"}"#,
             r#"{"do": "Merge", "number": 9}"#,
             r#"{"do": ["merge"], "number": 9}"#,
             r#"{"do": "merge", "number": 9, "base": "main"}"#,
