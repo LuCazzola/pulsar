@@ -91,6 +91,28 @@ pub enum Supervise {
     CallBack { id: u64 },
     /// Start a squad again whose reason to stop is gone
     Start { squad: String },
+    /// Tell a squad one thing about a task
+    Instruct {
+        squad: String,
+        task: u64,
+        /// `first`, `leave` or `look`
+        #[arg(long)]
+        kind: String,
+        /// Why, on one line
+        #[arg(long)]
+        why: String,
+        /// One line of 500 signs at most
+        text: String,
+    },
+    /// Make one task wait for another
+    Order {
+        task: u64,
+        /// The task that goes first
+        first: u64,
+        /// Why, on one line
+        #[arg(long)]
+        why: String,
+    },
     /// Tell the person, once for each time
     Report {
         #[arg(long)]
@@ -124,6 +146,10 @@ fn supervise(computer: &Computer, act: Supervise) -> Result<()> {
         }
         Supervise::CallBack { id } => ("call-back", json!({"id": id})),
         Supervise::Start { squad } => ("start", json!({"squad": squad})),
+        Supervise::Instruct { squad, task, kind, why, text } => {
+            ("instruct", json!({"squad": squad, "task": task, "kind": kind, "text": text, "why": why}))
+        }
+        Supervise::Order { task, first, why } => ("order", json!({"task": task, "first": first, "why": why})),
         Supervise::Report { decided, waiting, wrong } => ("report", json!({"decided": decided, "waiting": waiting, "wrong": wrong})),
         Supervise::Wait => {
             let every = wait_every(variable("PULSAR_LOOK").as_deref());

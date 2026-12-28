@@ -242,6 +242,88 @@ impl Sent {
     }
 }
 
+/// One task that the supervisor made wait for another. The wait on GitHub is a `Blocked by` line under the agents' login,
+/// which any session could write. Only this record makes it the supervisor's order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ordered {
+    /// The task that waits.
+    pub task: u64,
+    pub first: u64,
+    pub why: String,
+    pub at: i64,
+    /// It waited for `first` before the order, so an undo leaves that wait.
+    #[serde(default)]
+    pub waited: bool,
+    /// When the person took it back.
+    #[serde(default)]
+    pub back: Option<i64>,
+    /// When one of the two tasks was closed, so that it ended by itself.
+    #[serde(default)]
+    pub closed: Option<i64>,
+}
+
+impl Ordered {
+    pub fn holds(&self) -> bool {
+        self.back.is_none() && self.closed.is_none()
+    }
+}
+
+/// One squad that the supervisor started again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Started {
+    pub id: u64,
+    /// The id of the squad's routine.
+    pub run: String,
+    pub squad: String,
+    /// The reason that was gone.
+    pub why: String,
+    pub at: i64,
+    #[serde(default)]
+    pub back: Option<i64>,
+}
+
+/// How many of each are kept: the last ones. One that holds is never dropped.
+const KEPT_ACTS: usize = 100;
+
+/// What the runner keeps of the orders and the starts of supervisors, for the person's list. No session writes it.
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub struct Acted {
+    #[serde(default)]
+    pub orders: Vec<Ordered>,
+    #[serde(default)]
+    pub starts: Vec<Started>,
+}
+
+impl Acted {
+    pub fn of(computer: &Computer, repo: &str) -> Result<Acted> {
+        let file = path(computer, repo, "acts.json");
+        let Some(text) = files::text(&file)? else { return Ok(Acted::default()) };
+        serde_json::from_str(&text).map_err(|error| Fault::at(&file, format!("is damaged: {error}")))
+    }
+
+    /// Read, change and write it, while no other process does.
+    pub fn change<T>(computer: &Computer, repo: &str, with: impl FnOnce(&mut Acted) -> Result<T>) -> Result<T> {
+        let _alone = files::lock(computer, &format!("supervisor-acts-{repo}.lock"), true)?;
+        let mut acted = Acted::of(computer, repo)?;
+        let out = with(&mut acted)?;
+        let mut over = acted.orders.len().saturating_sub(KEPT_ACTS);
+        acted.orders.retain(|one| {
+            let drop = over > 0 && !one.holds();
+            over -= usize::from(drop);
+            !drop
+        });
+        acted.starts.drain(..acted.starts.len().saturating_sub(KEPT_ACTS));
+        let text = serde_json::to_string(&acted).map_err(|error| Fault::new(format!("the acts of the supervisor: {error}")))?;
+        files::write_whole(&path(computer, repo, "acts.json"), &format!("{text}\n"))?;
+        Ok(out)
+    }
+
+    /// The tasks that an order which holds puts before this one.
+    pub fn before(&self, task: u64) -> Vec<u64> {
+        self.orders.iter().filter(|one| one.task == task && one.holds()).map(|one| one.first).collect()
+    }
+}
+
 fn path(computer: &Computer, repo: &str, ending: &str) -> PathBuf {
     computer.state.join("supervisor").join(format!("{repo}.{ending}"))
 }

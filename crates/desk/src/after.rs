@@ -4,13 +4,14 @@ use std::collections::BTreeSet;
 use base::lines::labels;
 use base::local::STRICT;
 use base::repository::collection;
+use base::supervisor::Acted;
 use base::text::{cut, pattern};
 use base::{Fault, Result};
 use github::data::{Comment, Issue, Pull};
 use github::labels::Labels;
 use github::takeback::{self, Asked};
 use github::trust::Whose;
-use github::unblock::{Waiting, release};
+use github::unblock::{Waiting, release, release_with};
 use github::{Asks, Policy};
 use github::{blocks, chores};
 use guard::session::Goal;
@@ -198,7 +199,8 @@ pub(crate) fn close(now: &Now, merged: &[Pull], just_now: bool) -> Result<Vec<St
 fn free_ordered(now: &Now, lines: &mut Vec<String>) -> Result<()> {
     let azimuth = now.clone.text(".skills/azimuth/azimuth.toml")?;
     let labels = Labels::noted(&labels(azimuth.as_deref()));
-    release(now.hands.github(), &now.policy, &labels, &Waiting::Ordered, |number, back, by| {
+    let supervised = Acted::of(now.project.computer, now.project.routine.repo())?;
+    release_with(now.hands.github(), &now.policy, &labels, &Waiting::Ordered, &supervised, |number, back, by| {
         lines.push(format!("#{number} is {back} again: {} closed", github::order::numbers(by)));
     })
     .map(drop)

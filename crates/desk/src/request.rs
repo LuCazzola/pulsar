@@ -60,8 +60,22 @@ pub enum Request {
     Goes {},
     /// Whether pulsar sends the person a message of its own, so that a question does not call them itself. It only reads.
     Calls {},
-    /// The overview, for a supervisor. This and the nine below are its acts, and no other role has them.
+    /// The overview, for a supervisor. This and the eleven below are its acts, and no other role has them.
     Look {},
+    /// A text of the supervisor to a squad about a task.
+    Instruct {
+        squad: String,
+        task: u64,
+        kind: String,
+        text: String,
+        why: String,
+    },
+    /// The supervisor makes one task wait for another.
+    Order {
+        task: u64,
+        first: u64,
+        why: String,
+    },
     /// A team for one task: a squad, or agents by name.
     Send {
         task: u64,

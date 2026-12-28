@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use base::lines::{self, Line};
 use base::repository::Clone;
+use base::supervisor::Acted;
 use base::{Computer, Result, Routine, copies, files, routines};
 use desk::hands::Hands;
 use desk::locks::{Locks, Name};
@@ -139,8 +140,9 @@ pub fn look(computer: &Computer, clone: &Clone, routine: &Routine, idle: &mut BT
 
     // The pull requests that wait for the reviewer or for their author.
     let mut pulls = Vec::new();
-    // `ordered`: the changes that the person's order holds, which are no work.
+    // `ordered`: the changes that an order holds, which are no work.
     let (mut ordered, mut read) = (Vec::new(), BTreeMap::new());
+    let supervised = Acted::of(computer, repo)?;
     let mut a_repair = false;
     // An approved one whose checks still run: the runner merges it when they end.
     let mut unchecked = false;
@@ -149,7 +151,8 @@ pub fn look(computer: &Computer, clone: &Clone, routine: &Routine, idle: &mut BT
         let (review, checks) = review_of(&gh, &pull.head.sha, &policy)?;
         if review != "success" || checks == Checks::Failure {
             // A sent-back one waits for its author.
-            if review != "failure" && !order::held_change_by(&gh, &policy, pull, |task| said(&gh, &mut read, task).cloned())?.is_empty() {
+            let comments = |task| said(&gh, &mut read, task).cloned();
+            if review != "failure" && !order::held_change_by(&gh, &policy, pull, &supervised, comments)?.is_empty() {
                 let of = named(pull);
                 idle.retain(|_, noted| !noted.contains(&of));
                 ordered.push(format!("#{}", pull.number));

@@ -7,6 +7,7 @@ use std::time::Duration;
 use base::lines::Line;
 use base::repository::Clone;
 use base::runs::{self, After, Alone, AtWork, Ended, How, Note, Outcome, Way};
+use base::supervisor::Acted;
 use base::text::plain_line;
 use base::{Computer, Fault, Result, Routine, consent, copies, files, limit, pause, routines, sync, tables, trouble};
 use desk::watch::{self, Look, NoAlarm};
@@ -814,7 +815,7 @@ fn goes_to_another(computer: &Computer, step: &Routine, how: How, looked: Looked
             if free
                 && policy.is_reviewed(policy.whose(&pull))
                 && review_of(&gh, &pull.head.sha, &policy)?.0.is_empty()
-                && order::held_change(&gh, &policy, &pull)?.is_empty()
+                && order::held_change(&gh, &policy, &pull, &Acted::of(computer, step.repo())?)?.is_empty()
             {
                 open.insert((pull.number, pull.head.sha));
             }
@@ -861,7 +862,7 @@ fn waiting_changes(computer: &Computer, step: &Routine) -> Result<Vec<Change>> {
             continue;
         }
         let mut orders = BTreeSet::new();
-        let held = order::held_change_by(&gh, &policy, pull, |task| {
+        let held = order::held_change_by(&gh, &policy, pull, &Acted::of(computer, step.repo())?, |task| {
             let said = gh.comments_to_believe(&policy, task)?;
             let ordered = said.iter().filter(|comment| order::is_ordered_wait(comment, &policy));
             orders.extend(ordered.map(|comment| comment.node_id.clone()));

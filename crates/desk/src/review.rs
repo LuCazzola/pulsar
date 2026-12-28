@@ -1,4 +1,5 @@
 //! What a session decides about the work of others: a verdict, a merge, and the points against a result.
+use base::supervisor::Acted;
 use base::text::pattern;
 use base::{Fault, Result, fail, files};
 use github::data::{Comment, Issue, Pull, Run};
@@ -105,11 +106,13 @@ impl Desk<'_> {
         let pull = self.reviewed(now, number, doing)?;
         let (sha, github) = (&pull.head.sha, now.hands.github());
         if now.policy.whose(&pull) == Whose::Agent {
-            let first = order::held_change(github, &now.policy, &pull)?;
+            let supervised = Acted::of(self.project.computer, self.project.routine.repo())?;
+            let first = order::held_change(github, &now.policy, &pull, &supervised)?;
             if !first.is_empty() {
                 return fail(format!(
-                    "#{number} waits: {} goes first by the person's order. Take another one. Nothing was posted",
-                    order::numbers(&first)
+                    "#{number} waits: {} goes first by {}. Take another one. Nothing was posted",
+                    order::numbers(&first),
+                    order::whose(&supervised, order::tasks_of(&pull))
                 ));
             }
         }
@@ -443,9 +446,11 @@ pub(crate) fn merge_one(now: &Now, number: u64) -> Result<Merging> {
     if !is_approved(github, &now.policy, sha, number, target.branch())? {
         return Ok(Merging::Left);
     }
-    let first = order::held_change(github, &now.policy, &pull)?;
+    let supervised = Acted::of(now.project.computer, now.project.routine.repo())?;
+    let first = order::held_change(github, &now.policy, &pull, &supervised)?;
     if !first.is_empty() {
-        return Ok(Merging::Waits(format!("#{number} is approved and waits: {} goes first by the person's order", order::numbers(&first))));
+        let (first, whose) = (order::numbers(&first), order::whose(&supervised, order::tasks_of(&pull)));
+        return Ok(Merging::Waits(format!("#{number} is approved and waits: {first} goes first by {whose}")));
     }
     if let Some(why) = why_unchecked(now, sha)? {
         return Ok(Merging::Waits(format!("#{number} is approved and waits: {why}")));

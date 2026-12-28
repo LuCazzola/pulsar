@@ -3,7 +3,7 @@ use std::path::Path;
 
 use contract::github::{bot, stranger};
 use contract::page::{Page, QUESTION, comments};
-use contract::stage::{Act, Stage, config};
+use contract::stage::{Act, Stage, TARGET, config};
 use contract::world::Running;
 use contract::{World, program, world, world_with_boxes};
 use serde_json::{Value, json};
@@ -972,4 +972,122 @@ fn the_report_goes_to_the_phone_when_the_time_is_over_by_itself() {
         world.write("state/supervisor/demo.json", &watch.to_string());
         world.pulsar(&["supervisor", "off"]);
     });
+}
+
+/// A stage with a squad that codes and one that only reviews, and the open tasks #4 and #5.
+fn saying() -> Stage {
+    let stage = stage(world!(&config()));
+    stage.world.constellation("night", "agents = [\"builder\"]\n");
+    stage.world.constellation("look", "agents = [\"reviewer\"]\n");
+    stage.world.sync();
+    let open = [4, 5].map(|number| {
+        stage.comments(number, &[]);
+        stage.issue(number, bot(), &["ready-for-agent"])
+    });
+    stage.world.github.answer("GET /repos/acme/demo/issues", 200, json!(open));
+    stage
+}
+
+fn instruct(squad: &str, task: u64, kind: &str, text: &str) -> Value {
+    call(format!("pulsar supervise instruct {squad} {task} --kind {kind} --why 'the two touch one file' '{text}'"))
+}
+
+fn order_of(task: u64, first: u64) -> Value {
+    call(format!("pulsar supervise order {task} {first} --why 'the two touch one file'"))
+}
+
+fn told_book(stage: &Stage) -> String {
+    let ran = stage.world.pulsar(&["told"]);
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    ran.out
+}
+
+#[test]
+fn an_instruction_is_noted_once_for_its_squad() {
+    let stage = saying();
+    let text = "From the person: take it first";
+    let done = watch(&stage, vec![instruct("night", 5, "first", text), instruct("night", 5, "first", text)]);
+    assert!(passed(&done[0]) && said(&done[0]).contains("t1: night hears it about #5"), "{done:#?}");
+    assert!(passed(&done[1]) && said(&done[1]).contains("done already: it is t1"), "{done:#?}");
+    assert_eq!(told_book(&stage).lines().count(), 1);
+    assert_eq!(kept(&stage.world)["acts"].as_array().map(Vec::len), Some(1));
+    assert!(stage.sent("POST", "/issues/5/comments").is_empty(), "nothing goes to GitHub");
+}
+
+#[test]
+fn an_instruction_that_nobody_can_hear_or_read_is_refused() {
+    let stage = saying();
+    let strange = stage.issue(6, stranger(), &["ready-for-agent"]);
+    assert_eq!(strange["number"], 6);
+    let calls = vec![
+        instruct("look", 5, "first", "x"),
+        instruct("nobody", 5, "first", "x"),
+        instruct("night", 5, "push", "x"),
+        instruct("night", 6, "first", "x"),
+        instruct("night", 5, "first", "keep\u{200b}it"),
+        call("pulsar supervise instruct night 5 --kind first --why ' ' x"),
+    ];
+    let done = refused(&stage, calls);
+    for (one, words) in
+        done.iter().zip(["nobody would hear it", "is no squad here", "--kind is one of", "not trusted", "nobody sees", "--why is one line"])
+    {
+        assert!(said(one).contains(words), "{words}: {}", said(one));
+    }
+    assert!(told_book(&stage).contains("no text holds"));
+}
+
+#[test]
+fn an_order_of_the_supervisor_is_a_wait_with_no_line_of_a_person() {
+    let stage = saying();
+    stage.world.github.answer("POST /repos/acme/demo/issues/5/comments", 201, json!({"id": 1}));
+    let done = watch(&stage, vec![order_of(5, 4)]);
+    assert!(passed(&done[0]) && said(&done[0]).contains("#5 waits for #4"), "{done:#?}");
+    let sent = stage.sent("POST", "/issues/5/comments");
+    assert_eq!(sent, [json!({"body": "Blocked by #4. Was: ready-for-agent."})]);
+    assert_eq!(stage.sent("PATCH", "/issues/5")[0]["labels"], json!(["blocked"]));
+    let acts = contract::world::json_file(&stage.world.path("state/supervisor/demo.acts.json"));
+    assert_eq!((&acts["orders"][0]["task"], &acts["orders"][0]["first"]), (&json!(5), &json!(4)), "{acts}");
+
+    // The record holds the task, whatever its label and comments say.
+    let claim = format!("git switch -q -c agents/pulsar/builder/issue-5 --no-track origin/{TARGET} && pulsar push");
+    stage.commit(TARGET, TARGET, "src/before.py", "x = 0\n");
+    stage.session("builder", vec![contract::stage::refused(claim)]);
+}
+
+/// A squad can write any comment under the agents' login. Only the runner's record makes an order.
+#[test]
+fn a_comment_that_looks_like_an_order_of_the_supervisor_holds_nothing() {
+    let stage = saying();
+    stage.comments(5, &[(bot(), "**supervisor**\n\nOrder: #4 goes first.")]);
+    let claim = format!("git switch -q -c agents/pulsar/builder/issue-5 --no-track origin/{TARGET} && pulsar push");
+    stage.commit(TARGET, TARGET, "src/before.py", "x = 0\n");
+    stage.session("builder", vec![contract::stage::does(claim)]);
+}
+
+#[test]
+fn an_order_that_names_no_task_or_makes_a_circle_is_refused() {
+    let stage = saying();
+    stage.issue(6, stranger(), &["ready-for-agent"]);
+    let mut closed = stage.issue(7, bot(), &["ready-for-agent"]);
+    closed["state"] = "closed".into();
+    stage.world.github.answer("GET /repos/acme/demo/issues/7", 200, closed);
+    let mut pull = stage.issue(8, bot(), &[]);
+    pull["pull_request"] = json!({});
+    stage.world.github.answer("GET /repos/acme/demo/issues/8", 200, pull);
+    stage.comments(4, &[(bot(), "Blocked by #5. Was: ready-for-agent.")]);
+    stage.issue(4, bot(), &["blocked"]);
+    let done = refused(&stage, vec![order_of(5, 6), order_of(5, 7), order_of(5, 8), order_of(5, 4), order_of(5, 5)]);
+    for (one, words) in done.iter().zip(["not trusted", "is closed", "is a pull request", "makes a circle", "cannot wait for itself"]) {
+        assert!(said(one).contains(words), "{words}: {}", said(one));
+    }
+}
+
+/// The person said how the two go, and took their order back. The supervisor does not set it again.
+#[test]
+fn the_persons_word_on_an_order_holds() {
+    let stage = saying();
+    let owner = contract::github::owner;
+    stage.comments(5, &[(owner(), "Blocked by #4. Was: ready-for-agent.\nOrder: #4 goes first."), (owner(), "Order taken back: #4.")]);
+    let done = refused(&stage, vec![order_of(5, 4)]);
+    assert!(said(&done[0]).contains("their word holds"), "{}", said(&done[0]));
 }

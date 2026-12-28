@@ -243,6 +243,8 @@ fn written_act(args: &[String]) -> Option<u64> {
         Some("send") => Some(6),
         Some("call-back") => Some(7),
         Some("start") => Some(8),
+        Some("instruct") => Some(9),
+        Some("order") => Some(10),
         _ => None,
     }
 }

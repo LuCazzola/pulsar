@@ -194,7 +194,8 @@ pub fn pulls(gh: &Gh, policy: &Policy, session: Option<&Session>) -> Result<Vec<
             lines.push(format!("{number} NOT YOURS to review, another agent reviews it now"));
             continue;
         }
-        let first = order::held_change(gh, policy, pull)?;
+        // The supervisor's orders are in the runner's record, which a session does not read: its verdict is refused.
+        let first = order::held_change(gh, policy, pull, &Default::default())?;
         if !first.is_empty() && policy.whose(pull) == Whose::Agent {
             lines.push(format!("{number} NOT YOURS to review, it waits: {} goes first by the person's order", order::numbers(&first)));
             continue;
