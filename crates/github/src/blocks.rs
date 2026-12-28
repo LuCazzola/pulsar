@@ -16,6 +16,8 @@ use crate::data::Comment;
 pub const ABOUT: &str = "about";
 pub const REPLY: &str = "reply";
 pub const ASK: &str = "ask";
+/// The supervisor's advice under a question. It asks nothing and answers nothing.
+pub const ADVICE: &str = "advice";
 
 /// No text in it can end the HTML comment, or name somebody.
 pub fn write(name: &str, data: &impl Serialize) -> String {

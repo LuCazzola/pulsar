@@ -18,7 +18,7 @@ use crate::labels::Labels;
 use crate::records::signed;
 use crate::writers::comments_of;
 use crate::writing::{self, is_one_line};
-use crate::{Gh, Policy, Session};
+use crate::{Asks, Gh, Policy, Session};
 
 mod matter;
 mod round;
@@ -352,6 +352,22 @@ fn shown(work: &Path, number: u64) -> Option<String> {
         }
     }
     None
+}
+
+/// GitHub's id of the comment on a task that holds the supervisor's advice with this id. The runner notes the id before it
+/// posts, so the first comment with it is the runner's own.
+pub fn advice_comment(github: &impl Asks, number: u64, id: &str) -> Result<Option<u64>> {
+    #[derive(Deserialize)]
+    struct One {
+        id: u64,
+        body: Option<String>,
+    }
+    let all: Vec<One> = github.all(&format!("/issues/{number}/comments"))?;
+    let holds = |one: &One| {
+        let block = blocks::read::<serde_json::Value>(blocks::ADVICE, one.body.as_deref().unwrap_or(""));
+        block.is_some_and(|block| block["id"] == id)
+    };
+    Ok(all.into_iter().find(holds).map(|one| one.id))
 }
 
 #[cfg(test)]

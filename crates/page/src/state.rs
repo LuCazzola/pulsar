@@ -7,7 +7,7 @@ use base::computer::seconds_now;
 use base::messages::Messages;
 use base::repository::COLLECT;
 use base::routines::{agent_in, in_constellation, members};
-use base::supervisor::{self, Watch};
+use base::supervisor::{self, Said, Watch};
 use base::text::{cut, json, line_of, pattern, plain_text, slug};
 use base::version::Version;
 use base::{Computer, Result, Routine, Table, claude_code, copies, files, limit, local, pause, routines, runs, tables, trouble};
@@ -30,6 +30,7 @@ use crate::times::{is_recent, iso, iso_or_empty};
 use crate::week;
 
 const RUNS_SHOWN: usize = 20;
+const MESSAGES_SHOWN: usize = 10;
 const TROUBLE: usize = 400;
 /// What this computer offers is measured again after this time: it starts programs.
 const OFFERS_SECONDS: f64 = 300.0;
@@ -52,6 +53,13 @@ pub fn build(computer: &Computer, repo: &str, full: &str, known: &Known, depth: 
     };
     // Free texts that pulsar or an agent wrote here: a fault or a line of a run can name a folder or a machine.
     let leaving = Leaving::here(computer, full);
+    // What the supervisor said is shown from the runner's own note alone, never from a comment: a squad writes comments
+    // under the same login. A damaged note shows none and takes no question away, and a note on top says why.
+    let (said, damaged) = match Said::of(computer, repo) {
+        Ok(said) => (said, String::new()),
+        Err(fault) => (Said::default(), format!("The supervisor's advice and your messages to it are not shown. {fault}")),
+    };
+    trouble::note(computer, repo, "said", &damaged, None)?;
     let ask = |ask: &Table| {
         // The words of a question are on GitHub already. Those of its picture come from this computer.
         let found = media.iter().find(|(id, _)| id == tables::text(ask, "media"));
@@ -62,6 +70,13 @@ pub fn build(computer: &Computer, repo: &str, full: &str, known: &Known, depth: 
         });
         let mut ask = ask.clone();
         ask.insert("media".into(), json!(shown));
+        let number = tables::text(&ask, "id").strip_prefix("issue-").and_then(|number| number.parse().ok());
+        let advice = number.and_then(|number| said.advice_on(number, tables::text(&ask, "head"))).filter(|one| !one.back);
+        if let Some(advice) = advice {
+            let mut told = json!({"text": advice.text, "when": advice.when});
+            cleaned(&leaving, &mut told["text"]);
+            ask.insert("advice".into(), told);
+        }
         ask
     };
     // A copy stands in the card of its original, and the runs of one that is gone stay in the lists under its letter.
@@ -93,7 +108,7 @@ pub fn build(computer: &Computer, repo: &str, full: &str, known: &Known, depth: 
     };
     let report = report::build(computer, &history, &known.work, &media)?;
     let results = files::text(&page.join("results.json"))?.and_then(|text| serde_json::from_str::<Vec<Value>>(&text).ok());
-    let said = |job: &str| about_jobs.get(job).cloned().unwrap_or_default();
+    let said_of = |job: &str| about_jobs.get(job).cloned().unwrap_or_default();
     let fit = |mut value: Value| {
         cleaned(&leaving, &mut value);
         value
@@ -105,7 +120,7 @@ pub fn build(computer: &Computer, repo: &str, full: &str, known: &Known, depth: 
         one["today"] = today;
     }
     // The job's own words were cleaned with its place. What was said about it was not.
-    let mut jobs = jobs_view::jobs(computer, repo, said)?;
+    let mut jobs = jobs_view::jobs(computer, repo, said_of)?;
     for job in &mut jobs {
         for key in ["say", "why"] {
             cleaned(&leaving, &mut job[key]);
@@ -127,6 +142,7 @@ pub fn build(computer: &Computer, repo: &str, full: &str, known: &Known, depth: 
         "results": fit(json!(results.unwrap_or_default())),
         "jobs": jobs, "places": jobs_view::places(computer, full)?,
     });
+    state["supervisor"] = json!({"on": supervisor::is_on(computer, repo), "messages": messages_of(&said, &leaving)});
     state["goal"] = json!(goal::here(computer, repo, known.goal.clone()));
     state["week"] = json!(known.week.as_ref().map(|week| week::told(computer, &history, week)));
     let messages = Messages::of(computer, repo)?;
@@ -289,6 +305,17 @@ pub fn available(computer: &Computer, repo: &str) -> Result<Value> {
     let found = offers::for_the_page(computer, &offers::found(computer, repo)?);
     files::write_whole(&file, &json(&json!({"at": seconds_now(), "found": found})))?;
     Ok(found)
+}
+
+/// The last messages of the person to the supervisor, each with its reply.
+fn messages_of(said: &Said, leaving: &Leaving) -> Vec<Value> {
+    let from = said.messages.len().saturating_sub(MESSAGES_SHOWN);
+    let shown = |message: &supervisor::Message| {
+        let mut told = json!({"text": message.text, "when": message.when, "reply": message.reply});
+        cleaned(leaving, &mut told["reply"]);
+        told
+    };
+    said.messages[from..].iter().map(shown).collect()
 }
 
 fn number(of: &Table, key: &str) -> Option<u64> {

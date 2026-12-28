@@ -280,7 +280,16 @@ impl<'a> Desk<'a> {
         if self.can == Role::Supervise {
             return self.supervises(&request);
         }
-        if matches!(request, Request::Look {} | Request::Wait {} | Request::Note { .. } | Request::Report { .. } | Request::File { .. }) {
+        if matches!(
+            request,
+            Request::Look {}
+                | Request::Wait {}
+                | Request::Advise { .. }
+                | Request::Reply { .. }
+                | Request::Note { .. }
+                | Request::Report { .. }
+                | Request::File { .. }
+        ) {
             return fail("only a `supervise` session does this");
         }
         // It asks nothing of GitHub, so each role may ask it, and in a pause too.
@@ -328,9 +337,13 @@ impl<'a> Desk<'a> {
             Request::Jobs { act, id } => self.jobs(&act, &id),
             Request::Goes {} => self.goes(),
             Request::Calls {} => self.calls(),
-            Request::Look {} | Request::Wait {} | Request::Note { .. } | Request::Report { .. } | Request::File { .. } => {
-                fail("only a `supervise` session does this")
-            }
+            Request::Look {}
+            | Request::Wait {}
+            | Request::Advise { .. }
+            | Request::Reply { .. }
+            | Request::Note { .. }
+            | Request::Report { .. }
+            | Request::File { .. } => fail("only a `supervise` session does this"),
             Request::Heard {} => self.heard(false),
         }
     }
