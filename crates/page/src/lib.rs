@@ -47,6 +47,7 @@ pub mod statebox;
 pub mod store;
 mod times;
 pub mod token;
+mod week;
 mod words;
 
 pub use goal::{Cause, Goal};

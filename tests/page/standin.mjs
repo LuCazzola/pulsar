@@ -225,7 +225,7 @@ class Tab {
     'Input.dispatchMouseEvent': params => { this.mouse(params); },
     'Input.insertText': ({text}) => { this.view.document.type(text); },
     'Emulation.setDeviceMetricsOverride': ({width}) => { this.width = width; this.view.document.fire(new Event('resize'), [this.view.document.windowEvents]); },
-    'Emulation.setFocusEmulationEnabled': () => {}, 'Fetch.enable': () => {}, 'Page.enable': () => {}, 'Runtime.enable': () => {}, 'Log.enable': () => {}, 'Network.enable': () => {},
+    'Emulation.setFocusEmulationEnabled': () => {}, 'Emulation.setCPUThrottlingRate': () => {}, 'Fetch.enable': () => {}, 'Page.enable': () => {}, 'Runtime.enable': () => {}, 'Log.enable': () => {}, 'Network.enable': () => {},
     'Fetch.fulfillRequest': ({requestId, responseCode, responseHeaders, body}) => this.#answer(requestId, {status: responseCode, headers: new Headers(responseHeaders.map(h => [h.name, h.value])), body: Buffer.from(body, 'base64')}),
     'Fetch.failRequest': ({requestId}) => this.#answer(requestId, null),
   };
