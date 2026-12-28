@@ -64,6 +64,8 @@ fn contract() -> Value {
                   "sessions": [{"agent": "text", "line": "text", "cost_usd": number}]}],
         "report": [{"constellation": "text", "line": "text",
                     "items": [{"id": "text", "title": "text", "text": "text", "state": "text", "number": "whole", "url": "text", "media": medium, "say": said}]}],
+        "standing": [{"id": "text", "kind": "text", "by": "text", "when": "time", "squad": "text", "task": "whole", "text": "text", "heard": "yes or no",
+                      "merged": [{"number": "whole", "url": "text"}], "end": {"any of": ["null", {"when": "time", "how": "text"}]}}],
         "talks": [{
             "id": "text", "about": "text", "wish": "text", "status": "text", "count": "whole", "why": "text",
             "ask": {"any of": ["null", {"kind": "text", "title": "text", "why": "text", "options": options, "best": number}]},
