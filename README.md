@@ -152,6 +152,7 @@ In a terminal, in the repo's folder. `pulsar --help` lists the rest.
 | `pulsar account` | The account of the sessions; what they cost today and in 7 days, and until when a usage limit holds |
 | `pulsar run <id>`, `pulsar logs <id>` | Starts a constellation now; shows its last sessions |
 | `pulsar pause`, `pulsar resume` | Stops and restarts every agent of the repo |
+| `pulsar supervisor on --hours <4, 8, 12 or 24>`, `pulsar supervisor off` | Starts one session that watches the repository, keeps notes and reports to you. It changes nothing. `pulsar status` and the page show its report |
 | `pulsar review <pr>` | Reviews one pull request now, also in your own pause. It then merges nothing |
 | `pulsar approve <pr>` | Your own approval, with no review |
 | `pulsar accept` | Shows settings that somebody else changed in the repo, and lets this computer use them |

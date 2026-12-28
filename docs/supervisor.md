@@ -1,6 +1,14 @@
 # The supervisor: what it may do, and what stops it
 
-**None of this is built.** This page is the plan for milestone 15, written before any code. A case name here is the name of a later test.
+**Only its first part is built:** the switches `pulsar supervisor on` and `off`, the gate, and the acts `look`, `wait`, `note` and `report`. All other acts and both pages' switches are the plan for milestone 15. A case name here is the name of a test that is there for the built part, and of a later one for the rest.
+
+**Where the built part differs from the plan:**
+
+- `wait` takes no field. The runner keeps what the supervisor saw last.
+- `report` has three parts of one line each. It goes to `pulsar status` and the page's runs. It is not posted on GitHub, and not sent to the phone.
+- `look` names the last run of each squad, and not the log of a failed one.
+- `off` ends a session at its next wait. One that goes on for 2 minutes more ends with the program.
+- The case `github_refuses_each_write_of_its_token` is not there. A test in `crates/github/src/app.rs` holds that the token of this role asks for no write.
 
 The supervisor is one session that stays while you are away. It sees all squads, coordinates them, and answers some of your questions.
 
