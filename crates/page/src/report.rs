@@ -191,6 +191,8 @@ struct Ran {
     last: Vec<(String, Option<Table>)>,
     /// The constellation that took each issue.
     took: BTreeMap<u64, String>,
+    /// The team that ran for each task.
+    of_team: BTreeMap<u64, String>,
 }
 
 fn ran(computer: &Computer, routines: &[Routine]) -> Result<Ran> {
@@ -202,6 +204,12 @@ fn ran(computer: &Computer, routines: &[Routine]) -> Result<Ran> {
         let mut last = None;
         for folder in runs::of(computer, routine.id()).iter().filter(|folder| is_new(folder)) {
             let Ok(Some(record)) = runs::record(folder) else { continue }; // a damaged one does not take the others away
+            // A team takes no other task, so each change of its task is the team's. Its agents are gone with it.
+            if copies::is_team(routine)
+                && let Some(task) = record.table().get("task").and_then(Value::as_u64)
+            {
+                ran.of_team.insert(task, slug(routine.constellation().unwrap_or_default()));
+            }
             let ended = record.text("ended");
             if !is_recent(if ended.is_empty() { record.text("started") } else { ended }) {
                 continue;
@@ -256,7 +264,8 @@ pub fn build(computer: &Computer, routines: &[Routine], work: &[Item], media: &[
     for item in work.iter().filter(|item| is_recent(&item.when)) {
         let shown = of_task(item.number).or_else(|| of_task(item.issue?));
         let took = item.issue.and_then(|issue| ran.took.get(&issue));
-        let named = [took.map(String::as_str), Some(item.by.as_str()), shown.map(|kept| kept.by.as_str())];
+        let team = item.issue.and_then(|issue| ran.of_team.get(&issue));
+        let named = [took.map(String::as_str), team.map(String::as_str), Some(item.by.as_str()), shown.map(|kept| kept.by.as_str())];
         let at = named.into_iter().flatten().find_map(|name| parts.iter().position(|part| part.name == name));
         let at = at.or_else(|| parts.iter().position(|part| part.agents.contains(&item.agent)));
         let Some(part) = at.map(|at| &mut parts[at]).filter(|part| part.items.len() < ITEMS_MOST) else { continue };

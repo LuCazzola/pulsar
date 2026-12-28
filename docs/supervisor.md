@@ -1,6 +1,8 @@
 # The supervisor: what it may do, and what stops it
 
-**None of this is built.** This page is the plan for milestone 15, written before any code. A case name here is the name of a later test.
+**The supervisor is not built.** This page is the plan for milestone 15, written before its code. A case name here is the name of a later test.
+
+One part is there for you, the person: see [Your own line to a squad](#your-own-line-to-a-squad).
 
 The supervisor is one session that stays while you are away. It sees all squads, coordinates them, and answers some of your questions.
 
@@ -17,6 +19,18 @@ So three things hold it, and all three are software:
 The third point matters because every session comments under one login, the agents' app. A squad can write a comment that looks exactly like the supervisor's. So no runner and no session believes a comment about the supervisor.
 
 **One limit follows.** An answer or instruction reaches the squads of the computer on which the supervisor runs, and no other. Another computer has no record to believe.
+
+## Your own line to a squad
+
+`pulsar tell <squad> <task> "<text>"` tells one squad something about a task. `pulsar told` lists what holds, and `pulsar told --back <id>` takes one back. No agent session runs these commands.
+
+- **The runner keeps the text** in its own state, and posts nothing on GitHub.
+- **A session that starts** has the text in its prompt. A cut session that goes on has it too.
+- **A session that runs** gets it once, after its next `push`, `pull`, `record`, `ask`, `reply`, `issue` or `issues`. A session that runs none of these hears it late: the runner interrupts nobody.
+- **It comes on the error output,** so a `| head` or a `>` does not cut it. A `2>&1 | head` or a `2>/dev/null` still loses it.
+- **No answer that a program reads changes.** The session asks for the text with a request of its own, so a loop goes on.
+- **A reviewer and a challenger get none.** Another squad and another copy of the squad get none either. A text to a copy ends with that copy.
+- **A text ends** when its task is closed. It is one line of 500 signs at most.
 
 ## The acts
 

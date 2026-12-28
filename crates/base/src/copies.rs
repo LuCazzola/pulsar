@@ -17,7 +17,7 @@ use crate::repository::COLLECT;
 use crate::routines::{self, Routine, agent_in};
 use crate::runs::Process;
 use crate::text::slug;
-use crate::{Computer, Fault, Result, fail, files, local, runs, text};
+use crate::{Computer, Fault, Result, fail, files, local, runs, text, told};
 
 /// How many of a constellation run at once without a setting, the original among them.
 const USUAL: u64 = 4;
@@ -205,6 +205,7 @@ fn remove_routines(computer: &Computer, repo: &str, note: &Note) -> Result<()> {
 /// The copy is gone: its routines and its note.
 fn take_away(computer: &Computer, repo: &str, note: &Note) -> Result<()> {
     remove_routines(computer, repo, note)?;
+    told::end_squad(computer, repo, &format!("{}-{}", note.constellation, note.letter))?;
     files::remove(&note_path(computer, repo, &note.constellation, note.letter))
 }
 
@@ -274,6 +275,7 @@ pub fn begin(computer: &Computer, original: &Routine) -> Result<Begun> {
             continue;
         };
         let note = Note { constellation: name.into(), letter, team: Vec::new(), process: Process::this() };
+        told::end_squad(computer, repo, &format!("{name}-{letter}"))?;
         files::write_whole(&note_path(computer, repo, name, letter), &text::json(&note))?;
         let routine = write(computer, repo, &note)?.into_iter().next();
         let Some(routine) = routine else {
@@ -329,6 +331,7 @@ pub fn begin_team(computer: &Computer, repo: &str, agents: &[String]) -> Result<
         }
         let Some(lock) = files::lock(computer, &format!("{}.lock", id(repo, &name)), false)? else { continue };
         let note = Note { constellation: TEAM.into(), letter, team: agents.to_vec(), process: Process::this() };
+        told::end_squad(computer, repo, &name)?; // what was told to an earlier team with this letter is not for this one
         files::write_whole(&note_path(computer, repo, TEAM, letter), &text::json(&note))?;
         let routine = write(computer, repo, &note)?.into_iter().next();
         let Some(routine) = routine else {
