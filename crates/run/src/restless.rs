@@ -51,8 +51,8 @@ pub struct Asked {
     pub prefer: Vec<String>,
     /// The one task of this run, by the number of its issue.
     pub task: Option<u64>,
-    /// The one goal of this run, by the number or title of its milestone. Empty for none.
-    pub only_goal: String,
+    /// The one goal of this run, by the number or title of its milestone. An empty name is given, and names none.
+    pub only_goal: Option<String>,
     pub going_on: Option<GoingOn>,
     /// Start one more copy beside a run of this constellation that goes on.
     pub another: bool,
@@ -108,9 +108,9 @@ fn run_it(computer: &Computer, asked: &Asked) -> Result<bool> {
         copies::end(computer, &routine)?;
         return Err(fault);
     }
-    let goal = match asked.only_goal.as_str() {
-        "" => None,
-        name => match goal::named(computer, &routine, name) {
+    let goal = match asked.only_goal.as_deref() {
+        None => None,
+        Some(name) => match goal::named(computer, &routine, name) {
             Ok(goal) => Some(goal),
             Err(fault) => {
                 drop(running);
@@ -501,7 +501,7 @@ impl Run<'_> {
                 if let Some(there) = there {
                     rest.note(there.lines, &passed);
                     if passed.planned {
-                        look::planned(self.computer, routine.repo(), Some(&there.news))?;
+                        look::planned(self.computer, routine.repo(), Some(&there.news), self.goal.as_ref().map(|goal| goal.number))?;
                     }
                 }
             } else {
@@ -703,11 +703,12 @@ impl Run<'_> {
         let mut new = Command::new(&installed);
         new.args(["restless", routine.constellation().unwrap_or_default(), "--repo", routine.repo()]);
         new.args(["--until", &runs::time(&self.deadline.set_to()), "--cycle", &passes.to_string()]);
-        match self.asked.task {
-            Some(number) => new.arg(format!("--task={number}")),
-            None => new.arg(format!("--goal={}", self.asked.goal)),
+        // A run for one task or goal takes no `--goal`, also an empty one.
+        match (self.asked.task, &self.goal) {
+            (Some(number), _) => new.arg(format!("--task={number}")),
+            (None, Some(goal)) => new.arg(format!("--only-goal={}", goal.number)),
+            (None, None) => new.arg(format!("--goal={}", self.asked.goal)),
         };
-        new.args(self.goal.iter().map(|goal| format!("--only-goal={}", goal.number)));
         new.args(self.asked.prefer.iter().map(|one| format!("--prefer={one}")));
         new.args(self.asked.stay.then_some("--stay"));
         new.args(self.asked.sent.map(|number| format!("--sent={number}")));
@@ -742,7 +743,7 @@ mod tests {
                 goal: String::new(),
                 prefer: vec![],
                 task: None,
-                only_goal: String::new(),
+                only_goal: None,
                 going_on,
                 another: false,
                 team: vec![],
@@ -781,7 +782,7 @@ mod tests {
                 goal: String::new(),
                 prefer: vec![],
                 task: None,
-                only_goal: String::new(),
+                only_goal: None,
                 going_on,
                 another: false,
                 team: vec![],

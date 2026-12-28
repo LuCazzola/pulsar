@@ -109,8 +109,8 @@ enum Command {
         #[arg(long, value_name = "NUMBER", group = "alone", conflicts_with_all = ["prefer", "goal"])]
         task: Option<u64>,
         /// One goal alone, by the number or title of its milestone: the run takes no task of another one
-        #[arg(long, value_name = "MILESTONE", default_value = "", group = "alone", allow_hyphen_values = true, conflicts_with = "prefer")]
-        only_goal: String,
+        #[arg(long, value_name = "MILESTONE", group = "alone", allow_hyphen_values = true, conflicts_with_all = ["prefer", "goal"])]
+        only_goal: Option<String>,
         /// The control page sets this: an end by a time of day, in place of `--hours`
         #[arg(long, hide = true, default_value = "", conflicts_with = "hours")]
         ends: String,

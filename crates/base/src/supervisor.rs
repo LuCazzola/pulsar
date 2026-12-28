@@ -187,12 +187,12 @@ impl Team {
         self.run.is_empty() && !self.starting()
     }
 
-    /// Whether it still counts: it starts, or its run goes on.
     /// What it was sent to, as a person reads it.
     pub fn target(&self) -> String {
         if self.goal > 0 { format!("goal #{}", self.goal) } else { format!("#{}", self.task) }
     }
 
+    /// Whether it still counts: it starts, or its run goes on.
     pub fn goes(&self, computer: &Computer) -> Result<bool> {
         Ok(self.ended.is_none() && (self.starting() || self.running(computer)?.is_some()))
     }

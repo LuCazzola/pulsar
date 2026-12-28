@@ -1,18 +1,20 @@
 //! A run for one goal: what its start refuses, what its sessions hear, and the one line at its end. What holds a session
 //! to the goal is the runner's desk, and what a waiting run wakes for is [`crate::look`].
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use base::repository::Clone;
 use base::runs;
 use base::text::plain_line;
-use base::{Computer, Result, Routine, fail};
+use base::{Computer, Result, Routine, fail, routines};
+use desk::Desk;
+use github::data::Pull;
 use github::milestones::{self, CRITICAL, Only, Preference};
 use github::{Gh, Policy};
 use jiff::Timestamp;
 use serde_json::Value;
 
 use crate::look::{self, Sight};
-use crate::passes;
+use crate::{one, passes};
 
 /// The goal of a run, as GitHub had it at the start.
 pub(super) struct Of {
@@ -64,19 +66,47 @@ fn has_a_planner(computer: &Computer, routine: &Routine) -> Result<bool> {
     Ok(passes::parts(computer, routine)?.iter().any(|part| part.steps.iter().any(|step| step.text("can") == "plan")))
 }
 
-/// The tasks of the goal that were closed since the run began, by their number.
-fn finished(computer: &Computer, routine: &Routine, goal: u64, since: &str) -> Result<Vec<u64>> {
+/// The issues that the sessions of this run worked on: what the guard of each noted, and the task of the pull request that
+/// a reviewer decided. A session's record says which run it was part of.
+fn worked_on(computer: &Computer, routine: &Routine, gh: &Gh, since: &str) -> Result<BTreeSet<u64>> {
+    let mut worked = BTreeSet::new();
+    for agent in routines::of(computer, routine.repo()) {
+        for folder in runs::of(computer, agent.id()) {
+            let Ok(Some(record)) = runs::record(&folder) else { continue };
+            if record.text("by") != routine.id() || record.text("started") < since {
+                continue;
+            }
+            worked.extend(base::tables::get::<Vec<u64>>(record.table(), "tasks"));
+            if let Some((pull, _)) = Desk::decided_in(&one::worked_in(computer, agent.id(), &folder)) {
+                let pull: Pull = gh.get(&format!("/pulls/{pull}"))?;
+                worked.extend(pull.head.branch.rsplit_once("/issue-").and_then(|(_, number)| number.parse::<u64>().ok()));
+            }
+        }
+    }
+    Ok(worked)
+}
+
+/// The tasks of the goal that this run worked on and that were closed as done since it began, by their number.
+fn finished(computer: &Computer, routine: &Routine, goal: u64, since_text: &str) -> Result<Vec<u64>> {
     let clone = Clone::open(computer, routine.repo(), routine.text("url"))?;
     let gh = Gh::at(&clone.folder);
     let policy = Policy::accepted(computer, &gh, &clone)?;
-    let Some(since) = runs::moment(since).map(|moment| moment.timestamp()) else { return fail("the start of the run is no time") };
+    let Some(since) = runs::moment(since_text).map(|moment| moment.timestamp()) else { return fail("the start of the run is no time") };
     let closed: Vec<Value> = gh.all(&format!("/issues?state=closed&milestone={goal}"))?;
+    let worked = worked_on(computer, routine, &gh, since_text)?;
     let mut finished = Vec::new();
     for one in closed.into_iter().filter(|one| one["pull_request"].is_null()) {
+        // Closed with no work, such as `not planned` or `duplicate`, is not finished. GitHub's `state` is `closed` for each.
+        let done = matches!(one["state_reason"].as_str(), None | Some("completed"));
         let in_time = one["closed_at"].as_str().and_then(|at| at.parse::<Timestamp>().ok()).is_some_and(|at| at >= since);
         let issue: github::data::Issue = github::data::read(one, "an issue")?;
-        // One that was closed with no work, such as `not planned`, is no task that the run finished.
-        if in_time && issue.state == "closed" && milestones::of_goal(&issue, goal) && policy.trusts(issue.user.as_ref()) {
+        if in_time
+            && done
+            && worked.contains(&issue.number)
+            && issue.state == "closed"
+            && milestones::of_goal(&issue, goal)
+            && policy.trusts(issue.user.as_ref())
+        {
             finished.push(issue.number);
         }
     }

@@ -620,7 +620,11 @@ impl Pass<'_> {
                 }
                 // Only a round that really ended has seen its news. After a failed one they wake a waiting copy again.
                 if step.text("can") == "plan" && matches!(session.how, How::Success | How::Blocked) {
-                    look::planned(computer, routine.repo(), self.only.map(|only| &only.news))?;
+                    let goal = match self.preference.only {
+                        Some(Only::Goal(number)) => Some(number),
+                        _ => None,
+                    };
+                    look::planned(computer, routine.repo(), self.only.map(|only| &only.news), goal)?;
                     log.passed.planned = true;
                 }
                 if let Some(before) = before

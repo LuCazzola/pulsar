@@ -19,6 +19,7 @@ use guard::trust::Standing;
 use guard::writing::is_header;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::path::Path;
 
 use crate::after::close;
 use crate::commits::{Commits, protected};
@@ -69,7 +70,12 @@ pub(crate) enum Merging {
 impl Desk<'_> {
     /// The pull request that this session decided, with its commit.
     pub fn decided(&self) -> Option<(u64, String)> {
-        let note = files::note(&self.beside().join(DECIDED));
+        Desk::decided_in(self.beside())
+    }
+
+    /// The same for the session that had its working copy in this folder of a run.
+    pub fn decided_in(folder: &Path) -> Option<(u64, String)> {
+        let note = files::note(&folder.join(DECIDED));
         Some((note.get("number")?.as_u64()?, note.get("sha")?.as_str()?.to_string()))
     }
 

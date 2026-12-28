@@ -100,6 +100,8 @@ fn the_runner_refuses_each_task_of_another_goal_and_a_critical_one() {
         refused(take("6")),
         refused(take("7")),
         does(take("5")),
+        stage.commits("agents/pulsar/builder/issue-5", "five.txt"),
+        does("pulsar push"),
         stage.commits(other, "six.txt"),
         refused("pulsar push"),
         refused(stage.by_hand(json!({"do": "pull", "branch": other, "title": "Six", "body": text}))),
@@ -147,6 +149,8 @@ fn the_reviewer_of_the_run_decides_no_change_of_another_goal() {
         "pulsar verdict 6 --approve --text .pulsar-run/say.md".into(),
     ];
     let mut calls: Vec<Value> = commands.iter().map(|command| call(command)).collect();
+    calls.push(call(&format!("git checkout -q --detach {}", five.sha)));
+    calls.push(call("pulsar verdict 5 --approve --text .pulsar-run/say.md"));
     calls.push(waits(world, "go"));
     world.plays("reviewer", json!([{"calls": calls, "report": "Did it."}]));
     let mut run = run(world, &[]);
@@ -154,7 +158,8 @@ fn the_reviewer_of_the_run_decides_no_change_of_another_goal() {
     stage.pulls(&[&six]);
     listed(&stage, &[closed(&stage, 5, 3), open[1].clone()]);
     world.write("go", "");
-    ends(world, run, "nothing left");
+    let line = ends(world, run, "nothing left");
+    assert!(line.contains("It finished #5."), "{line}");
     assert_eq!(agents(world), ["builder", "reviewer"]);
     let verdict = world.sessions()[1]["calls"][2].clone();
     assert!(said(&verdict).contains("for goal #3 alone"), "{verdict:#}");
@@ -233,11 +238,109 @@ fn a_goal_that_is_not_the_persons_own_and_open_starts_nothing() {
 fn the_option_goes_with_no_task_and_no_preference() {
     let stage = stage(world!(&config()), SQUAD);
     let world = &stage.world;
-    for more in [["--task", "5"], ["--prefer", "Attacks"]] {
+    for more in [["--task", "5"], ["--prefer", "Attacks"], ["--goal", "ZEBRA first"]] {
         let ran = world.pulsar(&[&["restless", "one", "--hours", "1", "--only-goal", "3"][..], &more].concat());
         assert!(ran.code == Some(2) && ran.err.contains("cannot be used with"), "{ran:?}");
     }
     assert!(world.sessions().is_empty());
+}
+
+/// A script with an empty variable gives an empty name. It is no run without a limit.
+#[test]
+fn an_empty_name_starts_nothing() {
+    let stage = stage(world!(&config()), SQUAD);
+    let world = &stage.world;
+    listed(&stage, &[task(&stage, 6, 4, &["ready-for-agent"])]);
+    for who in [&["one"][..], &["--team", "builder,reviewer"]] {
+        let ran = world.pulsar(&[&["restless"][..], who, &["--hours", "1", "--only-goal", ""]].concat());
+        assert!(ran.code != Some(0) && ran.err.contains("no such goal"), "{who:?}: {ran:?}");
+    }
+    assert!(world.sessions().is_empty());
+}
+
+/// A task that another squad or the person closed is not this run's work.
+#[test]
+fn the_last_line_names_no_task_that_the_run_did_not_work_on() {
+    let stage = stage(world!(&config()), SQUAD);
+    let world = &stage.world;
+    let mut run = run(world, &["--stay"]);
+    let note = world.path("state/active/demo-one.json");
+    run.until("the run to wait", || std::fs::read_to_string(&note).unwrap_or_default().contains("a new task of the goal").then_some(()));
+    listed(&stage, &[closed(&stage, 5, 3)]);
+    goals(&stage, &[milestone(3, GOAL, owner(), "closed")]);
+    let line = ends(world, run, "its goal is closed");
+    assert!(line.contains("It finished no task."), "{line}");
+}
+
+#[test]
+fn a_task_that_was_closed_as_not_planned_is_not_finished() {
+    let stage = stage(world!(&config()), SQUAD);
+    let world = &stage.world;
+    let five = task(&stage, 5, 3, &["ready-for-agent"]);
+    listed(&stage, &[five]);
+    let claim = stage.commits("agents/pulsar/builder/issue-5", "five.txt");
+    let (Step::Does(claim) | Step::Refused(claim)) = claim;
+    let calls =
+        [json!({"tool": "Bash", "input": {"command": claim.command}, "inside": claim.inside}), call("pulsar push"), waits(world, "go")];
+    world.plays("builder", json!([{"calls": calls, "report": "Did it."}]));
+    let mut run = run(world, &[]);
+    run.until("the session of the builder", || (!world.sessions().is_empty()).then_some(()));
+    let mut dropped = closed(&stage, 5, 3);
+    dropped["state_reason"] = "not_planned".into();
+    listed(&stage, &[dropped]);
+    world.write("go", "");
+    let line = ends(world, run, "nothing left");
+    assert!(line.contains("It finished no task."), "{line}");
+}
+
+/// Another run keeps one note of what a planner saw, for the whole repository. It takes nothing from the goal's own one.
+#[test]
+fn the_round_of_another_squad_does_not_start_the_goals_planner_again() {
+    let stage = stage(world!(&config()), PLANNED);
+    let world = &stage.world;
+    world.constellation("two", "agents = [\"planner\"]\n");
+    world.sync();
+    world.plays("planner", json!([{"report": "nothing to do"}]));
+    let mut first = run(world, &["--stay"]);
+    let note = world.path("state/active/demo-one.json");
+    first.until("the run to wait", || std::fs::read_to_string(&note).unwrap_or_default().contains("a new task of the goal").then_some(()));
+    assert_eq!(agents(world), ["planner"]);
+    let mut nine = task(&stage, 9, 4, &[]);
+    nine["user"] = owner();
+    listed(&stage, &[nine]);
+    let mut second = world.start(&["restless", "two", "--hours", "1", "--stay"]);
+    let other = world.path("state/active/demo-two.json");
+    second.until("the other squad to wait", || std::fs::read_to_string(&other).unwrap_or_default().contains("waiting_for").then_some(()));
+    let planned = || agents(world).iter().filter(|agent| *agent == "planner").count();
+    assert_eq!(planned(), 2, "{:?}", agents(world));
+    std::thread::sleep(std::time::Duration::from_secs(4));
+    assert_eq!(planned(), 2, "the goal's planner started again: {:?}", agents(world));
+    goals(&stage, &[milestone(3, GOAL, owner(), "closed")]);
+    ends(world, first, "its goal is closed");
+    assert_eq!(world.pulsar(&["stop", "two"]).code, Some(0));
+    second.end();
+}
+
+#[test]
+fn an_update_in_the_middle_of_a_run_keeps_its_goal() {
+    let stage = stage(world!(&config()), SQUAD);
+    let world = &stage.world;
+    listed(&stage, &[task(&stage, 5, 3, &["ready-for-agent"])]);
+    let held = |name: &str| json!({"calls": [waits(world, name)], "report": "Did it."});
+    world.plays("builder", json!([held("go"), held("go-2")]));
+    let installed = world.pulsar(&["install"]);
+    assert_eq!(installed.code, Some(0), "{installed:?}");
+    let mut run = world.start_installed(&["restless", "one", "--hours", "1", "--only-goal", GOAL]);
+    run.until("the first session", || (!world.sessions().is_empty()).then_some(()));
+    world.replace_installed();
+    listed(&stage, &[task(&stage, 5, 3, &["ready-for-agent"]), task(&stage, 8, 3, &["ready-for-agent"])]);
+    world.write("go", "");
+    run.until("the session after the update", || (agents(world).iter().filter(|agent| *agent == "builder").count() == 2).then_some(()));
+    listed(&stage, &[]);
+    world.write("go-2", "");
+    ends(world, run, "nothing left");
+    let started = std::fs::read_to_string(world.path("new")).expect("the new program never started");
+    assert!(started.lines().any(|words| words.starts_with("[\"restless\"") && words.contains("--only-goal=3")), "{started}");
 }
 
 #[test]
