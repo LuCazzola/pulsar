@@ -271,6 +271,12 @@ pub fn new_folder(computer: &Computer, id: &str, started: &Zoned) -> Result<Path
 
 /// Write the record of a run that ends now. Returns its folder.
 pub fn write(computer: &Computer, id: &str, ended: &Ended) -> Result<PathBuf> {
+    write_for(computer, id, ended, None)
+}
+
+/// The same for a run for one task, whose record names it. The report of the page finds by it what a team did, also once the
+/// team is gone.
+pub fn write_for(computer: &Computer, id: &str, ended: &Ended, task: Option<u64>) -> Result<PathBuf> {
     #[derive(Serialize)]
     struct Meta<'a> {
         id: &'a str,
@@ -280,6 +286,8 @@ pub fn write(computer: &Computer, id: &str, ended: &Ended) -> Result<PathBuf> {
         summary: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         run: Option<&'a Way>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        task: Option<u64>,
         sessions: &'a [Session],
         cost_usd: f64,
     }
@@ -292,6 +300,7 @@ pub fn write(computer: &Computer, id: &str, ended: &Ended) -> Result<PathBuf> {
         outcome: ended.outcome,
         summary: ended.lines.join("\n"),
         run: ended.way,
+        task,
         sessions: ended.sessions,
         cost_usd: cents(cost),
     };

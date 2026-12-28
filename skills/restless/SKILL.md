@@ -16,6 +16,7 @@ Arguments: $ARGUMENTS. First the constellation, then the hours (72 is fine), the
 - A goal in free words goes in `--goal`.
 - When the user wants the squad to wait for their answers or for new work until the time is over, add `--stay`. With `--task`, the run ends with the task all the same.
 - When the user names one task alone, pass the number of its issue with `--task`, and no `--goal` or `--prefer`. The run takes no other task and ends with it.
+- When the user wants agents of their choice for one task, such as a scientist and a builder, give no constellation: `pulsar restless --team <agent>,<agent> --task <number> --hours <hours>`. Only agents of `pulsar list` join, in the named order. Say that the team is gone after the run, and that without a reviewer its pull request waits for another squad's reviewer.
 
 1. `pulsar list` must show the constellation. Otherwise run `pulsar sync .`. If it still is not there, its file is not on the default branch yet.
 2. Tell the user that the run uses the plan of their own sessions, so those may meet the limit. When the limit is spent, the run tries again after 5, 10, then every 15 minutes, and goes on where it stopped.

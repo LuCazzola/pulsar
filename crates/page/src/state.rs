@@ -83,6 +83,7 @@ pub fn build(computer: &Computer, repo: &str, full: &str, known: &Known, depth: 
     }
     let mut history = routines.clone();
     history.extend(wholes().flat_map(|routine| copies::ended(computer, routine)));
+    history.extend(copies::ended_teams(computer, repo));
     let removed: Vec<String> = match depth {
         Depth::Whole => {
             local::read(computer, repo)?.constellations.into_iter().filter(|(_, one)| one.removed()).map(|(name, _)| name).collect()

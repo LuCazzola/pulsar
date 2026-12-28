@@ -104,6 +104,7 @@ for 8 hours without pause. One more squad beside it, with tasks and priorities o
 `pulsar restless dev-squad --another --hours 8`.
 One squad for one task alone, which ends with it: `pulsar restless dev-squad --another --hours 4 --task 42`.
 A squad that stays for the night, and goes on when you answer: `pulsar restless dev-squad --hours 8 --stay`.
+A task that needs another mix of roles gets a team of single agents, which is gone afterwards: `pulsar restless --team scientist,builder --hours 4 --task 42`.
 
 ## Why the page is safe
 
