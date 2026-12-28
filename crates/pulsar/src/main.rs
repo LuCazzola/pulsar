@@ -92,6 +92,9 @@ enum Command {
         /// Do not end when there is nothing to do or all waits for you: wait, and go on until the time is over
         #[arg(long)]
         stay: bool,
+        /// The number of a team that a supervisor sent: the runner gives it
+        #[arg(long, hide = true)]
+        sent: Option<u64>,
         #[arg(long, default_value = "")]
         repo: String,
         /// What this run is for, in words for its agents
@@ -512,12 +515,15 @@ fn run(computer: &Arc<Computer>, command: Command) -> Result<ExitCode> {
         Command::Doctor { path, plugin, repair } => doctor::doctor(computer, &path, plugin.as_deref(), repair)?.ends(),
         Command::Sync { path } => sync::in_checkout(computer, &path)?.ends(),
         Command::Run { id } => passes::run(computer, &id)?.ends(),
-        Command::Restless { constellation, team, hours, another, stay, repo, goal, prefer, task, ends, until, cycle } => {
+        Command::Restless { constellation, team, hours, another, stay, repo, goal, prefer, task, ends, until, cycle, sent } => {
             let repo = routines::named_or_here(computer, &repo)?;
             let going_on = (!until.is_empty()).then_some(GoingOn { until, passes: cycle });
             let constellation = constellation.unwrap_or_default();
-            restless::restless(computer, &Asked { repo, constellation, hours, ends, goal, prefer, task, going_on, another, team, stay })?
-                .ends()
+            restless::restless(
+                computer,
+                &Asked { repo, constellation, hours, ends, goal, prefer, task, going_on, another, team, stay, sent },
+            )?
+            .ends()
         }
         Command::Supervisor { .. } if base::computer::in_session_of_an_agent() => {
             return fail("`pulsar supervisor` is the owner's; an agent session does not run it");

@@ -47,6 +47,7 @@ mod state;
 mod stay;
 mod stops;
 mod supervisor;
+mod supervisor_acts;
 mod task;
 mod teams;
 mod told;
