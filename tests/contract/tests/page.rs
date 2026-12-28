@@ -69,6 +69,8 @@ fn contract() -> Value {
         "jobs": [{"id": "text", "issue": "whole", "place": "text", "state": "text", "gpus": "whole", "progress": {"any of": ["null", ["whole"]]}, "asked": "text", "started": "text",
                   "ended": "text", "hours": "number", "files": "whole", "name": "text", "note": "text", "stopping": "yes or no", "most": "number", "say": said,
                   "thinking": "yes or no", "why": "text"}],
+        // The state that says only why it could not be built reads no setting.
+        "messages?": {"on": "yes or no", "quiet": "text"},
         "places": [{"name": "text", "kind": "text", "about": "text", "jobs": "whole", "jobs_most": "number", "gpus": [{"name": "text", "gb": "number", "taken": "yes or no"}],
                     "away": "text", "needs_login": "yes or no", "ready": "yes or no"}],
     })

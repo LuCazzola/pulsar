@@ -60,3 +60,16 @@ fn a_switch_that_is_off_sends_nothing_and_a_wrong_time_changes_nothing() {
     assert_eq!(world.pulsar(&["page-look"]).code, Some(0));
     assert!(!world.github.requests().iter().any(|one| one.query.contains("ready-for-human")), "nothing was looked for");
 }
+
+#[test]
+fn no_agents_session_turns_the_switch_or_changes_the_quiet_hours() {
+    let mut world = world!().with_reporter();
+    world.sync();
+    world.set("PULSAR_CAN", "code");
+    for args in [["set", "messages", "on"], ["set", "messages.quiet", "22:00-07:00"]] {
+        let ran = world.pulsar(&args);
+        assert!(ran.code != Some(0) && ran.err.contains("owner"), "{ran:?}");
+    }
+    let written = std::fs::read_to_string(world.path("config/demo.toml")).unwrap_or_default();
+    assert!(!written.contains("messages"), "{written}");
+}
