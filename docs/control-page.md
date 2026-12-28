@@ -114,6 +114,11 @@ A goal under "Work" says on which branch its work is collected, and how many cha
 
 In a terminal, `pulsar status` prints the same for each goal, and `pulsar milestone way <number> --branch agents/pulsar/<name> --next usual --ask "each change"` changes them. What you leave out stays.
 
+## The supervisor
+
+- Under a question, "The supervisor advises" says what [the supervisor](supervisor.md) found and what it would choose. The choices stay yours. "Take it back" removes the advice from the page and deletes its comment on GitHub.
+- While a supervisor is on, you can write to it under "Constellations". It reads a message within 2 minutes, and its reply shows there. With none on, the page says so and takes no message.
+
 ## A card of a constellation
 
 A card says when it runs: the next start, how the last run ended, how many tasks are ready for it, and the sessions and merged changes of the last 24 hours. A row with nothing to say is left out. With a computer on an older pulsar, "Last" and "Today" are left out.

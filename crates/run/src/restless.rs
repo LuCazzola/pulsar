@@ -259,6 +259,19 @@ impl Rest {
         Ok(Rest { idle: base::tables::get(&note, "idle"), resting })
     }
 
+    /// Notes the work for which the agents of a pass found nothing to do. Nobody looked at the work of a line of which a part
+    /// was taken, nor at a change that the person held.
+    fn note(&mut self, lines: BTreeMap<String, String>, passed: &Passed) {
+        for (line, work) in lines.into_iter().filter(|(line, _)| !passed.unlooked.contains(line)) {
+            let seen: Vec<&str> = work.split("; ").filter(|one| !passed.held.iter().any(|held| one.starts_with(held))).collect();
+            if seen.is_empty() {
+                self.idle.remove(&line);
+            } else {
+                self.idle.insert(line, seen.join("; "));
+            }
+        }
+    }
+
     fn hand_over(&self, computer: &Computer, id: &str) -> Result<()> {
         let note = json!({"idle": self.idle, "resting": self.resting});
         base::files::write_whole(&Rest::path(computer, id), &note.to_string())
@@ -391,7 +404,7 @@ impl Run<'_> {
                 Err(fault) => self.failed(&routine, &fault, Outcome::PreflightFailed, failures)?,
             };
             let limited = matches!(passed.over, Some(Over::Limited(_)));
-            if let Some(over) = passed.over
+            if let Some(over) = &passed.over
                 && !limited
             {
                 return Ok(End { why: over.to_string(), recorded: true });
@@ -425,12 +438,12 @@ impl Run<'_> {
                 }
             } else if let Some(wake) = wake.filter(|_| passed.blocked.is_empty()) {
                 // A waiting copy does not end here: what gave no work wakes it no more.
-                rest.idle.extend(wake.lines.into_iter().filter(|(line, _)| !passed.unlooked.contains(line)));
+                rest.note(wake.lines, &passed);
             } else if stays && passed.blocked.is_empty() {
                 // Here another run ends. This one notes what the pass saw, so that only a change starts a session again.
                 rest.resting = true;
                 if let Some(there) = there {
-                    rest.idle.extend(there.lines.into_iter().filter(|(line, _)| !passed.unlooked.contains(line)));
+                    rest.note(there.lines, &passed);
                     if passed.planned {
                         look::planned(self.computer, routine.repo(), Some(&there.news))?;
                     }

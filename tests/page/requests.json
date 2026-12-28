@@ -10,6 +10,8 @@
   "news-close": ["news", "since"],
   "take-back": ["number", "reason"],
   "line-back": ["line"],
+  "write-to-watch": ["text"],
+  "advice-back": ["head", "number"],
   "pause": [],
   "restless": ["constellation", "prefer", "until"],
   "run-once": ["constellation"],

@@ -239,6 +239,42 @@ fn a_time_that_was_killed_and_the_one_before_it_each_say_so() {
 }
 
 #[test]
+fn a_supervisor_that_ends_during_a_look_keeps_its_report() {
+    let (world, posted) = reported();
+    // The case stands for the program: it holds the lock of the supervisor, and the note has no end yet.
+    let lock = world.path("state/locks/supervisor-demo.lock");
+    std::fs::create_dir_all(world.path("state/locks")).expect("the folder of the locks");
+    let program = std::fs::File::create(&lock).expect("the lock");
+    program.lock().expect("nobody has it");
+    world.write("state/supervisor/demo.json", &json!({"started": T, "ends": T + 14_400}).to_string());
+    // A named pipe as the note of the time before holds the look between its reads, until the case writes into it.
+    let before = world.path("state/supervisor/demo.before.json");
+    assert!(std::process::Command::new("mkfifo").arg(&before).status().expect("mkfifo").success());
+    let look = world.start(&["page-look"]);
+    let (opened, pipe) = std::sync::mpsc::channel();
+    let at = before.clone();
+    std::thread::spawn(move || opened.send(std::fs::OpenOptions::new().write(true).open(at)));
+    let mut pipe = pipe.recv_timeout(std::time::Duration::from_secs(60)).expect("the look reads the pipe").expect("the pipe");
+    // Meanwhile it reports, notes its end and gives its lock back.
+    let report = json!({"decided": "one thing", "waiting": "nothing", "wrong": "nothing"});
+    let watch = json!({"started": T, "ends": T + 14_400, "ended": T + 7200, "report": report});
+    world.write("state/supervisor/demo.json", &watch.to_string());
+    drop(program);
+    let earlier = json!({"started": T - 7200, "ends": T - 3600, "ended": T - 3600});
+    std::io::Write::write_all(&mut pipe, earlier.to_string().as_bytes()).expect("the look reads on");
+    drop(pipe);
+    let ran = look.end();
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    std::fs::remove_file(&before).expect("the pipe");
+
+    assert_eq!(world.pulsar(&["page-look"]).code, Some(0));
+    let sent = posted(&world).join("\n");
+    assert!(!sent.contains("stopped from outside"), "{sent}");
+    assert_eq!(sent.matches("Decided: ").count(), 1, "{sent}");
+    assert!(sent.contains("one thing") && sent.contains("On for 2.0 hours."), "{sent}");
+}
+
+#[test]
 fn a_damaged_note_of_the_supervisor_stops_no_other_message() {
     let (world, posted) = reported();
     world.write("state/supervisor/demo.json", "{not a note");

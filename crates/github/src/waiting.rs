@@ -7,7 +7,7 @@ use regex::Regex;
 
 use crate::Policy;
 use crate::ask::{CONTEXT_WORDS, PARAGRAPHS_MOST, Question};
-use crate::blocks::{REPLY, has_text, is_persons_question};
+use crate::blocks::{ADVICE, REPLY, has_text, is_persons_question, read};
 use crate::data::{Comment, Issue};
 
 /// A question that nobody answered yet.
@@ -28,8 +28,9 @@ pub fn question(issue: &Issue, comments: &[Comment], policy: &Policy) -> Option<
     for (at, comment) in comments.iter().enumerate() {
         let waiting = |question| Some(Waiting { question, asked: comment.when().into(), url: comment.html_url.clone(), comment: Some(at) });
         if policy.is_record(comment) {
-            if has_text(REPLY, comment) {
-                continue; // it replies to a question of the person, and asks nothing
+            // It replies to a question of the person, or advises on the agents' one: it asks nothing.
+            if has_text(REPLY, comment) || read::<serde_json::Value>(ADVICE, comment.text()).is_some() {
+                continue;
             }
             if let Some(question) = Question::of(comment) {
                 (open, has_form, answered) = (waiting(question), true, false);

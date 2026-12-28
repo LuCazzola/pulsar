@@ -70,7 +70,8 @@ fn needs_github(act: &Act) -> bool {
         | Act::MilestoneDue { .. }
         | Act::MilestoneWay { .. }
         | Act::TakeBack { .. }
-        | Act::TalkCreate { .. } => true,
+        | Act::TalkCreate { .. }
+        | Act::AdviceBack { .. } => true,
         // A text of `tell` is of this computer alone, and an order is on GitHub.
         Act::LineBack { line } => line.starts_with('o'),
         Act::Restless { prefer, .. } | Act::Another { prefer, .. } => matches!(prefer, Prefer::Milestone(_)),
@@ -82,6 +83,7 @@ fn needs_github(act: &Act) -> bool {
         | Act::StopRound { .. }
         | Act::StopUndo { .. }
         | Act::Messages { .. }
+        | Act::WriteToWatch { .. }
         | Act::CopyStop { .. }
         | Act::ConstellationAdd { .. }
         | Act::ConstellationAgents { .. }

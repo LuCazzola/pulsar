@@ -112,6 +112,8 @@ fn requests_of_the_page() -> Vec<String> {
         json!({"do": "line-back", "line": "o7-8"}),
         json!({"do": "news-close", "news": "refused", "since": since, "device": "a1b2c3d4a1b2c3d4"}),
         json!({"do": "messages", "on": true, "quiet": "22:00-07:00"}),
+        json!({"do": "write-to-watch", "text": "how is it going?"}),
+        json!({"do": "advice-back", "number": 7, "head": "0123456789abcdef0123456789abcdef01234567"}),
     ];
     let whole = |mut one: Value| {
         for (key, value) in [("v", json!(1)), ("id", json!(ID)), ("made", json!(MADE))] {

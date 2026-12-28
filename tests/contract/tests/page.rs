@@ -39,7 +39,7 @@ fn contract() -> Value {
             "accounts": [{"id": "text", "name": "text"}],
         },
         "asks": [{"id": "text", "kind": "text", "title": "text", "context": ["text"], "options": options, "best": number, "url": "text", "asked": "time",
-                  "head": "text", "media": medium, "matter": "text"}],
+                  "head": "text", "media": medium, "matter": "text", "advice?": {"text": "text", "when": "time"}}],
         "constellations": [{
             "id": "text", "own": "yes or no", "changed": "yes or no", "does": "text", "on": "yes or no", "by_hand": "yes or no", "schedule": "text", "timezone": "text",
             "next": time, "rounds": "whole", "loop": ["text"], "first?": ["text"], "lines?": [{"id": "text", "mark": "text", "agents": ["text"]}],
@@ -78,6 +78,7 @@ fn contract() -> Value {
                   "thinking": "yes or no", "why": "text"}],
         // The state that says only why it could not be built reads no setting.
         "messages?": {"on": "yes or no", "quiet": "text"},
+        "supervisor?": {"on": "yes or no", "messages": [{"text": "text", "when": "time", "reply": {"any of": ["text", "null"]}}]},
         "places": [{"name": "text", "kind": "text", "about": "text", "jobs": "whole", "jobs_most": "number", "gpus": [{"name": "text", "gb": "number", "taken": "yes or no"}],
                     "away": "text", "needs_login": "yes or no", "ready": "yes or no"}],
     })

@@ -1079,6 +1079,54 @@ describe('the control page', {concurrency: 6, timeout: 120e3}, () => {
     assert.deepEqual(page.errors, []);
   });
 
+  it('the advice of the supervisor and what is written to it read at 320 and 1440 pixels, by day and by night, with the keyboard alone', async t => {
+    const advice = {text: 'I found that the two tasks share one file.\n\n    I would choose Yes. I do not know <b>how long</b> the second one takes.', when: stamp()};
+    const supervisor = {on: true, messages: [{text: 'How is it going?', when: stamp(), reply: 'Two tasks wait for you.'}]};
+    const page = await signed(t, {github: new GitHub(state({asks: [{...question, advice}], supervisor}))});
+    await page.says('The supervisor advises');
+    await page.says('<b>how long</b>');  // the words as they were written, and no markup
+    const key = async name => {
+      for (const type of ['keyDown', 'keyUp']) await page.call('Input.dispatchKeyEvent', {type, key: name, code: name, windowsVirtualKeyCode: name === 'Tab' ? 9 : 13, ...(type === 'keyDown' && name === 'Enter' && {text: '\r'})});
+    };
+    const narrow = async () => {
+      for (const width of [320, 1440]) {
+        await page.call('Emulation.setDeviceMetricsOverride', {width, height: 800, deviceScaleFactor: 1, mobile: width < 500});
+        for (const scheme of ['light', 'dark']) {
+          await page.call('Emulation.setEmulatedMedia', {features: [{name: 'prefers-color-scheme', value: scheme}]});
+          const wide = await page.js(`[...document.querySelectorAll('.advice *, .said, .said *')]
+            .filter(e => { const r = e.getBoundingClientRect(); return r.width && (r.left < -0.5 || r.right > ${width}.5); }).map(e => e.outerHTML.slice(0, 120))`);
+          assert.deepEqual(wide, [], `wider than the screen at ${width} pixels, ${scheme}`);
+        }
+      }
+    };
+    await narrow();
+    await tab(page, 'stars');
+    await page.says('Two tasks wait for you.');
+    await narrow();
+    // Send by the keyboard: from the field one Tab reaches the button.
+    await page.type('.mrow textarea', 'Which goes first?');
+    await page.js(`document.querySelector('.mrow textarea').focus()`);
+    await key('Tab');
+    await key('Enter');
+    const file = await sent(page);
+    assert.deepEqual([file.do, file.text], ['write-to-watch', 'Which goes first?']);
+    assert.deepEqual(page.errors, []);
+  });
+
+  it('with no supervisor on the page takes no message for it, and advice is taken back with one tap', async t => {
+    const github = new GitHub(state({asks: [{...question, advice: {text: 'I would choose Yes.', when: stamp()}}], supervisor: {on: false, messages: []}}));
+    const page = await signed(t, {github});
+    await tab(page, 'stars');
+    await page.says('No supervisor is on');
+    assert.equal(await page.js(`!!document.querySelector('.mrow textarea')`), false);
+    await tab(page, 'now');
+    await page.press('Take it back');
+    await page.wait(`!document.body.innerText.includes('I would choose Yes.')`);
+    const file = await sent(page);
+    assert.deepEqual([file.do, file.number, file.head], ['advice-back', Number(question.id.slice('issue-'.length)), question.head]);
+    assert.deepEqual(page.errors, []);
+  });
+
   it('a goal with long branch names reads at 320 pixels, in the list and on its page with the form open', async t => {
     const long = `agents/pulsar/${'longbranch'.repeat(9)}`, url = 'https://github.com/me/app/pull/1';
     const way = {branch: long, next: 'agents/pulsar/main', main: 'main', usual: 'agents/pulsar/main', ask: 'goal done', set_branch: long, set_next: '', ahead: 2, changes: [{number: 1, title: 'x'.repeat(90), url}], fault: ''};

@@ -218,6 +218,10 @@ requests! {
     "take-back" => TakeBack { number: Number = number, reason: Words = words(1, 2000) };
     /// Take back one line of the list: a text of `pulsar tell`, or an order of two tasks.
     "line-back" => LineBack { line: String = matching(&LINE_ID) };
+    /// A message to the supervisor, while one is on. It switches nothing.
+    "write-to-watch" => WriteToWatch { text: Words = words(1, 1000) };
+    /// Take the supervisor's advice on a question away. `head` is the question that the person saw it under.
+    "advice-back" => AdviceBack { number: Number = number, head: String = matching(&HEAD) };
 }
 
 /// The word of each request that there is.

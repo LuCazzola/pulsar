@@ -457,3 +457,129 @@ fn a_waiting_run_names_the_held_change_and_reads_its_task_once_a_look() {
     }
     stop(&stage, &["look"], vec![run]);
 }
+
+/// A play that says nothing to do once the test has written `file`.
+fn until(stage: &Stage, file: &str) -> Value {
+    let command = format!("until [ -e '{}' ]; do sleep 0.05; done", stage.world.path(file).display());
+    json!({"report": "nothing to do", "calls": [{"tool": "Bash", "input": {"command": command}}]})
+}
+
+/// The tasks as GitHub lists them: #4 waits for the person, #5 is in `state`, and then those of `more`.
+fn listed(stage: &Stage, state: &str, more: &[Value]) {
+    let first = task(stage, 4, "ready-for-human");
+    let mut all = vec![first, stage.issue(5, bot(), &[state])];
+    all.extend_from_slice(more);
+    stage.world.github.answer("GET /repos/acme/demo/issues", 200, json!(all));
+}
+
+/// A squad `look` of three, where the change #9 of #5 is free work when a run begins. The builder of the copy `of` and its
+/// planner each stay in their first session until the test writes `go` or `end`.
+fn a_squad_of_three(of: &str) -> (Stage, Pull) {
+    let mut world = world!(&config());
+    world.set("PULSAR_LOOK", "1");
+    world.set("PULSAR_BACKOFF", "1");
+    let stage = Stage::new(world);
+    stage.world.constellation("look", "agents = [\"builder\", \"reviewer\", \"planner\"]\n");
+    stage.world.sync();
+    stage.commit(TARGET, TARGET, "src/before.py", "x = 0\n");
+    let pull = Pull { number: 9, ..stage.work(5) };
+    stage.pulls(&[&pull]);
+    stage.comments(5, &[]);
+    let nothing = json!({"report": "nothing to do"});
+    stage.world.plays(&format!("builder{of}"), json!([until(&stage, "go"), nothing]));
+    stage.world.plays(&format!("planner{of}"), json!([until(&stage, "end"), nothing]));
+    stage.world.plays(&format!("reviewer{of}"), json!([nothing]));
+    (stage, pull)
+}
+
+/// The person's order comes while the builder of the copy `of` works, so the pass has no work for its reviewer.
+fn ordered_during_the_builder(stage: &Stage, of: &str, more: &[Value]) {
+    stage.world.wait_for("the builder", || sessions_of(stage, &format!("builder{of}")) == 1);
+    listed(stage, "blocked", more);
+    stage.comments(5, &[(owner(), WAIT)]);
+    stage.world.write("go", "");
+    stage.world.wait_for("the planner", || sessions_of(stage, &format!("planner{of}")) == 1);
+}
+
+/// The order ends while the planner of the copy `of` works.
+fn ended_during_the_planner(stage: &Stage, more: &[Value]) {
+    closed(stage, 4);
+    let mut all = vec![stage.issue(5, bot(), &["in-review"])];
+    all.extend_from_slice(more);
+    stage.world.github.answer("GET /repos/acme/demo/issues", 200, json!(all));
+    stage.world.write("end", "");
+}
+
+/// Covers: `restless`
+#[test]
+fn an_order_that_comes_and_ends_within_one_pass_leaves_the_change_its_reviewer() {
+    let (stage, _pull) = a_squad_of_three("");
+    listed(&stage, "in-review", &[]);
+    let run = stage.world.start(&["restless", "look", "--hours", "1", "--stay"]);
+    ordered_during_the_builder(&stage, "", &[]);
+    assert_eq!(sessions_of(&stage, "reviewer"), 0, "a reviewer started for a held change");
+    ended_during_the_planner(&stage, &[]);
+    stage.world.wait_for("the reviewer", || sessions_of(&stage, "reviewer") == 1);
+    looks(&stage, 4);
+    assert_eq!(sessions_of(&stage, "reviewer"), 1, "what gave nothing starts no second session");
+    stop(&stage, &["look"], vec![run]);
+}
+
+/// Covers: `restless`
+#[test]
+fn a_copy_that_waits_keeps_no_note_of_a_change_that_its_pass_could_not_review() {
+    let (stage, _pull) = a_squad_of_three("-b");
+    // A task with no state is news, so the copy's planner starts.
+    let new = stage.issue(3, owner(), &[]);
+    listed(&stage, "in-review", std::slice::from_ref(&new));
+    // The first run stays in its builder's session, so it does nothing else.
+    stage.world.plays("builder", json!([until(&stage, "first")]));
+    let first = stage.world.start(&["restless", "look", "--hours", "1"]);
+    stage.world.wait_for("the first run", || sessions_of(&stage, "builder") == 1);
+    let second = stage.world.start(&["restless", "look", "--hours", "1", "--another"]);
+    ordered_during_the_builder(&stage, "-b", std::slice::from_ref(&new));
+    ended_during_the_planner(&stage, std::slice::from_ref(&new));
+    stage.world.wait_for("the reviewer of the copy", || sessions_of(&stage, "reviewer-b") == 1);
+    looks(&stage, 4);
+    assert_eq!(sessions_of(&stage, "reviewer-b"), 1, "what gave nothing starts no second session");
+    stage.world.write("first", "");
+    stop(&stage, &["look", "look-b"], vec![first, second]);
+}
+
+/// The reviewer starts for #7, and the person holds #9 meanwhile: it had no look at #9.
+///
+/// Covers: `restless`
+#[test]
+fn a_change_held_beside_one_that_is_reviewed_is_noted_as_seen_by_nobody() {
+    let (stage, held) = a_squad_of_three("");
+    let free = Pull { number: 7, ..stage.work(6) };
+    stage.comments(6, &[]);
+    stage.pulls(&[&free, &held]);
+    let other = [stage.issue(6, bot(), &["in-review"])];
+    listed(&stage, "in-review", &other);
+    let run = stage.world.start(&["restless", "look", "--hours", "1", "--stay"]);
+    ordered_during_the_builder(&stage, "", &other);
+    assert_eq!(sessions_of(&stage, "reviewer"), 1);
+    ended_during_the_planner(&stage, &other);
+    // A review session takes one change: the first of the new pass leaves #7, and the one after it gets #9.
+    stage.world.wait_for("the reviewers again", || sessions_of(&stage, "reviewer") == 3);
+    looks(&stage, 4);
+    assert_eq!(sessions_of(&stage, "reviewer"), 3, "what gave nothing starts no further session");
+    stop(&stage, &["look"], vec![run]);
+}
+
+/// The builder also has a ready task on which it found nothing to do. Neither it nor the reviewer starts again.
+///
+/// Covers: `restless`
+#[test]
+fn an_order_that_stays_starts_no_session_again_for_work_that_did_not_change() {
+    let (stage, _pull) = a_squad_of_three("");
+    let ready = [task(&stage, 3, "ready-for-agent")];
+    listed(&stage, "in-review", &ready);
+    let run = stage.world.start(&["restless", "look", "--hours", "1", "--stay"]);
+    ordered_during_the_builder(&stage, "", &ready);
+    stage.world.write("end", "");
+    looks(&stage, 6);
+    assert_eq!((sessions_of(&stage, "builder"), sessions_of(&stage, "reviewer")), (1, 0));
+    stop(&stage, &["look"], vec![run]);
+}
