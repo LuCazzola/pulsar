@@ -24,6 +24,8 @@ const SPARED: &str = "<!-- pulsar-spared ";
 /// So many review rounds, or so many send-backs in a row that are none, and the owner is asked.
 const ROUNDS: usize = 3;
 const SPARED_IN_A_ROW: usize = 5;
+/// So many sent-back commits of one pull request are asked about for the board.
+const ROUNDS_ASKED: usize = 10;
 /// So many of the target's own commits are read for where a check last passed or failed.
 const TARGET_COMMITS: usize = 10;
 
@@ -139,30 +141,65 @@ impl Rounds {
     }
 }
 
-/// How often a verdict sent this pull request back, before the commit `head`. The comments of the agents name the commits,
-/// also those that a later push dropped, and GitHub says which of them a verdict failed.
-pub fn rounds(github: &impl Asks, policy: &Policy, number: u64, head: &str) -> Result<Rounds> {
+/// The commits that the agents' comments name as sent back, each once, with whether that was a review round. In the order of
+/// the comments.
+fn marked(github: &impl Asks, policy: &Policy, number: u64) -> Result<Vec<(bool, String)>> {
     let comments: Vec<Comment> = github.all(&format!("/issues/{number}/comments"))?;
     let ours = comments.iter().filter(|one| policy.standing(one.user.as_ref()) == Some(Standing::Agents));
-    let (mut found, mut seen) = (Rounds::default(), BTreeSet::new());
+    let (mut found, mut seen) = (Vec::new(), BTreeSet::new());
     for (text, mark, is_round) in ours.flat_map(|one| [(one.text(), SENT_BACK, true), (one.text(), SPARED, false)]) {
         for sha in text.split(mark).skip(1).filter_map(|rest| rest.split_once(" -->").map(|(sha, _)| sha)) {
             let whole = sha.len() == 40 && sha.bytes().all(|sign| sign.is_ascii_hexdigit());
-            if sha == head || !whole || !seen.insert((is_round, sha.to_string())) {
-                continue;
-            }
-            let posted: Vec<Status> = github.all(&format!("/commits/{sha}/statuses"))?;
-            if !posted.iter().any(|status| status.context == REVIEW && status.state == "failure") {
-                continue;
-            }
-            if is_round {
-                found = Rounds { real: found.real + 1, spared_in_a_row: 0 };
-            } else {
-                found.spared_in_a_row += 1;
+            if whole && seen.insert((is_round, sha.to_string())) {
+                found.push((is_round, sha.to_string()));
             }
         }
     }
     Ok(found)
+}
+
+/// Whether a verdict failed this commit. A comment alone says nothing.
+fn was_failed(github: &impl Asks, sha: &str) -> Result<bool> {
+    let posted: Vec<Status> = github.all(&format!("/commits/{sha}/statuses"))?;
+    Ok(posted.iter().any(|status| status.context == REVIEW && status.state == "failure"))
+}
+
+/// How often a verdict sent this pull request back, before the commit `head`. The comments of the agents name the commits,
+/// also those that a later push dropped, and GitHub says which of them a verdict failed.
+pub fn rounds(github: &impl Asks, policy: &Policy, number: u64, head: &str) -> Result<Rounds> {
+    let mut found = Rounds::default();
+    for (is_round, sha) in marked(github, policy, number)? {
+        if sha == head || !was_failed(github, &sha)? {
+            continue;
+        }
+        if is_round {
+            found = Rounds { real: found.real + 1, spared_in_a_row: 0 };
+        } else {
+            found.spared_in_a_row += 1;
+        }
+    }
+    Ok(found)
+}
+
+/// The review rounds of a pull request whose present head did not pass, when they are [`ROUNDS`] or more. The flag says that
+/// there can be more: only the newest [`ROUNDS_ASKED`] commits are asked for, so the calls stay bounded.
+pub(crate) fn struggles(github: &impl Asks, policy: &Policy, number: u64, head: &str) -> Result<Option<(usize, bool)>> {
+    let mut sent: Vec<String> = marked(github, policy, number)?.into_iter().filter_map(|(is_round, sha)| is_round.then_some(sha)).collect();
+    if sent.len() < ROUNDS {
+        return Ok(None);
+    }
+    let older = sent.len().saturating_sub(ROUNDS_ASKED);
+    let mut real = 0;
+    for sha in sent.split_off(older) {
+        real += usize::from(was_failed(github, &sha)?);
+    }
+    if real < ROUNDS {
+        return Ok(None);
+    }
+    let passed = last_review(github, head)?.is_some_and(|last| {
+        last.state == "success" && matches!(policy.standing(last.creator.as_ref()), Some(Standing::Agents | Standing::Owner))
+    });
+    Ok((!passed).then_some((real, older > 0)))
 }
 
 /// Each check of a commit by its name, with how it ended: None while it runs. The review's own status is no check.

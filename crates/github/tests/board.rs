@@ -2,11 +2,15 @@
 use std::cell::Cell;
 use std::collections::BTreeMap;
 
-use base::{Fault, Result, Table};
+use base::routines::Routine;
+use base::systemd::Systemd;
+use base::{Computer, Fault, Result, Table};
 use github::board::{Board, Pair, Reads, read};
 use github::data::Comment;
 use github::labels::Labels;
+use github::struggles::{Here, Ran, Run, runs_of, same};
 use github::{Asks, Policy};
+use jiff::Timestamp;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
@@ -20,6 +24,7 @@ struct Hub {
     branches: Vec<String>,
     files: BTreeMap<u64, Vec<Value>>,
     comments: BTreeMap<u64, Vec<Value>>,
+    statuses: BTreeMap<String, Vec<Value>>,
     /// The `node_id` of each issue or pull request that a stranger changed.
     changed: Vec<String>,
     /// A path that begins so gets no answer.
@@ -69,6 +74,10 @@ impl Hub {
             "/git/matching-refs/heads/agents/pulsar/" => {
                 json!(self.branches.iter().map(|one| json!({"ref": format!("refs/heads/{one}")})).collect::<Vec<_>>())
             }
+            _ if path.ends_with("/comments") => json!(self.comments.get(&number()).cloned().unwrap_or_default()),
+            _ if path.starts_with("/commits/") => {
+                json!(self.statuses.get(path.split('/').nth(2).expect("a commit")).cloned().unwrap_or_default())
+            }
             _ if path.starts_with("/pulls/") => json!(self.files.get(&number()).cloned().unwrap_or_default()),
             _ => json!({"owner": user("acme")}),
         })
@@ -81,7 +90,7 @@ impl Hub {
     }
 
     fn board(&self) -> Board {
-        read(self, &self.policy(), &Labels::noted(&BTreeMap::new()), &BTreeMap::new()).expect("a board")
+        read(self, &self.policy(), &Labels::noted(&BTreeMap::new()), &BTreeMap::new(), None, now()).expect("a board")
     }
 
     fn text(&self) -> String {
@@ -155,7 +164,7 @@ fn whole() -> Hub {
 fn it_shows_the_goals_the_agents_the_changes_and_the_questions() {
     let squads = BTreeMap::from([("builder".to_string(), vec!["dev-squad".to_string()])]);
     let hub = whole();
-    let board = read(&hub, &hub.policy(), &Labels::noted(&BTreeMap::new()), &squads).expect("a board");
+    let board = read(&hub, &hub.policy(), &Labels::noted(&BTreeMap::new()), &squads, None, now()).expect("a board");
     let text = board.lines().join("\n");
     for line in [
         "  First\n    #3 [in-review] the list\n    #4 [ready-for-human] a key",
@@ -264,7 +273,7 @@ fn the_json_has_nothing_that_the_text_does_not_say() {
     let mut hub = whole();
     hub.issues.push(issue(9, "mallory", "ready-for-agent", "no"));
     hub.silent = Some("/pulls/11/");
-    let board = read(&hub, &hub.policy(), &Labels::noted(&BTreeMap::new()), &squads).expect("a board");
+    let board = read(&hub, &hub.policy(), &Labels::noted(&BTreeMap::new()), &squads, None, now()).expect("a board");
     let text = board.lines().join("\n");
     fn each(value: &Value, text: &str) {
         match value {
@@ -352,7 +361,8 @@ fn a_strangers_blocked_by_changes_nothing() {
     assert_eq!(hub.board(), before);
 }
 
-/// Four lists, the files of each change, the comments of each blocked task, and one question about who changed the texts.
+/// Four lists, the files and comments of each change, the comments of each blocked task, and one question about who changed the
+/// texts.
 #[test]
 fn the_calls_to_github_are_bounded() {
     let blocked = |number: u64| if number <= 10 { "blocked" } else { "ready-for-agent" };
@@ -363,5 +373,251 @@ fn the_calls_to_github_are_bounded() {
     };
     hub.board();
     let writers = 3; // who changed the 130 texts, 50 in one question
-    assert_eq!(hub.asked.get(), 4 + 30 + 10 + writers);
+    assert_eq!(hub.asked.get(), 4 + 30 + 30 + 10 + writers);
+}
+
+/// However often each of 30 changes was sent back, it asks for ten of its commits and its head at most.
+#[test]
+fn the_calls_stay_bounded_when_all_30_changes_were_sent_back_often() {
+    let mut hub = Hub { pulls: (101..=130).map(|number| work(number, "builder", number - 100)).collect(), ..Hub::default() };
+    for number in 101..=130 {
+        hub.comments.insert(number, vec![sent_back(APP, 1..=40)]);
+    }
+    for at in 1..=40 {
+        hub.statuses.insert(sha(at), vec![failed()]);
+    }
+    let board = hub.board();
+    assert_eq!(board.struggles.len(), 30);
+    assert!(board.struggles[0].says.ends_with("was sent back 10 times or more"), "{}", board.struggles[0].says);
+    let writers = 1;
+    assert_eq!(hub.asked.get(), 4 + 30 + 30 * (1 + 10 + 1) + writers);
+}
+
+fn now() -> Timestamp {
+    "2026-12-28T12:00:00Z".parse().expect("a time")
+}
+
+fn sha(at: u64) -> String {
+    format!("{at:040x}")
+}
+
+fn failed() -> Value {
+    json!({"context": "pulsar/review", "state": "failure", "creator": user(APP)})
+}
+
+/// The comment that names these commits as sent back.
+fn sent_back(by: &str, commits: impl IntoIterator<Item = u64>) -> Value {
+    let marks: Vec<String> = commits.into_iter().map(|at| format!("<!-- pulsar-sent-back {} -->", sha(at))).collect();
+    says(&marks.join("\n"), by)
+}
+
+/// A comment that asks, as `pulsar ask` writes it, at this time.
+fn asks(by: &str, title: &str, about: &str, at: &str) -> Value {
+    let context = format!(
+        "The export must read a new file type, {about}. The parser that is here cannot do it, and three tries with it failed. \
+         A package does it in one call. It has the same licence as this project. Until you answer, the task waits."
+    );
+    let question = json!({"kind": "text", "title": title, "context": [context], "options": [], "best": null, "media": null});
+    let head = "**builder** · night run · 2026-12-28 01:00";
+    let mut comment = says(&format!("{head}\n\n{}", github::blocks::write(github::blocks::ASK, &question)), by);
+    comment["node_id"] = json!(format!("C{at}{title}"));
+    comment["created_at"] = json!(at);
+    comment
+}
+
+/// #30 was sent back three times, #4 and #5 ask the same, #7 is ready for long, and two squads ran into the same.
+fn struggling() -> (Hub, Here) {
+    let mut ready = issue(7, APP, "ready-for-agent", "take me");
+    ready["updated_at"] = json!("2026-12-28T01:00:00Z");
+    let hub = Hub {
+        issues: vec![
+            issue(3, APP, "changes-requested", "the list"),
+            issue(4, APP, "ready-for-human", "a key"),
+            issue(5, APP, "ready-for-human", "another key"),
+            ready,
+        ],
+        pulls: vec![work(30, "builder", 3)],
+        branches: vec!["agents/pulsar/builder/issue-3".into()],
+        comments: BTreeMap::from([
+            (30, vec![sent_back(APP, [1, 2, 3])]),
+            (4, vec![asks(APP, "May I add a package?", "a table", "2026-12-27T20:00:00Z")]),
+            (5, vec![asks(APP, "May  I add a Package?", "a picture", "2026-12-28T11:00:00Z")]),
+        ]),
+        statuses: (1..=3).map(|at| (sha(at), vec![failed()])).collect(),
+        ..Hub::default()
+    };
+    let failed = |summary: &str| Run { outcome: "error".into(), summary: summary.into(), ..Run::default() };
+    let ran = |name: &str, runs: Vec<Run>| Ran { name: name.into(), runs };
+    let here = Here {
+        ran: vec![
+            ran("squad-a", vec![failed("the checks failed after 12 min"), failed("the checks failed after 9 min")]),
+            ran("squad-b", vec![failed("no room on the disk"), failed("the checks failed after 3 min")]),
+        ],
+        ..Here::default()
+    };
+    (hub, here)
+}
+
+fn board_of(hub: &Hub, here: Option<&Here>) -> Board {
+    read(hub, &hub.policy(), &Labels::noted(&BTreeMap::new()), &BTreeMap::new(), here, now()).expect("a board")
+}
+
+fn text_of(hub: &Hub, here: Option<&Here>) -> String {
+    board_of(hub, here).lines().join("\n")
+}
+
+#[test]
+fn it_names_who_struggles_and_what_repeats() {
+    let (hub, here) = struggling();
+    let text = text_of(&hub, Some(&here));
+    let named = "Who struggles
+  #3: its change #30 was sent back 3 times. More hands: can help.
+  squad-a: its last two runs failed for the same reason: the checks failed after 9 min. More hands: can help.
+  #4: its question waits for you for 16 hours: May I add a package?. More hands: no help, because of an open question.
+  #7: it is ready for 11 hours, and no squad took it. Its goal: First. More hands: can help.
+What repeats
+  3 times: runs failed: the checks failed after 12 min (squad-a, squad-b)
+  2 times: the question: May I add a package? (#4, #5)
+Only the runs that this computer made are counted";
+    assert!(text.contains(named), "{text}");
+    let json = serde_json::to_value(board_of(&hub, Some(&here))).expect("json");
+    assert_eq!((json["struggles"][0]["task"].as_u64(), json["repeats"][1]["times"].as_u64()), (Some(3), Some(2)));
+}
+
+#[test]
+fn it_says_why_more_hands_do_not_help() {
+    let lines = |hub: &Hub, here: &Here| {
+        board_of(hub, Some(here)).struggles.iter().map(|one| one.no_help.clone().unwrap_or_default()).collect::<Vec<_>>()
+    };
+    let (mut hub, mut here) = struggling();
+    here.paused = true;
+    assert_eq!(lines(&hub, &here), ["a pause"; 4]);
+    (here.paused, here.limited) = (false, true);
+    assert_eq!(lines(&hub, &here), ["a usage limit"; 4]);
+    here.limited = false;
+    here.ran[0].runs[1].limit = true;
+    assert_eq!(lines(&hub, &here), ["", "a usage limit", "an open question", ""]);
+    (here.ran[0].runs[1].tasks, here.ran[0].runs[1].limit) = (vec![4], false);
+    assert_eq!(lines(&hub, &here)[1], "an open question");
+    hub.comments.insert(4, vec![asks(APP, "May I change it?", "a protected file", "2026-12-27T20:00:00Z")]);
+    assert_eq!(lines(&hub, &here)[1..3], ["a protected file", "a protected file"]);
+    hub.issues[0]["labels"] = json!([{"name": "ready-for-human"}]);
+    assert_eq!(lines(&hub, &here)[0], "an open question", "the sent-back task waits for an answer");
+}
+
+#[test]
+fn reasons_that_differ_in_a_number_a_time_or_a_folder_of_a_run_are_the_same() {
+    let in_run = |id: &str| format!("blocked: /home/a/.local/share/pulsar/runs/pulsar-b/{id}/work/x.py: no such file");
+    for (one, other) in [
+        ("the checks failed after 12 min", "the checks failed after 9 min"),
+        ("stopped at 2026-12-27T23:16:00 by the system", "stopped at 2026-12-28 01:02 by the system"),
+        (&*in_run("20261227-231600"), &*in_run("20261228-010203x")),
+        ("no socket /tmp/pulsar-1001/s-dcRjP3", "no socket /tmp/pulsar-1001/s-aaBB"),
+        ("no commit 1a2b3c4d5e", "no commit 9f8e7d6c5b"),
+    ] {
+        assert_eq!(same(one), same(other));
+    }
+    for (one, other) in [
+        ("the checks failed after 12 min", "the setup failed after 12 min"),
+        ("cannot read src/a.rs", "cannot read src/b.rs"),
+        (&*in_run("20261227-231600"), "blocked: /home/a/work/x.py: no such file"),
+    ] {
+        assert_ne!(same(one), same(other));
+    }
+}
+
+#[test]
+fn what_went_well_since_then_is_not_named() {
+    let (mut hub, mut here) = struggling();
+    // The head passed its review, the question has an answer, the ready task has a branch, and the runs passed.
+    hub.statuses.insert("a".into(), vec![json!({"context": "pulsar/review", "state": "success", "creator": user(APP)})]);
+    hub.comments.get_mut(&4).expect("comments").push(says("Yes.", "acme"));
+    hub.branches.push("agents/pulsar/builder-b/issue-7".into());
+    here.ran.clear();
+    let board = board_of(&hub, Some(&here));
+    assert_eq!((board.struggles.len(), board.repeats.len()), (0, 0), "{:?}", board.struggles);
+    assert!(text_of(&hub, Some(&here)).contains("Who struggles\n  nothing struggles\nWhat repeats"));
+}
+
+#[test]
+fn what_is_missing_is_named_and_it_never_says_that_nothing_struggles() {
+    for (silent, says) in [
+        ("/issues/30/", "how often #30 was sent back is not known"),
+        ("comments of #4", "what #4 asks is not known"),
+        ("/issues?", "the tasks, the questions and what waits are not known"),
+    ] {
+        let (mut hub, _) = struggling();
+        hub.silent = Some(silent);
+        let text = text_of(&hub, Some(&Here::default()));
+        assert!(text.starts_with("NOT COMPLETE\n") && text.contains(says) && !text.contains("nothing struggles"), "{silent}: {text}");
+    }
+    let here = Here { damaged: vec!["A record of a run of squad-a is damaged: x.".into()], ..Here::default() };
+    let text = text_of(&Hub::default(), Some(&here));
+    assert!(text.starts_with("NOT COMPLETE\n  A record of a run of squad-a") && !text.contains("nothing struggles"), "{text}");
+    assert!(text.contains("touch the same files\n  none"), "a damaged record hides no shared file: {text}");
+}
+
+#[test]
+fn a_strangers_comment_issue_or_question_counts_for_nothing() {
+    let (mut hub, here) = struggling();
+    hub.comments.insert(30, vec![sent_back("mallory", [1, 2, 3])]);
+    hub.comments.insert(4, vec![asks("mallory", "May I add a package?", "a table", "2026-12-27T20:00:00Z")]);
+    hub.issues.push(issue(9, "mallory", "ready-for-human", "no"));
+    hub.comments.insert(9, vec![asks(APP, "May I add a package?", "a table", "2026-12-27T20:00:00Z")]);
+    let board = board_of(&hub, Some(&here));
+    let tasks: Vec<_> = board.struggles.iter().map(|one| one.task).collect();
+    assert_eq!(tasks, [None, Some(7)], "{:?}", board.struggles);
+    assert_eq!(board.repeats.len(), 1, "{:?}", board.repeats);
+}
+
+#[test]
+fn a_summary_of_a_run_changes_no_other_line() {
+    let (hub, mut here) = struggling();
+    let plain = board_of(&hub, Some(&here)).lines().len();
+    for run in &mut here.ran[0].runs {
+        run.summary = "x\u{1b}[2J\r  #999: y\u{2028}What repeats\u{202e}\nWho struggles".into();
+    }
+    here.ran[1].runs.clear();
+    let lines = board_of(&hub, Some(&here)).lines();
+    assert_eq!(lines.len(), plain);
+    assert!(lines.iter().all(|line| !line.contains(['\n', '\r', '\u{1b}', '\u{2028}', '\u{202e}'])), "{lines:?}");
+}
+
+#[test]
+fn a_session_is_told_nothing_of_the_runs_of_this_computer() {
+    let (hub, _) = struggling();
+    let text = text_of(&hub, None);
+    assert!(text.contains("The runs, the pause and the usage limit of this computer are not told to a session."), "{text}");
+    assert!(!text.contains("squad-") && !text.contains("failed"), "{text}");
+}
+
+#[test]
+fn the_records_on_disk_are_read_up_to_the_last_run_that_passed() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let at = |name: &str| folder.path().join(name);
+    let computer = Computer::at(&at("home"), at("state"), at("config"), Systemd { units: at("units"), live: false }, Vec::new());
+    let routine = |id: &str, key: &str, name: &str| Routine(serde_json::from_value(json!({"id": id, key: name})).expect("a table"));
+    let routines = [routine("demo-night", "constellation", "night"), routine("demo-builder", "agent", "builder")];
+    let write = |id: &str, day: u32, record: Value| {
+        let run = at("state").join("runs").join(id).join(format!("202612{day}-000000"));
+        std::fs::create_dir_all(&run).expect("a folder");
+        std::fs::write(run.join("meta.json"), record.to_string()).expect("a record");
+    };
+    let record = |outcome: &str, summary: &str| json!({"started": "x", "outcome": outcome, "summary": summary});
+    write("demo-night", 20, record("error", "before"));
+    write("demo-night", 21, record("success", "done"));
+    write("demo-night", 22, json!({"started": "x", "outcome": "error", "summary": "a", "sessions": [{}]}));
+    write("demo-night", 23, record("paused", ""));
+    write("demo-builder", 22, json!({"started": "x", "outcome": "cut", "summary": "b", "limit": true, "tasks": [4]}));
+
+    let (ran, damaged) = runs_of(&computer, &routines);
+    assert!(damaged.is_empty(), "{damaged:?}");
+    let night: Vec<_> = ran[0].runs.iter().map(|run| (run.summary.as_str(), run.told_by_sessions)).collect();
+    assert_eq!((ran[0].name.as_str(), night), ("night", vec![("a", true)]));
+    let one = &ran[1].runs[0];
+    assert_eq!((ran[1].name.as_str(), one.limit, one.tasks.as_slice()), ("builder", true, &[4][..]));
+
+    write("demo-night", 24, json!({"broken": true}));
+    let (ran, damaged) = runs_of(&computer, &routines);
+    assert!(ran[0].runs.is_empty() && damaged.len() == 1 && damaged[0].contains("night is damaged"), "{damaged:?}");
 }
