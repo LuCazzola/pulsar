@@ -52,7 +52,9 @@ pub fn issue(gh: &Gh, policy: &Policy, number: u64) -> Result<String> {
             continue;
         };
         let by = if policy.is_record(comment) {
-            if !blocks::has_text(blocks::REPLY, comment) {
+            // Neither a reply nor the supervisor's advice takes the person's answer in.
+            let aside = blocks::read::<serde_json::Value>(blocks::ADVICE, comment.text()).is_some();
+            if !aside && !blocks::has_text(blocks::REPLY, comment) {
                 answers.clear();
             }
             "an agent".to_string()

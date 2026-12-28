@@ -1,21 +1,36 @@
-//! The acts of a supervisor: `look`, `wait`, `note` and `report`. The runner takes these from it and nothing else, so a
-//! request that is new to pulsar is refused by itself. Its token writes nothing on GitHub, and no act here does either.
+//! The acts of a supervisor: `look`, `wait`, `advise`, `reply`, `note` and `report`. The runner takes these from it and nothing else, so a
+//! request that is new to pulsar is refused by itself. Its token writes nothing on GitHub.
+//! The one act that writes there, `advise`, is a comment that the runner posts after its checks. It answers nothing.
 use std::collections::BTreeMap;
 
-use base::supervisor::{self, PART, Report, Watch};
+use base::supervisor::{self, ADVICE, Advice, PART, REPLY, Report, Said, Watch};
 use base::{Result, fail, pause, routines, runs};
-use github::board::{self, Board};
+use github::Asks;
+use github::blocks;
+use github::board::{self, Board, Reads};
+use github::data::{self, Issue};
 use github::labels::Labels;
 use github::struggles::timeless;
+use github::waiting::{self, Waiting};
+use github::writing::calls_nobody;
 use jiff::Timestamp;
 use serde_json::{Value, json};
 
 use super::{Desk, no};
+use crate::project::Now;
 use crate::request::Request;
 
 impl Desk<'_> {
     pub(super) fn supervises(&mut self, request: &Request) -> Result<String> {
-        if !matches!(request, Request::Look {} | Request::Wait {} | Request::Note { .. } | Request::Report { .. }) {
+        if !matches!(
+            request,
+            Request::Look {}
+                | Request::Wait {}
+                | Request::Advise { .. }
+                | Request::Reply { .. }
+                | Request::Note { .. }
+                | Request::Report { .. }
+        ) {
             return fail("a supervisor session does not do this");
         }
         let (computer, repo) = (self.project.computer, self.project.routine.repo());
@@ -42,6 +57,10 @@ impl Desk<'_> {
                 watch.seen = sum(&local, &json!(board));
                 watch.keep(computer, repo)?;
                 let mut seen = local;
+                // The words that a sum needs, and what still waits for a reply. Both come after the sum: a wait compares neither.
+                seen["questions"] = self.questions(&board)?;
+                let said = Said::of(computer, repo)?;
+                seen["messages"] = json!(said.unanswered().collect::<Vec<_>>());
                 seen["board"] = json!(board);
                 serde_json::to_string_pretty(&seen).map_err(|error| base::Fault::new(format!("the overview: {error}")))
             }
@@ -62,6 +81,20 @@ impl Desk<'_> {
                 watch.seen = now;
                 watch.keep(computer, repo)?;
                 Ok("something is new: look with `pulsar supervise look`".into())
+            }
+            Request::Advise { number, sum, text } => {
+                guard::session::runner::decided(self.work, "supervise", 3, false).map_err(no)?;
+                self.advise(*number, sum, text)
+            }
+            Request::Reply { id, text } => {
+                guard::session::runner::decided(self.work, "supervise", 4, false).map_err(no)?;
+                let text = text.trim();
+                if text.is_empty() || text.chars().count() > REPLY {
+                    return fail(format!("a reply has 1 to {REPLY} signs"));
+                }
+                shown_as_written(text)?;
+                Said::change(computer, repo, |said| said.reply(*id, text))?;
+                Ok("the person reads it on the control page".into())
             }
             Request::Note { text } => {
                 guard::session::runner::decided(self.work, "supervise", 1, false).map_err(no)?;
@@ -85,6 +118,66 @@ impl Desk<'_> {
             }
             _ => fail("a supervisor session does not do this"),
         }
+    }
+
+    /// Post its advice under the open question of a task, and keep that it did. The page shows what is kept here, never
+    /// what a comment says: a squad writes under the same login.
+    fn advise(&mut self, number: u64, sum: &str, text: &str) -> Result<String> {
+        let (computer, repo) = (self.project.computer, self.project.routine.repo());
+        let text = text.trim_matches('\n').trim_end();
+        if text.trim().is_empty() || text.chars().count() > ADVICE {
+            return fail(format!("an advice has 1 to {ADVICE} signs"));
+        }
+        shown_as_written(text)?;
+        if self.project.is_paused() {
+            return fail("pulsar is paused here, so nothing goes to GitHub");
+        }
+        let now = self.project.open()?;
+        let waits = Labels::of(self.work)?.name("ready-for-human");
+        let Some(open) = open_question(&now, &waits, number)? else {
+            return fail(format!("no question of the agents waits for the person on #{number}"));
+        };
+        if open.question.sum() != sum {
+            return fail(format!("the question on #{number} has other words now: look again, and advise on those"));
+        }
+        // Under the lock from the look to the note, so that one question gets one advice.
+        Said::change(computer, repo, |said| {
+            if said.advice_on(number, sum).is_some() {
+                return fail(format!("the question on #{number} has its advice already: new words of it allow a new one"));
+            }
+            let when = Timestamp::now().strftime("%Y-%m-%dT%H:%M:%SZ").to_string();
+            // Indented, it is a block of code: nothing in it renders, and no line of it is read as one of the agents' own,
+            // such as `Blocked by`.
+            let shown: Vec<String> = text.lines().map(|line| format!("    {line}")).collect();
+            let body = format!(
+                "**supervisor** · advice · {when}\n\nThe supervisor advises. This is not the person's answer, and the question \
+                 stays open.\n\n{}\n\n{}",
+                shown.join("\n"),
+                blocks::write(blocks::ADVICE, &json!({"sum": sum}))
+            );
+            let posted = now.hands.github().post(&format!("/issues/{number}/comments"), &json!({"body": body}))?;
+            let Some(comment) = posted["id"].as_u64() else { return fail("GitHub did not say which comment it made") };
+            said.advice.push(Advice { task: number, sum: sum.into(), text: text.into(), when, comment, back: false });
+            Ok(format!("your advice is on #{number}. The question stays open, for the person"))
+        })
+    }
+
+    /// Each question that waits, with the sum that `advise` takes.
+    fn questions(&mut self, board: &Board) -> Result<Value> {
+        let (computer, repo) = (self.project.computer, self.project.routine.repo());
+        let now = self.project.open()?;
+        let said = Said::of(computer, repo)?;
+        let waits = Labels::of(self.work)?.name("ready-for-human");
+        let mut questions = Vec::new();
+        for named in &board.questions {
+            let number = named.number;
+            // One that GitHub does not give now is there again at the next look.
+            let Ok(Some(open)) = open_question(&now, &waits, number) else { continue };
+            let sum = open.question.sum();
+            let advised = said.advice_on(number, &sum).is_some();
+            questions.push(json!({"task": number, "sum": sum, "advised": advised, "question": open.question}));
+        }
+        Ok(questions.into())
     }
 
     /// The board of the repository, and what this computer knows of its squads. No word of a stranger is in it.
@@ -125,8 +218,41 @@ impl Desk<'_> {
                 "last_run": last.map(|run| json!({"outcome": run.text("outcome"), "ended": run.text("ended")})),
             }));
         }
-        Ok(json!({"paused": pause::on(computer, repo), "squads": squads}))
+        // The number of the last one, so that a new message of the person is news and a reply is none.
+        let heard = Said::of(computer, repo)?.messages.last().map_or(0, |message| message.id);
+        Ok(json!({"paused": pause::on(computer, repo), "squads": squads, "last_message": heard}))
     }
+}
+
+/// The question of the agents that waits for the person on an open task of theirs. None where nothing waits, and where a
+/// stranger had a hand in the task.
+fn open_question(now: &Now, waits: &str, number: u64) -> Result<Option<Waiting>> {
+    let github = now.hands.github();
+    let found: Value = github.get(&format!("/issues/{number}"))?;
+    let issue: Issue = data::read(found.clone(), "an issue")?;
+    if issue.state != "open" || issue.pull_request.is_some() || !issue.label_names().contains(&waits) {
+        return Ok(None);
+    }
+    let strange = now.policy.trust.changed_by(github, &found).map_err(no_word)?.stranger.is_some();
+    if strange || !now.policy.trusts(issue.user.as_ref()) {
+        return Ok(None);
+    }
+    Ok(waiting::question(&issue, &github.comments(number)?, &now.policy))
+}
+
+fn no_word(refused: guard::Refused) -> base::Fault {
+    base::Fault::new(refused.to_string())
+}
+
+/// Words that reach the person as they were written: nothing hidden in them, no block of a program, and nobody called.
+fn shown_as_written(text: &str) -> Result<()> {
+    if supervisor::has_unseen_signs(text) {
+        return fail("the text holds signs that nobody sees: write it in plain signs");
+    }
+    if text.contains("<!--") || text.contains("-->") {
+        return fail("the text holds the start or the end of a hidden block: leave it out");
+    }
+    calls_nobody(text)
 }
 
 /// One text for one state of the overview, to tell whether it changed. A wait that grew longer by an hour is no change.

@@ -60,10 +60,21 @@ pub enum Request {
     Goes {},
     /// Whether pulsar sends the person a message of its own, so that a question does not call them itself. It only reads.
     Calls {},
-    /// The overview, for a supervisor. This and the three below are its acts, and no other role has them.
+    /// The overview, for a supervisor. This and the five below are its acts, and no other role has them.
     Look {},
     /// Whether something new is there since it looked last.
     Wait {},
+    /// Advice on the open question of a task. `sum` names the words that it is about.
+    Advise {
+        number: u64,
+        sum: String,
+        text: String,
+    },
+    /// The reply to a message that the person wrote to the supervisor.
+    Reply {
+        id: u64,
+        text: String,
+    },
     /// A text that the runner keeps for the next session of the supervisor.
     Note {
         text: String,
