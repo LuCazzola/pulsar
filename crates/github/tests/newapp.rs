@@ -285,7 +285,7 @@ fn the_checks_name_what_is_wrong_and_pass_nothing_that_is_not_known() {
     let (folder, github) = (tempfile::tempdir().expect("a folder"), GitHub::start());
     let (here, _) = with_app(folder.path());
     let all = app_checks::of(&here, "demo", URL, &|| Api::at(&github.url()));
-    assert!(all.iter().all(Check::passed) && all.len() == 16, "{all:?}");
+    assert!(all.iter().all(Check::passed) && all.len() == 18, "{all:?}");
     assert!(github.open_tokens().is_empty(), "a token of the checks goes on");
     // Each answer, the check that it changes, and how that ends.
     let (app, there) = ("GET /app", "GET /repos/acme/demo/installation");
