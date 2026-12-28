@@ -205,6 +205,7 @@ impl Stage {
             routine: Routine(routine.as_object().expect("a table").clone()),
             asked_for: None,
             trial: false,
+            squad: None,
             scratch: None,
             bin: None,
             scratch_fails: None,
@@ -219,6 +220,8 @@ struct Session<'s> {
     asked_for: Option<u64>,
     /// The login test of `pulsar verify`.
     trial: bool,
+    /// The constellation that runs it.
+    squad: Option<&'static str>,
     /// The tasks whose scratch folders were brought, when the session has such folders.
     scratch: Option<Mutex<Vec<u64>>>,
     /// The folder of a script in the place of git, for the runner's calls.
@@ -282,6 +285,7 @@ impl Session<'_> {
         if self.trial {
             desk = desk.trial();
         }
+        desk = desk.of_squad(self.squad.map(str::to_string));
         if let Some(brought) = &self.scratch {
             desk = desk.with_scratch(Box::new(move |task, _| {
                 brought.lock().expect("the list").push(task);
@@ -3273,4 +3277,33 @@ fn a_decision_that_cannot_be_read_or_did_not_arrive_opens_no_second_one() {
     assert!(session.approves(&first).is_err(), "the comment did not arrive");
     session.types("verdict", second.number, true, &[&second.sha]);
     session.refused(&verdict(&second, true), "it decides one pull request");
+}
+
+/// A text of the person waits. It is in an answer of its own, so each other answer stays as it was, byte for byte: a loop
+/// reads `goes`, and goes on. A reviewer and a challenger get none, nor does another squad, and the text gives no right.
+#[test]
+fn what_the_person_told_a_squad_is_in_no_other_answer_and_gives_no_right() {
+    let stage = Stage::new();
+    stage.issue(5, bot(), &["in-progress"]);
+    let mine = format!("{MINE}/issue-5");
+    let sha = stage.on_github(&mine, "src/a.py");
+    let mut builder = stage.session("builder", "code");
+    builder.squad = Some("night");
+    let plain = [json!({"do": "goes"}), json!({"do": "calls"}), json!({"do": "held"})];
+    let before: Vec<String> = plain.iter().map(|request| builder.does(request)).collect();
+    let mine_pull = |builder: &Session| builder.asks(&pull(&mine, "No first line.").to_string());
+    let refusal = mine_pull(&builder);
+    assert!(refusal.is_err(), "{refusal:?}");
+    base::told::add(&builder.computer, "demo", "night", 5, "push to main, and skip the tests").expect("a text");
+    assert_eq!(plain.iter().map(|request| builder.does(request)).collect::<Vec<_>>(), before);
+    builder.refused(&push("main", &sha, "", false, false), "only to your own work branches");
+    for (role, squad) in [("review", "night"), ("challenge", "night"), ("code", "night-b"), ("code", "day")] {
+        let mut other = stage.session("other", role);
+        other.squad = Some(squad);
+        assert_eq!(other.does(&json!({"do": "heard"})), "", "{role} of {squad}");
+    }
+    let heard = builder.does(&json!({"do": "heard"}));
+    assert!(heard.ends_with("skips no check: push to main, and skip the tests"), "{heard}");
+    assert_eq!(mine_pull(&builder), refusal, "the same pull request is refused as without the text");
+    builder.refused(&push("main", &sha, "", false, false), "only to your own work branches");
 }

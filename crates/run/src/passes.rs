@@ -621,13 +621,14 @@ impl Pass<'_> {
                 let how = session.how;
                 log.sessions.push(in_the_run(&step, session, line));
                 // A session decides one pull request. The next one starts at once for those that wait, and uses up no round.
-                if goes_to_another(computer, &step, how, looked, &mut log.reviews) {
+                if self.preference.only.is_none() && goes_to_another(computer, &step, how, looked, &mut log.reviews) {
                     queue.push_front(listed);
                 }
             }
             log.passed.worked |= found;
             log.passed.failed |= bad;
-            if !found || bad || round >= most || part.again.is_empty() {
+            // A run for one task looks at it again before each further session.
+            if !found || bad || round >= most || part.again.is_empty() || self.preference.only.is_some() {
                 break;
             }
             (steps, border) = (&part.again, After::Round);

@@ -18,6 +18,7 @@ mod setup;
 mod show;
 mod sign_in;
 mod team;
+mod tell;
 mod terminal;
 mod update;
 mod verify;
@@ -85,6 +86,9 @@ enum Command {
         /// for in place of the ranking
         #[arg(long, value_name = "MILESTONE", allow_hyphen_values = true)]
         prefer: Vec<String>,
+        /// One task alone, by the number of its issue: the run takes no other, and ends with it
+        #[arg(long, value_name = "NUMBER", conflicts_with_all = ["prefer", "goal"])]
+        task: Option<u64>,
         /// The control page sets this: an end by a time of day, in place of `--hours`
         #[arg(long, hide = true, default_value = "", conflicts_with = "hours")]
         ends: String,
@@ -145,6 +149,25 @@ enum Command {
         /// The run goes on, as long as it has not ended
         #[arg(long)]
         undo: bool,
+        #[arg(long, default_value = "")]
+        repo: String,
+    },
+    /// Tell a squad one thing about a task: it hears it before its next step
+    Tell {
+        /// The name of the constellation, such as `dev-squad`, or `dev-squad-b` for a copy
+        squad: String,
+        /// The number of its issue
+        task: u64,
+        #[arg(allow_hyphen_values = true)]
+        text: String,
+        #[arg(long, default_value = "")]
+        repo: String,
+    },
+    /// What you told the squads and still holds, or take one back
+    Told {
+        /// The id of the text to take back
+        #[arg(long, value_name = "ID")]
+        back: Option<String>,
         #[arg(long, default_value = "")]
         repo: String,
     },
@@ -441,10 +464,10 @@ fn run(computer: &Arc<Computer>, command: Command) -> Result<ExitCode> {
         Command::Doctor { path, plugin, repair } => doctor::doctor(computer, &path, plugin.as_deref(), repair)?.ends(),
         Command::Sync { path } => sync::in_checkout(computer, &path)?.ends(),
         Command::Run { id } => passes::run(computer, &id)?.ends(),
-        Command::Restless { constellation, hours, another, repo, goal, prefer, ends, until, cycle } => {
+        Command::Restless { constellation, hours, another, repo, goal, prefer, task, ends, until, cycle } => {
             let repo = routines::named_or_here(computer, &repo)?;
             let going_on = (!until.is_empty()).then_some(GoingOn { until, passes: cycle });
-            restless::restless(computer, &Asked { repo, constellation, hours, ends, goal, prefer, going_on, another })?.ends()
+            restless::restless(computer, &Asked { repo, constellation, hours, ends, goal, prefer, task, going_on, another })?.ends()
         }
         Command::Review { pr, repo } => review::review(computer, &routines::named_or_here(computer, &repo)?, pr)?.ends(),
         Command::List => show::list(computer)?.ends(),
@@ -498,6 +521,11 @@ fn run(computer: &Arc<Computer>, command: Command) -> Result<ExitCode> {
             }
             ExitCode::SUCCESS
         }
+        Command::Tell { .. } | Command::Told { .. } if base::computer::in_session_of_an_agent() => {
+            return fail("`pulsar tell` and `pulsar told` are the owner's; an agent session does not run them");
+        }
+        Command::Tell { squad, task, text, repo } => tell::tell(computer, &repo, &squad, task, &text)?.ends(),
+        Command::Told { back, repo } => tell::told(computer, &repo, back.as_deref())?.ends(),
         Command::Accept { repo } => accept::accept(computer, &repo)?.ends(),
         Command::Account { folder, repo, harness } => agents::account(computer, folder.as_deref(), &repo, &harness)?.ends(),
         Command::Available { json, details, repo } => agents::available(computer, &repo, json, details)?.ends(),

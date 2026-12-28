@@ -1,6 +1,6 @@
 //! The commands with which a session and a person read and write GitHub.
 use std::collections::BTreeMap;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 use base::computer::PersonsUmask;
@@ -12,6 +12,7 @@ use desk::{Hands, Project};
 use github::api::Api;
 use github::app::{App, Role};
 use github::ask::{Draft, Kind};
+use github::asking;
 use github::board;
 use github::branches;
 use github::labels::Labels;
@@ -77,8 +78,11 @@ pub enum Command {
     Ask {
         number: u64,
         /// One question of 20 words at most
-        #[arg(long, value_name = "QUESTION")]
-        text: String,
+        #[arg(long, value_name = "QUESTION", required_unless_present = "one_more_round")]
+        text: Option<String>,
+        /// Ask for one more review round on this task. Pulsar writes the whole question from GitHub's facts
+        #[arg(long, conflicts_with_all = ["text", "context", "best", "yes_no", "choice"])]
+        one_more_round: bool,
         #[command(flatten)]
         answers: Answers,
         /// The answer you recommend, counted from 1 (for --yes-no: 1 is yes)
@@ -307,7 +311,34 @@ fn note_default_branch(computer: &Computer, checkout: &Path) -> Result<()> {
     programs::must(PersonsUmask::of_this_start().lend(note), "git remote set-head origin --auto").map(drop)
 }
 
+/// Do the command. A session whose model reads the output then hears what the person told its squad since. No program reads
+/// what these commands say, and a loop pushes by another way, so no text is lost in one.
 pub fn run(computer: &Computer, command: Command) -> Result<()> {
+    let read_by_the_model = matches!(
+        command,
+        Command::Issue { .. }
+            | Command::Issues { .. }
+            | Command::Push { .. }
+            | Command::Pull { .. }
+            | Command::Record { .. }
+            | Command::Ask { .. }
+            | Command::Reply { .. }
+    );
+    done(computer, command)?;
+    if read_by_the_model
+        && let Some(session) = Session::here()?
+        && asking::is_served(&session.work().join(".."))
+        // A runner that does not answer this costs the command nothing: its own work is done.
+        && let Ok(told) = session.ask("heard", json!({}))
+        && !told.is_empty()
+    {
+        // The runner notes it as heard, so it takes the error output: a `| head` or a `>` of the command does not cut it.
+        let _ = writeln!(std::io::stderr(), "{told}");
+    }
+    Ok(())
+}
+
+fn done(computer: &Computer, command: Command) -> Result<()> {
     let here = Path::new(".");
     let gh = Gh::at(here);
     let after = |what: String| move |fault: Fault| fault.after(what);
@@ -370,7 +401,7 @@ pub fn run(computer: &Computer, command: Command) -> Result<()> {
             let done = policy(Session::here()?.as_ref()).and_then(|policy| unblock::unblock(computer, &gh, &policy));
             done.map_err(after("could not look at all blocked issues and who wrote their comments".into()))?;
         }
-        Command::Ask { number, text, answers, best, context } => {
+        Command::Ask { number, text, one_more_round, answers, best, context } => {
             let session = Session::needed("ask")?;
             let context = match context {
                 None => String::new(),
@@ -381,8 +412,13 @@ pub fn run(computer: &Computer, command: Command) -> Result<()> {
                 }
                 Some(file) => text_of(&file)?,
             };
-            let draft = Draft { title: text, kind: answers.kind, options: answers.options, best, context };
-            ask::ask(&gh, &session, || policy(Some(&session)), number, draft)?;
+            match text.filter(|_| !one_more_round) {
+                Some(title) => {
+                    let draft = Draft { title, kind: answers.kind, options: answers.options, best, context };
+                    ask::ask(&gh, &session, || policy(Some(&session)), number, draft)?;
+                }
+                None => ask::ask_for_a_round(&gh, &session, || policy(Some(&session)), number)?,
+            }
             computer.tell(format!("asked on #{number}. It waits for the human: take other work"));
         }
         Command::Reply { number, text } => {

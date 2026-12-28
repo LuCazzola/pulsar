@@ -134,11 +134,25 @@ pub struct Rounds {
 }
 
 impl Rounds {
+    /// Whether the review rounds alone are so many that the owner is asked.
+    pub(crate) fn asks_for_rounds(&self) -> bool {
+        self.real >= ROUNDS
+    }
+
+    /// Whether the owner is asked: for the review rounds, or for send-backs in a row that are none.
+    pub(crate) fn asks(&self) -> bool {
+        self.asks_for_rounds() || self.spared_in_a_row >= SPARED_IN_A_ROW
+    }
+
     /// What a builder reads of them, behind the word of the review.
     pub fn said(&self) -> String {
-        let ask = self.real >= ROUNDS || self.spared_in_a_row >= SPARED_IN_A_ROW;
-        format!(", rounds: {}{}", self.real, if ask { ", ask the owner" } else { "" })
+        format!(", rounds: {}{}", self.real, if self.asks() { ", ask the owner" } else { "" })
     }
+}
+
+/// Whether a comment has the mark of a verdict that sent back.
+pub(crate) fn is_send_back(text: &str) -> bool {
+    text.contains(SENT_BACK) || text.contains(SPARED)
 }
 
 /// The commits that the agents' comments name as sent back, each once, with whether that was a review round. In the order of
