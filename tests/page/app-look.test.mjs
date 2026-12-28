@@ -1,6 +1,6 @@
 // The look of each screen of the local app in a headless Chrome, with a stand-in for the program: nothing is too wide,
-// each group of buttons is one row, text can be read, and the labels of a row have one height. It needs Chrome, as
-// page.test.mjs does: CHROME=<path> names one.
+// each group of buttons is one row, text can be read, and the labels of a row have one height. Each screen works by keyboard
+// alone, and each control has a name. It needs Chrome, as page.test.mjs does: CHROME=<path> names one.
 import assert from 'node:assert/strict';
 import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
@@ -9,18 +9,25 @@ import {after, before, describe, it} from 'node:test';
 import {Browser, Page, serve} from './browser.mjs';
 
 const read = name => readFile(new URL(`../../${name}`, import.meta.url), 'utf8');
-const SCREENS = ['needs', 'repositories', 'phones', 'board', 'places', 'accounts', 'pulsar'];
+// The files of the screens as the program sends them, so a screen that is added later is in the cases by itself.
+const SCREENS = [...(await read('crates/app/src/serve.rs')).matchAll(/include_str!\("\.\.\/web\/screens\/([\w-]+)\.js"\)/g)].map(found => found[1]);
 const TITLES = ['Needs you', 'Squads', 'Repositories', 'Phones', 'Board', 'Places', 'Accounts', 'Pulsar'];
 const LONG = 'Zusammenarbeitsbereitschaft';
-const REPO = {repo: LONG, paused: false, reason: '', waits: true, squads: [LONG], account: {word: 'Claude account', folder: `/home/${LONG}`, logged_in: true}};
+const REPO = {repo: LONG, paused: false, reason: '', waits: true, squads: [LONG], account: {word: 'Claude account', folder: `/home/${LONG}`, logged_in: true},
+  supervisor: {on: false, ending: false, until: null, started: null, failed: null}};
 const ANSWERS = {
   '/state': {version: '9.9.9'},
   '/start': {needs: [{repo: LONG, text: 'Which name?', next: 'https://github.com/acme/demo/issues/7'},
-    {repo: LONG, text: 'pulsar paused it: a test', next: `pulsar resume ${LONG}`}, {repo: LONG, text: 'It stopped', next: `pulsar logs ${LONG}`}],
+    {repo: LONG, text: 'Which port?', next: 'https://github.com/acme/demo/issues/8'},
+    {repo: LONG, text: 'pulsar paused it: a test', next: `pulsar resume ${LONG}`, screens: ['Repositories']}, {repo: LONG, text: `${LONG} stopped: run pulsar page`, next: `pulsar logs ${LONG}`, squad: {id: LONG, name: LONG}, screens: ['Phones'], commands: []},
+    {repo: LONG, text: 'The token ends', next: 'pulsar status', squad: null, screens: [], commands: [`pulsar place login ${LONG}`]}],
   news: [{repo: LONG, text: 'A request was refused', news: 'refused', since: '2026-12-27T10:00:00Z'}],
   repos: [{name: LONG, on: 1, constellations: 2, at_work: ['builder'], paused: false, waits_until: null, faults: []}],
   repairs: [{repo: LONG, act: 'page-timer', words: 'run `pulsar page`'}], unread: []},
   '/repositories': [[`acme/${LONG}`, LONG]],
+  '/runs': {runs: [{started: '2026-12-27T10:00:00', outcome: 'preflight-failed', summary: `${LONG.repeat(8)}\nhttps://evil.example/${LONG.repeat(4)}`},
+    {started: null, outcome: 'success', summary: ''}]},
+  '/repairs': {},
   '/board': {when: '2026-12-28T07:00:00Z', struggling: [`#5: sent back 3 times ${LONG.repeat(4)}. More hands: can help.`], repeating: [`3 times: ${LONG.repeat(4)} (${LONG})`],
     builders: [{squad: `${LONG}-squad`, agent: 'gardener'}],
     board: {missing: [`GitHub did not answer: ${LONG.repeat(3)}.`], unseen: [LONG.repeat(3)], left_out: [9], agents: [{name: LONG, squads: [LONG], tasks: [5], changes: [8]}],
@@ -28,7 +35,7 @@ const ANSWERS = {
       changes: [{number: 8, author: LONG, branch: `agents/pulsar/${LONG}/issue-5`, into: 'agents/pulsar/main', draft: true, title: LONG}],
       questions: [{number: 6, title: LONG.repeat(3)}], waits: [{task: 7, says: `#7 waits for ${LONG.repeat(3)}`}],
       shared: [{first: 8, second: 9, why: 'it is the older one', files: [`${LONG}/${LONG}/${LONG}.rs`]}]}},
-  '/repositories/list': {repos: [REPO, {...REPO, repo: 'demo', paused: true}]},
+  '/repositories/list': {repos: [REPO, {...REPO, repo: 'demo', paused: true, supervisor: {on: true, ending: false, until: '18:00', started: '2026-12-28T06:00:00Z', failed: null}}]},
   '/link': {running: true, folder: `/home/${LONG}`, fault: null, question: {kind: 'plan', number: '0123456789', text: 'a plan'},
     steps: [{kind: 'gate', name: 'tools', state: 'pass', words: LONG}, {kind: 'gate', name: 'merge', state: 'you', words: LONG},
       {kind: 'gate', name: 'checks', state: 'FAIL', words: LONG}, {kind: 'command', words: LONG, command: `sudo apt install ${LONG}`}]},
@@ -93,7 +100,11 @@ describe('the look of the local app', () => {
   before(async () => {
     folder = await mkdtemp(join(tmpdir(), 'pulsar-app-'));
     const parts = await Promise.all(['app.js', ...SCREENS.map(name => `screens/${name}.js`)].map(name => read(`crates/app/web/${name}`)));
-    const stand = `window.get = window.post = async address => JSON.stringify(${JSON.stringify(ANSWERS)}[address]);
+    const stand = `window.unanswered = []; window.get = window.post = async address => {
+  const answer = ${JSON.stringify(ANSWERS)}[address];
+  if (answer === undefined) window.unanswered.push(address);
+  return JSON.stringify(answer);
+};
 window.call = async address => ({json: async () => JSON.parse(await window.get(address.split('?')[0]))}); window.send = async () => ({ok: true, lines: []});\n`;
     // As the program puts them together: the style of the page with no font, then the layout of the app.
     const page = (await read('web/page.css')).split('\n').filter(line => !line.startsWith('@font-face')).join('\n');
@@ -115,6 +126,12 @@ window.call = async address => ({json: async () => JSON.parse(await window.get(a
     t.after(() => page.close());
     await page.wait(`!!document.querySelector('.menu')`);
     await page.js(`[...document.querySelectorAll('.menu button')].find(e => e.textContent === ${JSON.stringify(title)}).click()`);
+    await unfold(page, title);
+    return page;
+  }
+
+  // Waits for the screen with this title, and opens what is closed at first.
+  async function unfold(page, title) {
     await page.wait(`document.querySelector('.board > h2').textContent === ${JSON.stringify(title)}`);
     await page.wait(`!document.querySelector('.board').textContent.includes('This takes a moment')`);
     // What is closed at first is measured open too.
@@ -128,8 +145,95 @@ window.call = async address => ({json: async () => JSON.parse(await window.get(a
       await page.wait(`!!${press('Clone and link of ada/site')}`);
       await page.wait(`!!document.querySelector('.steps .mark') && !!document.querySelector('.board article')`);
     }
-    return page;
   }
+
+  // What the Tab key can reach now, in the order of the document.
+  const CONTROLS = `[...document.querySelectorAll('button, a[href], input, select, textarea, summary, [tabindex]:not([tabindex="-1"])')]
+    .filter(e => !e.disabled && e.checkVisibility({visibilityProperty: true}))`;
+  // Parts with a control that do not stand after the part before them: neither below it nor at its right.
+  const ORDER = `[document.body, ...document.body.querySelectorAll('*')].flatMap(parent => {
+    const parts = [...parent.children].filter(part => C.some(c => part.contains(c))).map(part => [part, part.getBoundingClientRect()]).filter(([, r]) => r.width && r.height);
+    return parts.slice(1).filter(([, b], i) => b.top < parts[i][1].bottom - 1 && b.left < parts[i][1].right - 1).map(([part]) => part.outerHTML.slice(0, 120));
+  })`;
+  const MARKED = `(s => s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) >= 2)(getComputedStyle(document.activeElement))`;
+
+  async function key(page, name, number, {text, shift} = {}) {
+    for (const type of ['keyDown', 'keyUp']) {
+      await page.call('Input.dispatchKeyEvent', {type, key: name, code: name, windowsVirtualKeyCode: number, modifiers: shift ? 8 : 0, ...(type === 'keyDown' && text && {text})});
+    }
+  }
+
+  // Tab goes through each control in the order in which it is seen, Shift+Tab goes back, and each shows where it is.
+  async function walk(page, at) {
+    const count = await page.js(`(window.C = ${CONTROLS}).length`);
+    const all = Array.from({length: count}, (_, number) => number);
+    assert.deepEqual(await page.js(ORDER), [], `seen in another order than the Tab key takes: ${at}`);
+    const unmarked = new Set();
+    const go = async (shift, last) => {
+      const stops = [await page.js(`C.indexOf(document.activeElement)`)];
+      for (let n = 0; n < 3 * count && stops.at(-1) !== last; n++) {
+        await key(page, 'Tab', 9, {shift});
+        // A part that scrolls can take the keyboard too: it has its mark, and no number.
+        const [number, marked, what] = await page.js(`[C.indexOf(document.activeElement), ${MARKED}, document.activeElement.outerHTML.slice(0, 120)]`);
+        if (!marked) unmarked.add(what);
+        if (number >= 0) stops.push(number);
+      }
+      return stops;
+    };
+    await page.js(`C[0].focus()`);
+    assert.deepEqual(await go(false, count - 1), all, `the Tab key: ${at}`);
+    assert.deepEqual(await go(true, 0), all.toReversed(), `Shift+Tab: ${at}`);
+    assert.deepEqual([...unmarked], [], `no visible mark on the control with the focus: ${at}`);
+  }
+
+  // Chrome's own tree of names, as a screen reader gets it.
+  async function named(page, at) {
+    const buttons = ['button', 'switch', 'DisclosureTriangle'];
+    const kinds = [...buttons, 'link', 'textbox', 'searchbox', 'spinbutton', 'checkbox', 'combobox'];
+    const found = (await page.call('Accessibility.getFullAXTree')).nodes.filter(node => !node.ignored && kinds.includes(node.role?.value))
+      .map(node => ({kind: node.role.value, name: (node.name?.value ?? '').trim()}));
+    assert.ok(found.length >= await page.js(`C.length`), `the tree of names misses controls: ${at}`);
+    assert.deepEqual(found.filter(one => !one.name), [], `with no name: ${at}`);
+    // Buttons with one name must do one thing. These do: they copy that command, or lead to that place.
+    const names = found.filter(one => buttons.includes(one.kind) && !/^(Copy |Open the squads of )/.test(one.name)).map(one => one.name);
+    assert.deepEqual(names.filter((name, i) => names.indexOf(name) !== i), [], `two buttons with one name: ${at}`);
+    assert.deepEqual(await page.js(`[...Map.groupBy(document.querySelectorAll('a[href]'), a => a.getAttribute('aria-label') ?? a.textContent)]
+      .filter(([, links]) => new Set(links.map(a => a.href)).size > 1).map(([name]) => name)`), [], `two links with one name: ${at}`);
+  }
+
+  it('each screen of the menu works by keyboard alone, at 320 and 1440 pixels', async t => {
+    const page = await Page.open(chrome, `${site.address}/index.html`);
+    t.after(() => page.close());
+    await page.wait(`!!document.querySelector('.menu')`);
+    const titles = await page.js(`[...document.querySelectorAll('.menu button:not(.wider)')].map(e => e.textContent)`);
+    assert.ok(titles.length >= TITLES.length, `screens are missing: ${titles}`);
+    const item = title => `[...document.querySelectorAll('.menu button')].find(e => e.textContent === ${JSON.stringify(title)})`;
+    const press = async find => {
+      await page.js(`(${find}).focus()`);
+      await key(page, 'Enter', 13, {text: '\r'});
+    };
+    for (const width of [320, 1440]) {
+      await page.call('Emulation.setDeviceMetricsOverride', {width, height: 900, deviceScaleFactor: 1, mobile: width < 700});
+      for (const title of titles) {
+        const at = `${title} at ${width}`;
+        if (!await page.js(`(${item(title)}).checkVisibility()`)) await press(`document.querySelector('.menu .wider')`);
+        await press(item(title));
+        await page.wait(`document.querySelector('.board > h2').textContent === ${JSON.stringify(title)}`);
+        assert.ok(await page.js(`(e => !!e.closest('.menu, .board') && e.checkVisibility())(document.activeElement)`), `the keyboard is lost after the menu: ${at}`);
+        await unfold(page, title);
+        await page.js(`document.querySelectorAll('.board details').forEach(e => e.open = true)`);
+        await walk(page, at);
+        await named(page, at);
+      }
+    }
+    // The menu with all screens open, on a narrow window.
+    await page.call('Emulation.setDeviceMetricsOverride', {width: 320, height: 900, deviceScaleFactor: 1, mobile: true});
+    await press(`document.querySelector('.menu .wider')`);
+    await walk(page, 'the open menu at 320');
+    await named(page, 'the open menu at 320');
+    assert.deepEqual(await page.js(`window.unanswered`), [], 'the stand-in has no answer for these');
+    assert.deepEqual(page.errors, []);
+  });
 
   for (const title of TITLES) {
     it(`${title} at 320, 768 and 1440 pixels, by day and by night`, async t => {
@@ -148,6 +252,22 @@ window.call = async address => ({json: async () => JSON.parse(await window.get(a
       assert.deepEqual(page.errors, []);
     });
   }
+
+  it('What happened of a stopped squad reads at 320 and 1440 pixels, by day and by night', async t => {
+    const page = await screen(t, 'Needs you');
+    await page.js(`[...document.querySelectorAll('.board button')].find(e => e.textContent === 'What happened').click()`);
+    await page.wait(`!!document.querySelector('.board pre')`);
+    for (const width of [320, 1440]) {
+      for (const scheme of ['light', 'dark']) {
+        await page.call('Emulation.setDeviceMetricsOverride', {width, height: 900, deviceScaleFactor: 1, mobile: width < 700});
+        await page.call('Emulation.setEmulatedMedia', {features: [{name: 'prefers-color-scheme', value: scheme}]});
+        assert.deepEqual(await page.js(WIDE(width)), [], `wider than the window at ${width}, ${scheme}`);
+        assert.deepEqual(await page.js(FAINT), [], `text that is hard to read at ${width}, ${scheme}`);
+      }
+    }
+    assert.equal(await page.js(`document.activeElement.textContent`), 'Back', 'the keyboard is not on Back');
+    assert.deepEqual(page.errors, []);
+  });
 
   // The details of #533, each as a distance or a line. All that is off comes out at once, with the width.
   const measure = async (t, title, code, widths = [320, 1440], first = '') => {

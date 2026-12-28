@@ -162,7 +162,7 @@ impl Teams for Sender<'_> {
             self.not_paused()?;
             let routine = self.routine_of(order)?;
             self.hands_help(&routine, number)?;
-            team::limits(computer, &routine)?;
+            team::limits(computer, &routine, "no team")?;
             if order.squad.is_empty() {
                 task::may_start(computer, &routine, number)?;
             } else {
@@ -254,7 +254,7 @@ impl Teams for Sender<'_> {
                 return fail(format!("the person stopped {name}, so only the person starts it again"));
             }
             // These refuse while the reason still holds.
-            team::limits(computer, &routine)?;
+            team::limits(computer, &routine, "nothing")?;
             if !preflight::may_start(computer, &routine)? {
                 return fail(format!("{name} cannot start: `pulsar logs` says why"));
             }

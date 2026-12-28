@@ -103,7 +103,7 @@ const BARS = ['inert', 'contenteditable', 'popover', 'popovertarget', 'popoverta
 // in a browser, so it is an error too.
 const TYPED = ['text', 'search', 'tel', 'password'];
 const LOCKABLE = [...TYPED, 'number', 'date', 'time', 'datetime-local'];
-const TYPES = {input: [...LOCKABLE, 'button', 'submit', 'hidden'], button: ['button', 'submit']};
+const TYPES = {input: [...LOCKABLE, 'button', 'checkbox', 'submit', 'hidden'], button: ['button', 'submit']};
 
 class Element extends Node {
   nodeType = 1; attributes = new Map(); #value = null; #checked = null; typed = false;
@@ -199,7 +199,7 @@ class Element extends Node {
   load() {}
 
   // --- Places. The number of the element stands for its point, and nothing is ever over another thing.
-  getClientRects() { if (!rendered(this)) return []; const {points} = this.ownerDocument, at = points.push(this) - 1; return [{left: at, top: 0, width: 0, height: 0}]; }
+  getClientRects() { if (!rendered(this)) return []; const {points} = this.ownerDocument, at = points.includes(this) ? points.indexOf(this) : points.push(this) - 1; return [{left: at, top: 0, width: 0, height: 0}]; }
   getBoundingClientRect() { throw new Error('the stand-in has no layout: getBoundingClientRect'); }
   get scrollWidth() { throw new Error('the stand-in has no layout: scrollWidth'); }
   get clientWidth() { if (this.localName === 'html') return this.ownerDocument.view.tab.width; throw new Error('the stand-in has no layout: clientWidth'); }

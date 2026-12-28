@@ -35,6 +35,8 @@ article h3,.rows>li,.warning{overflow-wrap:anywhere}
 .head h3{flex:1}
 .head .sw{background:var(--dim)}
 .head .sw[aria-checked=true]{background:var(--amber)}
+.supervisor .head p{flex:1;min-width:0}
+.lengths{display:grid;gap:8px;margin-top:8px}
 .tag.good{color:var(--good)}
 .tag.bad{color:var(--bad)}
 .handover{display:grid;gap:10px}
@@ -98,3 +100,5 @@ mark{background:var(--amber);color:var(--ink);border-radius:4px}
   .cards>article,.rows>li,.box{padding:12px}
   .act>button,.act>a{font-size:14px;padding-inline:4px}
 }
+/* The keyboard goes to a row whose button is gone, and the row shows it. */
+.rows>li:focus-visible{outline:3px solid var(--blue);outline-offset:2px}

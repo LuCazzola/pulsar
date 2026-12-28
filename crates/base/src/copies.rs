@@ -287,8 +287,8 @@ pub fn begin(computer: &Computer, original: &Routine) -> Result<Begun> {
     Err(Fault::new(format!("no letter is free for a copy of {name}")))
 }
 
-/// Put these agents of the repository together for one run, under a letter that nobody else has.
-pub fn begin_team(computer: &Computer, repo: &str, agents: &[String]) -> Result<Begun> {
+/// Refuse a team that could not be put together. The caller holds [`alone`].
+fn may_team(computer: &Computer, repo: &str, agents: &[String]) -> Result<()> {
     let there: Vec<String> = routines::of(computer, repo)
         .iter()
         .filter(|routine| routine.copy().is_none())
@@ -306,7 +306,6 @@ pub fn begin_team(computer: &Computer, repo: &str, agents: &[String]) -> Result<
             return fail(format!("{name} is named twice: name each agent of the team once"));
         }
     }
-    let _alone = alone(computer, repo)?;
     refresh_alone(computer, repo)?;
     if routines::path_of(computer, &id(repo, TEAM)).exists() {
         return fail(format!("'{TEAM}' is a name of yours in '{repo}', and a team takes it: rename that constellation or agent"));
@@ -319,16 +318,35 @@ pub fn begin_team(computer: &Computer, repo: &str, agents: &[String]) -> Result<
             local::path(computer, repo).display()
         ));
     }
+    Ok(())
+}
+
+/// The first letter whose names nobody has, for a team of these agents.
+fn team_letters<'a>(computer: &'a Computer, repo: &'a str, agents: &'a [String]) -> impl Iterator<Item = char> + 'a {
     let taken: Vec<Routine> = routines::of(computer, repo);
-    for letter in 'b'..='z' {
-        let name = format!("{TEAM}-{letter}");
+    ('b'..='z').filter(move |&letter| {
         let names = std::iter::once(TEAM).chain(agents.iter().map(String::as_str));
-        let is_taken = names.into_iter().any(|one| routines::path_of(computer, &id(repo, &format!("{one}-{letter}"))).exists())
+        !(names.into_iter().any(|one| routines::path_of(computer, &id(repo, &format!("{one}-{letter}"))).exists())
             || taken.iter().any(|routine| routine.copy() == Some(letter.to_string().as_str()))
-            || notes(computer, repo).iter().any(|note| note.letter == letter);
-        if is_taken {
-            continue;
-        }
+            || notes(computer, repo).iter().any(|note| note.letter == letter))
+    })
+}
+
+/// The team as [`begin_team`] would put it together now, with nothing written: for a look before a start.
+pub fn team_as_asked(computer: &Computer, repo: &str, agents: &[String]) -> Result<Routine> {
+    let _alone = alone(computer, repo)?;
+    may_team(computer, repo, agents)?;
+    let letter = team_letters(computer, repo, agents).next().ok_or_else(|| Fault::new("no letter is free for a team"))?;
+    let url = routines::load(computer, &id(repo, &agents[0]))?.text("url").to_string();
+    Ok(team_whole(repo, &url, letter, agents))
+}
+
+/// Put these agents of the repository together for one run, under a letter that nobody else has.
+pub fn begin_team(computer: &Computer, repo: &str, agents: &[String]) -> Result<Begun> {
+    let _alone = alone(computer, repo)?;
+    may_team(computer, repo, agents)?;
+    for letter in team_letters(computer, repo, agents) {
+        let name = format!("{TEAM}-{letter}");
         let Some(lock) = files::lock(computer, &format!("{}.lock", id(repo, &name)), false)? else { continue };
         let note = Note { constellation: TEAM.into(), letter, team: agents.to_vec(), process: Process::this() };
         told::end_squad(computer, repo, &name)?; // what was told to an earlier team with this letter is not for this one

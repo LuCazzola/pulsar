@@ -2648,7 +2648,8 @@ fn a_ready_task_of_the_agents_with_a_text_that_no_guard_judged_leaves_the_queue(
     const UNREAD: &str = "## How to work\n- Finish line: ajar.";
     // What a person wrote, a text with its list, security work that the person left open, and a finish line that takes the
     // text: with its `Proves:` line, open, or that of `Issueless`.
-    let mut chores = task(bot(), "Small tasks of this milestone.", milestone("User", CLOSED));
+    const COLLECTED: &str = "Small tasks of this milestone.\n\n## #5: chore 5\n\nProves: the list is sorted fast";
+    let mut chores = task(bot(), COLLECTED, milestone("User", CLOSED));
     chores["labels"] = json!([{"name": "chores"}, {"name": "ready-for-agent"}]);
     for one in [
         task(owner(), UNLISTED, Value::Null),
@@ -2679,6 +2680,14 @@ fn a_ready_task_of_the_agents_with_a_text_that_no_guard_judged_leaves_the_queue(
         assert_eq!(tasks.stage.sent("PATCH", "/issues/12")[patches..], [json!({"labels": ["bug", "needs-triage"]})]);
         let comment = tasks.comments(12)[comments]["body"].as_str().expect("a text").to_string();
         assert!(comment.contains(lacks), "{comment}");
+    }
+    // The label of the runner's chores task asks no less: a session can give it to its own task.
+    for body in ["Sort the list.", "Small tasks of this milestone, in one pull request."] {
+        let mut labelled = task(bot(), body, milestone("User", CLOSED));
+        labelled["labels"] = json!([{"name": "chores"}, {"name": "ready-for-agent"}]);
+        tasks.open(&[labelled]);
+        let said = tasks.pass();
+        assert!(said.len() == 1 && said[0].contains("proves no"), "{body}: {said:?}");
     }
 }
 

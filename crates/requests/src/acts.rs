@@ -4,7 +4,7 @@ use base::repository::Clone as Cached;
 use base::runs::{self, After};
 use base::supervisor::{self, Said};
 use base::text::first_written;
-use base::{Fault, Result, Routine, claude_code, copies, messages, pause, routines, set, tables, trouble};
+use base::{Fault, Result, Routine, claude_code, copies, messages, pause, routines, set, tables, told, trouble};
 use github::{Gh, branches, data, lines, milestones};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
@@ -51,6 +51,11 @@ impl<'a> Actions<'a> {
     pub fn act(&mut self, act: &Act, login: &str) -> Done {
         let (computer, repo) = (self.desk.computer, self.desk.repo);
         match act {
+            // It starts nothing, so it works in a pause too.
+            Act::SupervisorOff { started } => {
+                run::restless::supervisor::off_of(computer, repo, started)?;
+                Ok("The supervisor ends now.".into())
+            }
             Act::Pause => {
                 pause::put(computer, repo)?;
                 Ok("Paused. A session that runs now ends its work.".into())
@@ -66,6 +71,9 @@ impl<'a> Actions<'a> {
                 Ok(format!("{constellation} starts now."))
             }
             Act::Restless { constellation, until, prefer } => self.restless(constellation, *until, prefer),
+            Act::RestlessStay { constellation, until, prefer } => self.stay(constellation, *until, prefer),
+            Act::RestlessTask { constellation, task, until } => self.for_task(constellation, *task, *until),
+            Act::Team { agents, task, until } => self.team(agents, *task, *until),
             Act::Stop { constellation } => Ok(stop::plan(computer, &self.constellation(constellation)?, After::Session)?),
             Act::StopRound { constellation } => Ok(stop::plan(computer, &self.constellation(constellation)?, After::Round)?),
             Act::StopUndo { constellation } => Ok(stop::undo(computer, &self.constellation(constellation)?)?),
@@ -123,6 +131,7 @@ impl<'a> Actions<'a> {
                 self.github = true;
                 Ok(said)
             }
+            Act::LineBack { line } => self.line_back(line),
             // It stays on this computer, so it needs no GitHub.
             Act::WriteToWatch { text } => {
                 if !supervisor::is_on(computer, repo) {
@@ -204,6 +213,26 @@ impl<'a> Actions<'a> {
         }
     }
 
+    /// What `pulsar told --back` or `pulsar order --undo` does, with the same words.
+    fn line_back(&mut self, line: &str) -> Done {
+        let (computer, repo) = (self.desk.computer, self.desk.repo);
+        let pair = line.strip_prefix('o').and_then(|pair| pair.split_once('-'));
+        let Some((task, first)) = pair else {
+            let task = told::take_back(computer, repo, line)?;
+            return Ok(told::taken_back(line, task));
+        };
+        let (Ok(task), Ok(first)) = (task.parse::<u64>(), first.parse::<u64>()) else {
+            return No::because("The request's line is not valid.");
+        };
+        // An order whose first task is closed ended by itself, after the page was drawn.
+        if self.gh().get::<data::Issue>(&format!("/issues/{first}"))?.state != "open" {
+            return No::because(format!("#{first} is closed, so this order ended by itself. Nothing changed"));
+        }
+        let said = page::order(computer, repo, task, first, true)?;
+        self.github = true;
+        Ok(said)
+    }
+
     /// The job that a request names: one of this project, on this computer.
     fn job(&self, id: &str) -> Result<store::Job, No> {
         let found = store::of_repo(self.desk.computer, self.desk.repo, id)?;
@@ -260,6 +289,49 @@ impl<'a> Actions<'a> {
         Ok(format!("{name} runs until {}.", local(until)))
     }
 
+    fn stay(&self, name: &Name, until: Timestamp, prefer: &Prefer) -> Done {
+        let routine = self.startable(name)?;
+        let mut words = self.restless_words(name, until, prefer)?;
+        words.push("--stay".into());
+        run::restless::refusal(self.desk.computer, self.desk.repo, name, &[], None)?;
+        self.start_once(&format!("restless-{}", routine.id()), &words, name)?;
+        Ok(format!("{name} stays until {}.", local(until)))
+    }
+
+    fn for_task(&self, name: &Name, task: Number, until: Timestamp) -> Done {
+        let routine = self.startable(name)?;
+        let mut words = self.restless_words(name, until, &Prefer::Ranking)?;
+        words.push(format!("--task={task}"));
+        run::restless::refusal(self.desk.computer, self.desk.repo, name, &[], Some(task.get()))?;
+        self.start_once(&format!("restless-{}", routine.id()), &words, name)?;
+        Ok(format!("{name} works on #{task} until {}.", local(until)))
+    }
+
+    fn team(&self, agents: &[Name], task: Number, until: Timestamp) -> Done {
+        let (computer, repo) = (self.desk.computer, self.desk.repo);
+        if pause::on(computer, repo) {
+            return No::because("Pulsar is paused here. Resume it first.");
+        }
+        let agents = texts(agents);
+        let ends = ends(until)?;
+        let words = vec!["restless".into(), format!("--team={}", agents.join(",")), format!("--task={task}"), "--repo".into(), repo.into()];
+        let words: Vec<String> = words.into_iter().chain(["--ends".into(), ends]).collect();
+        run::restless::refusal(computer, repo, "", &agents, Some(task.get()))?;
+        // One name for each task: a second tap finds it taken.
+        self.start_once(&format!("team-{repo}-{task}"), &words, "A team for this task")?;
+        Ok(format!("A team starts on #{task}, until {}.", local(until)))
+    }
+
+    /// Start a run apart under a name that systemd gives once, so that two taps start one run.
+    fn start_once(&self, unit: &str, words: &[String], who: &str) -> Result<(), No> {
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        routines::start_apart(self.desk.computer, unit, &words).or_else(|fault| {
+            // What systemd says of a unit that is there, newer and older. Each other fault keeps its own words.
+            let there = ["was already loaded", "already exists"].iter().any(|said| fault.to_string().contains(said));
+            if there { No::because(format!("{who} is starting already.")) } else { Err(fault.into()) }
+        })
+    }
+
     /// One more copy beside the runs that the person saw.
     fn another(&self, name: &Name, until: Timestamp, prefer: &Prefer, after: &str) -> Done {
         let (computer, repo) = (self.desk.computer, self.desk.repo);
@@ -287,14 +359,9 @@ impl<'a> Actions<'a> {
         }
         let mut words = self.restless_words(name, until, prefer)?;
         words.push("--another".into());
-        let words: Vec<&str> = words.iter().map(String::as_str).collect();
-        // Its name says what the person saw: systemd refuses a second unit of this name, so two taps start one copy.
+        // Its name says what the person saw: two taps find it taken, and start one copy.
         let seen: String = after.chars().filter(char::is_ascii_digit).collect();
-        if let Err(fault) = routines::start_apart(computer, &format!("another-{}-{seen}", routine.id()), &words) {
-            // What systemd says of a unit that is there, newer and older. Each other fault keeps its own words.
-            let there = ["was already loaded", "already exists"].iter().any(|said| fault.to_string().contains(said));
-            return if there { No::because(format!("A copy of {name} is starting already.")) } else { Err(fault.into()) };
-        }
+        self.start_once(&format!("another-{}-{seen}", routine.id()), &words, &format!("A copy of {name}"))?;
         Ok(format!("One more of {name} starts, until {}.", local(until)))
     }
 
@@ -312,21 +379,13 @@ impl<'a> Actions<'a> {
 
     /// What `pulsar restless` is called with, after a look at the end that the person chose.
     fn restless_words(&self, name: &Name, until: Timestamp, prefer: &Prefer) -> Result<Vec<String>, No> {
-        let left = until.duration_since(Timestamp::now());
-        if left <= SignedDuration::ZERO {
-            return No::because("That end is over already. Choose a later one.");
-        }
-        if left > SignedDuration::from_hours(24 * RESTLESS_DAYS) {
-            return No::because(format!("A restless run ends within {RESTLESS_DAYS} days. Choose an earlier end."));
-        }
+        let ends = ends(until)?;
         // In one word with its option, so that no title is taken for another option.
         let prefer = match prefer {
             Prefer::Ranking => None,
             Prefer::Order(order) => Some(format!("--prefer={order}")),
             Prefer::Milestone(number) => Some(format!("--prefer={}", self.title(*number)?)),
         };
-        // The person chose a time of day, so the run gets that and no length.
-        let ends = until.to_string();
         let words = ["restless", name, "--repo", self.desk.repo, "--ends", &ends];
         Ok(words.into_iter().map(String::from).chain(prefer).collect())
     }
@@ -392,6 +451,18 @@ impl<'a> Actions<'a> {
         let answer = set::set(self.desk.computer, &change, &Offered(self.desk))?;
         Ok(answer.as_object().map(|answer| tables::table(answer, "also").clone()).unwrap_or_default())
     }
+}
+
+/// The end that the person chose, as `--ends` takes it, after a look at it. A time of day, so the run gets no length.
+fn ends(until: Timestamp) -> Result<String, No> {
+    let left = until.duration_since(Timestamp::now());
+    if left <= SignedDuration::ZERO {
+        return No::because("That end is over already. Choose a later one.");
+    }
+    if left > SignedDuration::from_hours(24 * RESTLESS_DAYS) {
+        return No::because(format!("A restless run ends within {RESTLESS_DAYS} days. Choose an earlier end."));
+    }
+    Ok(until.to_string())
 }
 
 fn local(moment: Timestamp) -> String {

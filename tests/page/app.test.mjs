@@ -31,6 +31,11 @@ function element(tag, run) {
     replaceWith(other) { this.replaced = other; },
     contains(other) { return this === other || this.children.some(one => one.contains(other)); },
     addEventListener(_, act) { this.click = act; },
+    // Only names of elements, as the app asks for them.
+    querySelectorAll(words) {
+      const tags = words.split(', '), under = one => (one.children ?? []).flatMap(child => [...tags.includes(child.tag) ? [child] : [], ...under(child)]);
+      return under(this);
+    },
     setAttribute(name, value) { this.attributes[name] = value; },
     // As in a browser, the value of an input is always text.
     set value(given) { this.held = String(given); },
@@ -42,6 +47,7 @@ const words = node => [node.textContent, ...node.children.map(words)].join(' ').
 // One tab: the address it opens with, what its `sessionStorage` holds, and what it asked.
 // `net`: the addresses that never answer, and whether the app has stopped.
 async function tab(hash, stored = {}, net = {hang: [], down: false}) {
+  const page = {};
   const timers = [];
   const asked = [], left = [], posted = [], made = [], data = structuredClone(START), style = element('style');
   const blobs = {createObjectURL: blob => `blob:${made.push(blob) - 1}`};
@@ -67,7 +73,7 @@ async function tab(hash, stored = {}, net = {hang: [], down: false}) {
         const file = readFileSync(new URL(`../../web/${decodeURIComponent(address.slice(10))}`, import.meta.url), 'utf8');
         return {ok, text: async () => file};
       }
-      const body = {'/app.js': SCRIPT, '/app.css': 'body{}', '/state': '{"version":"<b>9.9.9</b>"}', '/start': JSON.stringify(data),
+      const body = {'/runs?repo=demo&squad=demo-builder': JSON.stringify(page.runs ?? {runs: []}), '/app.js': SCRIPT, '/app.css': 'body{}', '/state': '{"version":"<b>9.9.9</b>"}', '/start': JSON.stringify(data),
         '/start?fresh=1': JSON.stringify(data), '/repositories': '[["acme/demo","demo"]]', '/look?repo=demo': '{"results":[{"id":"old","sum":"-"}]}'}[address]
         ?? '{"ok":true,"text":"done"}';
       return {ok, text: async () => body, json: async () => address === '/session' ? {session: 'session'} : JSON.parse(body)};
@@ -76,7 +82,7 @@ async function tab(hash, stored = {}, net = {hang: [], down: false}) {
   run('globalThis.window = globalThis');
   run(/<script nonce="NONCE">([\s\S]*)<\/script>/.exec(read('start.html'))[1]);
   await new Promise(done => setTimeout(done, 50));
-  return {app, head, asked, data, net, timers, left, stored, posted, made, style, context, run, reloads: () => reloads, title: () => context.document.title};
+  return Object.assign(page, {app, head, asked, data, net, timers, left, stored, posted, made, style, context, run, reloads: () => reloads, title: () => context.document.title});
 }
 
 test('a code opens the app, with its version and a place for each screen', async () => {
@@ -86,8 +92,8 @@ test('a code opens the app, with its version and a place for each screen', async
   const [top, menu, place] = page.app.children;
   assert.equal(page.title(), 'Pulsar');
   assert.equal(words(top), 'Pulsar version <b>9.9.9</b>', 'what the computer says is text');
-  assert.deepEqual(menu.children.map(one => one.textContent), ['Needs you', 'Squads', 'Repositories', 'Phones', 'Board', 'Places', 'Accounts', 'Pulsar', 'More']);
-  assert.deepEqual(menu.children.map(one => one.className === 'later'), [false, false, false, false, true, true, true, true, false], 'four places and More');
+  assert.deepEqual(menu.children.map(one => one.textContent), ['Needs you', 'Squads', 'Repositories', 'Phones', 'More', 'Board', 'Places', 'Accounts', 'Pulsar'], '"More" stands before what it opens');
+  assert.deepEqual(menu.children.map(one => one.className === 'later'), [false, false, false, false, false, true, true, true, true], 'four places and More');
   menu.children[2].click();
   assert.match(words(place), /^Repositories Link a repository /);
 });
@@ -568,21 +574,81 @@ test('the end of the health check takes the keyboard from nowhere to its count',
   assert.match(words(page.region()), /No repository is linked/);
 });
 
+const nodes = node => [node, ...node.children.flatMap(nodes)];
+const rowOf = (page, text) => nodes(page.app.children[2]).filter(one => one.tag === 'li' && words(one).includes(text));
+const SQUAD = {id: 'demo-builder', name: 'builder'};
+const stopped = {repo: 'demo', text: 'Builder stopped: run `pulsar sync`', since: null, next: 'pulsar logs demo-builder', squad: SQUAD, screens: ['Phones'], commands: []};
+
 test('one trouble of a repository is one row: what is wrong first, then its buttons, with no raw signs', async () => {
   const page = await tab('#code');
-  page.data.needs = [{repo: 'demo', text: 'pulsar paused it: a test', since: null, next: 'pulsar resume demo'},
-    {repo: 'demo', text: 'The builder stopped', since: null, next: 'pulsar logs demo-builder'}];
+  page.data.needs = [{repo: 'demo', text: 'pulsar paused it: a test', since: null, next: 'pulsar resume demo', squad: null, screens: ['Repositories'], commands: []}, stopped];
   await tick(page);
-  const nodes = node => [node, ...node.children.flatMap(nodes)];
-  const rows = nodes(page.app.children[2]).filter(one => one.tag === 'li' && words(one).startsWith('demo '));
-  const trouble = rows.filter(one => words(one).includes('pulsar paused it'));
+  const trouble = rowOf(page, 'pulsar paused it');
   assert.equal(trouble.length, 1);
   const said = words(trouble[0]);
-  assert.match(said, /^demo This computer does not look for the requests of the page\. pulsar paused it: a test The builder stopped/);
-  assert.doesNotMatch(said, /`|pulsar resume|pulsar page/, 'a command that a button does is shown');
-  assert.match(said, /pulsar logs demo-builder Copy/, 'what only a terminal does stands in a box with Copy');
+  assert.match(said, /^demo This computer does not look for the requests of the page\. pulsar paused it: a test Builder stopped/);
+  assert.doesNotMatch(said, /`|pulsar resume|pulsar page|pulsar logs|Copy/, 'a command that a button does is shown');
   const act = nodes(trouble[0]).find(one => one.className === 'act');
   assert.equal(act.children.length, 2, 'two buttons at most');
+  assert.ok(buttons(trouble[0]).every(one => one.attributes['aria-label']), 'a button with no name');
+  assert.deepEqual(buttons(trouble[0]).map(one => one.textContent), ['Repair', 'What happened', 'Repositories', 'Phones', 'Open squads']);
+});
+
+test('a command of the terminal stands with Copy, and the row says that it needs one', async () => {
+  const page = await tab('#code');
+  page.data.repairs = [];
+  page.data.needs = [{repo: 'demo', text: 'The token ends: `pulsar place login gpu-1`', since: null, next: 'pulsar status demo',
+    squad: null, screens: [], commands: ['pulsar place login gpu-1']}];
+  page.data.news = [{repo: 'demo', text: 'Run `pulsar page`', news: 'x', since: 'y', screens: ['Phones', 'Squads'], commands: []}];
+  page.data.repos[0].screens = ['Accounts'];
+  await tick(page);
+  assert.match(words(rowOf(page, 'The token ends')[0]), /In a terminal: pulsar place login gpu-1 Copy/);
+  assert.deepEqual(buttons(rowOf(page, 'Run ')[0]).map(one => one.textContent), ['Close', 'Phones', 'Open squads']);
+  assert.deepEqual(buttons(rowOf(page, 'squads on')[0]).map(one => one.textContent), ['Accounts', 'Open squads']);
+});
+
+test('a button of a screen only opens that screen', async () => {
+  const page = await tab('#code', {}, {hang: ['/phones', '/phones/page', '/phones/computers'], down: false});
+  page.data.repairs = [];
+  page.data.needs = [stopped];
+  await tick(page);
+  named(page, 'Phones for demo').click();
+  await soon();
+  assert.match(words(page.app.children[2]), /^Phones\b/);
+  assert.deepEqual(page.posted.filter(([address]) => !address.startsWith('/refresh')), []);
+});
+
+test('What happened shows each run of the squad as plain text, and Back shows the rows again', async () => {
+  const page = await tab('#code');
+  page.data.needs = [stopped];
+  page.runs = {runs: [
+    {started: '2026-12-27T10:00:00', outcome: 'error', summary: 'it broke\n<img src=x> http://evil.example\nrun `pulsar sync`'},
+    {started: '2026-12-26T10:00:00', outcome: 'success', summary: ''},
+  ]};
+  await tick(page);
+  named(page, 'What happened with the builder squad of demo').click();
+  await soon();
+  assert.ok(page.asked.some(([, address]) => address === '/runs?repo=demo&squad=demo-builder'));
+  const place = page.app.children[2], shown = words(place);
+  for (const part of ['The builder squad of demo', 'It stopped on an error', '<img src=x> http://evil.example run `pulsar sync`', 'It worked', 'It left no summary.', '2026']) {
+    assert.ok(shown.includes(part), part);
+  }
+  assert.ok(!nodes(place).some(one => ['a', 'img', 'code'].includes(one.tag)), 'a summary became markup');
+  assert.deepEqual(buttons(place).map(one => one.textContent), ['Back']);
+  buttons(place)[0].click();
+  await soon();
+  assert.match(words(page.app.children[2]), /^Needs you /);
+  assert.equal(rowOf(page, 'Builder stopped').length, 1);
+});
+
+test('What happened says that the app does not answer', async () => {
+  const page = await tab('#code');
+  page.data.needs = [stopped];
+  await tick(page);
+  page.net.down = true;
+  named(page, 'What happened with').click();
+  await soon();
+  assert.match(words(page.app.children[2]), /The app does not answer/);
 });
 
 test('the app takes each colour from the style of the page', () => {

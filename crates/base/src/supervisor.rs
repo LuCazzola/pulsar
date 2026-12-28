@@ -467,6 +467,11 @@ pub fn lock_name(repo: &str) -> String {
     format!("supervisor-{repo}.lock")
 }
 
+/// Why no new time starts while the last one, switched off, still ends.
+pub fn still_ending(repo: &str) -> String {
+    format!("the supervisor of {repo} still ends its last time, so nothing started: try again in 2 minutes at most")
+}
+
 /// Whether its program runs. It can go on for a short while after `off`. A computer that was restarted has none.
 pub fn is_running(computer: &Computer, repo: &str) -> bool {
     matches!(files::lock(computer, &lock_name(repo), false), Ok(None))
@@ -498,6 +503,20 @@ pub fn is_off(computer: &Computer, repo: &str) -> bool {
 
 pub fn switch_off(computer: &Computer, repo: &str) -> Result<()> {
     files::write_whole(&path(computer, repo, "off"), "off\n")
+}
+
+/// Why the last start ran no session, until the next start.
+pub fn failed(computer: &Computer, repo: &str) -> Option<String> {
+    files::text(&path(computer, repo, "failed")).ok().flatten().map(|why| why.trim().to_string())
+}
+
+/// Keep why a start ran no session: one that was started apart has no terminal to tell it to. None clears it.
+pub fn set_failed(computer: &Computer, repo: &str, why: Option<&str>) -> Result<()> {
+    let file = path(computer, repo, "failed");
+    match why {
+        Some(why) => files::write_whole(&file, &format!("{why}\n")),
+        None => files::remove(&file),
+    }
 }
 
 /// The id under which its runs are kept.

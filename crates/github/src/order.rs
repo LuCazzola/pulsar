@@ -51,6 +51,37 @@ pub fn is_ordered_wait(comment: &Comment, policy: &Policy) -> bool {
     of_a_person(comment, policy) && lines(comment.text()).any(|(set, _)| set)
 }
 
+/// One order of a person, as the comments of the task that waits tell it.
+pub struct Ordered {
+    /// The task that goes first.
+    pub first: u64,
+    /// The login of the person who gave it.
+    pub by: String,
+    pub at: String,
+    /// When the person took it back.
+    pub back: Option<String>,
+}
+
+/// Each order on a task, the oldest first. A comment of another order says the ones that hold again: each counts from its
+/// first time.
+pub fn history(comments: &[Comment], policy: &Policy) -> Vec<Ordered> {
+    let mut all: Vec<Ordered> = Vec::new();
+    for comment in comments.iter().filter(|one| of_a_person(one, policy)) {
+        for (set, first) in lines(comment.text()) {
+            let holds = all.iter_mut().find(|one| one.first == first && one.back.is_none());
+            match holds {
+                None if set => {
+                    let by = comment.user.as_ref().map(|user| user.login.clone()).unwrap_or_default();
+                    all.push(Ordered { first, by, at: comment.when().to_string(), back: None });
+                }
+                Some(one) if !set => one.back = Some(comment.when().to_string()),
+                _ => {}
+            }
+        }
+    }
+    all
+}
+
 /// The tasks that hold this one now: a person put each before it, and it is open still.
 pub fn held_behind(github: &impl Frees, policy: &Policy, task: u64) -> Result<Vec<u64>> {
     behind(github, policy, github.comments_to_believe(policy, task))
@@ -286,4 +317,33 @@ pub fn take_back(github: &impl Frees, policy: &Policy, labels: &Labels, waits_ta
     let back = if KEPT.contains(&wait.was.as_str()) { wait.was.as_str() } else { "needs-triage" };
     github.patch(&format!("/issues/{waits_task}"), &json!({"labels": labels.moved(&issue.label_names(), back)}))?;
     Ok(format!("#{waits_task} waits for #{first} no more, and is {back} again"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_persons_comment_makes_a_line_of_the_list_and_each_order_counts_from_its_first_time() {
+        let policy = crate::trust::sample();
+        let comment = |login: &str, id: u64, kind: &str, at: u64, body: &str| -> Comment {
+            let user = json!({"login": login, "id": id, "type": kind});
+            serde_json::from_value(
+                json!({"node_id": format!("C{at}"), "user": user, "body": body, "created_at": format!("2026-12-2{at}T00:00:00Z")}),
+            )
+            .expect("a comment")
+        };
+        let owner = policy.trust.owner().clone();
+        let mine = |at, body: &str| comment(&owner.login, owner.id.unwrap_or_default(), "User", at, body);
+        let all = [
+            comment("mallory", 66, "User", 1, "Order: #9 goes first."),
+            comment("app[bot]", 77, "Bot", 2, "Order: #8 goes first."),
+            mine(3, "Blocked by #4.\nOrder: #4 goes first."),
+            mine(4, "Order: #4 goes first.\nOrder: #3 goes first."),
+            mine(5, "Order taken back: #4."),
+        ];
+        let lines: Vec<_> = history(&all, &policy).into_iter().map(|one| (one.first, one.at, one.back)).collect();
+        let day = |at: u64| format!("2026-12-2{at}T00:00:00Z");
+        assert_eq!(lines, [(4, day(3), Some(day(5))), (3, day(4), None)]);
+    }
 }

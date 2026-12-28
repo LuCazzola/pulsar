@@ -177,6 +177,16 @@ requests! {
     "set" => Set { constellation: Name = name, setting[agent key value]: Setting = setting };
     "run-once" => RunOnce { constellation: Name = name };
     "restless" => Restless { constellation: Name = name, until: Timestamp = moment, prefer: Prefer = prefer };
+    /// As `restless`, and it waits where another run ends for lack of work.
+    "restless-stay" => RestlessStay { constellation: Name = name, until: Timestamp = moment, prefer: Prefer = prefer };
+    /// One squad for one task alone.
+    "restless-task" => RestlessTask { constellation: Name = name, task: Number = number, until: Timestamp = moment };
+    /// A team of single agents of this repository, in this order, for one task.
+    "team" => Team {
+        agents: Vec<Name> = |value| agents(value).filter(|agents| !agents.is_empty()),
+        task: Number = number,
+        until: Timestamp = moment,
+    };
     "stop" => Stop { constellation: Name = name };
     "stop-round" => StopRound { constellation: Name = name };
     "stop-undo" => StopUndo { constellation: Name = name };
@@ -216,8 +226,12 @@ requests! {
     "news-close" => NewsClose { news: Name = name, since: String = matching(&SINCE) };
     /// Undo one merged change of the agents, and open its task again with the reason.
     "take-back" => TakeBack { number: Number = number, reason: Words = words(1, 2000) };
+    /// Take back one line of the list: a text of `pulsar tell`, or an order of two tasks.
+    "line-back" => LineBack { line: String = matching(&LINE_ID) };
     /// A message to the supervisor, while one is on. It switches nothing.
     "write-to-watch" => WriteToWatch { text: Words = words(1, 1000) };
+    /// `started` is that of the time which the person saw. There is no request that switches a supervisor on.
+    "supervisor-off" => SupervisorOff { started: String = matching(&SINCE) };
     /// Take the supervisor's advice on a question away. `head` is the question that the person saw it under.
     "advice-back" => AdviceBack { number: Number = number, head: String = matching(&HEAD) };
 }
@@ -390,6 +404,7 @@ fn second(value: &Value) -> Option<Option<f64>> {
 }
 
 // `$` of a pattern is the end of the text here, and not also the place before a last new line.
+static LINE_ID: LazyLock<Regex> = LazyLock::new(|| pattern("^(t[1-9][0-9]{0,8}|o[1-9][0-9]{0,8}-[1-9][0-9]{0,8})$"));
 static JOB: LazyLock<Regex> = LazyLock::new(|| pattern("^j[0-9a-f]{8}$"));
 static SINCE: LazyLock<Regex> = LazyLock::new(|| pattern("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"));
 static HEAD: LazyLock<Regex> = LazyLock::new(|| pattern("^[0-9a-f]{40,64}$"));
@@ -575,7 +590,27 @@ mod tests {
     #[test]
     fn the_phone_cannot_switch_it_on() {
         let of_supervisor: Vec<&str> = kinds().filter(|kind| kind.contains("supervis")).collect();
-        assert!(of_supervisor.is_empty(), "{of_supervisor:?}");
+        assert_eq!(of_supervisor, ["supervisor-off"]);
+        let id = Id::of("01234567-89ab-cdef-0123-456789abcdef").expect("an id");
+        let now = Timestamp::UNIX_EPOCH;
+        let read = |kind: &str, keys: serde_json::Value| {
+            let mut asked = serde_json::json!({"v": 1, "id": "01234567-89ab-cdef-0123-456789abcdef", "made": now.to_string(), "do": kind});
+            asked.as_object_mut().expect("an object").extend(keys.as_object().expect("an object").clone());
+            Request::read(asked.to_string().as_bytes(), &id, now, now)
+        };
+        let started = serde_json::json!({"started": "2026-12-28T06:00:00Z"});
+        assert!(read("supervisor-off", started.clone()).is_ok());
+        for kind in ["supervisor", "supervisor-on", "supervise"] {
+            assert!(read(kind, started.clone()).is_err(), "{kind}");
+        }
+        for keys in [
+            serde_json::json!({}),
+            serde_json::json!({"started": "2026-12-28T06:00:00Z", "hours": 4}),
+            serde_json::json!({"started": "2026-12-28T06:00:00Z", "on": true}),
+            serde_json::json!({"started": "now"}),
+        ] {
+            assert!(read("supervisor-off", keys.clone()).is_err(), "{keys}");
+        }
     }
 
     /// A place is the person's to change at this computer alone: the page of a phone has no request for it. It can stop a job.

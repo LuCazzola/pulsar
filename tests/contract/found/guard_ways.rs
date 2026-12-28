@@ -192,8 +192,9 @@ fn a_queued_task_whose_text_no_call_showed_is_not_claimed() {
         ("Sort the list.", "bug", Refused),
         ("Sort the list.\n\nProves: the list is sorted fast", "bug", Passes),
         ("", "chores", Refused),
-        // The task that the runner makes of small ones proves no line.
-        ("Small tasks of this milestone.", "chores", Passes),
+        // The label of the runner's chores task asks no less. That task proves its line with the texts of its parts.
+        ("Small tasks of this milestone.", "chores", Refused),
+        ("Small tasks of this milestone.\n\n## #4: a chore\n\nProves: the list is sorted fast", "chores", Passes),
     ] {
         world.github.answer("GET /repos/acme/demo/issues/5", 200, agents(body, label));
         session.check_commands(&[
