@@ -6,6 +6,7 @@ use base::supervisor::{self, PART, Report, Watch};
 use base::{Result, fail, pause, routines, runs};
 use github::board::{self, Board};
 use github::labels::Labels;
+use github::struggles::timeless;
 use jiff::Timestamp;
 use serde_json::{Value, json};
 
@@ -91,7 +92,10 @@ impl Desk<'_> {
         let local = self.local()?;
         let of_agent = self.squads_of_agents();
         let now = self.project.open()?;
-        let board = board::read(now.hands.github(), &now.policy, &Labels::of(self.work)?, &of_agent)?;
+        // No record of runs goes with it: `local` tells the pause and the last run of each squad.
+        let (labels, when) = (Labels::of(self.work)?, Timestamp::now());
+        let mut board = board::read(now.hands.github(), &now.policy, &labels, &of_agent, None, when)?;
+        board.unseen = vec!["Why runs failed, and the usage limit of this computer, are not in this overview.".into()];
         Ok((local, board))
     }
 
@@ -125,7 +129,28 @@ impl Desk<'_> {
     }
 }
 
-/// One text for one state of the overview, to tell whether it changed.
+/// One text for one state of the overview, to tell whether it changed. A wait that grew longer by an hour is no change.
 fn sum(local: &Value, board: &Value) -> String {
+    let mut board = board.clone();
+    for one in board["struggles"].as_array_mut().into_iter().flatten() {
+        if let Some(says) = one["says"].as_str().map(timeless) {
+            one["says"] = says.into();
+        }
+    }
     json!({"local": local, "board": board}).to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::sum;
+
+    #[test]
+    fn the_passing_of_time_is_no_news() {
+        let at = |says: &str| sum(&json!({}), &json!({"struggles": [{"task": 5, "says": says}]}));
+        assert_eq!(at("its question waits for you for 13 hours: May I?"), at("its question waits for you for 14 hours: May I?"));
+        assert_eq!(at("it is ready for 7 hours, and no squad took it"), at("it is ready for 30 hours, and no squad took it"));
+        assert_ne!(at("its change #9 was sent back 3 times"), at("its change #9 was sent back 4 times"));
+    }
 }

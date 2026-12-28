@@ -1,6 +1,8 @@
 //! The whole of one repository at a look, for `pulsar board`: each goal with its open tasks, who has a work branch, the open
 //! changes, the questions that wait, what each task waits for, and which open changes touch the same files. It only reads.
 //!
+//! [`struggles`] adds who struggles and what repeats.
+//!
 //! One [`Board`] gives the text and the JSON, so neither knows more. All words that others wrote become one plain line when
 //! the board is read. What a stranger wrote is left out and counted. A part that GitHub did not give is named in `missing`,
 //! and a list that is not whole is never taken for "nothing".
@@ -9,15 +11,17 @@ use std::collections::{BTreeMap, BTreeSet};
 use base::Result;
 use base::text::plain_line;
 use guard::trust::{Account, Written};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::data::{Comment, Issue, Milestone, Pull};
 use crate::labels::Labels;
 use crate::runner::Runner;
+use crate::struggles::{self, Here, Repeat, Sent, Struggle};
 use crate::trust::Whose;
 use crate::unblock::waits_for;
 use crate::writers::comments_of;
-use crate::{Asks, Gh, Policy};
+use crate::{Asks, Gh, Policy, reviews};
 
 /// GitHub lists this many files of a pull request at most.
 const FILES_MOST: usize = 3000;
@@ -54,6 +58,13 @@ pub struct Board {
     pub questions: Vec<Named>,
     pub waits: Vec<Wait>,
     pub shared: Vec<Pair>,
+    pub struggles: Vec<Struggle>,
+    pub repeats: Vec<Repeat>,
+    /// What nobody could see from where the board was read. It is no fault, and the board is whole without it.
+    pub unseen: Vec<String>,
+    /// How many of `missing` are damaged records of this computer, which hide nothing that GitHub knows.
+    #[serde(skip)]
+    damaged: usize,
     /// Issues and pull requests of people who are not trusted: nothing of them is on the board.
     pub left_out: Vec<u64>,
 }
@@ -139,8 +150,18 @@ struct Changed {
 
 /// Read the board of this repository. `squads` names the constellations of each agent, as far as the caller knows them.
 ///
-/// It asks for four lists, the files of each open change and the comments of each blocked task, and nothing else.
-pub fn read(github: &impl Reads, policy: &Policy, labels: &Labels, squads: &BTreeMap<String, Vec<String>>) -> Result<Board> {
+/// It asks for four lists, the files and the comments of each open change, and the comments of each task that is blocked or
+/// waits for the person. For a change that was sent back three times or more it asks for some statuses too.
+///
+/// `here` is what this computer knows. A session has none.
+pub fn read(
+    github: &impl Reads,
+    policy: &Policy,
+    labels: &Labels,
+    squads: &BTreeMap<String, Vec<String>>,
+    here: Option<&Here>,
+    now: Timestamp,
+) -> Result<Board> {
     let mut board = Board::default();
     let milestones: Vec<Milestone> = github.all("/milestones?state=open").unwrap_or_else(|_| {
         board.missing.push(unanswered("the goals with no open task are not known"));
@@ -209,11 +230,20 @@ pub fn read(github: &impl Reads, policy: &Policy, labels: &Labels, squads: &BTre
     }
 
     let mut changes = Vec::new();
+    let (mut sent, mut taken) = (Vec::new(), BTreeSet::new());
+    taken.extend(branches.iter().filter_map(|one| work(one.name.strip_prefix("refs/heads/")?)?.1));
     for pull in &pulls {
         let number = pull.number;
         let whose = policy.whose(pull);
-        if let Some((name, _)) = work(&pull.head.branch).filter(|_| whose == Whose::Agent) {
+        if let Some((name, task)) = work(&pull.head.branch).filter(|_| whose == Whose::Agent) {
             agent_of(&mut agents, squads, name).changes.push(number);
+            if let Some(task) = task {
+                taken.insert(task);
+                match reviews::struggles(github, policy, number, &pull.head.sha) {
+                    Ok(found) => sent.extend(found.map(|(times, or_more)| Sent { task, change: number, times, or_more })),
+                    Err(_) => board.missing.push(unanswered(&format!("how often #{number} was sent back is not known"))),
+                }
+            }
         }
         board.changes.push(Change {
             number,
@@ -274,6 +304,26 @@ pub fn read(github: &impl Reads, policy: &Policy, labels: &Labels, squads: &BTre
     for &task in blocked.keys() {
         let says = format!("#{task} {}", chain(task, &blocked, &states, &mut BTreeSet::new()));
         board.waits.push(Wait { task, says });
+    }
+
+    let mut asked = BTreeMap::new();
+    for issue in issues.iter().filter(|issue| state(issue) == "ready-for-human") {
+        match github.comments(issue.number) {
+            Ok(comments) => drop(asked.insert(issue.number, comments)),
+            Err(_) => board.missing.push(unanswered(&format!("what #{} asks is not known", issue.number))),
+        }
+    }
+    let tasks: Vec<_> =
+        issues.iter().map(|issue| struggles::Task { issue, state: state(issue), taken: taken.contains(&issue.number) }).collect();
+    let found = struggles::find(&tasks, &sent, &asked, policy, here, now);
+    (board.struggles, board.repeats) = (found.struggles, found.repeats);
+    match here {
+        Some(here) => {
+            board.damaged = here.damaged.len();
+            board.missing.extend(here.damaged.iter().cloned());
+            board.unseen.push("Only the runs that this computer made are counted: those of another computer are not known here.".into());
+        }
+        None => board.unseen.push("The runs, the pause and the usage limit of this computer are not told to a session.".into()),
     }
     Ok(board)
 }
@@ -444,8 +494,17 @@ impl Board {
         }
         if self.shared.is_empty() {
             // "None" is said only of a whole list.
-            lines.push(if self.missing.is_empty() { "  none".into() } else { "  not known: see NOT COMPLETE".into() });
+            let whole = self.missing.len() == self.damaged;
+            lines.push(if whole { "  none".into() } else { "  not known: see NOT COMPLETE".into() });
         }
+        lines.push("Who struggles".into());
+        lines.extend(self.struggles.iter().map(Struggle::line));
+        if self.struggles.is_empty() {
+            lines.push(if self.missing.is_empty() { "  nothing struggles".into() } else { "  not known: see NOT COMPLETE".into() });
+        }
+        lines.push("What repeats".into());
+        lines.extend(self.repeats.iter().map(Repeat::line));
+        lines.extend(self.unseen.iter().cloned());
         if !self.left_out.is_empty() {
             lines.push(format!("Left out, by people who are not trusted: {}", numbers(&self.left_out)));
         }
