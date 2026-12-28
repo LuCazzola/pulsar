@@ -434,3 +434,26 @@ fn a_book_that_cannot_be_read_hides_the_list_alone_and_the_app_says_why() {
     assert_eq!(state["tasks"][0]["number"], 5, "{state}");
     assert!(!troubles.contains("cannot read acme/demo"), "{troubles}");
 }
+
+/// Covers: `restless`
+#[test]
+fn a_waiting_run_names_the_held_change_and_reads_its_task_once_a_look() {
+    let (stage, _pull) = held_change_and_a_squad_that_looks();
+    let mut run = waiting_run(&stage, "demo-look", &["--stay"]);
+    let note = stage.world.path("state/active/demo-look.json");
+    run.until("the wait to name the held change", || {
+        std::fs::read_to_string(&note).unwrap_or_default().contains("a change that your order holds: #9").then_some(())
+    });
+    let before = stage.world.github.requests().len();
+    looks(&stage, 6);
+    let requests = stage.world.github.requests().split_off(before);
+    // A turn of the wait starts with the watch. Before the look, the release and the merge each read the task once.
+    let turns: Vec<_> = requests.split(|one| one.path == "/repos/acme/demo/activity").collect();
+    let whole = turns.get(1..turns.len() - 1).unwrap_or_default();
+    assert!(!whole.is_empty(), "no whole turn");
+    for turn in whole {
+        let read = turn.iter().filter(|one| one.method == "GET" && one.path == "/repos/acme/demo/issues/5/comments").count();
+        assert_eq!(read, 3, "{turn:#?}");
+    }
+    stop(&stage, &["look"], vec![run]);
+}
