@@ -95,6 +95,28 @@ const LABELS = `[...document.querySelectorAll('.fields')].filter(${SHOWN}).flatM
   return boxes.some(a => boxes.some(b => Math.abs(a.top - b.top) < 1 && Math.abs(a.height - b.height) > 1)) ? [row.outerHTML.slice(0, 200)] : [];
 })`;
 
+// A button and what stands beside it or beside a part around it, when they are so near that the keyboard frame (3 pixels,
+// 2 pixels away) lies on it.
+const NEAR = `all('.board button, .board summary, .board a.btn').filter(e => !e.closest('details.more > div')).flatMap(button => {
+  const a = box(button), off = [];
+  for (let e = button; !e.matches('.board'); e = e.parentElement) {
+    for (const other of [...e.parentElement.children].filter(o => o !== e && o.matches(':not(details.more > div)'))) {
+      const b = box(other);
+      if (b.width && b.height && Math.max(a.left - b.right, b.left - a.right) < 5 && Math.max(a.top - b.bottom, b.top - a.bottom) < 5) {
+        off.push(button.textContent + ' stands against ' + other.textContent.slice(0, 60));
+      }
+    }
+  }
+  return off;
+})`;
+// The texts, lists and groups of buttons of a card that have not its distance.
+const TIGHT = `all('.board .box').flatMap(card => {
+  const parts = [...card.querySelectorAll('h3, h4, p, pre, ul, .act, .cmd')].filter(e => card.contains(e) && box(e).height
+    && !e.parentElement.closest('li, .act, .cmd')).sort((a, b) => box(a).top - box(b).top);
+  return parts.slice(1).flatMap((next, i) => box(next).top - box(parts[i]).bottom < 9.5
+    ? [parts[i].textContent.slice(0, 40) + ' is near ' + next.textContent.slice(0, 40)] : []);
+})`;
+
 describe('the look of the local app', () => {
   let chrome, site, folder;
   before(async () => {
@@ -266,6 +288,9 @@ window.call = async address => ({json: async () => JSON.parse(await window.get(a
       }
     }
     assert.equal(await page.js(`document.activeElement.textContent`), 'Back', 'the keyboard is not on Back');
+    assert.deepEqual(await page.js(`(() => { ${HELP} return ${NEAR}; })()`), [], 'at 1440 pixels');
+    await page.call('Emulation.setDeviceMetricsOverride', {width: 320, height: 900, deviceScaleFactor: 1, mobile: true});
+    assert.deepEqual(await page.js(`(() => { ${HELP} return ${NEAR}; })()`), [], 'at 320 pixels');
     assert.deepEqual(page.errors, []);
   });
 
@@ -349,6 +374,18 @@ window.call = async address => ({json: async () => JSON.parse(await window.get(a
   it('the command for a login stands in a box with Copy', t => measure(t, 'Accounts', `
     const code = all('.board .cmd code').find(e => e.textContent.endsWith(' claude'));
     return code && code.parentElement.querySelector('button').textContent === 'Copy' ? [] : ['no box with Copy holds the command'];`));
+
+  it('the cards of Pulsar have the distance of a card inside, and Way back stands beside the others', async t => {
+    await measure(t, 'Pulsar', `return ${TIGHT};`);
+    await measure(t, 'Pulsar', `
+      const [version, update, back] = all('.board .cards .box').map(box);
+      return Math.abs(back.top - version.top) < 1 && back.left > update.right ? [] : ['Way back does not stand beside the others'];`, [1440]);
+  });
+
+  // Also for a screen that comes later: the keyboard frame of each button is seen whole.
+  for (const title of TITLES) {
+    it(`each button of ${title} has room around it`, t => measure(t, title, `return ${NEAR};`, [320, 1440], title === 'Repositories' ? CHANGED : ''));
+  }
 
   // Also for a screen that comes later: no button stands against another one.
   for (const title of TITLES) {
