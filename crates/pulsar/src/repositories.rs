@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ::setup::account;
 use ::setup::find::{self, At};
@@ -16,8 +16,11 @@ use app::Repos;
 use base::computer::{PersonsUmask, Said as Line, in_session_of_an_agent};
 use base::consent::{self, Look};
 use base::door::secret;
+use base::supervisor::{HOURS, Watch};
 use base::text::{plain_line, sha256};
-use base::{Computer, Fault, Result, fail, pause, routines, trouble};
+use base::{Computer, Fault, Result, fail, limit, pause, routines, trouble};
+use jiff::Timestamp;
+use run::restless::supervisor;
 use serde_json::{Value, json};
 
 use crate::terminal;
@@ -106,6 +109,12 @@ impl Repositories {
             }
             Repos::Open { look, change } => self.open(&look, change),
             Repos::Accept { look, branch } => self.accept(computer, &look, &branch),
+            Repos::Supervise { repo, hours } => supervise(computer, &pause::known(computer, &repo)?, hours),
+            Repos::SuperviseOff { repo, started } => {
+                let repo = pause::known(computer, &repo)?;
+                supervisor::off_of(computer, &repo, &started)?;
+                Ok(json!({"done": format!("{repo}: the supervisor ends now")}))
+            }
             Repos::WhatGoes { repo } => {
                 let (text, _) = remove(computer, &repo, None)?;
                 Ok(json!({"text": text, "seen": sha256(text.as_bytes())}))
@@ -299,6 +308,55 @@ fn remove(computer: &Computer, repo: &str, seen: Option<&str>) -> Result<(String
     Ok((text(), removed))
 }
 
+/// How long the screen's "on" waits to hear that the program holds its lock, or why it ran nothing.
+const STARTS: Duration = Duration::from_secs(8);
+
+/// `pulsar supervisor on`, started apart: it goes on after the app has stopped.
+fn supervise(computer: &Computer, repo: &str, hours: u32) -> Result<Value> {
+    if !HOURS.contains(&hours) {
+        return fail("that is not one of the lengths, so nothing started");
+    }
+    let on_already = || Fault::new(format!("the supervisor of {repo} is on already, so nothing started"));
+    if base::supervisor::is_running(computer, repo) {
+        if base::supervisor::is_off(computer, repo) {
+            return fail(base::supervisor::still_ending(repo));
+        }
+        return Err(on_already());
+    }
+    base::supervisor::set_failed(computer, repo, None)?;
+    let hours_word = hours.to_string();
+    let words = ["supervisor", "on", "--hours", &hours_word, "--repo", repo];
+    // One name for each repository: systemd refuses a second unit of it, and the lock of the program a second program.
+    if let Err(fault) = routines::start_apart(computer, &format!("supervisor-{repo}"), &words) {
+        let there = ["was already loaded", "already exists"].iter().any(|said| fault.to_string().contains(said));
+        return Err(if there { on_already() } else { fault });
+    }
+    let until = Instant::now() + STARTS;
+    while Instant::now() < until {
+        if let Some(why) = base::supervisor::failed(computer, repo) {
+            return fail(plain_line(&why));
+        }
+        if base::supervisor::is_on(computer, repo) {
+            return Ok(json!({"done": format!("{repo}: the supervisor is on for {hours} hours")}));
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    Ok(json!({"done": format!("{repo}: the supervisor starts. Its card shows when it is on, or why not")}))
+}
+
+/// What the card of a repository says of its supervisor.
+fn supervised(computer: &Computer, repo: &str) -> Value {
+    let watch = Watch::of(computer, repo).ok().flatten().filter(|_| base::supervisor::is_on(computer, repo));
+    let time = |second: i64| Timestamp::from_second(second).ok();
+    json!({
+        "on": watch.is_some(),
+        "ending": base::supervisor::is_off(computer, repo) && base::supervisor::is_running(computer, repo),
+        "until": watch.as_ref().and_then(|watch| time(watch.ends)).map(limit::words),
+        "started": watch.as_ref().and_then(|watch| time(watch.started)).map(|moment| moment.to_string()),
+        "failed": base::supervisor::failed(computer, repo).map(|why| plain_line(&why)),
+    })
+}
+
 fn list(computer: &Computer) -> Result<Value> {
     let mut repos: Vec<String> = routines::all(computer).iter().map(|one| one.repo().to_string()).collect();
     repos.sort();
@@ -312,7 +370,7 @@ fn list(computer: &Computer) -> Result<Value> {
             Err(fault) => json!({"fault": fault.to_string()}),
         };
         let waits = !trouble::under(computer, repo, "settings").is_empty();
-        json!({"repo": repo, "paused": paused, "reason": reason, "squads": squads, "account": account, "waits": waits})
+        json!({"repo": repo, "paused": paused, "reason": reason, "squads": squads, "account": account, "waits": waits, "supervisor": supervised(computer, repo)})
     });
     Ok(json!({"repos": shown.collect::<Vec<_>>()}))
 }

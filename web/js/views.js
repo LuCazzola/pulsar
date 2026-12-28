@@ -211,14 +211,18 @@ export function stars(app, view, act) {
     view.computers.map(m => m.supervisor && supervisor(app, view, act, m))];
 }
 
-// What the person writes to the supervisor, and what it replied. With none on, no message is taken.
+// The supervisor of one computer: what the person writes to it, and what it replied. The page can end its time, and cannot
+// start one: that is the person's, at that computer. With none on, no message is taken.
 function supervisor(app, view, act, m) {
-  const id = `watch ${m.at}`, many = view.computers.length > 1;
+  const id = `watch ${m.at}`, many = view.computers.length > 1, {on, started, until} = m.supervisor;
   const sent = ahead(view, app.waiting.filter(p => p.repo === app.repo)).computers.find(x => x.at === m.at)?.supervisor ?? m.supervisor;
-  return h('div', {class: 'mrow ed', key: id}, h('div', null, h('b', null, many ? `Supervisor: ${m.name}` : 'Supervisor'),
-    h('small', null, m.supervisor.on ? 'It is on. It reads a message within 2 minutes.' : 'No supervisor is on, so it takes no message. Switch it on at your computer: pulsar supervisor on.')),
+  const where = app.client?.local ? 'You switch it on in this app, under Repositories.' : 'You switch it on at that computer: in the pulsar app under Repositories, or with “pulsar supervisor on”.';
+  const state = !on ? `No supervisor is on, so it takes no message. ${where}`
+    : sent.asked ? 'It ends when that computer has your request.' : `${until ? `On until ${moment(until)}.` : 'It is on.'} It reads a message within 2 minutes.`;
+  return h('div', {class: 'mrow ed', key: id}, h('div', null, h('b', null, many ? `Supervisor: ${m.name}` : 'Supervisor'), h('small', null, state)),
+  on && started && !sent.asked && acts(press('Turn off', () => act.supervisorOff(m), null, {'aria-label': `Turn off the supervisor${many ? ` of ${m.name}` : ''}`})),
   sent.messages.map(x => h('div', {class: 'said'}, h('p', null, h('b', null, 'You: '), x.text), h('p', {class: x.reply ? '' : 'dim'}, x.reply ? [h('b', null, 'Supervisor: '), x.reply] : 'No reply yet.'))),
-  m.supervisor.on && [field(app, id, 'Write to the supervisor', 2, {placeholder: 'For example: how is it going?'}),
+  on && [field(app, id, 'Write to the supervisor', 2, {placeholder: 'For example: how is it going?'}),
     acts(press('Send', () => written(app.ui.text[id], v => act.write(m, v, id)), null, {'aria-label': `Send to the supervisor${many ? ` of ${m.name}` : ''}`}))]);
 }
 
@@ -563,7 +567,7 @@ function fold(app, act, name, rows, none, n) {
 const DID = {another: 'One more copy', 'copy-stop': 'A stop of a copy', pause: 'Pause', resume: 'Resume', answer: 'An answer', set: 'A setting', 'run-once': 'One run', restless: 'A restless run', 'restless-stay': 'A restless run that stays', 'restless-task': 'A run for one task', team: 'A team', stop: 'Stop after this session', 'stop-round': 'Stop after this round', 'stop-undo': 'A stop undone',
   'constellation-add': 'A new constellation', 'constellation-agents': 'The agents of a constellation', 'constellation-remove': 'A constellation removed', 'constellation-back': 'A constellation back',
   rank: 'The order of the milestones', 'milestone-close': 'A milestone closed', 'milestone-due': 'The due date of a milestone', 'milestone-way': 'The branch of a milestone', 'talk-start': 'A new interview', 'talk-answer': 'An answer in an interview',
-  'talk-create': 'A milestone from an interview', 'talk-cancel': 'An interview stopped', 'ask-about': 'A question about a result', 'task-line': 'A task on another line', 'job-stop': 'A job stopped', 'job-ask': 'A question about a job', 'news-close': 'News closed', 'take-back': 'A change taken back', 'line-back': 'A line to the squads taken back', messages: 'Phone messages', 'write-to-watch': 'A message to the supervisor', 'advice-back': 'Advice taken back'};
+  'talk-create': 'A milestone from an interview', 'talk-cancel': 'An interview stopped', 'ask-about': 'A question about a result', 'task-line': 'A task on another line', 'job-stop': 'A job stopped', 'job-ask': 'A question about a job', 'news-close': 'News closed', 'take-back': 'A change taken back', 'line-back': 'A line to the squads taken back', messages: 'Phone messages', 'write-to-watch': 'A message to the supervisor', 'advice-back': 'Advice taken back', 'supervisor-off': 'The supervisor switched off'};
 const mine = (app, r) => app.sent.some(x => x.id === r.id && same(r, x.sum));
 const last = (app, view) => view.results.filter(r => r.when).sort((a, b) => a.when < b.when ? 1 : -1).slice(0, 30).map(r => line(Object.hasOwn(DID, r.what) ? DID[r.what] : 'A request that was not read',
   [moment(r.when) + on(view, r), !r.ok && 'Refused', r.text].filter(Boolean).join('. '), mine(app, r) ? 'This device' : `Not this device${r.by && r.by !== app.client.me ? `: ${r.by}` : ''}`, mine(app, r) ? 'tag' : 'tag w'));
