@@ -39,6 +39,7 @@ use crate::disk::{Limits, Measuring, has_room};
 use crate::goals::Goals;
 use crate::passes::{self, Deadline, Over};
 use crate::prompt::Prompt;
+use crate::restless::supervisor;
 use crate::spend::{Budget, Ledger};
 use crate::{look, measures, preflight, waiting};
 
@@ -360,9 +361,11 @@ impl Attempt<'_> {
         {
             computer.warn(format!("if this session is stopped from outside, its record has no tasks: {}", fault.first_line()));
         }
-        let briefing = Briefing::write(computer, &clone, routine, &commit, around)?;
         let mut env = Environment::here().for_session(routine);
         let role = Role::named(env.role())?;
+        // A supervisor is no agent of a team: it has no role file, no method and no work of its own.
+        let supervises = role == Role::Supervise;
+        let briefing = if supervises { None } else { Some(Briefing::write(computer, &clone, routine, &commit, around)?) };
         if place.goes_on() {
             work.without_report()?;
         } else {
@@ -412,7 +415,7 @@ impl Attempt<'_> {
         }
         // So that `pulsar issues` lists the tasks of this run's milestones first.
         timed.0.insert("first_milestones".into(), self.start.preference.names.clone().into());
-        let policy = Reach {
+        let mut policy = Reach {
             agent: agent.as_ref(),
             settings: &settings,
             protected: &protected,
@@ -423,6 +426,12 @@ impl Attempt<'_> {
             questions: &questions,
         }
         .grant(computer, work)?;
+        if supervises {
+            let closed = read_only(work)?;
+            // What lies in a closed folder is closed with it: a sandbox cannot make a mount point there.
+            policy.deny_write.retain(|path| !closed.iter().any(|folder| Path::new(path).starts_with(folder)));
+            policy.deny_write.extend(closed);
+        }
         login::act_as_the_app(work.folder(), url)?;
         if !place.goes_on() {
             cut::note_start(work, &protected)?; // what this one may not change, when it is cut
@@ -431,7 +440,8 @@ impl Attempt<'_> {
         env.set("PULSAR_SCRATCH", around.join(scratch::TASKS));
 
         let mut goals = Goals::before(computer, &clone, role == Role::Plan);
-        let command_minutes = command_minutes(&settings, COMMAND);
+        // One wait of a supervisor can last its whole time.
+        let command_minutes = if supervises { time.as_secs() / 60 + GRACE } else { command_minutes(&settings, COMMAND) };
         env.set("PULSAR_COMMAND_MINUTES", command_minutes.to_string()); // a loop refuses a try that is longer
         // What a run adds to the prompt: what the person prefers, and the branches of the goals.
         let branches = goals.branches(computer, &clone, routine, matches!(role, Role::Code | Role::Plan));
@@ -450,27 +460,34 @@ impl Attempt<'_> {
         let extra = [handed.as_str(), told.as_str(), preferred, others.as_str(), branches.as_str(), strictness.as_str(), measured.as_str()];
         let extra = extra.into_iter().filter(|words| !words.is_empty());
         let extra = extra.collect::<Vec<_>>().join("\n\n");
-        let prompt = Prompt {
+        let own_words = project_words(&clone, &commit, agent.as_ref())?;
+        let ranking = if self.start.preference.order.is_some() { String::new() } else { goals.ranking() };
+        let ends = ends.map_err(|error| Fault::new(format!("this computer's clock: {error}")))?;
+        let prompt = briefing.as_ref().map(|briefing| Prompt {
             goes_on: place.goes_on(),
             routine,
-            briefing: &briefing,
+            briefing,
             extra: &extra,
-            project: &project_words(&clone, &commit, agent.as_ref())?,
+            project: &own_words,
             identity: &bot.login,
             tag: self.tag,
             program: &program,
             settings: &settings,
             questions: &questions,
             command_minutes,
-            ends: &ends.map_err(|error| Fault::new(format!("this computer's clock: {error}")))?,
-            ranking: &if self.start.preference.order.is_some() { String::new() } else { goals.ranking() },
+            ends: &ends,
+            ranking: &ranking,
+        });
+        let words = match &prompt {
+            Some(prompt) => prompt.text(computer),
+            None => supervisor::first_words(computer, repo, around, &program)?,
         };
         let fit = Fit::of(agent.as_ref())?;
         let _measuring = Measuring::of(around, limits, MEASURE)?;
         // The token comes last, so a start that is refused above has none.
         let mut login = Login::write(app.token(Api::here(), url, role)?, &bot.login, &around.join(reach::LOGIN))?;
         let session = Session {
-            prompt: prompt.text(computer),
+            prompt: words,
             work,
             env,
             account: agent.account(computer, repo)?,
@@ -501,6 +518,7 @@ impl Attempt<'_> {
         // A red target branch is repaired by one agent: the others of its line start nothing, since that is the only code work.
         let planned = match role {
             Role::Plan => desk.plan(),
+            Role::Supervise => desk.supervise(),
             // A run for one task repairs no red branch: it takes no other work.
             Role::Code
                 if self.start.preference.only.is_none()
@@ -552,7 +570,7 @@ impl Attempt<'_> {
             Ok(End::TimedOut) if time < own => {
                 (How::Timeout, format!("stopped {GRACE} min after the time of its run was over, which came before its own limit"))
             }
-            Ok(End::TimedOut) => (How::Timeout, late(routine, minutes, prompt.settings)),
+            Ok(End::TimedOut) => (How::Timeout, late(routine, minutes, &settings)),
             Ok(End::Ended(answer)) => self.closed(work, answer, record),
         };
         // Under the lock of the planning round: two computers cannot put one chore into two tasks. It is taken again,
@@ -635,6 +653,22 @@ impl Attempt<'_> {
         record.limit = answer.spent.is_some();
         (how, summary)
     }
+}
+
+/// Each file and folder of the working copy, and git's own, so that no command changes one. The folder of the session's
+/// own files stays open: its requests to the runner lie there.
+fn read_only(work: &WorkingCopy) -> Result<Vec<String>> {
+    let folder = work.folder();
+    let there = fs::read_dir(folder).map_err(|error| Fault::at(folder, error))?;
+    let mut closed = Vec::new();
+    for entry in there {
+        let entry = entry.map_err(|error| Fault::at(folder, error))?;
+        if entry.file_name() != ".pulsar-run" {
+            closed.push(entry.path().display().to_string());
+        }
+    }
+    closed.sort();
+    Ok(closed)
 }
 
 /// What the planner marked as a chore goes into one task of its milestone.

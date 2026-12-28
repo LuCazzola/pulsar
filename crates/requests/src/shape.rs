@@ -568,6 +568,12 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_phone_cannot_switch_it_on() {
+        let of_supervisor: Vec<&str> = kinds().filter(|kind| kind.contains("supervis")).collect();
+        assert!(of_supervisor.is_empty(), "{of_supervisor:?}");
+    }
+
     /// A place is the person's to change at this computer alone: the page of a phone has no request for it. It can stop a job.
     #[test]
     fn the_page_has_no_request_that_changes_a_place() {

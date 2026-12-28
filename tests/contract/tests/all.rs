@@ -43,6 +43,7 @@ mod setup;
 mod state;
 mod stay;
 mod stops;
+mod supervisor;
 mod task;
 mod teams;
 mod told;

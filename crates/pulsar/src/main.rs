@@ -112,6 +112,11 @@ enum Command {
         #[arg(long, hide = true, default_value_t = 0)]
         cycle: u32,
     },
+    /// Switch the supervisor of a repository on or off: one session that watches it and changes nothing
+    Supervisor {
+        #[command(subcommand)]
+        action: Supervisor,
+    },
     /// Start the reviewer on one pull request, and on nothing else
     Review {
         pr: u64,
@@ -333,6 +338,22 @@ enum Command {
 }
 
 #[derive(Subcommand)]
+enum Supervisor {
+    /// Start one session for 4, 8, 12 or 24 hours
+    On {
+        #[arg(long)]
+        hours: u32,
+        #[arg(long, default_value = "")]
+        repo: String,
+    },
+    /// End it
+    Off {
+        #[arg(long, default_value = "")]
+        repo: String,
+    },
+}
+
+#[derive(Subcommand)]
 enum Team {
     /// Write them to a file
     Save {
@@ -484,6 +505,16 @@ fn run(computer: &Arc<Computer>, command: Command) -> Result<ExitCode> {
             let constellation = constellation.unwrap_or_default();
             restless::restless(computer, &Asked { repo, constellation, hours, ends, goal, prefer, task, going_on, another, team, stay })?
                 .ends()
+        }
+        Command::Supervisor { .. } if base::computer::in_session_of_an_agent() => {
+            return fail("`pulsar supervisor` is the owner's; an agent session does not run it");
+        }
+        Command::Supervisor { action: Supervisor::On { hours, repo } } => {
+            restless::supervisor::on(computer, &routines::named_or_here(computer, &repo)?, hours)?.ends()
+        }
+        Command::Supervisor { action: Supervisor::Off { repo } } => {
+            restless::supervisor::off(computer, &routines::named_or_here(computer, &repo)?)?;
+            ExitCode::SUCCESS
         }
         Command::Review { pr, repo } => review::review(computer, &routines::named_or_here(computer, &repo)?, pr)?.ends(),
         Command::List => show::list(computer)?.ends(),

@@ -26,6 +26,7 @@ use crate::look::{Sight, Wake};
 use crate::passes::{Deadline, LEAST, Over, Pass, Passed, Running, fresh, held};
 use crate::{after, look, preflight, stop};
 
+pub mod supervisor;
 mod task;
 mod team;
 
