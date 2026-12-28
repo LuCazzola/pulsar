@@ -35,6 +35,20 @@ pub enum Supervise {
     Look,
     /// Return when something is new, or the time is over
     Wait,
+    /// File the cause of a trouble that repeats, as a task of a goal
+    File {
+        /// The number of an open goal
+        #[arg(long, value_name = "number")]
+        goal: u64,
+        #[arg(long)]
+        title: String,
+        /// What you saw, and what would end it
+        #[arg(long)]
+        text: String,
+        /// One line that names the cause
+        #[arg(long)]
+        cause: String,
+    },
     /// Keep a text for the next session of the supervisor
     Note {
         #[arg(long)]
@@ -64,6 +78,7 @@ fn supervise(computer: &Computer, act: Supervise) -> Result<()> {
     let session = Session::needed("supervise")?;
     let (what, given) = match act {
         Supervise::Look => ("look", json!({})),
+        Supervise::File { goal, title, text, cause } => ("file", json!({"goal": goal, "title": title, "text": text, "cause": cause})),
         Supervise::Note { text } => ("note", json!({"text": text})),
         Supervise::Report { decided, waiting, wrong } => ("report", json!({"decided": decided, "waiting": waiting, "wrong": wrong})),
         Supervise::Wait => {

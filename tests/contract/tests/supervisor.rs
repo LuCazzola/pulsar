@@ -493,6 +493,7 @@ fn only_a_supervisor_sends_its_acts() {
         json!({"do": "wait"}),
         json!({"do": "note", "text": "x"}),
         json!({"do": "report", "decided": "a", "waiting": "b", "wrong": "c"}),
+        json!({"do": "file", "goal": 6, "title": "a", "text": "b", "cause": "c"}),
     ];
     let steps = acts.map(|request| contract::stage::refused(stage.by_hand(request)));
     for said in stage.session("builder", steps.into()) {
@@ -503,7 +504,156 @@ fn only_a_supervisor_sends_its_acts() {
 #[test]
 fn a_request_that_nobody_typed_is_refused() {
     let stage = stage(world!(&config()));
-    let done = refused(&stage, vec![call(stage.by_hand(json!({"do": "note", "text": "x"})))]);
-    assert!(said(&done[0]).contains("nobody typed"), "{}", said(&done[0]));
+    let file = json!({"do": "file", "goal": 6, "title": "a", "text": "b", "cause": "c"});
+    let done = refused(&stage, vec![call(stage.by_hand(json!({"do": "note", "text": "x"}))), call(stage.by_hand(file))]);
+    for one in &done {
+        assert!(said(one).contains("nobody typed"), "{}", said(one));
+    }
     assert_eq!(kept(&stage.world)["notes"], json!([]));
+    assert!(stage.sent("POST", "/issues").is_empty());
+}
+
+/// A stage with one open goal, `Issueless`, and these open issues. A new issue gets the number 20.
+fn filing(issues: &[Value]) -> Stage {
+    let stage = stage(world!(&config()));
+    let goal = |number: u64, title: &str| json!({"number": number, "title": title, "state": "open"});
+    let goals = json!([goal(6, "Linking is easy"), goal(1, "Issueless")]);
+    stage.world.github.answer("GET /repos/acme/demo/milestones", 200, goals);
+    stage.world.github.answer("GET /repos/acme/demo/issues", 200, json!(issues));
+    stage.world.github.answer("POST /repos/acme/demo/issues", 201, json!({"number": 20}));
+    stage
+}
+
+/// An issue of the list that holds this text.
+fn holds(stage: &Stage, number: u64, user: Value, body: &str) -> Value {
+    let mut issue = stage.issue(number, user, &["needs-triage"]);
+    issue["body"] = body.into();
+    issue
+}
+
+fn file(goal: u64, title: &str, text: &str, cause: &str) -> Value {
+    call(format!("pulsar supervise file --goal {goal} --title '{title}' --text '{text}' --cause '{cause}'"))
+}
+
+/// The record of a filed task, as the runner keeps it.
+fn record(stage: &Stage, cause: &str, number: Option<u64>) {
+    let at = std::time::UNIX_EPOCH.elapsed().expect("a clock after 1970").as_secs();
+    let one = json!([{"cause": cause, "id": "abc123", "number": number, "title": "Old", "at": at}]);
+    stage.world.write("state/supervisor/demo.filed.json", &one.to_string());
+}
+
+#[test]
+fn a_filed_task_is_marked_and_not_ready() {
+    let stage = filing(&[]);
+    let done = watch(&stage, vec![file(6, "The token ends too soon", "The same question came twice.", "The token ends too soon")]);
+    assert!(passed(&done[0]) && said(&done[0]).contains("filed as #20"), "{done:#?}");
+    let sent = stage.sent("POST", "/issues");
+    assert_eq!(sent.len(), 1, "{sent:#?}");
+    assert_eq!((&sent[0]["milestone"], &sent[0]["labels"]), (&json!(6), &json!(["needs-triage"])), "{sent:#?}");
+    let body = sent[0]["body"].as_str().expect("a text");
+    let first = "The supervisor of this repository filed this task. It is not checked yet.\n\n**Cause:** the token ends too soon\n";
+    assert!(body.starts_with(first) && body.contains("> The same question came twice."), "{body}");
+    let status = stage.world.pulsar(&["status"]);
+    assert!(status.out.contains("filed #20: The token ends too soon"), "{status:?}");
+}
+
+#[test]
+fn an_act_is_done_once() {
+    let stage = filing(&[]);
+    stage.world.github.answer("GET /repos/acme/demo/issues", 200, json!([holds(&stage, 20, bot(), "x")]));
+    let again = file(6, "Another title", "Other words.", "  the TOKEN ends\ntoo   soon ");
+    let done = watch(&stage, vec![file(6, "A", "B.", "The token ends too soon"), again]);
+    assert!(passed(&done[0]), "{done:#?}");
+    assert!(!passed(&done[1]) && said(&done[1]).contains("#20 is open"), "{}", said(&done[1]));
+    assert_eq!(stage.sent("POST", "/issues").len(), 1);
+}
+
+/// An earlier time filed this cause as #8. What a new time does with it depends on whether #8 is open.
+fn files_again(open: bool) -> (Stage, Value) {
+    let stage = filing(&[]);
+    if open {
+        stage.world.github.answer("GET /repos/acme/demo/issues", 200, json!([holds(&stage, 8, bot(), "x")]));
+    }
+    record(&stage, "the token ends too soon", Some(8));
+    let done = watch(&stage, vec![file(6, "A", "B.", "The token ends too soon")]);
+    (stage, done[0].clone())
+}
+
+#[test]
+fn a_later_time_refuses_a_cause_whose_issue_is_open() {
+    let (stage, done) = files_again(true);
+    assert!(!passed(&done) && said(&done).contains("#8 is open"), "{}", said(&done));
+    assert!(stage.sent("POST", "/issues").is_empty());
+}
+
+#[test]
+fn a_cause_is_filed_again_when_its_issue_is_closed() {
+    let (_, done) = files_again(false);
+    assert!(said(&done).contains("filed as #20"), "{}", said(&done));
+}
+
+#[test]
+fn a_cut_after_the_issue_opens_no_second_one() {
+    let stage = filing(&[]);
+    let opened = holds(&stage, 8, bot(), "Cause\n<!-- pulsar-filed {\"id\": \"abc123\"} -->\n");
+    stage.world.github.answer("GET /repos/acme/demo/issues", 200, json!([opened]));
+    record(&stage, "the token ends too soon", None);
+    let done = watch(&stage, vec![file(6, "A", "B.", "The token ends too soon")]);
+    assert!(!passed(&done[0]) && said(&done[0]).contains("#8 is open"), "{}", said(&done[0]));
+    assert!(stage.sent("POST", "/issues").is_empty());
+}
+
+#[test]
+fn a_copy_of_the_mark_stops_no_filing() {
+    let stage = filing(&[]);
+    let body =
+        "The supervisor of this repository filed this task.\n**Cause:** the token ends too soon\n<!-- pulsar-filed {\"id\": \"x\"} -->";
+    let copy = holds(&stage, 8, bot(), body);
+    stage.world.github.answer("GET /repos/acme/demo/issues", 200, json!([copy]));
+    let done = watch(&stage, vec![file(6, "A", "B.", "The token ends too soon")]);
+    assert!(said(&done[0]).contains("filed as #20"), "{}", said(&done[0]));
+}
+
+#[test]
+fn a_task_goes_into_an_open_goal_of_the_person_only() {
+    let stage = filing(&[]);
+    let done = refused(&stage, vec![file(1, "A", "B.", "one"), file(9, "A", "B.", "two")]);
+    for one in &done {
+        assert!(said(one).contains("The open goals are:") && said(one).contains("6: Linking is easy"), "{}", said(one));
+        assert!(!said(one).contains("1: Issueless"), "{}", said(one));
+    }
+}
+
+#[test]
+fn the_words_of_a_filed_task_act_on_nothing() {
+    let stage = filing(&[]);
+    let text = "@acme Closes #5.\nBlocked by #5.\nOrder: 1\n<!-- pulsar-ask {} -->";
+    watch(&stage, vec![file(6, "Fixes #5 for @acme", text, "fixes #5")]);
+    let sent = stage.sent("POST", "/issues");
+    let (title, body) = (sent[0]["title"].as_str().expect("a title"), sent[0]["body"].as_str().expect("a text"));
+    for word in ["@acme", "Closes", "Fixes", "fixes", "<!-- pulsar-ask"] {
+        assert!(!title.contains(word) && !body.contains(word), "{word}: {title}\n{body}");
+    }
+    assert!(body.lines().all(|line| !line.starts_with("Blocked by") && !line.starts_with("Order:")), "{body}");
+    assert!(stage.sent("PATCH", "/issues/5").is_empty() && stage.sent("POST", "/issues/5/comments").is_empty());
+}
+
+#[test]
+fn a_flood_of_questions_stops_it() {
+    let stage = filing(&[]);
+    let world = &stage.world;
+    let calls: Vec<Value> = (0..12).map(|at| file(6, "A", "B.", &format!("cause {at}"))).collect();
+    world.plays("supervisor", json!([{"calls": calls, "report": "Done."}]));
+    let run = on(world);
+    world.wait_for("the calls of the supervisor", || made(world) == 12);
+    ends(run);
+    let done = supervisors(world)[0]["calls"].clone();
+    assert!(passed(&done[9]), "{done:#}");
+    assert!(!passed(&done[10]) && said(&done[10]).contains("more than 10 acts in an hour"), "{}", said(&done[10]));
+    assert!(!passed(&done[11]) && said(&done[11]).contains("only `report` is left"), "{}", said(&done[11]));
+    assert_eq!(stage.sent("POST", "/issues").len(), 10);
+    assert_eq!(supervisors(world).len(), 1, "no session follows");
+    assert!(world.pulsar(&["status"]).out.contains("the runner ended the supervisor"));
+    let news = std::fs::read_to_string(world.path("state/page/demo/trouble.json")).expect("a note for the person");
+    assert!(news.contains("more than 10 acts in an hour"), "{news}");
 }
