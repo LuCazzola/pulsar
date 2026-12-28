@@ -23,6 +23,7 @@ const LEFT = [
   'the forms of restless and of a team read at 320 and at 1440 pixels, by day and by night, and start with the keyboard alone',
   'the Enter key opens a list on the work view, which has its rows then',
   'a press waits until its button stands still, and names a button that never does',
+  'each view of the demo works by keyboard alone and reads, at 320 and 1440 pixels, by day and by night',
 ];
 
 const folder = mkdtempSync(join(tmpdir(), 'pulsar-quick-'));

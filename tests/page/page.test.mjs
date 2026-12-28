@@ -8,6 +8,7 @@ import {join} from 'node:path';
 import {after, before, describe, it} from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {Browser, Page, serve} from './browser.mjs';
+import {named, walk} from './keys.mjs';
 import {CODE, full, GitHub, question, seal, sealFile, sealLink, SECRET, state, TOKEN} from './github.mjs';
 const stamp = () => new Date().toISOString().replace(/\.\d+/, '');
 
@@ -1522,6 +1523,104 @@ describe('the control page', {concurrency: 6, timeout: 120e3}, () => {
     page.github.result(false, 'The issue is closed.');
     await page.says('The issue is closed.');
     await page.says('May we?');
+  });
+
+  // A press can take its own button away. The views and their buttons are found on the way, so a new one is in the case by itself.
+  it('no press of a button in the views of the demo leaves the keyboard nowhere', async t => {
+    const page = await open(t, {path: '/?demo'});
+    const nap = () => new Promise(done => setTimeout(done, 100));
+    const BUTTONS = `[...document.querySelectorAll('button')].filter(e => !e.disabled && e.getClientRects().length)`;
+    const NAMES = `${BUTTONS}.map(e => e.getAttribute('aria-label') || e.textContent)`;
+    const press = async name => {
+      await page.wait(`${NAMES}.includes(${JSON.stringify(name)})`);
+      await page.js(`{const e = ${BUTTONS}.find(e => (e.getAttribute('aria-label') || e.textContent) === ${JSON.stringify(name)}); e.focus(); e.click();}`);
+      await nap();
+    };
+    const queue = ['now', 'stars', 'report', 'work'].map(view => ({view, path: []})), seen = new Set(), lost = [], views = new Set();
+    for (let turn = 0; turn < queue.length; turn++) {
+      const {view, path} = queue[turn];
+      await page.go(`${site.address}/?demo&turn=${turn}#${view}`);
+      await page.wait(`!!document.querySelector('main section')`);
+      await openAll(page, 'main details:not(.more)');
+      for (const name of path) await press(name);
+      await openAll(page, 'main details:not(.more)');
+      const at = await page.js(`location.hash.slice(1)`);
+      views.add(at);
+      if (path.length && await page.js(`document.activeElement === document.body`)) lost.push(`${view}: ${path.join(' → ')}`);
+      if (path.length > 2) continue;
+      for (const next of await page.js(`[...document.querySelectorAll('main a[href^="#"]')].map(a => a.getAttribute('href').slice(1))`)) {
+        if (!seen.has(next)) { seen.add(next); queue.push({view: next, path: []}); }
+      }
+      for (const name of await page.js(NAMES)) {
+        if (!seen.has(`${at} ${name}`)) { seen.add(`${at} ${name}`); queue.push({view, path: [...path, name]}); }
+      }
+    }
+    assert.deepEqual(lost, []);
+    for (const view of ['now', 'stars', 'stars/edit', 'stars/new', 'report', 'work', 'work/2', 'work/new']) assert.ok(views.has(view), `never seen: ${view}, only ${[...views]}`);
+    assert.ok(seen.has('now Question 2 of 4') && seen.has('stars/edit Cancel'), [...seen].join('\n'));
+    assert.deepEqual(page.errors, []);
+  });
+
+  // Where the keyboard goes when the pressed button is gone: to what took its place, the next thing of the list, or the heading.
+  it('after a press that takes its button away, the keyboard stands at what took its place', async t => {
+    const HERE = `(e => e.getAttribute('aria-label') || (e.matches('input') ? e.id : e.textContent))(document.activeElement)`;
+    const rows = [['now', 'Question 2 of 4', 'Question 2 of 4'], ['stars', 'Stop Code-Gardeners A', 'Undo the stop of Code-Gardeners A'], ['stars', 'Stop Team-B', 'See it'],
+      ['stars/edit', 'Remove Task-Radar', 'Keep Task-Radar'], ['stars/edit', 'Cancel', 'Constellations'], ['work', 'Change order', 'Change the order'],
+      ['work/2', 'Change the branch', 'way-branch'], ['work/2', 'Change the branch', 'Cancel', 'Change the branch'], ['stars', 'Task-Radar restless', 'Cancel', 'Task-Radar restless']];
+    for (const [n, [view, ...names]] of rows.entries()) {
+      const want = names.pop(), page = await open(t, {path: `/?demo&row=${n}#${view}`});
+      for (const name of names) {
+        const find = `[...document.querySelectorAll('main button')].find(e => (e.getAttribute('aria-label') || e.textContent) === ${JSON.stringify(name)})`;
+        await page.wait(`!!${find}`);
+        await page.js(`{const e = ${find}; e.focus(); e.click();}`);
+      }
+      await page.wait(`${HERE}.startsWith(${JSON.stringify(want)})`);
+    }
+  });
+
+  // New data removes a button too, here a question that is answered elsewhere: nothing moves the keyboard for that.
+  it('new data that arrives by itself never moves the keyboard', async t => {
+    const page = await signed(t);
+    await page.says('May we?');
+    // A tap on a choice selects it, and the button stays. The news that takes it away comes later.
+    await page.js(`{const e = document.querySelector('main .pick button'); e.focus(); e.click();}`);
+    page.github.change({asks: []});
+    await later(page, 1);
+    await page.says('You are done.');
+    assert.equal(await page.js(`document.activeElement === document.body`), true);
+  });
+
+  // The next needs a real Chrome: its Tab key, its layout, its colours and its tree of names.
+  it('each view of the demo works by keyboard alone and reads, at 320 and 1440 pixels, by day and by night', async t => {
+    const page = await open(t, {path: '/?demo'});
+    await page.wait(`!!document.querySelector('nav')`);
+    const views = ['now', 'stars', 'report', 'work', 'work/2', 'work/jobs', 'work/new', 'stars/edit', 'stars/new'];
+    for (const width of [320, 1440]) {
+      await page.call('Emulation.setDeviceMetricsOverride', {width, height: 900, deviceScaleFactor: 1, mobile: width < 700});
+      for (const view of views) {
+        const at = `${view} at ${width}`;
+        await tab(page, view);
+        await openAll(page, 'main details:not(.more)');
+        await page.js('new Promise(done => setTimeout(done, 1000))');
+        await walk(page, at);
+        await named(page, at);
+        for (const scheme of ['light', 'dark']) {
+          await page.call('Emulation.setEmulatedMedia', {features: [{name: 'prefers-color-scheme', value: scheme}]});
+          // Nothing leaves the screen, but what stands in a part that scrolls by itself. Text has 4.5 to 1 against what lies under it.
+          const faults = await page.js(`{const light = rgb => rgb.match(/[0-9.]+/g).slice(0, 3).map(v => v / 255).map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+            const ratio = (a, b) => (Math.max(light(a), light(b)) + 0.05) / (Math.min(light(a), light(b)) + 0.05);
+            const behind = e => { while (e && getComputedStyle(e).backgroundColor === 'rgba(0, 0, 0, 0)') e = e.parentElement; return getComputedStyle(e ?? document.body).backgroundColor; };
+            const scrolls = e => { for (e = e.parentElement; e && e !== document.body; e = e.parentElement) if (getComputedStyle(e).overflowX !== 'visible') return true; return false; };
+            const shown = [...document.querySelectorAll('#page *')].filter(e => e.getBoundingClientRect().width && getComputedStyle(e).visibility !== 'hidden');
+            [...shown.filter(e => (e.getBoundingClientRect().left < -0.5 || e.getBoundingClientRect().right > ${width}.5) && !scrolls(e) && !e.closest('svg, .sr, .beam')).map(e => 'leaves the screen: ' + e.outerHTML.slice(0, 80)),
+             ...shown.filter(e => e.matches('button:not(:disabled), a.btn, summary, h1, h2, h3, h4, p, small, dt, dd, label, li') && !e.closest('.sky, .hello') && e.textContent.trim())
+               .filter(e => !(ratio(getComputedStyle(e).color, behind(e)) >= 4.5)).map(e => 'too faint: ' + e.textContent.trim().slice(0, 40))];}`);
+          assert.deepEqual(faults, [], `${scheme}: ${at}`);
+        }
+        await page.call('Emulation.setEmulatedMedia', {features: []});
+      }
+    }
+    assert.deepEqual(page.errors, []);
   });
 
   moreLocks();

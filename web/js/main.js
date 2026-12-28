@@ -28,6 +28,35 @@ const app = {
 const left = p => p.unread || ['held', 'sending', 'unsent'].includes(p.phase);
 const save = () => app.key && vault.tally(app.waiting.filter(left).length) && vault.keep(app.key, {repo: app.repo, waiting: app.waiting.map(({timer, back, filing, ...p}) => p), merging: app.merging, sent: app.sent, mine: app.mine, refused: app.refused, text: app.ui.text});
 
+// --- The keyboard's place. A press can take its own button away: the keyboard then goes to what took its place.
+const CONTROLS = 'button, a[href], input, select, textarea, summary';
+const called = el => el.getAttribute('aria-label') || el.textContent;
+let pressed = null;
+// The control with the keyboard, its name, the parts around it up to its section, and all controls as they stand now.
+function note(el, hash) {
+  const around = [];
+  for (let at = el.parentElement; at && at !== root && !['SECTION', 'MAIN'].includes(at.tagName); at = at.parentElement) around.push(at);
+  return {el, hash, name: called(el), around, all: [...root.querySelectorAll(CONTROLS)]};
+}
+root.addEventListener('click', e => {
+  const el = e.target.closest(CONTROLS);
+  if (el && el === document.activeElement) pressed = note(el, location.hash);
+}, true);
+// After a drawing. On another view its heading comes first. Else: the same name, the same part (a button before a link), the
+// next control, the one before.
+function follow() {
+  const {el, hash, name, around, all} = pressed, now = document.activeElement;
+  if (now === el && el.isConnected && !el.disabled) return;
+  if (now !== el && now !== document.body) { pressed = null; return; }  // the keyboard is elsewhere already
+  const controls = at => [...at.querySelectorAll(CONTROLS)], was = all.indexOf(el), heading = root.querySelector('main h2');
+  const next = location.hash !== hash ? [heading] : [...controls(root).filter(x => called(x) === name), ...around.filter(at => at.isConnected).flatMap(at => controls(at).sort((a, b) => (a.tagName === 'A') - (b.tagName === 'A'))),
+    ...[...all.slice(was + 1), ...all.slice(0, was).reverse()].filter(x => x.isConnected), heading];
+  for (const to of next) {
+    to?.focus({preventScroll: true});
+    if (to && document.activeElement === to) { pressed = note(to, location.hash); return; }
+  }
+}
+
 // --- Drawing.
 // The line of the list of what the squads were told, for the focus.
 const row = line => `[data-line=${JSON.stringify(line.key)}]`;
@@ -62,6 +91,7 @@ function paint() {
   const {client, parts} = app;
   tend(root, name => parts.reduce((found, p) => found.catch(() => client.media(p.at, name)), Promise.reject(new Error('no place'))));
   if (focus) { document.querySelector(focus === 'h2' ? 'main h2' : focus)?.focus({preventScroll: focus === 'h2'}); focus = ''; }
+  if (pressed) follow();
 }
 
 // --- Reading. Often while something is open, seldom otherwise, never while the page is hidden.
@@ -123,6 +153,7 @@ async function poll() {
   }
   await sums();
   if (mine !== turn) return;
+  pressed = null;  // what arrives by itself never moves the keyboard
   check(); draw();
 }
 
