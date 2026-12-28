@@ -27,13 +27,14 @@ nav.menu.open .later{display:block;flex-basis:100%;text-align:left;padding-inlin
 
 /* Short things stand side by side where the screen has the width. */
 .cards,.rows{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(320px,100%),1fr));gap:16px;align-items:start;list-style:none;margin:0 0 16px;padding:0}
-/* Outside a card, the parts of a part keep that distance too. A margin of blocks adds nothing to a wider one. */
-.part>*+*{margin-top:10px}
+/* Outside a card, and in what is set apart, the parts keep that distance too. A margin of blocks adds nothing to a wider one.
+   A browser puts what a `details` opens in a box of its own, which the gap of a card does not reach. */
+.part>*+*,.apart>*+*,details.box>summary~*~*{margin-top:10px}
 .part>button{display:block} /* so its margins and those of a heading make one distance */
 .cards>article,.rows>li,.box{display:grid;gap:10px;align-content:start;background:var(--bg);border-radius:20px;padding:16px}
 .box{margin-bottom:16px}
 /* A screen puts a part that it draws anew in a plain element of its own: the distance of a card holds through it. */
-.box>div:not([class]),.box>.said{display:grid;gap:10px}
+.box>div:not([class]),.box>.said,li:has(>button),li:has(>button)>div:not([class]){display:grid;gap:10px}
 .box:empty,.said:empty{display:none}
 article h3,.rows>li,.warning{overflow-wrap:anywhere}
 .head{display:flex;gap:10px;align-items:center;justify-content:space-between}
