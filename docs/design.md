@@ -392,7 +392,7 @@ A move from an older layout is still a text in `/pulsar:init`, with `pulsar comp
 
 **The message to the phone** (`page::messages`) is off until the person turns it on, for one repository on one computer. Then `pulsar ask` leaves the mention out of the question, and the minute's loop sends one comment of the agents' app with all that waits: questions, and a pause that pulsar made itself. The comment stands on one closed issue, which no agent takes. GitHub's own app shows it, by the mention.
 
-- **Once.** A reference `refs/pulsar/told/<key>` is made before the message goes. GitHub lets one computer make it, so a restart or a second computer says nothing twice. A computer that is cut between the two loses that message. A question that waits is on the page all the same.
+- **Once.** A reference `refs/pulsar/told/<key>` is made before the message goes. GitHub lets one computer make it, so a restart or a second computer says nothing twice. A line can be cut after GitHub did what was asked. So each computer writes down what it takes before it takes it, and a message names what it says in a comment that does not show. The next look sends what is still owed, marked and not said.
 - **Gathered.** The first message goes at once. What comes in the next 10 minutes goes as one at their end, and so does what came in quiet hours. GitHub's app has "Working Hours" too, but it cannot put what waited into one.
 - **No stranger's word.** The message has the titles of the agents' own questions, never an issue's title or a comment's text.
 
