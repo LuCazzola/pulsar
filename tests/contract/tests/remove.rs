@@ -1,6 +1,6 @@
 //! `pulsar setup remove`: one repository leaves this computer, and the others stay.
 use std::collections::BTreeMap;
-use std::fs::{self, File};
+use std::fs;
 use std::path::Path;
 
 use contract::page::{STATE_REPOSITORY, at_terminal_meanwhile};
@@ -8,6 +8,7 @@ use contract::world::{BOB, CONFIG};
 use contract::{Ran, World, world};
 use serde_json::json;
 
+use crate::overview::{self, Held};
 use crate::setup::finished;
 
 const ASKS: &str = "Remove it?";
@@ -158,11 +159,8 @@ fn the_name_alone_removes_one_repository_and_leaves_its_neighbour() {
 }
 
 /// The lock of a run, as the run itself holds it.
-fn held(world: &World, name: &str) -> File {
-    fs::create_dir_all(world.path("state/locks")).expect("the locks");
-    let file = File::options().create(true).truncate(false).write(true).open(world.path("state/locks").join(name)).expect("a lock");
-    file.lock().expect("nobody has it");
-    file
+fn held(world: &World, name: &str) -> Held {
+    overview::held(world, &format!("state/locks/{name}"))
 }
 
 /// Covers: setup remove

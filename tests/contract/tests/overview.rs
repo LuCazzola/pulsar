@@ -1,5 +1,7 @@
 //! `pulsar status --all`: what needs the person now, in all repositories of this computer.
 use std::fs::File;
+use std::path::Path;
+use std::process::Command;
 use std::time::{Duration, Instant};
 
 use contract::github::{REPOSITORY, Request, bot, owner, stranger};
@@ -201,13 +203,47 @@ fn fresh_answers_ask_github_nothing() {
     assert!(said.contains("May I add a package?") && !said.contains("can be old"), "{said}");
 }
 
-/// A lock of this computer, held by the case as another process holds it, until the file is dropped.
-fn held(world: &World, name: &str) -> File {
+/// A lock that a case holds as another process holds it. It is let go by name, and not only by the close of its file: a
+/// program that another case starts just now has a copy of the file for a moment, and the lock with it.
+pub(crate) struct Held(File);
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let _ = self.0.unlock(); // the close of the file is all that is left to try
+    }
+}
+
+/// A lock of this computer, held until it is dropped.
+pub(crate) fn held(world: &World, name: &str) -> Held {
     let path = world.path(name);
     std::fs::create_dir_all(path.parent().expect("a folder")).expect("the folder of the lock");
     let lock = File::options().write(true).create(true).truncate(false).open(path).expect("the lock");
     lock.lock().expect("held by this case");
-    lock
+    Held(lock)
+}
+
+/// Whether nobody holds the lock at `path`. Asking leaves it free.
+fn free(path: &Path) -> bool {
+    let lock = File::options().write(true).create(true).truncate(false).open(path).expect("the lock");
+    let free = lock.try_lock().is_ok();
+    if free {
+        lock.unlock().expect("it was just taken");
+    }
+    free
+}
+
+#[test]
+fn a_lock_that_a_case_lets_go_is_free_while_a_child_has_a_copy_of_its_file() {
+    let world = world!();
+    let lock = held(&world, LOOP);
+    let copy = lock.0.try_clone().expect("a copy of the file");
+    let mut child = Command::new("sleep").arg("60").stdin(copy).spawn().expect("a child");
+    assert!(!free(&world.path(LOOP)), "it is not held");
+    drop(lock);
+    let free = free(&world.path(LOOP));
+    child.kill().expect("it ends");
+    child.wait().expect("it ended");
+    assert!(free, "the child holds the lock on");
 }
 
 /// The lock of the page's loop, and the one of the answers of GitHub about `demo`.
@@ -285,8 +321,7 @@ fn a_github_that_never_answers_a_refresh_holds_neither_the_loop_nor_another_repo
         let locks = [world.path(LOOP), world.path("state/page/other/github.lock")];
         for path in locks {
             std::fs::create_dir_all(path.parent().expect("a folder")).expect("the folder of the lock");
-            let lock = File::options().write(true).create(true).truncate(false).open(&path).expect("the lock");
-            assert!(lock.try_lock().is_ok(), "{} is held", path.display());
+            assert!(free(&path), "{} is held", path.display());
         }
         refresh.join().expect("it answers");
     });
