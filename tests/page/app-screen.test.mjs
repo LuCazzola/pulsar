@@ -206,11 +206,12 @@ const BOARD = {
   '/start': {needs: [], news: [], repos: [], repairs: [], unread: []},
   '/repositories': [[`acme/${LONG}`, LONG], ['acme/demo', 'demo']],
   '/board': {when: '2026-12-28T07:00:00Z', struggling: [`#5: ${'w'.repeat(120)}. More hands: can help.`], repeating: [],
-    builders: [{squad: LONG, agent: 'gardener'}],
+    builders: [{squad: LONG, agent: 'gardener'}], squads: [LONG], most: 500,
     board: {missing: [], unseen: [], left_out: [], agents: [{name: 'builder', squads: [LONG], tasks: [5], changes: [8]}],
-      goals: [{title: LONG.repeat(3), tasks: [{number: 5, state: 'changes-requested', title: 't'.repeat(90)}]}],
-      changes: [{number: 8, author: 'builder', branch: 'agents/pulsar/builder/issue-5', into: 'agents/pulsar/main', draft: false, title: 'x'}],
-      questions: [], waits: [], shared: []}},
+      goals: [{title: LONG.repeat(3), tasks: [{number: 5, state: 'changes-requested', title: 't'.repeat(90)}, {number: 6, state: 'ready-for-agent', title: LONG.repeat(4)}]}],
+      changes: [{number: 8, author: 'builder', branch: 'agents/pulsar/builder/issue-5', into: 'agents/pulsar/main', draft: false, title: 'x'},
+        {number: 10, author: 'gardener', branch: 'agents/pulsar/gardener/issue-6', into: 'agents/pulsar/main', draft: false, title: 'y'}],
+      questions: [], waits: [], shared: [{first: 8, second: 10, why: 'it is the older one', files: ['a.rs']}]}},
 };
 
 describe('the screen Board of the local app', () => {
@@ -219,7 +220,7 @@ describe('the screen Board of the local app', () => {
     folder = await mkdtemp(join(tmpdir(), 'pulsar-app-'));
     const parts = await Promise.all(['app.js', ...SCREENS.map(name => `screens/${name}.js`)].map(read));
     const stand = `window.get = async address => JSON.stringify(${JSON.stringify(BOARD)}[address.split('?')[0]]);
-window.call = async address => ({json: async () => address.startsWith('/handover') ? {ok: true, lines: ['#5 is with gardener now']} : JSON.parse(await window.get(address))});\n`;
+window.call = async address => ({json: async () => address.startsWith('/handover') ? {ok: true, lines: ['#5 is with gardener now']} : address.startsWith('/tell') ? {ok: true, lines: ['t1: it hears it']} : address.startsWith('/order') ? {ok: false, lines: ['that makes a circle']} : address.startsWith('/refresh') ? {} : JSON.parse(await window.get(address))});\n`;
     await writeFile(join(folder, 'app.js'), [stand, ...parts, 'start();\n'].join(''));
     await writeFile(join(folder, 'index.html'), `<!DOCTYPE html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${await style()}</style><main id="app"></main><script src="app.js"></script>`);
     site = await serve(folder);
@@ -244,6 +245,22 @@ window.call = async address => ({json: async () => address.startsWith('/handover
     await page.wait(`!!(${board})`);
     await page.js(`(${board}).click()`);
     await page.says('Who struggles');
+    await reads(page);
+    await enter(button('Tell the squad about #5'));
+    await page.says('500 signs left');
+    await reads(page);
+    await page.js(`document.querySelector('.handover textarea').value = 'keep the name'`);
+    await enter(button('Yes, tell the squad about #5'));
+    await page.says('t1: it hears it');
+    const under = `document.querySelector('[aria-label="More for #5"]')`;
+    await enter(under);
+    await enter(button('#5 goes first'));
+    await page.says('is done.');
+    await reads(page);
+    await enter(button('Yes, #5 goes first'));
+    await page.says('that makes a circle');
+    await enter(button('Keep the order of #5'));
+    await enter(under);
     await enter(button('Hand over #5'));
     await page.says('What moves: #5 goes from builder to gardener');
     await reads(page);

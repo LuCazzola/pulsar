@@ -1762,6 +1762,54 @@ fn a_log_is_of_this_repositorys_own_run() {
 }
 
 #[test]
+fn a_search_of_a_log_gives_the_lines_that_hold_the_words() {
+    let stage = Stage::new();
+    let session = stage.session("builder", "code");
+    let run = |id: u64, from: u64, event: &str, user: Value, status: &str, conclusion: Value| {
+        stage.answers(&format!("/actions/runs/{id}"), json!({"id": id, "event": event, "status": status, "conclusion": conclusion, "path": "x.yml",
+                      "head_branch": "main", "head_sha": "x", "created_at": "x", "actor": user, "repository": {"id": 10}, "head_repository": {"id": from}}));
+    };
+    let jobs = |id: u64, jobs: Value| stage.answers(&format!("/actions/runs/{id}/jobs"), json!({ "jobs": jobs }));
+    let job = |id: u64, name: &str| json!({"id": id, "name": name, "status": "completed", "conclusion": "success"});
+    let find = |id: u64, words: &str| json!({"do": "log", "run": id, "find": words});
+    run(1, 10, "push", owner(), "completed", json!("success"));
+    jobs(1, json!([job(7, "gate"), job(8, "page"), {"id": 9, "name": "nightly", "status": "completed", "conclusion": "skipped"}]));
+    stage.answers("/actions/jobs/7/logs", json!("the page draws in 0.4 s"));
+    stage.answers("/actions/jobs/8/logs", json!("nothing else"));
+    let said = session.does(&find(1, "Page Draws"));
+    assert!(said.starts_with("=== gate\n") && said.contains("the page draws in 0.4 s") && !said.contains("=== page"), "{said}");
+    assert_eq!(session.does(&find(1, "p.ge")), "no line holds these words. Read: gate, page", "plain words, and no pattern");
+    assert!(session.does(&json!({"do": "log", "run": 1})).contains("`pulsar runs --log 1 --find"), "a run that passed");
+
+    // Empty words, too long ones and a line break.
+    for (words, why) in [("", "some words"), ("  ", "some words"), ("a\nb", "one line"), ("a\rb", "one line"), (&*"é".repeat(201), "200")]
+    {
+        session.refused(&find(1, words), why);
+    }
+    session.does(&find(1, &"é".repeat(200)));
+
+    // Whose log it is comes first: a fork, and a stranger's pull request.
+    run(2, 77, "push", owner(), "completed", json!("success"));
+    run(3, 10, "pull_request", stranger(), "completed", json!("success"));
+    for id in [2, 3] {
+        jobs(id, json!([job(7, "gate")]));
+        session.refused(&find(id, "page"), "anybody's text");
+    }
+
+    // A log that is read only in part never says that the words are not there.
+    stage.answers("/actions/jobs/7/logs", json!("x".repeat(20_000_000)));
+    let said = session.does(&find(1, "not in it"));
+    assert!(said.starts_with("no line of what was read holds these words"), "{said}");
+    assert!(said.contains("too long, so the rest was not read: gate"), "{said}");
+
+    // A run that is not finished.
+    run(4, 10, "push", owner(), "in_progress", Value::Null);
+    jobs(4, json!([job(8, "page"), {"id": 11, "name": "slow", "status": "in_progress", "conclusion": null}]));
+    let said = session.does(&find(4, "nothing"));
+    assert!(said.contains("=== page\n") && said.contains("this run is not finished") && said.contains("no log yet: slow"), "{said}");
+}
+
+#[test]
 fn the_desk_serves_until_the_session_ends() {
     let stage = Stage::new();
     let session = stage.session("builder", "code");

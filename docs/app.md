@@ -28,12 +28,15 @@ The squads of a repository are the page of [the phone](control-page.md), with th
 
 ## Board
 
-The screen Board shows what `pulsar board` shows, for one repository at a time: the two read it with the same function. Choose the repository at the top.
+The screen Board shows what `pulsar board` shows, for one repository at a time: the two read it with the same function. One part is missing on the screen: [the checks on GitHub](design.md), which `pulsar board` also shows. Choose the repository at the top.
 
 - **The order** is: who struggles, with the cause and whether more hands help. Then come what repeats, the questions for you, each goal with its tasks and who holds them, who works on what, what waits, the changes that share files, and the open changes. Each task, change and question leads to GitHub.
-- **When it is from.** The screen says its time. It asks GitHub when you open it, when you choose a repository, after a handover and when you press "Look again". It never asks by itself. GitHub can be slow: the rest of the app answers meanwhile.
+- **When it is from.** The screen says its time. It asks GitHub when you open it, when you choose a repository, after a handover or an order and when you press "Look again". It never asks by itself. GitHub can be slow: the rest of the app answers meanwhile.
 - **What GitHub did not give** stands first, under "Not complete". An empty part then says "Not known", never "none".
 - **Hand over.** A task that a squad holds has this button, as `pulsar handover`. Choose another squad of this computer that can build, and give a reason in one line. The screen says what moves before your yes. After it, you see the lines of the command. A refusal, such as "a session works on it", stands there in the same words, and nothing has moved.
+- **Tell the squad.** Each open task has this button, as `pulsar tell`. The squad that holds the task comes first. A count shows the signs that are left of 500. A new session of the squad hears the text at its start, and one that runs with its next request. A text that still holds is not told twice.
+- **Goes first.** Each open task has this button, as `pulsar order`. Pick the task that waits, and read the sentence with both titles before your yes. Where two open changes share files, one button gives the order that the board names. It is there when the branch of each change names an open task.
+- **A refusal** of an act, such as a circle or a task that a session works on, stands there in the words of the command. Nothing has changed then. The phone page has neither act.
 - **A title** that somebody who is not trusted changed is left out, as in the command. The phone page has no handover.
 
 The CI shows the screen in a Chrome, with a stand-in for the program. It checks the widths of 320, 768 and 1440 pixels, by day and by night, and the keyboard. Not tried for real: no person has looked at the screen, and no task on GitHub was handed over from the app.
@@ -141,9 +144,9 @@ A command for you is in the app, or stays in the terminal.
 | `pulsar pause` | In the app: the places Squads and Repositories. |
 | `pulsar resume` | In the app: the places Squads and Repositories. They do not end the wait for a usage limit: the place Accounts does. |
 | `pulsar stop` | In the app: the place Squads. |
-| `pulsar order` | Terminal only, so far: which of two tasks goes first. The page lists each order under "Work", and takes one back. |
-| `pulsar tell` | Terminal only, so far: a line to a squad about a task. |
-| `pulsar told` | Terminal only in the app, so far. The page lists these lines under "Work", and takes one back. |
+| `pulsar order` | In the app: Board, "Goes first", and the order of two changes that share files. Under "Work" in Squads, "Take it back". |
+| `pulsar tell` | In the app: Board, "Tell the squad". |
+| `pulsar told` | In the app: Squads, the list under "Work", with "Take it back". |
 | `pulsar set` | In the app: the place Squads. |
 | `pulsar accept` | Repositories: open each change, then say yes. |
 | `pulsar account` | The place Accounts. A folder that pulsar does not find stays in the terminal. |

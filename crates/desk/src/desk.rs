@@ -348,7 +348,7 @@ impl<'a> Desk<'a> {
             Request::Challenge { number, body } => self.challenge(&now, number, &body),
             Request::Take { what } => self.take(&now, &what),
             Request::Held {} => self.held(&now),
-            Request::Log { run } => self.log(&now, run),
+            Request::Log { run, find } => self.log(&now, run, find.as_deref()),
             Request::Job(words) => self.job(&now, &words),
             Request::Jobs { act, id } => self.jobs(&act, &id),
             Request::Goes {} => self.goes(),

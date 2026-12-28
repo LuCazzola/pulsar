@@ -1,14 +1,14 @@
 //! `pulsar open`: the local app in the browser of this computer, and what of pulsar the app reaches.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::process::{Command as Process, Stdio};
 use std::sync::{Arc, Mutex, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
 
 use base::computer::{Hear, in_session_of_an_agent, variable};
-use base::text::plain_line;
+use base::text::{one_spaced, plain_line};
 use base::version::Version;
-use base::{Computer, Result, claude_code, fail, install, release, routines, runs};
+use base::{Computer, Result, claude_code, fail, install, release, routines, runs, told};
 use github::download;
 use page::medium::FileName;
 use page::overview::{self, Ask, Kind};
@@ -18,7 +18,7 @@ use setup::doctor::{self, Act, Found, Line, Repair};
 
 use crate::on_github::{board_of, handover};
 use crate::repositories::Repositories;
-use crate::{phones, terminal};
+use crate::{phones, tell, terminal};
 
 /// The words with which this program serves the app in the background.
 const SERVE: [&str; 2] = ["open", "--serve"];
@@ -56,7 +56,7 @@ pub fn serve(computer: &Computer) -> Result<()> {
         repairs: Mutex::default(),
         looked: Mutex::default(),
         update: Mutex::default(),
-        moving: Mutex::default(),
+        acting: Mutex::default(),
         repositories: Repositories::new(),
     };
     app::serve(computer, &here, env!("CARGO_PKG_VERSION"), shorter.map_or(app::IDLE, |time| time.min(app::IDLE)))
@@ -73,8 +73,8 @@ struct Here<'a> {
     looked: Mutex<Option<Instant>>,
     /// What the last look for an update found.
     update: Mutex<Option<install::Look>>,
-    /// Held while a task moves to another squad.
-    moving: Mutex<()>,
+    /// Held while the app hands a task over, tells a squad or gives an order: two presses do one act.
+    acting: Mutex<()>,
     repositories: Repositories,
 }
 
@@ -92,6 +92,10 @@ impl Here<'_> {
     /// The clone of a linked repository that pulsar keeps here.
     fn checkout(&self, repo: &str) -> PathBuf {
         self.computer.state.join("repos").join(repo).join("base")
+    }
+
+    fn acting(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.acting.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn update(&self) -> std::sync::MutexGuard<'_, Option<install::Look>> {
@@ -257,8 +261,10 @@ impl app::Pulsar for Here<'_> {
             return fail("the board of this computer is the owner's; an agent's session does not read it");
         }
         let board = board_of(self.computer, &self.checkout(repo), Some(repo), None)?;
-        // The squads with a builder, which is where a task can go.
-        let builders: Vec<Value> = routines::of(self.computer, repo)
+        // Each squad can be told something. A task can go only to one with a builder.
+        let routines = routines::of(self.computer, repo);
+        let squads: BTreeSet<&str> = routines.iter().filter_map(|routine| routine.constellation()).collect();
+        let builders: Vec<Value> = routines
             .iter()
             .filter_map(|routine| {
                 let members = routines::members(self.computer, routine).ok()?;
@@ -271,6 +277,8 @@ impl app::Pulsar for Here<'_> {
             "struggling": board.struggles.iter().map(|one| one.line().trim().to_string()).collect::<Vec<_>>(),
             "repeating": board.repeats.iter().map(|one| one.line().trim().to_string()).collect::<Vec<_>>(),
             "builders": builders,
+            "squads": squads,
+            "most": told::MOST,
             "board": board,
         }))
     }
@@ -280,8 +288,34 @@ impl app::Pulsar for Here<'_> {
             return fail("give the reason in one line");
         }
         // One at a time: a second press waits, and then finds that the task has moved.
-        let _one = self.moving.lock().unwrap_or_else(PoisonError::into_inner);
+        let _one = self.acting();
         handover(self.computer, repo, task, squad, why.trim())
+    }
+
+    fn tell(&self, repo: &str, task: u64, squad: &str, text: &str) -> Result<Vec<String>> {
+        if in_session_of_an_agent() {
+            return fail("what a squad is told is the owner's to say; an agent's session tells none");
+        }
+        let _one = self.acting();
+        // The same text that holds still is not told twice.
+        let line = plain_line(&one_spaced(text));
+        let held = told::holding(self.computer, repo)?.into_iter().find(|one| one.task == task && one.squad == squad && one.text == line);
+        let id = match held {
+            Some(one) => one.id,
+            None => tell::note(self.computer, repo, squad, task, text)?,
+        };
+        Ok(vec![format!(
+            "{id}: {squad} hears it about #{task}. A new session has it at once, and a session that runs gets it with its next \
+             request. \"Take it back\" in Squads, under \"Work\", takes it back"
+        )])
+    }
+
+    fn order(&self, repo: &str, task: u64, first: u64) -> Result<Vec<String>> {
+        if in_session_of_an_agent() {
+            return fail("which task goes first is the owner's to say; an agent's session orders none");
+        }
+        let _one = self.acting();
+        page::order(self.computer, repo, task, first, false).map(|line| vec![line])
     }
 
     fn runs(&self, repo: &str, squad: &str) -> Option<Value> {

@@ -70,7 +70,7 @@ The last three versions stay. A session keeps the version that it started with. 
 2. Two changes that are not built on each other are told apart by the lowest changes of their stacks that differ. A change that is built on no other is its own stack.
 3. Of those, one that is no draft goes before a draft, then the one that touches fewer files, then the older one.
 
-The branch that carries the merged work to the default branch is in no pair. A part that GitHub did not give, or cut, is named first, and then the board never says that no files are shared. It takes four lists, the files and the comments of each open change, the comments of each task that is blocked or waits for you, and one question about who changed each 50 texts. A change that was sent back 3 times costs 11 more at most. A person and a planner session can call it. A session gets nothing of this computer: not the constellations that have each agent, which a person sees.
+The branch that carries the merged work to the default branch is in no pair. A part that GitHub did not give, or cut, is named first, and then the board never says that no files are shared. It takes four lists, the files and the comments of each open change, the comments of each task that is blocked or waits for you, and one question about who changed each 50 texts. A change that was sent back 3 times costs 11 more at most. A person and a planner session can call it. A session gets nothing of this computer: not the constellations that have each agent, which a person sees. The screen also takes what the person does about a task: a handover, a line of `tell` and an order. Each is done by the code of its command, one at a time, and a text that still holds is not told twice.
 
 **Who struggles** (`github::struggles`) is the last part of the board, with no model. It names each of these:
 
@@ -83,7 +83,9 @@ The branch that carries the merged work to the default branch is in no pair. A p
 
 Each line says whether more hands can help. They cannot with a pause, a usage limit, a protected file or an open question, and the line names the first of these that holds. When the record of a failed session is missing and no other cause holds, the line says "not known". A question or a reason that says "protected file" counts as about one. What repeats stands once with its count: a reason of the runs that failed since the last one that passed, and a title of open questions on different tasks. Titles are equal without their spaces and capitals. Two reasons are equal without their numbers, times, commit ids, folders of runs and folders under `/tmp`.
 
-The records of the runs are files of one computer. So only a person's board reads them, with the pause and the usage limit, and it says that the runs of another computer are not known. A session's board says that it is not told them.
+The records of the runs are files of one computer. So only a person's board and a supervisor's `look` read them, with the pause and the usage limit, and both say that the runs of another computer are not known. A session's board says that it is not told them.
+
+**The checks on GitHub** (`github::checks`) are on the same two boards, for one call more, however many changes are open. They name each branch that a constellation here collects on, and each open change of the agents, as red, green or not known. Of each workflow and event the newest finished run counts, among the 100 newest runs. A `push` run and a `pull_request` run of one file test different code, so neither hides the other. So a failure stays red until a newer run of the same event passes, or until it leaves those 100. A run that was skipped or cancelled says nothing, and so does one of a fork, of a stranger, or that an issue or a comment started. A branch or a change with no finished run is not known, and never green. A `wait` compares the red ones alone.
 
 ## The crates
 

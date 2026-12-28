@@ -14,7 +14,7 @@ use github::api::Api;
 use github::app::{App, Role};
 use github::board;
 use github::labels::Labels;
-use github::struggles::{self, Here};
+use github::struggles::Here;
 use github::{Gh, Policy};
 use jiff::Timestamp;
 
@@ -74,9 +74,7 @@ impl<'a> Sender<'a> {
         let clone = Clone::open(computer, repo, routine.text("url"))?;
         let gh = Gh::at(&clone.folder);
         let policy = Policy::accepted(computer, &gh, &clone)?;
-        let all = routines::of(computer, repo);
-        let (ran, damaged) = struggles::runs_of(computer, &all);
-        let here = Here { paused: false, limited: false, ran, damaged };
+        let here = Here::of(computer, repo);
         let labels = Labels::of(&clone.folder)?;
         let found = board::read(&gh, &policy, &labels, &Default::default(), Some(&here), Timestamp::now())?;
         let asks = found.questions.iter().any(|one| one.number == task).then(|| "an open question".to_string());

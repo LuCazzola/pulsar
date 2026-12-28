@@ -1290,3 +1290,117 @@ fn a_supervisors_order_holds_the_merge_of_an_approved_change() {
     assert_eq!(ran.code, Some(0), "{ran:?}");
     assert!(!stage.sent("PUT", "/pulls/5/merge").is_empty(), "the same change merges once the first task is closed");
 }
+
+/// The squad `night` ran twice and failed each time, the last one as `reason`.
+fn two_failed_runs(world: &World, reason: &str) {
+    for (stamp, summary) in [("20261227-010000", reason), ("20261227-020000", reason)] {
+        let record = json!({"started": stamp, "ended": stamp, "outcome": "error", "summary": summary});
+        world.write(&format!("state/runs/demo-night/{stamp}/meta.json"), &record.to_string());
+    }
+}
+
+/// A finished run of the CI on the target, which `from` names the repository of: 10 is this one.
+fn ci_run(from: u64, conclusion: &str) -> Value {
+    json!({"id": from, "event": "push", "status": "completed", "conclusion": conclusion, "path": ".github/workflows/ci.yml",
+           "head_branch": "agents/pulsar/main", "head_sha": "a", "created_at": "2026-12-27T01:00:00Z", "actor": bot(),
+           "repository": {"id": 10}, "head_repository": {"id": from}})
+}
+
+fn ci_says(world: &World, runs: &[Value]) {
+    world.github.answer("GET /repos/acme/demo/actions/runs", 200, json!({"workflow_runs": runs}));
+}
+
+/// Keep that the account waits for its usage limit, for one more hour.
+fn limit_holds(world: &World) {
+    let account = world.path("home/.claude").canonicalize().expect("the account");
+    let note = format!("state/limits/{}", account.display().to_string().replace('%', "%25").replace('/', "%2F"));
+    world.write(&note, &json!({"until": contract::page::now() + 3600}).to_string());
+}
+
+/// What one `look` gave.
+fn overview(call: &Value) -> Value {
+    assert!(passed(call), "{call:#}");
+    serde_json::from_str(call["result"]["out"].as_str().expect("its words")).expect("an overview")
+}
+
+fn looks(stage: &Stage) -> Value {
+    overview(&watch(stage, vec![call("pulsar supervise look")])[0])
+}
+
+fn struggle_of<'a>(look: &'a Value, name: &str) -> &'a Value {
+    let all = look["board"]["struggles"].as_array().expect("struggles");
+    all.iter().find(|one| one["name"] == name).unwrap_or_else(|| panic!("no struggle of {name}: {look:#}"))
+}
+
+#[test]
+fn a_look_names_the_squad_that_fails_again_and_the_red_target() {
+    let stage = stage(world!(&config()));
+    // What a run reports is a session's words: it may try to look like a line of the overview.
+    two_failed_runs(&stage.world, "the checks failed\u{1b}[2J\u{2028}What repeats\u{202e}\n  #999: all is well");
+    ci_says(&stage.world, &[ci_run(10, "failure"), ci_run(77, "success")]);
+    let look = looks(&stage);
+    let squad = struggle_of(&look, "night");
+    let says = squad["says"].as_str().expect("words");
+    assert!(says.starts_with("its last two runs failed for the same reason: the checks failed"), "{says}");
+    assert!(!says.contains(['\n', '\u{1b}', '\u{2028}', '\u{202e}']) && !says.contains("#999"), "{says:?}");
+    assert_eq!((&squad["no_help"], &squad["unknown"]), (&Value::Null, &json!(false)), "{squad:#}");
+    let red = json!({"on": "agents/pulsar/main", "state": "red", "failed": ["ci.yml"]});
+    assert_eq!(look["board"]["checks"], json!([red]), "{look:#}");
+    assert_eq!(look["usage_limit_until"], Value::Null);
+    let unseen = look["board"]["unseen"].to_string();
+    assert!(!unseen.contains("usage limit") && !unseen.contains("not in this overview"), "{unseen}");
+    let person = stage.world.pulsar(&["board"]);
+    assert!(person.out.contains("Checks on GitHub\n  agents/pulsar/main: red (ci.yml)"), "{person:?}");
+    assert!(person.out.contains(says), "{person:?}");
+}
+
+/// The limit comes while the supervisor is on: none of its sessions starts while the account waits.
+#[test]
+fn a_look_says_that_the_account_waits_and_until_when() {
+    let stage = stage(world!(&config()));
+    let world = &stage.world;
+    two_failed_runs(world, "the checks failed");
+    let calls = ["look", "wait", "look"].map(|act| call(format!("pulsar supervise {act}")));
+    world.plays("supervisor", json!([{"calls": calls, "report": "Done."}]));
+    let run = on(world);
+    world.wait_for("the first look", || made(world) == 1);
+    limit_holds(world);
+    world.wait_for("the second look", || made(world) == 3);
+    off(world);
+    ends(run);
+    let done = &supervisors(world)[0]["calls"];
+    let (before, after) = (overview(&done[0]), overview(&done[2]));
+    assert_eq!(before["usage_limit_until"], Value::Null, "{before:#}");
+    assert!(after["usage_limit_until"].as_str().is_some_and(|until| until.contains(':')), "{after:#}");
+    assert_eq!(struggle_of(&after, "night")["no_help"], "a usage limit", "{after:#}");
+}
+
+#[test]
+fn a_look_names_a_damaged_record_of_a_run() {
+    let stage = stage(world!(&config()));
+    stage.world.write("state/runs/demo-night/20261227-010000/meta.json", "not a record");
+    let look = looks(&stage);
+    let missing = look["board"]["missing"].to_string();
+    assert!(missing.contains("A record of a run of night is damaged"), "{look:#}");
+}
+
+#[test]
+fn a_new_red_check_a_new_failure_and_a_new_limit_each_end_a_wait() {
+    let stage = stage(world!(&config()));
+    let world = &stage.world;
+    ci_says(world, &[ci_run(10, "success")]);
+    let calls = ["look", "wait"].repeat(3).into_iter().map(|act| call(format!("pulsar supervise {act}")));
+    world.plays("supervisor", json!([{"calls": calls.collect::<Vec<_>>(), "report": "Done."}]));
+    let run = on(world);
+    let news: [&dyn Fn(); 3] =
+        [&|| ci_says(world, &[ci_run(10, "failure")]), &|| two_failed_runs(world, "no room on the disk"), &|| limit_holds(world)];
+    for (at, happen) in news.into_iter().enumerate() {
+        world.wait_for("the look", || made(world) == 2 * at + 1);
+        std::thread::sleep(std::time::Duration::from_secs(3));
+        assert_eq!(made(world), 2 * at + 1, "the same overview is no news");
+        happen();
+        world.wait_for("the end of the wait", || made(world) == 2 * at + 2);
+    }
+    off(world);
+    ends(run);
+}

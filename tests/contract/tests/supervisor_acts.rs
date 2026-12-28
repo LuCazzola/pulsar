@@ -1,4 +1,6 @@
 //! The acts of a supervisor that start and end runs: `supervise send`, `call-back` and `start`.
+use std::time::{Duration, Instant};
+
 use contract::github::{bot, stranger};
 use contract::stage::{Act, Stage, config};
 use contract::world::Running;
@@ -237,6 +239,50 @@ fn take_it_back_stops_a_team_that_runs() {
     let ran = team.end();
     assert_eq!(ran.code, Some(0), "{ran:?}");
     assert!(!world.sessions().iter().any(|one| one["agent"] == "reviewer"), "the team went on");
+}
+
+/// Wait until the record says that the run began. It looks often: what is asked here comes right after that.
+fn wait_for_the_record(world: &World, file: &str, list: &str) {
+    let file = world.path(&format!("state/supervisor/{file}"));
+    let began = || {
+        let record: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap_or_default()).unwrap_or_default();
+        record[list][0]["since"].as_str().is_some_and(|since| !since.is_empty())
+    };
+    let end = Instant::now() + Duration::from_secs(120);
+    while !began() {
+        assert!(Instant::now() < end, "the run never said that it began");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// Covers: `supervise start`
+/// Covers: `told`
+#[test]
+fn a_start_taken_back_while_its_run_prepares_is_stopped() {
+    let stage = started_again();
+    let world = &stage.world;
+    let squad = start_it(world, &started(world)[0]);
+    wait_for_the_record(world, "demo.acts.json", "starts");
+    let back = world.pulsar(&["told", "--back", "a1"]);
+    let ran = squad.end();
+    assert!(back.code == Some(0) && back.out.contains("one stops at its next safe point"), "{back:?} {ran:?}");
+    assert!(world.sessions().iter().all(|one| one["agent"] == "supervisor"), "an agent started: {ran:?}");
+}
+
+/// Covers: `supervise send`
+/// Covers: `told`
+#[test]
+fn a_team_taken_back_while_its_run_prepares_is_stopped() {
+    let stage = stage(world!(&config()));
+    let world = &stage.world;
+    let done = watch(&stage, vec![call(SEND)]);
+    assert!(passed(&done[0]), "{}", said(&done[0]));
+    let team = start_it(world, &started(world)[0]);
+    wait_for_the_record(world, "demo.teams.json", "teams");
+    let back = world.pulsar(&["told", "--back", "m1"]);
+    let ran = team.end();
+    assert!(back.code == Some(0) && back.out.contains("team 1 stops at its next safe point"), "{back:?} {ran:?}");
+    assert!(world.sessions().iter().all(|one| one["agent"] == "supervisor"), "an agent started: {ran:?}");
 }
 
 fn end_after(world: &World, run: Running, calls: usize) -> Vec<Value> {

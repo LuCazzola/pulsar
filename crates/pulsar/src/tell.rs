@@ -5,8 +5,19 @@ use base::{Computer, Result, fail, routines, told};
 use github::data::Issue;
 use github::{Gh, Policy};
 
-/// Note the text, after the squad is one of this computer and the task is an open one of a trusted person.
+/// `pulsar tell`: note the text, and say when the squad hears it.
 pub fn tell(computer: &Computer, repo: &str, squad: &str, task: u64, text: &str) -> Result<()> {
+    let id = note(computer, repo, squad, task, text)?;
+    computer.tell(format!(
+        "{id}: {squad} hears it about #{task} when its next session starts, or when a session that runs next reads or writes \
+         on GitHub. `pulsar told --back {id}` takes it back"
+    ));
+    Ok(())
+}
+
+/// Note the text, after the squad is one of this computer and the task is an open one of a trusted person. The answer is
+/// its id.
+pub fn note(computer: &Computer, repo: &str, squad: &str, task: u64, text: &str) -> Result<String> {
     let repo = routines::named_or_here(computer, repo)?;
     let all = routines::of(computer, &repo);
     let mut squads: Vec<&str> = all.iter().filter_map(|one| one.constellation()).collect();
@@ -28,12 +39,7 @@ pub fn tell(computer: &Computer, repo: &str, squad: &str, task: u64, text: &str)
     if issue.state != "open" {
         return fail(format!("#{task} is closed: open it again on GitHub, or name an open task"));
     }
-    let id = told::add(computer, &repo, squad, task, text)?;
-    computer.tell(format!(
-        "{id}: {squad} hears it about #{task} when its next session starts, or when a session that runs next reads or writes \
-         on GitHub. `pulsar told --back {id}` takes it back"
-    ));
-    Ok(())
+    told::add(computer, &repo, squad, task, text)
 }
 
 /// List what holds, or take one back.

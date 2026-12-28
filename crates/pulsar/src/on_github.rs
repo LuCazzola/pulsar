@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use base::computer::PersonsUmask;
 use base::computer::variable;
 use base::repository::Clone;
-use base::{Computer, Fault, Result, consent, fail, files, limit, pause, programs, routines};
+use base::{Computer, Fault, Result, consent, fail, files, programs, routines};
 use clap::{ArgAction, ArgGroup, ArgMatches, Args, FromArgMatches, Subcommand, ValueEnum};
 use desk::desk::handover::{Handover, hand_over};
 use desk::{Hands, Project};
@@ -16,18 +16,18 @@ use github::ask::{Draft, Kind};
 use github::asking;
 use github::board;
 use github::branches;
+use github::checks;
 use github::labels::Labels;
 use github::loops;
 use github::milestones::{Due, Milestone};
 use github::notebook::{self, Page};
 use github::records::Record;
-use github::struggles::{self, Here};
+use github::struggles::Here;
 use github::way::Ask;
 use github::{Gh, Policy, Session, ask, milestones, pushing, reading, reply, reviews, unblock};
 use jiff::Timestamp;
 use serde::Deserialize;
 use serde_json::json;
-use session::agent;
 
 #[derive(Subcommand)]
 pub enum Supervise {
@@ -202,6 +202,9 @@ pub enum Command {
         /// The end of the log of each job that failed in this run (for an agent session)
         #[arg(long, value_name = "ID")]
         log: Option<u64>,
+        /// Each line of the log of that run that holds these words, also when it passed
+        #[arg(long, value_name = "WORDS", requires = "log", allow_hyphen_values = true)]
+        find: Option<String>,
     },
     /// Post a session's comment on an issue or pull request
     Record {
@@ -528,8 +531,8 @@ fn done(computer: &Computer, command: Command) -> Result<()> {
                 tell_all(computer, &board.lines());
             }
         }
-        Command::Runs { log: Some(run), .. } => computer.tell(reading::log(&Session::needed("runs --log")?, run)?),
-        Command::Runs { branch, limit, log: None } => {
+        Command::Runs { log: Some(run), find, .. } => computer.tell(reading::log(&Session::needed("runs --log")?, run, find.as_deref())?),
+        Command::Runs { branch, limit, log: None, .. } => {
             let lines = policy(Session::here()?.as_ref()).and_then(|policy| reading::runs(&gh, &policy, &branch, limit));
             tell_all(computer, &lines.map_err(after("could not read the runs of the CI".into()))?);
         }
@@ -687,7 +690,7 @@ fn planner_only(session: &Session) -> Result<()> {
 pub fn board_of(computer: &Computer, checkout: &Path, repo: Option<&str>, session: Option<&Session>) -> Result<board::Board> {
     let gh = Gh::at(checkout);
     let squads = repo.map(|repo| squads(computer, repo)).unwrap_or_default();
-    let this = repo.map(|repo| this_computer(computer, repo));
+    let this = repo.map(|repo| Here::of(computer, repo));
     // Without GitHub's word on who is trusted, nothing is shown.
     let policy = || match session {
         Some(_) => Policy::here(computer, &gh, session),
@@ -697,7 +700,13 @@ pub fn board_of(computer: &Computer, checkout: &Path, repo: Option<&str>, sessio
         }
     };
     policy()
-        .and_then(|policy| board::read(&gh, &policy, &Labels::of(checkout)?, &squads, this.as_ref(), Timestamp::now()))
+        .and_then(|policy| {
+            let mut board = board::read(&gh, &policy, &Labels::of(checkout)?, &squads, this.as_ref(), Timestamp::now())?;
+            if let Some(repo) = repo {
+                board.read_checks(&gh, &policy, &checks::targets(&routines::of(computer, repo)));
+            }
+            Ok(board)
+        })
         .map_err(|fault| fault.after("could not read the board and who wrote its texts"))
 }
 
@@ -714,20 +723,6 @@ fn squads(computer: &Computer, repo: &str) -> BTreeMap<String, Vec<String>> {
         }
     }
     squads
-}
-
-/// What the board needs of this computer to say who struggles. It is the person's, so no session is told.
-fn this_computer(computer: &Computer, repo: &str) -> Here {
-    let (ran, mut damaged) = struggles::runs_of(computer, &routines::of(computer, repo));
-    let account = agent::named("").and_then(|agent| agent.account(computer, repo));
-    let limited = match account.and_then(|account| limit::until(computer, &account)) {
-        Ok(until) => until.is_some(),
-        Err(fault) => {
-            damaged.push(format!("Whether the account waits for its usage limit is not known: {}.", fault.first_line()));
-            false
-        }
-    };
-    Here { paused: pause::on(computer, repo), limited, ran, damaged }
 }
 
 fn tell_all(computer: &Computer, lines: &[String]) {
