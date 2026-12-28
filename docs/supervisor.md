@@ -27,8 +27,9 @@ The third point matters because every session comments under one login, the agen
 - **The runner keeps the text** in its own state, and posts nothing on GitHub.
 - **A session that starts** has the text in its prompt. A cut session that goes on has it too.
 - **A session that runs** gets it once, after its next `push`, `pull`, `record`, `ask`, `reply`, `issue` or `issues`. A session that runs none of these hears it late: the runner interrupts nobody.
+- **It comes on the error output,** so a `| head` or a `>` does not cut it. A `2>&1 | head` or a `2>/dev/null` still loses it.
 - **No answer that a program reads changes.** The session asks for the text with a request of its own, so a loop goes on.
-- **A reviewer and a challenger get none.** Another squad and another copy of the squad get none either.
+- **A reviewer and a challenger get none.** Another squad and another copy of the squad get none either. A text to a copy ends with that copy.
 - **A text ends** when its task is closed. It is one line of 500 signs at most.
 
 ## The acts

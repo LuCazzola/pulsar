@@ -1,6 +1,6 @@
 //! The commands with which a session and a person read and write GitHub.
 use std::collections::BTreeMap;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 use base::computer::PersonsUmask;
@@ -326,7 +326,8 @@ pub fn run(computer: &Computer, command: Command) -> Result<()> {
         && let Ok(told) = session.ask("heard", json!({}))
         && !told.is_empty()
     {
-        computer.tell(told);
+        // The runner notes it as heard, so it takes the error output: a `| head` or a `>` of the command does not cut it.
+        let _ = writeln!(std::io::stderr(), "{told}");
     }
     Ok(())
 }

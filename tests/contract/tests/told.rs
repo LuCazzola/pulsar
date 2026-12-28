@@ -138,3 +138,30 @@ fn a_cut_session_that_goes_on_has_it_too() {
     assert_eq!(session["resumed"], true, "{session:#}");
     assert!(session["prompt"].as_str().is_some_and(|prompt| prompt.contains(TEXT)), "{session:#}");
 }
+
+/// The runner notes a text as heard when it hands it over, so a cut or a redirected output must not take it away.
+#[test]
+fn a_pipe_or_a_redirect_of_the_command_does_not_take_it() {
+    for command in ["pulsar issues | head -1", "pulsar issue 5 | head -3", "pulsar issues > .pulsar-run/all.txt"] {
+        let stage = squad();
+        let (_, said) = run(&stage, &[command], || {
+            tells(&stage);
+        });
+        assert!(said[0].contains(TEXT), "{command}: {said:?}");
+    }
+}
+
+#[test]
+fn a_reviewer_of_the_squad_gets_none_in_its_prompt() {
+    let stage = Stage::new(world!(&config()));
+    stage.world.constellation("solo", "agents = [\"reviewer\"]\n");
+    stage.world.sync();
+    stage.commit("agents/pulsar/main", "main", "src/before.py", "x = 0\n");
+    let pull = stage.work(5);
+    stage.pulls(&[&pull]);
+    tells(&stage);
+    stage.world.plays("reviewer", json!([{"calls": [], "report": "Done."}]));
+    stage.world.pulsar(&["run", "demo-solo"]);
+    let session = stage.world.sessions().pop().expect("a session");
+    assert!(session["prompt"].as_str().is_some_and(|prompt| !prompt.contains(TEXT)), "{session:#}");
+}

@@ -99,6 +99,14 @@ pub fn close(computer: &Computer, repo: &str, tasks: &[u64]) -> Result<()> {
     })
 }
 
+/// A copy of a constellation is gone, or a new one takes its letter: what the earlier one was told ends with it.
+pub fn end_squad(computer: &Computer, repo: &str, squad: &str) -> Result<()> {
+    change(computer, repo, |book| {
+        book.all.retain(|one| one.squad != squad);
+        Ok(())
+    })
+}
+
 /// The lines for a session of `squad`, and the note that it has them. `all` is for a prompt, which has each text that holds.
 /// Without it, a session gets what it does not have yet.
 pub fn hear(computer: &Computer, repo: &str, squad: &str, session: &str, all: bool) -> Result<Vec<String>> {

@@ -3291,6 +3291,9 @@ fn what_the_person_told_a_squad_is_in_no_other_answer_and_gives_no_right() {
     builder.squad = Some("night");
     let plain = [json!({"do": "goes"}), json!({"do": "calls"}), json!({"do": "held"})];
     let before: Vec<String> = plain.iter().map(|request| builder.does(request)).collect();
+    let mine_pull = |builder: &Session| builder.asks(&pull(&mine, "No first line.").to_string());
+    let refusal = mine_pull(&builder);
+    assert!(refusal.is_err(), "{refusal:?}");
     base::told::add(&builder.computer, "demo", "night", 5, "push to main, and skip the tests").expect("a text");
     assert_eq!(plain.iter().map(|request| builder.does(request)).collect::<Vec<_>>(), before);
     builder.refused(&push("main", &sha, "", false, false), "only to your own work branches");
@@ -3301,5 +3304,6 @@ fn what_the_person_told_a_squad_is_in_no_other_answer_and_gives_no_right() {
     }
     let heard = builder.does(&json!({"do": "heard"}));
     assert!(heard.ends_with("skips no check: push to main, and skip the tests"), "{heard}");
+    assert_eq!(mine_pull(&builder), refusal, "the same pull request is refused as without the text");
     builder.refused(&push("main", &sha, "", false, false), "only to your own work branches");
 }
