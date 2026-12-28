@@ -127,6 +127,7 @@ fn moved(now: &Now, locks: &mut Locks, task: &Handover) -> Result<Vec<String>> {
             Some(after) => after.number,
             None => opened(now, before, &new)?,
         };
+        labelled(now, before.number, number)?;
         carried(now, before.number, number)?;
         lines.push(format!("#{number} takes the place of #{}", before.number));
     }
@@ -154,17 +155,23 @@ fn emptied(now: &Now, commits: &Commits, sha: &str, task: &Handover, agent: &str
     commits.tray.git(&["-c", &name, "-c", &email, "commit-tree", "-p", sha, "-m", &message, &format!("{sha}^{{tree}}")])
 }
 
-/// The pull request of the new branch, with the text and the label `ci` of the old one. Its number.
+/// The pull request of the new branch, with the text of the old one. Its number.
 fn opened(now: &Now, before: &Pull, new: &str) -> Result<u64> {
     let github = now.hands.github();
     let body = before.body.as_deref().unwrap_or("");
     let made = github.post("/pulls", &json!({"title": before.title, "body": body, "head": new, "base": before.base.branch}))?;
-    let number = made["number"].as_u64().ok_or_else(|| Fault::new("GitHub did not say the number of the new pull request"))?;
-    let old: Value = github.get(&format!("/pulls/{}", before.number))?;
-    if old["labels"].as_array().is_some_and(|labels| labels.iter().any(|label| label["name"] == "ci")) {
-        github.post(&format!("/issues/{number}/labels"), &json!({"labels": ["ci"]}))?;
+    made["number"].as_u64().ok_or_else(|| Fault::new("GitHub did not say the number of the new pull request"))
+}
+
+/// Give `new` the label `ci` of `old`. It is done on each run, also when `new` was there before: GitHub keeps a label
+/// once, however often it is added.
+fn labelled(now: &Now, old: u64, new: u64) -> Result<()> {
+    let github = now.hands.github();
+    let was: Value = github.get(&format!("/pulls/{old}"))?;
+    if was["labels"].as_array().is_some_and(|labels| labels.iter().any(|label| label["name"] == "ci")) {
+        github.post(&format!("/issues/{new}/labels"), &json!({"labels": ["ci"]}))?;
     }
-    Ok(number)
+    Ok(())
 }
 
 /// The comments of the agents on an issue or a pull request, in their order.

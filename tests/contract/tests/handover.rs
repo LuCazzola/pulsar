@@ -77,6 +77,11 @@ fn show(stage: &Stage, old: &Pull) {
     stage.pulls(&open);
 }
 
+/// Pull request 9 has the label `ci`. [`Stage::pulls`] takes it away again.
+fn changes_the_ci(stage: &Stage) {
+    stage.world.github.answer("GET /repos/acme/demo/pulls/9", 200, json!({"labels": [{"name": "ci"}]}));
+}
+
 fn passed(ran: &Ran) {
     assert_eq!(ran.code, Some(0), "{ran:?}");
 }
@@ -156,11 +161,13 @@ fn a_stop_after_any_step_loses_nothing_and_the_same_command_finishes_it() {
         "POST /repos/acme/demo/issues/12/comments",
         "POST /repos/acme/demo/issues/5/comments",
         "PATCH /repos/acme/demo/pulls/9",
+        "POST /repos/acme/demo/issues/12/labels",
     ];
     // The first and the last step are git's: GitHub refuses the branch.
-    for stop in [NEW, calls[0], calls[1], calls[2], calls[3], OLD] {
+    for stop in [NEW, calls[0], calls[4], calls[1], calls[2], calls[3], OLD] {
         let stage = stage();
         let (old, _) = stuck(&stage);
+        changes_the_ci(&stage);
         // As while another push holds it, GitHub cannot change the branch.
         let held = format!("demo.git/refs/heads/{stop}.lock");
         let github = &stage.world.github;
@@ -181,7 +188,9 @@ fn a_stop_after_any_step_loses_nothing_and_the_same_command_finishes_it() {
             github.answer_as_before(stop);
         }
         show(&stage, &old);
+        changes_the_ci(&stage);
         passed(&stage.world.pulsar(&GO));
+        assert!(!stage.sent("POST", "/issues/12/labels").is_empty(), "{stop}: the new pull request has the label `ci`");
         assert_eq!((stage.tip(OLD), stage.tip(NEW)), (String::new(), old.sha.clone()), "{stop}");
         assert_eq!(stage.sent("POST", "/pulls").len(), 1, "{stop}: one pull request");
         assert_eq!(stage.sent("PATCH", "/pulls/9").len(), 1, "{stop}");
