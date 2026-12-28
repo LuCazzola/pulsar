@@ -8,7 +8,7 @@ use std::sync::LazyLock;
 
 use base::routines::Routine;
 use base::text::{cut, pattern, plain_line};
-use base::{Computer, runs, tables};
+use base::{Computer, claude_code, limit, pause, routines, runs, tables};
 use jiff::{SignedDuration, Timestamp};
 use regex::Regex;
 use serde::Serialize;
@@ -32,6 +32,21 @@ pub struct Here {
     pub ran: Vec<Ran>,
     /// What could not be read, one sentence each.
     pub damaged: Vec<String>,
+}
+
+impl Here {
+    /// What this computer knows of one repository, for `pulsar board` of a person and for the supervisor.
+    pub fn of(computer: &Computer, repo: &str) -> Here {
+        let (ran, mut damaged) = runs_of(computer, &routines::of(computer, repo));
+        let limited = match claude_code::account(computer, repo).and_then(|account| limit::until(computer, &account)) {
+            Ok(until) => until.is_some(),
+            Err(fault) => {
+                damaged.push(format!("Whether the account waits for its usage limit is not known: {}.", fault.first_line()));
+                false
+            }
+        };
+        Here { paused: pause::on(computer, repo), limited, ran, damaged }
+    }
 }
 
 /// The runs that ended of one squad or agent, the oldest first.
