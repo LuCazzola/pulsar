@@ -284,3 +284,125 @@ fn the_scratch_folder_comes_along_without_its_links() {
     let said = stage.session("gardener", vec![does(takes), does("cat \"$PULSAR_SCRATCH/5/note\" && ls \"$PULSAR_SCRATCH/5\"")]);
     assert_eq!(said[1].trim(), "measured\nnote", "{said:?}");
 }
+
+/// The newest review status of `sha` is an approval of pull request 9, posted by `who`.
+fn approved_by(stage: &Stage, sha: &str, who: Value) {
+    let words = format!("The reviewer approved #9 into {TARGET}");
+    let status = json!([{"context": "pulsar/review", "state": "success", "description": words, "creator": who}]);
+    stage.world.github.answer(&format!("GET /repos/acme/demo/commits/{sha}/statuses"), 200, status);
+}
+
+/// The new branch is `approved` and one commit that changes no file.
+fn is_one_empty_commit_on(stage: &Stage, approved: &str) {
+    let hub = stage.world.path("demo.git").display().to_string();
+    let git = |args: &[&str]| stage.world.git(&[&["-C", &hub], args].concat(), "");
+    assert_eq!(git(&["rev-parse", &format!("{NEW}^")]).trim(), approved);
+    assert_eq!(git(&["diff", "--name-only", approved, NEW]).trim(), "");
+}
+
+#[test]
+fn an_approved_task_gets_its_review_again_under_the_new_number_and_merges() {
+    let mut stage = stage();
+    stage.world.set("PULSAR_LOOK", "1");
+    stage.world.set("PULSAR_BACKOFF", "1");
+    stage.commit(TARGET, TARGET, "src/before.py", "x = 0\n");
+    let good = stage.work(5);
+    let old = pull(9, &good.branch, &good.sha);
+    stage.pulls(&[&Pull { mergeable: false, ..old.clone() }]);
+    let verdict = |number: u64, sha: &str| {
+        let says = stage.file(".pulsar-run/say.md", "I ran the checks: 41 tests pass.");
+        vec![stage.reads(sha), says, does(format!("pulsar verdict {number} --approve --text .pulsar-run/say.md"))]
+    };
+    stage.session("reviewer", verdict(9, &old.sha));
+    assert!(stage.sent("PUT", "/pulls/9/merge").is_empty());
+    stage.pulls(&[&old]);
+
+    let ran = stage.world.pulsar(&GO);
+    passed(&ran);
+    assert!(ran.out.contains("the approved work is reviewed again, because the approval of #9"), "{ran:?}");
+    is_one_empty_commit_on(&stage, &old.sha);
+    show(&stage, &old);
+
+    // The same command again adds no commit, no pull request and no comment.
+    let before = stage.seen();
+    passed(&stage.world.pulsar(&GO));
+    assert_eq!(stage.seen(), before);
+
+    // The look before a pass finds work for a reviewer, and the runner merges what it approves.
+    let reviewed = stage.tip(NEW);
+    let calls = verdict(12, &reviewed);
+    let calls: Vec<Value> = calls
+        .iter()
+        .map(|step| match step {
+            contract::stage::Step::Does(act) | contract::stage::Step::Refused(act) => {
+                json!({"tool": "Bash", "input": {"command": act.command}, "inside": act.inside})
+            }
+        })
+        .collect();
+    // A scene is for one session of the agent, and the first one is over.
+    let idle = json!({"report": "nothing to do"});
+    stage.world.plays("reviewer", json!([idle, {"calls": calls, "report": "Done.\nLeft: nothing."}, idle]));
+    stage.world.plays("gardener", json!([idle]));
+    let ran = stage.world.pulsar(&["restless", "day", "--hours", "1"]);
+    passed(&ran);
+    let merged = stage.sent("PUT", "/pulls/12/merge");
+    assert_eq!(merged.first().map(|body| body["sha"].clone()), Some(json!(reviewed)), "{ran:?}");
+}
+
+/// A pull request on the approved commit itself, under another number: the approval is not its own.
+#[test]
+fn the_approval_of_the_old_pull_request_merges_nothing_under_the_new_number() {
+    let stage = stage();
+    let good = stage.work(5);
+    approved_by(&stage, &good.sha, bot());
+    stage.pulls(&[&pull(12, &good.branch, &good.sha)]);
+    stage.world.plays("reviewer", json!([{"report": "nothing to do"}]));
+    stage.world.plays("gardener", json!([{"report": "nothing to do"}]));
+    passed(&stage.world.pulsar(&["run", "demo-day"]));
+    assert!(stage.sent("PUT", "/pulls/12/merge").is_empty());
+}
+
+#[test]
+fn an_approval_that_came_to_the_old_branch_after_a_stop_is_reviewed_again() {
+    // At the stop the work was approved already, or it was not.
+    for was_approved in [false, true] {
+        let stage = stage();
+        stage.issue(5, bot(), &["in-review"]);
+        let first = stage.commit(OLD, TARGET, "src/5.py", "x = 1\n");
+        if was_approved {
+            approved_by(&stage, &first, bot());
+        }
+        stage.pulls(&[&pull(9, OLD, &first)]);
+        stage.world.github.answer("POST /repos/acme/demo/pulls", 500, json!({"message": "Server Error"}));
+        assert_ne!(stage.world.pulsar(&GO).code, Some(0));
+
+        let later = stage.commit(OLD, OLD, "src/5.py", "x = 2\n");
+        approved_by(&stage, &later, bot());
+        stage.pulls(&[&pull(9, OLD, &later)]);
+        stage.world.github.answer(
+            "POST /repos/acme/demo/pulls",
+            201,
+            json!({"number": 12, "html_url": "https://github.com/acme/demo/pull/12"}),
+        );
+        passed(&stage.world.pulsar(&GO));
+        is_one_empty_commit_on(&stage, &later);
+        assert_eq!(stage.sent("POST", "/pulls").len(), 1, "{was_approved}");
+    }
+}
+
+#[test]
+fn work_without_an_approval_of_the_agents_moves_with_no_new_commit() {
+    for status in [Some(stranger()), None] {
+        let stage = stage();
+        stage.issue(5, bot(), &["in-review"]);
+        let sha = stage.commit(OLD, TARGET, "src/5.py", "x = 1\n");
+        if let Some(who) = status.clone() {
+            approved_by(&stage, &sha, who);
+        }
+        stage.pulls(&[&pull(9, OLD, &sha)]);
+        let ran = stage.world.pulsar(&GO);
+        passed(&ran);
+        assert!(!ran.out.contains("reviewed again"), "{ran:?}");
+        assert_eq!(stage.tip(NEW), sha, "{status:?}");
+    }
+}
