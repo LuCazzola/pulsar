@@ -4,11 +4,11 @@
 //! is a file of its own: the command that writes it is another process than the one that serves the session.
 use std::path::{Path, PathBuf};
 
-use jiff::Zoned;
+use jiff::{Timestamp, Zoned};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{Computer, Fault, Result, fail, files, runs};
+use crate::{Computer, Fault, Result, Routine, fail, files, routines, runs};
 
 /// The hours for which a person can switch it on.
 pub const HOURS: [u32; 4] = [4, 8, 12, 24];
@@ -129,6 +129,116 @@ impl Filed {
     pub fn keep(computer: &Computer, repo: &str, all: &[Filed]) -> Result<()> {
         let text = serde_json::to_string(all).map_err(|error| Fault::new(format!("what the supervisor filed: {error}")))?;
         files::write_whole(&path(computer, repo, "filed.json"), &format!("{text}\n"))
+    }
+}
+
+/// How long a team that was sent has to say that it runs, in seconds. One that never does counts no more.
+pub const STARTS_WITHIN: i64 = 120;
+/// How many sent teams are kept: the last ones.
+const KEPT_TEAMS: usize = 40;
+
+/// A team that a supervisor sent to a task.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Team {
+    pub id: u64,
+    pub task: u64,
+    /// The squad, or the names of the agents.
+    pub who: String,
+    /// One line each: why, and what is done at the end.
+    pub why: String,
+    pub done: String,
+    pub hours: u32,
+    /// The start of the time of the supervisor that sent it.
+    pub watch: i64,
+    pub sent: i64,
+    /// The id of its run, and when that began. Empty until it says that it runs.
+    #[serde(default)]
+    pub run: String,
+    #[serde(default)]
+    pub since: String,
+    #[serde(default)]
+    pub called_back: bool,
+    /// The one line of its end, with what it cost.
+    #[serde(default)]
+    pub ended: Option<String>,
+}
+
+impl Team {
+    /// The routine of its run, while that goes on. Another run under the same id is none of the supervisor's. A run that
+    /// died is noted here as ended from outside, as at each other look.
+    pub fn running(&self, computer: &Computer) -> Result<Option<Routine>> {
+        let Ok(routine) = routines::load(computer, &self.run) else { return Ok(None) };
+        let began = runs::active(computer, &routine)?.and_then(|note| runs::began(&note));
+        let same = runs::noted_since(computer, &self.run).is_some_and(|since| since == self.since);
+        Ok((began.is_some() && same).then_some(routine))
+    }
+
+    /// It has not said yet that it runs, and it still can.
+    fn starting(&self) -> bool {
+        self.ended.is_none() && self.run.is_empty() && Timestamp::now().as_second().saturating_sub(self.sent) < STARTS_WITHIN
+    }
+
+    /// No run of it ever began, and none will count any more.
+    pub fn never_started(&self) -> bool {
+        self.run.is_empty() && !self.starting()
+    }
+
+    /// Whether it still counts: it starts, or its run goes on.
+    pub fn goes(&self, computer: &Computer) -> Result<bool> {
+        Ok(self.ended.is_none() && (self.starting() || self.running(computer)?.is_some()))
+    }
+
+    /// Its one line in the report: its task, why it was sent, and its end with the cost. A team that left no end says so.
+    pub fn line(&self, computer: &Computer) -> Result<String> {
+        let end = match &self.ended {
+            Some(end) => end.as_str(),
+            None if self.goes(computer)? => "it goes on",
+            None if self.run.is_empty() => "it never started: `pulsar logs` says why",
+            None => "it stopped with no report: `pulsar logs` says why",
+        };
+        Ok(format!("team {} for #{}: {} (done when: {}). {end}", self.id, self.task, self.why, self.done))
+    }
+}
+
+/// What the runner keeps of the acts of supervisors. It outlasts each time: a team goes on when its supervisor ends.
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub struct Sent {
+    #[serde(default)]
+    pub teams: Vec<Team>,
+    /// Each start of a squad that was done, so that none is done twice.
+    #[serde(default)]
+    pub started: Vec<String>,
+}
+
+impl Sent {
+    pub fn of(computer: &Computer, repo: &str) -> Result<Sent> {
+        let file = path(computer, repo, "teams.json");
+        let Some(text) = files::text(&file)? else { return Ok(Sent::default()) };
+        serde_json::from_str(&text).map_err(|error| Fault::at(&file, format!("is damaged: {error}")))
+    }
+
+    /// Read, change and write it, while no other process does.
+    pub fn change<T>(computer: &Computer, repo: &str, with: impl FnOnce(&mut Sent) -> Result<T>) -> Result<T> {
+        let _alone = files::lock(computer, &format!("supervisor-teams-{repo}.lock"), true)?;
+        let mut sent = Sent::of(computer, repo)?;
+        let out = with(&mut sent)?;
+        sent.keep(computer, repo)?;
+        Ok(out)
+    }
+
+    /// Write it now. Only what [`Sent::change`] gave may call this: it holds the lock.
+    pub fn keep(&mut self, computer: &Computer, repo: &str) -> Result<()> {
+        let sent = self;
+        let over = sent.teams.len().saturating_sub(KEPT_TEAMS);
+        sent.teams.drain(..over);
+        let over = sent.started.len().saturating_sub(KEPT_TEAMS);
+        sent.started.drain(..over);
+        let text = serde_json::to_string(sent).map_err(|error| Fault::new(format!("the teams of the supervisor: {error}")))?;
+        files::write_whole(&path(computer, repo, "teams.json"), &format!("{text}\n"))
+    }
+
+    pub fn team(&mut self, id: u64) -> Option<&mut Team> {
+        self.teams.iter_mut().find(|team| team.id == id)
     }
 }
 

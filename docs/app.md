@@ -158,7 +158,7 @@ A command for you is in the app, or stays in the terminal.
 | `pulsar board` | The place [Board](#board). |
 | `pulsar handover` | The place [Board](#board): "Hand over" at a task that a squad holds. |
 | `pulsar supervisor` | Repositories: the switch "Supervisor" of a repository starts it for 4, 8, 12 or 24 hours, and ends it. |
-| `pulsar supervise` | A supervisor session uses it. A person does not. |
+| `pulsar supervise` | A supervisor session uses it. A person does not. Its teams stop as each run does. |
 | `pulsar runs` | Terminal only: GitHub shows the same in your browser. |
 | `pulsar record` | Terminal only: for an agent session. |
 | `pulsar unblock` | Terminal only: pulsar runs it by itself. |

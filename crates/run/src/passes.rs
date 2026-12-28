@@ -351,6 +351,8 @@ fn between(computer: &Computer, routine: &Routine, run: u32, of: u32, since: &st
 pub(crate) enum Over {
     Paused,
     Stopped,
+    /// The supervisor that sent this team called it back.
+    CalledBack,
     /// Its deadline came.
     Late,
     /// Less than [`LEAST`] is left until its deadline.
@@ -360,12 +362,20 @@ pub(crate) enum Over {
     Budget(String),
 }
 
+impl Over {
+    /// Who ends a run that takes a planned end.
+    pub(crate) fn stopped(computer: &Computer, id: &str) -> Over {
+        if runs::called_back(computer, id) { Over::CalledBack } else { Over::Stopped }
+    }
+}
+
 /// As the record of the run says it.
 impl fmt::Display for Over {
     fn fmt(&self, to: &mut fmt::Formatter) -> fmt::Result {
         match self {
             Over::Paused => to.write_str("the repository is paused"),
             Over::Stopped => to.write_str("stopped by the person"),
+            Over::CalledBack => to.write_str("the supervisor called it back"),
             Over::Late => to.write_str("its time is over"),
             Over::Short => write!(to, "less than {} minutes of its time are left, so no session starts", LEAST.as_mins()),
             Over::Limited(until) => write!(to, "the usage limit of its account holds until {}", limit::words(*until)),
@@ -675,7 +685,7 @@ impl Pass<'_> {
             return Ok(Some(Over::Late));
         }
         if stop::ends(self.computer, self.routine.id(), border)? {
-            return Ok(Some(Over::Stopped));
+            return Ok(Some(Over::stopped(self.computer, self.routine.id())));
         }
         let ledger = Ledger::of(self.computer, self.routine.repo());
         let family = copies::family(self.computer, self.routine.id());

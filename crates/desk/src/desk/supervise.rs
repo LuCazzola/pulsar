@@ -1,6 +1,7 @@
-//! The acts of a supervisor: `look`, `wait`, `advise`, `reply`, `note`, `report` and `file`. The runner takes these from it
-//! and nothing else, so a request that is new to pulsar is refused by itself. Its token writes nothing on GitHub: what
-//! `advise` posts and what `file` opens, the runner writes with its own hands, after its checks.
+//! The acts of a supervisor: `look`, `wait`, `advise`, `reply`, `note`, `report` and `file`, and `send`, `call-back` and
+//! `start`, which the runner does through [`Teams`]. The runner takes these from it and nothing else, so a request that is
+//! new to pulsar is refused by itself. Its token writes nothing on GitHub: what `advise` posts and what `file` opens, the
+//! runner writes with its own hands, after its checks.
 use std::collections::BTreeMap;
 
 use base::supervisor::{self, ADVICE, Advice, PART, REPLY, Report, Said, Watch};
@@ -21,6 +22,45 @@ use super::{Desk, no};
 use crate::project::Now;
 use crate::request::Request;
 
+/// What a supervisor asks for: a team for one task.
+pub struct Order {
+    pub task: u64,
+    /// The squad, or empty for a team of `agents`.
+    pub squad: String,
+    pub agents: Vec<String>,
+    pub why: String,
+    pub done: String,
+    pub hours: u32,
+    /// The start of its own time.
+    pub watch: i64,
+}
+
+/// What starts and ends runs for a supervisor. It is the runner's part that runs constellations: it has the pause, the
+/// budget and the usage limit, which each of these passes. Each answer is one line for the session.
+pub trait Teams: std::marker::Send {
+    fn send(&self, order: &Order) -> Result<String>;
+    fn call_back(&self, id: u64) -> Result<String>;
+    fn start(&self, squad: &str) -> Result<String>;
+}
+
+/// The most hours of a team.
+const HOURS: u32 = 24;
+
+/// A name of a squad or an agent: no path, no option and one line.
+fn name(name: &str) -> Result<&str> {
+    let fits = |sign: char| sign.is_alphanumeric() || [' ', '-', '_'].contains(&sign);
+    if name.is_empty() || name.starts_with(['-', ' ']) || name.chars().count() > 60 || !name.chars().all(fits) {
+        return fail("a name of a squad or an agent has letters, digits, `-` and `_`, and begins with a letter or a digit");
+    }
+    Ok(name)
+}
+
+fn line(text: &str) -> Result<String> {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let fits = !text.is_empty() && text.chars().count() <= PART;
+    if fits { Ok(text) } else { fail(format!("--why and --done have 1 to {PART} signs each")) }
+}
+
 impl Desk<'_> {
     pub(super) fn supervises(&mut self, request: &Request) -> Result<String> {
         let acts = matches!(
@@ -32,6 +72,9 @@ impl Desk<'_> {
                 | Request::Note { .. }
                 | Request::Report { .. }
                 | Request::File { .. }
+                | Request::Send { .. }
+                | Request::CallBack { .. }
+                | Request::Start { .. }
         );
         if !acts {
             return fail("a supervisor session does not do this");
@@ -100,6 +143,36 @@ impl Desk<'_> {
                 shown_as_written(text)?;
                 Said::change(computer, repo, |said| said.reply(*id, text))?;
                 Ok("the person reads it on the control page".into())
+            }
+            Request::Send { task, squad, agents, why, done, hours } => {
+                guard::session::runner::decided(self.work, "supervise", 6, false).map_err(no)?;
+                match (squad.is_empty(), agents.is_empty()) {
+                    (false, true) => drop(name(squad)?),
+                    (true, false) => drop(agents.iter().map(|one| name(one)).collect::<Result<Vec<_>>>()?),
+                    _ => return fail("name a squad with `--squad`, or agents with `--team`, and not both"),
+                }
+                if !(1..=HOURS).contains(hours) {
+                    return fail(format!("--hours is 1 to {HOURS}"));
+                }
+                let order = Order {
+                    task: *task,
+                    squad: squad.clone(),
+                    agents: agents.clone(),
+                    why: line(why)?,
+                    done: line(done)?,
+                    hours: *hours,
+                    watch: watch.started,
+                };
+                self.changes(&mut watch, |teams| teams.send(&order))
+            }
+            Request::CallBack { id } => {
+                guard::session::runner::decided(self.work, "supervise", 7, false).map_err(no)?;
+                self.changes(&mut watch, |teams| teams.call_back(*id))
+            }
+            Request::Start { squad } => {
+                guard::session::runner::decided(self.work, "supervise", 8, false).map_err(no)?;
+                name(squad)?;
+                self.changes(&mut watch, |teams| teams.start(squad))
             }
             Request::Note { text } => {
                 guard::session::runner::decided(self.work, "supervise", 1, false).map_err(no)?;
@@ -204,6 +277,17 @@ impl Desk<'_> {
             questions.push(json!({"task": number, "sum": sum, "advised": advised, "question": open.question}));
         }
         Ok(questions.into())
+    }
+
+    /// An act that starts or ends a run. It counts with `file` in one count of the hour, and one too many ends the time.
+    fn changes(&mut self, watch: &mut Watch, act: impl FnOnce(&dyn Teams) -> Result<String>) -> Result<String> {
+        let (computer, repo) = (self.project.computer, self.project.routine.repo());
+        if !watch.act(Timestamp::now().as_second()) {
+            return self.too_many(watch);
+        }
+        watch.keep(computer, repo)?;
+        let Some(teams) = self.teams.as_deref() else { return fail("this runner starts no team") };
+        act(teams)
     }
 
     /// The board of the repository, and what this computer knows of its squads. No word of a stranger is in it.
