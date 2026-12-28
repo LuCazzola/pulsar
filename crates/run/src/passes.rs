@@ -384,6 +384,8 @@ pub(crate) struct Passed {
     pub unlooked: BTreeSet<String>,
     /// A session of a coding agent started.
     pub started: bool,
+    /// A planner's round ended well.
+    pub planned: bool,
     /// An agent, also a planner, found its work taken.
     pub taken: bool,
     /// Set when the run ends with this pass. The record of the pass has it.
@@ -589,6 +591,7 @@ impl Pass<'_> {
                 // Only a round that really ended has seen its news. After a failed one they wake a waiting copy again.
                 if step.text("can") == "plan" && matches!(session.how, How::Success | How::Blocked) {
                     look::planned(computer, routine.repo(), self.only.map(|only| &only.news))?;
+                    log.passed.planned = true;
                 }
                 let line = first_line(&session.summary);
                 self.tell(agent, session.how, &line);

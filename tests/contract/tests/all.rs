@@ -41,6 +41,7 @@ mod repository;
 mod runs;
 mod setup;
 mod state;
+mod stay;
 mod stops;
 mod task;
 mod teams;
