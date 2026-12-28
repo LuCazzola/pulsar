@@ -419,7 +419,6 @@ impl Run<'_> {
                 self.computer.tell(format!("pass {passes} had only failures: waiting {} min before the next", wait.as_secs() / 60));
                 let next = limit::words(Timestamp::now() + wait);
                 let why = format!("its last pass had only failures, and the next starts at {next}");
-                // The note keeps the start of that pass, so `[budget] run_usd` still counts what it spent.
                 self.say_it_waits(&routine, passes, why, &began)?;
                 if self.stopped_during(wait, &routine)? {
                     return end("stopped by the person");
