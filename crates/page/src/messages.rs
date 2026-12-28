@@ -206,12 +206,13 @@ pub fn tend(computer: &Computer, repo: &str) -> Result<()> {
             None
         })
     };
-    let (last, before) = (note(Watch::of(computer, repo)), note(Watch::before(computer, repo)));
+    let (running, (last, before)) =
+        supervisor::seen(computer, repo, || (note(Watch::of(computer, repo)), note(Watch::before(computer, repo))));
     let next = last.as_ref().map(|watch| watch.started);
     if let Some(watch) = before {
         events.push(reported(computer, repo, &here.id, &watch, next));
     }
-    if let Some(watch) = last.filter(|_| !supervisor::is_running(computer, repo)) {
+    if let Some(watch) = last.filter(|_| !running) {
         events.push(reported(computer, repo, &here.id, &watch, None));
     }
     let label = Labels::of(&clone.folder)?.name("ready-for-human");
