@@ -26,6 +26,7 @@ struct Hub {
     files: BTreeMap<u64, Vec<Value>>,
     comments: BTreeMap<u64, Vec<Value>>,
     statuses: BTreeMap<String, Vec<Value>>,
+    runs: Vec<Value>,
     /// The `node_id` of each issue or pull request that a stranger changed.
     changed: Vec<String>,
     /// A path that begins so gets no answer.
@@ -75,6 +76,7 @@ impl Hub {
             "/git/matching-refs/heads/agents/pulsar/" => {
                 json!(self.branches.iter().map(|one| json!({"ref": format!("refs/heads/{one}")})).collect::<Vec<_>>())
             }
+            "/actions/runs?per_page=100" => json!({"workflow_runs": self.runs}),
             _ if path.ends_with("/comments") => json!(self.comments.get(&number()).cloned().unwrap_or_default()),
             _ if path.starts_with("/commits/") => {
                 json!(self.statuses.get(path.split('/').nth(2).expect("a commit")).cloned().unwrap_or_default())
@@ -761,4 +763,129 @@ fn a_long_repeated_reason_is_shown_cut() {
     }
     let says = &board_of(&hub, Some(&here)).repeats[0].says;
     assert!(says.starts_with("runs failed: a word") && says.ends_with("..."), "{says}");
+}
+
+/// A run of the CI, as GitHub lists it. `from` is the repository of its branch, and 10 is this one. The later `id` is newer.
+fn ci(id: u64, branch: &str, sha: &str, event: &str, conclusion: Option<&str>) -> Value {
+    json!({"id": id, "event": event, "status": if conclusion.is_some() { "completed" } else { "in_progress" },
+           "conclusion": conclusion, "path": ".github/workflows/ci.yml@main", "head_branch": branch, "head_sha": sha,
+           "created_at": format!("2026-12-28T10:00:{id:02}Z"), "actor": user(APP), "repository": {"id": 10},
+           "head_repository": {"id": 10}})
+}
+
+const TARGET: &str = "agents/pulsar/main";
+
+/// One open change of the agents, #10, whose head is `a`, and what the checks then say of the target and of it.
+fn checked(runs: Vec<Value>) -> Vec<(String, String, Vec<String>)> {
+    let hub = Hub { pulls: vec![work(10, "builder", 3), pull(11, "acme", "fix", 10, "a fix")], runs, ..Hub::default() };
+    states(&hub)
+}
+
+fn states(hub: &Hub) -> Vec<(String, String, Vec<String>)> {
+    let policy = hub.policy();
+    let mut board = read(hub, &policy, &Labels::noted(&BTreeMap::new()), &BTreeMap::new(), None, now()).expect("a board");
+    board.read_checks(hub, &policy, &[TARGET.into()]);
+    let json = serde_json::to_value(&board).expect("json");
+    let text = |one: &Value| one.as_str().expect("a text").to_string();
+    let failed = |one: &Value| one["failed"].as_array().expect("a list").iter().map(text).collect();
+    json["checks"].as_array().expect("checks").iter().map(|one| (text(&one["on"]), text(&one["state"]), failed(one))).collect()
+}
+
+fn state(on: &str, state: &str, failed: &[&str]) -> (String, String, Vec<String>) {
+    (on.into(), state.into(), failed.iter().map(ToString::to_string).collect())
+}
+
+#[test]
+fn the_red_checks_name_the_target_and_each_red_change_of_the_agents() {
+    let found = checked(vec![
+        ci(2, TARGET, "t", "push", Some("failure")),
+        ci(1, "agents/pulsar/builder/issue-3", "a", "pull_request", Some("timed_out")),
+    ]);
+    assert_eq!(found, [state(TARGET, "red", &["ci.yml"]), state("#10", "red", &["ci.yml"])]);
+}
+
+#[test]
+fn the_newest_finished_run_of_a_workflow_counts() {
+    let mended = checked(vec![ci(2, TARGET, "u", "push", Some("success")), ci(1, TARGET, "t", "push", Some("failure"))]);
+    assert_eq!(mended[0], state(TARGET, "green", &[]));
+    let still = checked(vec![
+        ci(3, TARGET, "v", "push", None),
+        ci(2, TARGET, "u", "push", Some("cancelled")),
+        ci(1, TARGET, "t", "push", Some("failure")),
+    ]);
+    assert_eq!(still[0], state(TARGET, "red", &["ci.yml"]));
+    let mut other = ci(2, TARGET, "t", "push", Some("success"));
+    other["path"] = ".github/workflows/lint.yml".into();
+    assert_eq!(checked(vec![other, ci(1, TARGET, "t", "push", Some("failure"))])[0], state(TARGET, "red", &["ci.yml"]));
+}
+
+#[test]
+fn a_run_of_one_event_that_passed_hides_no_failure_of_another() {
+    // The two events test different code: the branch, and its merge into the base.
+    for (newer, older) in [("pull_request", "push"), ("push", "pull_request")] {
+        let found = checked(vec![
+            ci(4, TARGET, "t", newer, Some("success")),
+            ci(3, TARGET, "t", older, Some("failure")),
+            ci(2, "agents/pulsar/builder/issue-3", "a", newer, Some("success")),
+            ci(1, "agents/pulsar/builder/issue-3", "a", older, Some("failure")),
+        ]);
+        assert_eq!(found, [state(TARGET, "red", &["ci.yml"]), state("#10", "red", &["ci.yml"])], "{older}");
+    }
+    // A file that failed for both events is named once.
+    let both = checked(vec![ci(2, TARGET, "t", "push", Some("failure")), ci(1, TARGET, "t", "pull_request", Some("failure"))]);
+    assert_eq!(both[0], state(TARGET, "red", &["ci.yml"]));
+}
+
+#[test]
+fn a_branch_or_a_change_with_no_finished_run_is_not_known_and_never_green() {
+    let unknown = [state(TARGET, "not known", &[]), state("#10", "not known", &[])];
+    assert_eq!(checked(Vec::new()), unknown);
+    let nothing = |conclusion| vec![ci(2, TARGET, "t", "push", conclusion), ci(1, "x", "a", "push", conclusion)];
+    for conclusion in [None, Some("skipped"), Some("cancelled")] {
+        assert_eq!(checked(nothing(conclusion)), unknown, "{conclusion:?}");
+    }
+    // A workflow that was skipped says nothing, and one that still runs on the head of a change keeps it from being green.
+    let mut skipped = ci(2, "x", "a", "pull_request", Some("skipped"));
+    skipped["path"] = ".github/workflows/owner.yml".into();
+    assert_eq!(checked(vec![skipped.clone(), ci(1, "x", "a", "push", Some("success"))])[1], state("#10", "green", &[]));
+    skipped["conclusion"] = Value::Null;
+    assert_eq!(checked(vec![skipped, ci(1, "x", "a", "push", Some("success"))])[1], state("#10", "not known", &[]));
+}
+
+#[test]
+fn a_run_of_a_fork_of_a_stranger_or_of_a_comment_makes_nothing_red_and_nothing_green() {
+    for conclusion in ["failure", "success"] {
+        let mut fork = ci(3, TARGET, "a", "push", Some(conclusion));
+        fork["head_repository"] = json!({"id": 77});
+        let mut stranger = ci(2, TARGET, "a", "pull_request", Some(conclusion));
+        stranger["actor"] = user("mallory");
+        let comment = ci(1, TARGET, "a", "issue_comment", Some(conclusion));
+        let found = checked(vec![fork, stranger, comment]);
+        assert_eq!(found, [state(TARGET, "not known", &[]), state("#10", "not known", &[])], "{conclusion}");
+    }
+}
+
+#[test]
+fn the_checks_cost_one_call_however_many_changes_are_open() {
+    for changes in [0, 1, 30] {
+        let hub = Hub { pulls: (101..101 + changes).map(|number| work(number, "builder", number - 100)).collect(), ..Hub::default() };
+        let policy = hub.policy();
+        let mut board = read(&hub, &policy, &Labels::noted(&BTreeMap::new()), &BTreeMap::new(), None, now()).expect("a board");
+        let before = hub.asked.get();
+        board.read_checks(&hub, &policy, &[TARGET.into(), "agents/pulsar/night".into()]);
+        assert_eq!(hub.asked.get(), before + 1, "{changes}");
+    }
+}
+
+#[test]
+fn the_board_has_the_checks_only_where_they_were_read_and_says_when_github_gave_none() {
+    let mut hub = whole();
+    assert!(!hub.text().contains("Checks on GitHub"), "a session is told no more");
+    hub.silent = Some("/actions/runs");
+    let policy = hub.policy();
+    let mut board = read(&hub, &policy, &Labels::noted(&BTreeMap::new()), &BTreeMap::new(), None, now()).expect("a board");
+    board.read_checks(&hub, &policy, &[TARGET.into()]);
+    let text = board.lines().join("\n");
+    assert!(text.contains("GitHub did not answer: the checks on GitHub are not known."), "{text}");
+    assert!(text.contains("Checks on GitHub\n  agents/pulsar/main: not known\n  #10: not known"), "{text}");
 }

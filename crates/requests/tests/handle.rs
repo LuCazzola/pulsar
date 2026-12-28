@@ -1267,6 +1267,7 @@ fn each_kind() -> Vec<Value> {
         ("write-to-watch", json!({"text": "How is it going?"})),
         ("advice-back", json!({"number": 9, "head": "a".repeat(40)})),
         ("messages", json!({"on": true, "quiet": "22:00-07:00"})),
+        ("supervisor-off", json!({"started": since})),
         ("line-back", json!({"line": "t9"})),
     ]
     .into_iter()

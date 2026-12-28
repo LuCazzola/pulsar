@@ -28,6 +28,7 @@ pub mod asking;
 pub mod blocks;
 pub mod board;
 pub mod branches;
+pub mod checks;
 pub mod chores;
 pub mod collection;
 pub mod data;

@@ -26,6 +26,16 @@ describe('the example page', () => {
     assert.ok((await open(kind)).states.length);
   });
 
+  it('switches the supervisor off', async () => {
+    const {page, place} = await open('');
+    const on = async () => read((await page.read(place)).raw).supervisor;
+    const {started} = await on();
+    assert.equal((await on()).on, true);
+    await page.send(place, 'one', await page.seal(place, {id: 'one', do: 'supervisor-off', started}));
+    await new Promise(done => setTimeout(done, 1000));
+    assert.equal((await on()).on, false);
+  });
+
   it('closes a news of the trouble kind', async () => {
     const {page, place} = await open('trouble');
     const news = async () => (await page.read(place)).raw.troubles.map(x => x.news);

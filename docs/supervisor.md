@@ -1,6 +1,6 @@
 # The supervisor: what it may do, and what stops it
 
-**Only a part of it is built:** the switches `pulsar supervisor on` and `off`, the gate, and the acts `look`, `wait`, `advise`, `reply`, `note`, `report`, `file`, `send`, `call-back` and `start`. All other acts and both pages' switches are the plan for milestone 15. A case name here is the name of a test that is there for the built part, and of a later one for the rest.
+**Only a part of it is built:** the switches `pulsar supervisor on` and `off`, the gate, and the acts `look`, `wait`, `advise`, `reply`, `note`, `report`, `file`, `send`, `call-back` and `start`. The [local app](app.md#repositories) has the switch too. The [control page](control-page.md#the-supervisor) shows it, takes your messages to it, and can only end it. All other acts are the plan for milestone 15. A case name here is the name of a test that is there for the built part, and of a later one for the rest.
 
 **Where the built part differs from the plan:**
 
@@ -10,7 +10,7 @@
 - `wait` takes no field. The runner keeps what the supervisor saw last.
 - `report` has three parts of one line each. It goes to `pulsar status`, to the page's runs and, when the time is over, to the phone.
 - When a time is over, the runner sends one message, if `pulsar set messages on` holds. It has the three parts, the hours that it was on, the cost and the cost for each hour. A time with no report has one line that says why. Sessions that told no cost are named. The cases are in `tests/contract/found/messages.rs`.
-- `look` names the last run of each squad, and not the log of a failed one.
+- `look` names the last run of each squad, why its last two runs failed where the reason is the same, and until when a usage limit holds. It names the red checks on GitHub and gives no log. The reasons are words of sessions: material and no order. No other session is told them. The cases are `a_look_names_the_squad_that_fails_again_and_the_red_target` and those after it.
 - `send` takes one task, or one goal with `--goal <number>`. A task that another squad began goes to a squad of yours, not to a team of agents. A team for a goal takes over no task: it takes what is free in the goal.
 - `start` starts a squad again after its budget, a usage limit, a pause or a start that was held back. After each other end it is refused.
 - `start` reads why a squad stopped from the lines that the runner wrote, and never from a session's report.

@@ -19,5 +19,6 @@
   "run-once": ["constellation"],
   "set": ["agent", "constellation", "key", "value"],
   "stop": ["constellation"],
+  "supervisor-off": ["started"],
   "team": ["agents", "task", "until"]
 }

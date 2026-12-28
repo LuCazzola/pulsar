@@ -12,6 +12,7 @@ const LEFT = [
   'the list of what the squads were told reads at 320 and at 1440 pixels, by day and by night',
   'the sentence on the first goal reads at 320 pixels, by day and by night',
   'what a question is about reads at 320 and at 1440 pixels, by day and by night',
+  'the row of a supervisor that is on reads at 320 and at 1440 pixels, by day and by night',
   'the advice of the supervisor and what is written to it read at 320 and 1440 pixels, by day and by night, with the keyboard alone',
   'a goal with long branch names reads at 320 pixels, in the list and on its page with the form open',
   'an address that other pages can share keeps nothing, and a frame gets no sign-in',
@@ -21,6 +22,7 @@ const LEFT = [
   'text and buttons have a contrast of 4.5 to 1, by day and by night, and switches and More work with the keyboard',
   'the forms of restless and of a team read at 320 and at 1440 pixels, by day and by night, and start with the keyboard alone',
   'the Enter key opens a list on the work view, which has its rows then',
+  'a press waits until its button stands still, and names a button that never does',
 ];
 
 const folder = mkdtempSync(join(tmpdir(), 'pulsar-quick-'));

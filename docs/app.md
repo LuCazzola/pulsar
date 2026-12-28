@@ -14,7 +14,13 @@ The CI checks the keyboard of each screen in a Chrome, with a stand-in for the p
 
 ## Needs you
 
-The first screen shows what needs you now, in all linked repositories. All that is wrong with one repository is one row, and a question of an agent is a row of its own. Below it stand the news, which you close, and what works. A repair that pulsar can do alone is a button. What GitHub said last is there at once, and new answers follow. The look for repairs only asks: it syncs nothing and tries no right of a token. When the app has stopped, each screen says to open it again. Places says it at the next act there.
+The first screen shows what needs you now, in all linked repositories. All that is wrong with one repository is one row, and a question of an agent is a row of its own.
+
+- **A squad that stopped** has "What happened". It shows the last 5 runs of the squad: when, how each ended, and its whole summary. "Back" brings you to the rows.
+- **A command that a row names** has a button to its screen, when the app can do it: [each command](#each-command). The button only opens the screen.
+- **A command of the terminal** can stand under "In a terminal:", with "Copy". Only these do: `pulsar place login`, `pulsar page --code` and `pulsar sync`. A note of pulsar can quote a title that an agent wrote, so each other command stays in its sentence. The summary of a run and the title of a question give no "Copy" at all.
+
+ Below it stand the news, which you close, and what works. A repair that pulsar can do alone is a button. What GitHub said last is there at once, and new answers follow. The look for repairs only asks: it syncs nothing and tries no right of a token. When the app has stopped, each screen says to open it again. Places says it at the next act there.
 
 ## Squads
 
@@ -22,12 +28,15 @@ The squads of a repository are the page of [the phone](control-page.md), with th
 
 ## Board
 
-The screen Board shows what `pulsar board` shows, for one repository at a time: the two read it with the same function. Choose the repository at the top.
+The screen Board shows what `pulsar board` shows, for one repository at a time: the two read it with the same function. One part is missing on the screen: [the checks on GitHub](design.md), which `pulsar board` also shows. Choose the repository at the top.
 
 - **The order** is: who struggles, with the cause and whether more hands help. Then come what repeats, the questions for you, each goal with its tasks and who holds them, who works on what, what waits, the changes that share files, and the open changes. Each task, change and question leads to GitHub.
-- **When it is from.** The screen says its time. It asks GitHub when you open it, when you choose a repository, after a handover and when you press "Look again". It never asks by itself. GitHub can be slow: the rest of the app answers meanwhile.
+- **When it is from.** The screen says its time. It asks GitHub when you open it, when you choose a repository, after a handover or an order and when you press "Look again". It never asks by itself. GitHub can be slow: the rest of the app answers meanwhile.
 - **What GitHub did not give** stands first, under "Not complete". An empty part then says "Not known", never "none".
 - **Hand over.** A task that a squad holds has this button, as `pulsar handover`. Choose another squad of this computer that can build, and give a reason in one line. The screen says what moves before your yes. After it, you see the lines of the command. A refusal, such as "a session works on it", stands there in the same words, and nothing has moved.
+- **Tell the squad.** Each open task has this button, as `pulsar tell`. The squad that holds the task comes first. A count shows the signs that are left of 500. A new session of the squad hears the text at its start, and one that runs with its next request. A text that still holds is not told twice.
+- **Goes first.** Each open task has this button, as `pulsar order`. Pick the task that waits, and read the sentence with both titles before your yes. Where two open changes share files, one button gives the order that the board names. It is there when the branch of each change names an open task.
+- **A refusal** of an act, such as a circle or a task that a session works on, stands there in the words of the command. Nothing has changed then. The phone page has neither act.
 - **A title** that somebody who is not trusted changed is left out, as in the command. The phone page has no handover.
 
 The CI shows the screen in a Chrome, with a stand-in for the program. It checks the widths of 320, 768 and 1440 pixels, by day and by night, and the keyboard. Not tried for real: no person has looked at the screen, and no task on GitHub was handed over from the app.
@@ -87,6 +96,8 @@ The file is in your home folder itself, because a browser in a snap reads no hid
 - **Changed settings**, as `pulsar accept`. The button shows when a sync found settings or a new default branch that wait for your yes. So it can show some time after the merge. Open each change, then say yes. When something was merged since you looked, nothing is accepted and you look again.
 - **Take it off this computer**, under "More", as `pulsar setup remove`. You see what goes and what stays before the yes.
 
+Each repository has a switch **Supervisor**. It asks how long: 4, 8, 12 or 24 hours. It then starts what `pulsar supervisor on --hours <n>` starts, as a program of its own: it goes on after the app has stopped. The card says until when it is on. When it cannot start, the card says why, such as that another computer has it. Tap the switch again to end it, as `pulsar supervisor off` does. The session then has up to 2 minutes to end. Until then the card says so, and no new time starts. Only you at this computer can switch it on. See [the supervisor](supervisor.md).
+
 ### Which projects a link offers
 
 - **On this computer.** The git projects in your home folder that have a GitHub remote and are not linked, each with its folder. Two folders of one repository both show. The search looks 6 folders deep, for 5 seconds at most, and says when it stopped at a limit. It follows no link, and leaves out hidden folders, pulsar's own, and what lies inside a project that it found. It starts no program that the settings of a project name. On 11,010 folders it took 0.2 seconds, on a computer with 20 processors and the folders in memory.
@@ -126,16 +137,16 @@ A command for you is in the app, or stays in the terminal.
 | `pulsar run` | In the app: the place Squads. |
 | `pulsar restless` | In the app: the place Squads. Under "Restless", also one task alone and a squad that stays. "Put a team together" is below the squads. |
 | `pulsar review` | Terminal only: you start it to check one pull request. |
-| `pulsar open` | It opens the app. |
+| `pulsar open` | It opens the app. Needs you is its first screen. |
 | `pulsar list` | In the app: the place Squads. |
-| `pulsar logs` | Terminal only: the report under Squads says what each run did. |
+| `pulsar logs` | In the app: the place Needs you, under "What happened" at a squad that stopped. The report under Squads says what each run did. |
 | `pulsar status` | In the app: the place Needs you. The settings in use stay in the terminal: they are for a person who changes the files that they name. |
 | `pulsar pause` | In the app: the places Squads and Repositories. |
 | `pulsar resume` | In the app: the places Squads and Repositories. They do not end the wait for a usage limit: the place Accounts does. |
 | `pulsar stop` | In the app: the place Squads. |
-| `pulsar order` | Terminal only, so far: which of two tasks goes first. The page lists each order under "Work", and takes one back. |
-| `pulsar tell` | Terminal only, so far: a line to a squad about a task. |
-| `pulsar told` | Terminal only in the app, so far. The page lists these lines under "Work", and takes one back. |
+| `pulsar order` | In the app: Board, "Goes first", and the order of two changes that share files. Under "Work" in Squads, "Take it back". |
+| `pulsar tell` | In the app: Board, "Tell the squad". |
+| `pulsar told` | In the app: Squads, the list under "Work", with "Take it back". |
 | `pulsar set` | In the app: the place Squads. |
 | `pulsar accept` | Repositories: open each change, then say yes. |
 | `pulsar account` | The place Accounts. A folder that pulsar does not find stays in the terminal. |
@@ -161,8 +172,8 @@ A command for you is in the app, or stays in the terminal.
 | `pulsar pulls` | Terminal only: GitHub shows the same in your browser. |
 | `pulsar board` | The place [Board](#board). |
 | `pulsar handover` | The place [Board](#board): "Hand over" at a task that a squad holds. |
-| `pulsar supervisor` | Terminal only, for now: the app gets the switch with the list of the acts. |
-| `pulsar supervise` | A supervisor session uses it. A person does not. Its teams stop as each run does. |
+| `pulsar supervisor` | Repositories: the switch "Supervisor" of a repository starts it for 4, 8, 12 or 24 hours, and ends it. |
+| `pulsar supervise` | Terminal only: a supervisor session uses it, and a person does not. Its teams stop as each run does. |
 | `pulsar runs` | Terminal only: GitHub shows the same in your browser. |
 | `pulsar record` | Terminal only: for an agent session. |
 | `pulsar unblock` | Terminal only: pulsar runs it by itself. |

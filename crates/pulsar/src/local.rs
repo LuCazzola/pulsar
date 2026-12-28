@@ -1,27 +1,29 @@
 //! `pulsar open`: the local app in the browser of this computer, and what of pulsar the app reaches.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::process::{Command as Process, Stdio};
 use std::sync::{Arc, Mutex, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
 
 use base::computer::{Hear, in_session_of_an_agent, variable};
-use base::text::plain_line;
+use base::text::{one_spaced, plain_line};
 use base::version::Version;
-use base::{Computer, Result, claude_code, fail, install, release, routines};
+use base::{Computer, Result, claude_code, fail, install, release, routines, runs, told};
 use github::download;
 use page::medium::FileName;
-use page::overview::{self, Ask};
+use page::overview::{self, Ask, Kind};
 use page::store::Store;
 use serde_json::{Value, json};
 use setup::doctor::{self, Act, Found, Line, Repair};
 
 use crate::on_github::{board_of, handover};
 use crate::repositories::Repositories;
-use crate::{phones, terminal};
+use crate::{phones, tell, terminal};
 
 /// The words with which this program serves the app in the background.
 const SERVE: [&str; 2] = ["open", "--serve"];
+/// How many runs of a squad the app shows, as `pulsar logs` does.
+const RUNS: usize = 5;
 /// How long the start screen waits for GitHub when it asks for fresh answers.
 const GITHUB: Duration = Duration::from_secs(20);
 /// How long what a look for repairs found holds. Each look asks GitHub many things.
@@ -54,7 +56,7 @@ pub fn serve(computer: &Computer) -> Result<()> {
         repairs: Mutex::default(),
         looked: Mutex::default(),
         update: Mutex::default(),
-        moving: Mutex::default(),
+        acting: Mutex::default(),
         repositories: Repositories::new(),
     };
     app::serve(computer, &here, env!("CARGO_PKG_VERSION"), shorter.map_or(app::IDLE, |time| time.min(app::IDLE)))
@@ -71,8 +73,8 @@ struct Here<'a> {
     looked: Mutex<Option<Instant>>,
     /// What the last look for an update found.
     update: Mutex<Option<install::Look>>,
-    /// Held while a task moves to another squad.
-    moving: Mutex<()>,
+    /// Held while the app hands a task over, tells a squad or gives an order: two presses do one act.
+    acting: Mutex<()>,
     repositories: Repositories,
 }
 
@@ -90,6 +92,10 @@ impl Here<'_> {
     /// The clone of a linked repository that pulsar keeps here.
     fn checkout(&self, repo: &str) -> PathBuf {
         self.computer.state.join("repos").join(repo).join("base")
+    }
+
+    fn acting(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.acting.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn update(&self) -> std::sync::MutexGuard<'_, Option<install::Look>> {
@@ -177,11 +183,26 @@ impl app::Pulsar for Here<'_> {
             overview::kept(self.computer)
         };
         let since = |time: Option<jiff::Timestamp>| time.map(|time| time.to_string());
-        let needs = all.needs.iter().map(|one| json!({"repo": one.repo, "text": one.text, "since": since(one.since), "next": one.next}));
-        let news = all.news.iter().map(|one| json!({"repo": one.repo, "text": one.text, "news": one.note.0, "since": one.note.1}));
+        let needs = all.needs.iter().map(|one| {
+            // A summary and a title are text that an agent can write, so no command of theirs is copied.
+            let own = one.squad.is_none() && one.kind != Kind::Question;
+            let unquoted: Vec<String> = one.squad.iter().flat_map(|_| app::mentioned(&one.text)).collect();
+            let commands = app::quoted(&one.text).chain(unquoted.iter().map(String::as_str)).chain([one.next.as_str()]);
+            let steps = app::steps(commands, own);
+            let squad = one.squad.as_ref().map(|squad| json!({"id": squad.id, "name": squad.name}));
+            json!({"repo": one.repo, "text": one.text, "since": since(one.since), "next": one.next, "squad": squad,
+                   "screens": steps.screens, "commands": steps.commands})
+        });
+        let news = all.news.iter().map(|one| {
+            let steps = app::steps(app::quoted(&one.text), true);
+            json!({"repo": one.repo, "text": one.text, "news": one.note.0, "since": one.note.1,
+                   "screens": steps.screens, "commands": steps.commands})
+        });
         let repos = all.repos.iter().map(|one| {
+            let steps = app::steps(one.faults.iter().flat_map(|fault| app::quoted(fault)), true);
             json!({"name": one.name, "on": one.on, "constellations": one.constellations, "at_work": one.at_work,
-                   "paused": one.paused, "waits_until": since(one.waits_until), "faults": one.faults})
+                   "paused": one.paused, "waits_until": since(one.waits_until), "faults": one.faults,
+                   "screens": steps.screens, "commands": steps.commands})
         });
         let repairs: Vec<Value> = self
             .found()
@@ -240,8 +261,10 @@ impl app::Pulsar for Here<'_> {
             return fail("the board of this computer is the owner's; an agent's session does not read it");
         }
         let board = board_of(self.computer, &self.checkout(repo), Some(repo), None)?;
-        // The squads with a builder, which is where a task can go.
-        let builders: Vec<Value> = routines::of(self.computer, repo)
+        // Each squad can be told something. A task can go only to one with a builder.
+        let routines = routines::of(self.computer, repo);
+        let squads: BTreeSet<&str> = routines.iter().filter_map(|routine| routine.constellation()).collect();
+        let builders: Vec<Value> = routines
             .iter()
             .filter_map(|routine| {
                 let members = routines::members(self.computer, routine).ok()?;
@@ -254,6 +277,8 @@ impl app::Pulsar for Here<'_> {
             "struggling": board.struggles.iter().map(|one| one.line().trim().to_string()).collect::<Vec<_>>(),
             "repeating": board.repeats.iter().map(|one| one.line().trim().to_string()).collect::<Vec<_>>(),
             "builders": builders,
+            "squads": squads,
+            "most": told::MOST,
             "board": board,
         }))
     }
@@ -263,8 +288,55 @@ impl app::Pulsar for Here<'_> {
             return fail("give the reason in one line");
         }
         // One at a time: a second press waits, and then finds that the task has moved.
-        let _one = self.moving.lock().unwrap_or_else(PoisonError::into_inner);
+        let _one = self.acting();
         handover(self.computer, repo, task, squad, why.trim())
+    }
+
+    fn tell(&self, repo: &str, task: u64, squad: &str, text: &str) -> Result<Vec<String>> {
+        if in_session_of_an_agent() {
+            return fail("what a squad is told is the owner's to say; an agent's session tells none");
+        }
+        let _one = self.acting();
+        // The same text that holds still is not told twice.
+        let line = plain_line(&one_spaced(text));
+        let held = told::holding(self.computer, repo)?.into_iter().find(|one| one.task == task && one.squad == squad && one.text == line);
+        let id = match held {
+            Some(one) => one.id,
+            None => tell::note(self.computer, repo, squad, task, text)?,
+        };
+        Ok(vec![format!(
+            "{id}: {squad} hears it about #{task}. A new session has it at once, and a session that runs gets it with its next \
+             request. \"Take it back\" in Squads, under \"Work\", takes it back"
+        )])
+    }
+
+    fn order(&self, repo: &str, task: u64, first: u64) -> Result<Vec<String>> {
+        if in_session_of_an_agent() {
+            return fail("which task goes first is the owner's to say; an agent's session orders none");
+        }
+        let _one = self.acting();
+        page::order(self.computer, repo, task, first, false).map(|line| vec![line])
+    }
+
+    fn runs(&self, repo: &str, squad: &str) -> Option<Value> {
+        // Only the id of a squad of this repository reaches a file.
+        let routine = routines::of(self.computer, repo).into_iter().find(|routine| routine.id() == squad)?;
+        let all = runs::of(self.computer, routine.id());
+        let shown = all.iter().rev().take(RUNS).map(|folder| {
+            let started = || {
+                let name = folder.file_name().unwrap_or_default().to_string_lossy();
+                runs::start_of(&name).map(|then| runs::time(&then))
+            };
+            match runs::record(folder) {
+                Ok(Some(run)) => {
+                    let summary: Vec<String> = run.text("summary").split('\n').map(plain_line).collect();
+                    json!({"started": run.text("started"), "outcome": plain_line(run.text("outcome")), "summary": summary.join("\n")})
+                }
+                Ok(None) => json!({"started": started(), "outcome": "running or interrupted", "summary": ""}),
+                Err(fault) => json!({"started": started(), "outcome": "cannot be read", "summary": plain_line(fault.first_line())}),
+            }
+        });
+        Some(json!({"runs": shown.collect::<Vec<_>>()}))
     }
 
     fn state(&self, repo: &str) -> Result<Value> {

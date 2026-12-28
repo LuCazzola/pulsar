@@ -76,7 +76,7 @@ function project() {
     standing: [{id: 't2', kind: 'tell', by: '', when: ago(90), squad: 'dream-team', task: 27, text: 'Keep the old colours of the water.', heard: true, merged: [{number: 30, url: at + 'pull/30'}], end: null},
       {id: 'o34-32', kind: 'order', by: 'you', when: ago(400), squad: '', task: 34, text: '#34 waits for #32', heard: false, merged: [], end: null},
       {id: 't1', kind: 'tell', by: '', when: ago(3000), squad: 'code-gardeners', task: 29, text: 'Leave the harbour names alone.', heard: true, merged: [], end: {when: ago(1400), how: 'back'}}],
-    messages: {on: false, quiet: ''}, talks: [], results: [{id: 'other', ok: true, text: 'Resumed.', when: ago(190), do: 'resume', by: 'example'}],
+    messages: {on: false, quiet: ''}, supervisor: {on: true, started: ago(60).replace(/\.\d+/, ''), until: new Date(Date.now() + 7 * 36e5).toISOString()}, talks: [], results: [{id: 'other', ok: true, text: 'Resumed.', when: ago(190), do: 'resume', by: 'example'}],
   };
 }
 
@@ -119,6 +119,7 @@ function apply(s, b) {
     case 'milestone-way': { const w = s.milestones.find(m => m.number === b.number).way; Object.assign(w, {set_branch: b.branch, set_next: b.next, ask: b.ask, branch: b.branch || 'agents/pulsar/main', next: b.next || (b.branch ? 'agents/pulsar/main' : 'main'), ahead: 0, changes: [], fault: ''}); return 'Saved. Tasks at work keep their branch.'; }
     case 'ask-about': s.report.flatMap(r => r.items).find(i => i.id === b.item).say.push({who: 'person', text: (b.at == null ? '' : `At ${b.at.toFixed(1)} s: `) + b.text, when: ago(0)}); return 'Your question is there.';
     case 'take-back': return 'Its task is open again with your reason.';
+    case 'supervisor-off': s.supervisor = {...s.supervisor, on: false}; return 'The supervisor ends now.';
     case 'line-back': s.standing.find(x => x.id === b.line).end = {when: ago(0), how: 'back'}; return 'It is taken back.';
     case 'messages': s.messages = {on: b.on, quiet: b.quiet}; return 'Saved.';
     case 'news-close': s.troubles = s.troubles.filter(x => x.news !== b.news); return 'It is closed.';
