@@ -221,7 +221,6 @@ function supervisor(app, view, act, m) {
   m.supervisor.on && [field(app, id, 'Write to the supervisor', 2, {placeholder: 'For example: how is it going?'}),
     acts(press('Send', () => written(app.ui.text[id], v => act.write(m, v, id)), null, {'aria-label': `Send to the supervisor${many ? ` of ${m.name}` : ''}`}))]);
 }
-}
 
 // The switch for pulsar's own message to the phone, and the hours in which none comes.
 function messages(app, act, m, many) {
