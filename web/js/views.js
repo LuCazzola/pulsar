@@ -7,7 +7,7 @@ import {acts, back, bar, dim, empty, field, gh, head, link, live, menu, number, 
 import {there} from './vault.js';
 import {endless, icon, mark, moon, star, thinking, trace} from './sky.js';
 import {SOURCE, STATE_REPO, TOKENS} from './github.js';
-import {ago, ahead, arranged, behind, cap, copiesOf, cut, date, DAYS, daysLeft, dayname, doneBy, goodDate, headline, isOld, local, LONGEST_BRANCH, moment, morning, moved, named, pendingSwitch, place, plan, pull, proper, ranks, relined, runs, same, schedule, second, short, since, SOON, switchKey, timer, waitsUntil, weekly, otherCost, word} from './logic.js';
+import {ago, ahead, arranged, behind, cap, copiesOf, cut, date, DAYS, daysLeft, dayname, doneBy, goodDate, headline, isOld, local, LONGEST_BRANCH, moment, morning, moved, named, pendingSwitch, place, plan, pull, proper, ranks, relined, runs, same, schedule, second, short, since, SOON, switchKey, takable, timer, waitsUntil, weekly, otherCost, word} from './logic.js';
 
 const WEEK = 7 * 864e5;
 // Whether a computer is paused, or will be: a request that is on its way counts, and the words say that it is not there yet.
@@ -166,6 +166,34 @@ function question(app, view, act) {
 }
 
 // --- Constellations.
+const ends = ui => Date.parse(ui.until) > Date.now() && Date.parse(ui.until) <= Date.now() + WEEK;
+const until = (app, act) => h('label', null, 'Until', h('input', {type: 'datetime-local', value: app.ui.until, min: local(Date.now()), max: local(Date.now() + WEEK), onchange: e => { app.ui.until = e.target.value; act.redo(); }}));
+const taskChoices = (view, before) => takable(view.tasks).map(t => [String(t.number), `${before}#${t.number} ${cut(t.title, 60)}`]);
+// The task of the form, while it is still one that can be taken.
+const chosenTask = (view, ui) => takable(view.tasks).some(t => String(t.number) === ui.task) ? ui.task : '';
+
+// A team of single agents on one task: each one that runs, and the form that puts one together.
+function teams(app, view, act, m) {
+  const {ui} = app, open = ui.team?.at === m.at && ui.team, task = open && chosenTask(view, ui);
+  const running = view.teams.filter(t => t.at === m.at).map(t => {
+    const r = t.running, name = proper(t.id), stops = planned(r, m.paused);
+    return h('article', {class: 'mrow ed team', key: `team ${t.key}`, 'aria-label': name}, h('div', null, h('h3', null, name),
+      h('small', null, `${t.agents.map(cap).join(', ')}${r.restless_until ? `. Until ${moment(r.restless_until)}` : ''}`), job(r), stops && h('p', {class: 'when'}, live(stops))),
+    !['session', 'now'].includes(r.stops) && acts(press('Stop', () => act.stopTeam(t), 'halt', {'aria-label': `Stop ${name}`})));
+  });
+  if (!m.can || !m.crew.length || m.paused) return running;
+  if (!open) return [running, h('div', {class: 'act', key: `new team ${m.at}`}, press('Put a team together', () => { ui.team = {at: m.at, agents: []}; ui.until = morning(); ui.task = ''; act.redo(); }))];
+  const agents = m.crew.filter(a => open.agents.includes(a.id));
+  const tick = a => h('label', {class: 'tick', key: a.id}, h('input', {type: 'checkbox', checked: open.agents.includes(a.id),
+    onchange: e => { open.agents = e.target.checked ? [...open.agents, a.id] : open.agents.filter(x => x !== a.id); act.redo(); }}), cap(a.id));
+  return [running, h('div', {class: 'mrow ed', key: `new team ${m.at}`}, h('div', {class: 'pan', role: 'group', 'aria-label': 'Put a team together'}, h('b', null, 'Put a team together'),
+    m.crew.map(tick),
+    h('label', null, 'Task', select([['', 'Choose one task'], ...taskChoices(view, '')], task, v => { ui.task = v; act.redo(); })),
+    until(app, act),
+    agents.length > 0 && !agents.some(a => a.can === 'review') && h('p', {class: 'bad'}, 'This team has no reviewer: its pull request waits for the reviewer of another squad.'),
+    acts(press('Start', () => act.team(m, open.agents, Number(task)), 'hot', {'aria-label': 'Start the team', disabled: !(open.agents.length && task && ends(ui))}), press('Cancel', () => { ui.team = null; act.redo(); })),
+    h('small', null, 'The agents take turns in the order that you ticked them. It uses your plan until the task ends, or until this time.')))];
+}
 export function stars(app, view, act) {
   const able = view.computers.filter(m => m.crew.length), [what] = app.route.rest;
   if (able.length && (what === 'edit' || what === 'new')) return editing(app, view, act, what);
@@ -173,7 +201,7 @@ export function stars(app, view, act) {
   return [able.length > 0 && h('div', {class: 'hd', key: 'hd'}, head('Constellations'), press(app.ui.draft.length ? 'Edit: not saved yet' : 'Edit', () => act.go('stars/edit'))),
     lines.stray(view),
     !view.constellations.length && dim('No constellations yet. Tap “Edit” to make one.'),
-    view.computers.map(m => [view.computers.length > 1 && computer(view, act, m), view.constellations.map((c, i) => c.at === m.at && constellation(app, view, act, c, i))]),
+    view.computers.map(m => [view.computers.length > 1 && computer(view, act, m), view.constellations.map((c, i) => c.at === m.at && constellation(app, view, act, c, i)), teams(app, view, act, ahead(view, app.waiting.filter(p => p.repo === app.repo)).computers.find(x => x.at === m.at) ?? m)]),
     ahead(view, app.waiting.filter(p => p.repo === app.repo)).computers.map(m => m.messages && messages(app, act, m, view.computers.length > 1))];
 }
 
@@ -285,12 +313,20 @@ function constellation(app, view, act, c, ci) {
   const checked = top ? !top.to : is, stuck = !top && !is && c.by_hand && (paused || r?.stops === 'now');
   const why = slow(view, c, top) || slow(view, c, bottom);
   const say = c.soon ? live(c.soon) : !many && r && planned(r, paused) && live(planned(r, paused));
-  const form = () => h('div', {class: 'pan in-rl'},
-    h('label', null, 'Until', h('input', {type: 'datetime-local', value: ui.until, min: local(Date.now()), max: local(Date.now() + WEEK), onchange: e => { ui.until = e.target.value; act.redo(); }})),
-    h('label', null, 'What goes first', select([['', `Your ranking${view.milestones[0] ? `: ${view.milestones[0].short}` : ''}`], ['fast', 'Most merges: small tasks first'], ['even', 'Even progress on all milestones'], ['any', 'No order: the agents choose'],
-      ...view.milestones.map(m => [String(m.number), `First: ${m.short}`])], ui.prefer, v => { ui.prefer = v; })),
-    acts(press('Start', () => act.restless(c), 'hot', {'aria-label': 'Start restless run', disabled: !(Date.parse(ui.until) > Date.now() && Date.parse(ui.until) <= Date.now() + WEEK)}), press('Cancel', () => { ui.rest = null; act.redo(); })),
-    h('small', null, 'It uses your plan until then, for 7 days at most. The checks and the review stay the same with each choice.'));
+  // What a computer from before cannot do is not offered to it.
+  const {can} = view.computers.find(m => m.at === c.at);
+  const form = () => {
+    const task = can ? chosenTask(view, ui) : '';
+    return h('div', {class: 'pan in-rl'},
+      until(app, act),
+      can && h('label', null, 'What it works on', select([['', 'All open tasks'], ...taskChoices(view, 'One task alone: ')], task, v => { ui.task = v; act.redo(); })),
+      !task && h('label', null, 'What goes first', select([['', `Your ranking${view.milestones[0] ? `: ${view.milestones[0].short}` : ''}`], ['fast', 'Most merges: small tasks first'], ['even', 'Even progress on all milestones'], ['any', 'No order: the agents choose'],
+        ...view.milestones.map(m => [String(m.number), `First: ${m.short}`])], ui.prefer, v => { ui.prefer = v; })),
+      can && !task && h('label', {class: 'tick'}, h('input', {type: 'checkbox', checked: ui.stay, onchange: e => { ui.stay = e.target.checked; }}), 'Stay until the time is over'),
+      !can && h('small', null, 'Update Pulsar on that computer to send a squad to one task, or to let it stay.'),
+      acts(press('Start', () => act.restless(c), 'hot', {'aria-label': 'Start restless run', disabled: !ends(ui)}), press('Cancel', () => { ui.rest = null; act.redo(); })),
+      h('small', null, 'It uses your plan until then, for 7 days at most. The checks and the review stay the same with each choice.'));
+  };
   return h('article', {class: all.length ? 'map now' : checked || c.by_hand ? 'map' : 'map off', key: c.key, id: `star-${ci}`},
     h('header', null, h('div', null, h('h3', {tabindex: -1}, name), h('small', null, c.does)),
       h('span', {class: 'state', role: 'status'}, top ? turning(top) : !checked && 'Off'),
@@ -308,7 +344,7 @@ function constellation(app, view, act, c, ci) {
     // A row of its own under the rest: it changes how the whole constellation works. What it asks opens below it.
     !many && h('button', {type: 'button', class: 'rl', role: 'switch', 'aria-checked': String(rest), 'aria-busy': String(!!bottom), 'aria-label': `${name} restless`,
       disabled: !bottom && (r ? !(r.restless_until && r.undo && r.stops !== 'now') : !!c.soon || paused),
-      onclick: () => { if (bottom) act.takeBack(c, 'restless'); else if (r) (rest ? act.stopRound : act.goOnRestless)(c); else { ui.rest = rests ? null : c.key; ui.until = morning(); act.redo(); } }},
+      onclick: () => { if (bottom) act.takeBack(c, 'restless'); else if (r) (rest ? act.stopRound : act.goOnRestless)(c); else { ui.rest = rests ? null : c.key; ui.until = morning(); ui.task = ''; ui.stay = false; act.redo(); } }},
     endless(), h('span', null, 'Restless', h('small', null, bottom ? turning(bottom) : r ? during(r) : paused ? 'Resume Pulsar first' : 'Starts again each time it ends')), h('i')),
     !many && rests && form(),
     all.length > 0 && !c.soon && squads(act, name, c, all, paused));
@@ -331,7 +367,7 @@ function job(r) {
   const task = /\/(\d+)$/.exec(r.url)?.[1];
   // With no agent at work, such as in a wait for a usage limit, the sentence stands alone.
   const does = r.does && (r.agent ? r.does[0].toLowerCase() + r.does.slice(1) : r.does).replace(/[^.!?]$/, '$&.');
-  return h('p', {class: 'job'}, r.agent && [h('b', null, cap(r.agent)), ' '], does || 'is at work.', ' ', link(r.url, task && !r.does.includes(`#${task}`) ? `#${task}` : 'See it'), r.branch && h('small', {class: 'on'}, `Its work goes to ${r.branch}`));
+  return h('p', {class: 'job'}, r.agent && [h('b', null, cap(r.agent)), ' '], does || 'is at work.', ' ', link(r.url, task && !r.does.includes(`#${task}`) ? `#${task}` : 'See it'), r.task > 0 && h('small', {class: 'on'}, `For task #${r.task} alone`), r.branch && h('small', {class: 'on'}, `Its work goes to ${r.branch}`));
 }
 const FIRST = {'': 'your ranking', '*fast': 'small tasks first', '*even': 'even progress', '*any': 'no order'};
 // One of several copies: its letter, its end, what goes first, what it does, and its own stop.
@@ -502,7 +538,7 @@ const line = (title, small, side, cls) => h('div', {class: 'row'}, h('div', null
 const fold = (name, items, none, n) => h('details', {key: name}, h('summary', null, name, n > 0 && h('span', {class: 'num'}, ` (${n})`)), items.length ? items : dim(none));
 
 // What the computers did with the last requests. Who has the page's token can send one too, and GitHub names the owner then: so the others are marked.
-const DID = {another: 'One more copy', 'copy-stop': 'A stop of a copy', pause: 'Pause', resume: 'Resume', answer: 'An answer', set: 'A setting', 'run-once': 'One run', restless: 'A restless run', stop: 'Stop after this session', 'stop-round': 'Stop after this round', 'stop-undo': 'A stop undone',
+const DID = {another: 'One more copy', 'copy-stop': 'A stop of a copy', pause: 'Pause', resume: 'Resume', answer: 'An answer', set: 'A setting', 'run-once': 'One run', restless: 'A restless run', 'restless-stay': 'A restless run that stays', 'restless-task': 'A run for one task', team: 'A team', stop: 'Stop after this session', 'stop-round': 'Stop after this round', 'stop-undo': 'A stop undone',
   'constellation-add': 'A new constellation', 'constellation-agents': 'The agents of a constellation', 'constellation-remove': 'A constellation removed', 'constellation-back': 'A constellation back',
   rank: 'The order of the milestones', 'milestone-close': 'A milestone closed', 'milestone-due': 'The due date of a milestone', 'milestone-way': 'The branch of a milestone', 'talk-start': 'A new interview', 'talk-answer': 'An answer in an interview',
   'talk-create': 'A milestone from an interview', 'talk-cancel': 'An interview stopped', 'ask-about': 'A question about a result', 'task-line': 'A task on another line', 'job-stop': 'A job stopped', 'job-ask': 'A question about a job', 'news-close': 'News closed', 'take-back': 'A change taken back', messages: 'Phone messages'};

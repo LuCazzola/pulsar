@@ -11,7 +11,10 @@
   "take-back": ["number", "reason"],
   "pause": [],
   "restless": ["constellation", "prefer", "until"],
+  "restless-stay": ["constellation", "prefer", "until"],
+  "restless-task": ["constellation", "task", "until"],
   "run-once": ["constellation"],
   "set": ["agent", "constellation", "key", "value"],
-  "stop": ["constellation"]
+  "stop": ["constellation"],
+  "team": ["agents", "task", "until"]
 }

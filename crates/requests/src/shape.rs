@@ -177,6 +177,16 @@ requests! {
     "set" => Set { constellation: Name = name, setting[agent key value]: Setting = setting };
     "run-once" => RunOnce { constellation: Name = name };
     "restless" => Restless { constellation: Name = name, until: Timestamp = moment, prefer: Prefer = prefer };
+    /// As `restless`, and it waits where another run ends for lack of work.
+    "restless-stay" => RestlessStay { constellation: Name = name, until: Timestamp = moment, prefer: Prefer = prefer };
+    /// One squad for one task alone.
+    "restless-task" => RestlessTask { constellation: Name = name, task: Number = number, until: Timestamp = moment };
+    /// A team of single agents of this repository, in this order, for one task.
+    "team" => Team {
+        agents: Vec<Name> = |value| agents(value).filter(|agents| !agents.is_empty()),
+        task: Number = number,
+        until: Timestamp = moment,
+    };
     "stop" => Stop { constellation: Name = name };
     "stop-round" => StopRound { constellation: Name = name };
     "stop-undo" => StopUndo { constellation: Name = name };

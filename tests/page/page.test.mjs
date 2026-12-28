@@ -753,6 +753,53 @@ function cardCases() {
     assert.equal(asked.do, 'restless');
   });
 
+  const open_tasks = [{number: 5, title: 'The list', state: 'ready-for-agent', url: ''}, {number: 6, title: 'The map', state: 'blocked', url: ''}];
+  const squad = [{id: 'builder', can: 'code', does: 'Build.'}, {id: 'reviewer', can: 'review', does: 'Decide.'}];
+  const form = async (page, label, value) => page.js(`{const e = [...document.querySelectorAll('.pan label')].find(l => l.textContent.startsWith(${JSON.stringify(label)})).querySelector('select, input');
+    if (e.type === 'checkbox') e.checked = ${JSON.stringify(value)}; else e.value = ${JSON.stringify(value)}; e.dispatchEvent(new Event('change', {bubbles: true}));}`);
+  const forms = page => page.js(`[...document.querySelectorAll('.pan')].map(p => p.textContent).join()`);
+
+  it('the form of restless sends a squad to one task, or lets it stay', async t => {
+    const one = await cards(t, night(), {teams: [], tasks: open_tasks});
+    await one.press('Nightly restless');
+    assert.ok((await forms(one)).includes('#5 The list') && !(await forms(one)).includes('The map'), 'only a task that can be taken');
+    await form(one, 'What it works on', '5');
+    assert.ok(!(await forms(one)).includes('What goes first'));
+    await one.press('Start restless run');
+    const {until, ...asked} = await sent(one);
+    assert.ok(Date.parse(until) > Date.now());
+    assert.deepEqual(asked, {do: 'restless-task', constellation: 'nightly', task: 5});
+    const stays = await cards(t, night(), {teams: [], tasks: open_tasks});
+    await stays.press('Nightly restless');
+    await form(stays, 'Stay until', true);
+    await stays.press('Start restless run');
+    const {until: end, ...stay} = await sent(stays);
+    assert.deepEqual(stay, {do: 'restless-stay', constellation: 'nightly', prefer: null});
+  });
+
+  it('a computer with an older pulsar is offered no new way to start, and the page says to update', async t => {
+    const page = await cards(t, night(), {tasks: open_tasks, crew: squad});
+    await page.press('Nightly restless');
+    assert.ok((await forms(page)).includes('Update Pulsar'));
+    assert.ok(!(await forms(page)).includes('What it works on'));
+    assert.ok(!(await page.text()).includes('Put a team together'));
+  });
+
+  it('a team is put together for one task, says when it has no reviewer, and has its own stop', async t => {
+    const page = await cards(t, night(), {teams: [], tasks: open_tasks, crew: squad});
+    await page.press('Put a team together');
+    await form(page, 'Builder', true);
+    assert.ok((await forms(page)).includes('no reviewer'));
+    await form(page, 'Task', '5');
+    await page.press('Start the team');
+    const {until, ...asked} = await sent(page);
+    assert.deepEqual(asked, {do: 'team', agents: ['builder'], task: 5});
+    const running = await cards(t, night(), {teams: [{id: 'team-b', agents: ['builder', 'reviewer'], running: busy({task: 5, restless_until: later_on()})}], crew: squad});
+    for (const words of ['Team-B', 'Builder, Reviewer', 'For task #5 alone']) await running.says(words);
+    await running.press('Stop Team-B');
+    assert.deepEqual(await sent(running), {do: 'stop', constellation: 'team-b'});
+  });
+
   it('a card says when it runs, and leaves out what an older state does not have', async t => {
     const task = {number: 1, title: 'x', state: 'ready-for-agent', url: ''}, crew = [{id: 'builder', can: 'code', does: 'Build.'}];
     const full = night({next: '2027-01-02T22:30:00Z', last: {ended: '2026-12-26T12:00:00Z', outcome: 'failed', line: 'The login had ended.'}, today: {sessions: 4, merged: 1}});

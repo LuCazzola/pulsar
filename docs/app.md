@@ -106,7 +106,7 @@ A command for you is in the app, or stays in the terminal.
 | `pulsar update` | In the app: the place Pulsar, also `--back`. |
 | `pulsar sync` | Terminal only: pulsar runs it by itself. |
 | `pulsar run` | In the app: the place Squads. |
-| `pulsar restless` | In the app: the place Squads. |
+| `pulsar restless` | In the app: the place Squads. Under "Restless", also one task alone and a squad that stays. "Put a team together" is below the squads. |
 | `pulsar review` | Terminal only: you start it to check one pull request. |
 | `pulsar open` | It opens the app. |
 | `pulsar list` | In the app: the place Squads. |

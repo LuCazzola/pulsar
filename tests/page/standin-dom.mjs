@@ -103,7 +103,7 @@ const BARS = ['inert', 'contenteditable', 'popover', 'popovertarget', 'popoverta
 // in a browser, so it is an error too.
 const TYPED = ['text', 'search', 'tel', 'password'];
 const LOCKABLE = [...TYPED, 'number', 'date', 'time', 'datetime-local'];
-const TYPES = {input: [...LOCKABLE, 'button', 'submit', 'hidden'], button: ['button', 'submit']};
+const TYPES = {input: [...LOCKABLE, 'button', 'checkbox', 'submit', 'hidden'], button: ['button', 'submit']};
 
 class Element extends Node {
   nodeType = 1; attributes = new Map(); #value = null; #checked = null; typed = false;

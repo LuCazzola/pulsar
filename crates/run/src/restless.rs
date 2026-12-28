@@ -66,6 +66,32 @@ pub struct GoingOn {
     pub passes: u32,
 }
 
+/// Why a run of this constellation, or of a team of these agents, would not start now. The control page asks it before it
+/// starts one apart, where nobody would read the refusal. It starts and records nothing.
+pub fn refusal(computer: &Computer, repo: &str, constellation: &str, team: &[String], task: Option<u64>) -> Result<()> {
+    if let Some(number) = task {
+        task::is_a_number(number)?;
+    }
+    // `members` are the agents as the run would name them, and `known` those that are on this computer now.
+    let (members, known) = if team.is_empty() {
+        let routine = routines::load(computer, &format!("{repo}-{}", slug(constellation)))?;
+        (routine.clone(), routine)
+    } else {
+        let members = copies::team_as_asked(computer, repo, team)?;
+        let mut known = members.clone();
+        known.0.insert("agents".into(), team.into());
+        known.0.remove("constellation");
+        known.0.insert("constellation".into(), "team".into());
+        (members, known)
+    };
+    let problems = preflight::problems(computer, &known);
+    if !problems.is_empty() {
+        return fail(problems.join("; "));
+    }
+    team::limits(computer, &known, if team.is_empty() { "nothing" } else { "no team" })?;
+    task.map_or(Ok(()), |number| task::may_start(computer, &members, number))
+}
+
 /// Returns whether it ran.
 pub fn restless(computer: &Computer, asked: &Asked) -> Result<bool> {
     let given = Given::of(asked)?;
@@ -164,7 +190,7 @@ fn of_team<'a>(computer: &'a Computer, asked: &Asked) -> Result<Option<(Routine,
     let begun = copies::begin_team(computer, &asked.repo, &asked.team)?;
     let routine = begun.routine;
     let running = Running::holding(computer, routine.id(), begun.lock);
-    let may = team::limits(computer, &routine).and_then(|()| preflight::may_start(computer, &routine));
+    let may = team::limits(computer, &routine, "no team").and_then(|()| preflight::may_start(computer, &routine));
     if !matches!(may, Ok(true)) {
         drop(running);
         copies::end(computer, &routine)?;
