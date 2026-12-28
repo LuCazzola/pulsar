@@ -98,7 +98,7 @@ const hold = async (button, work) => {
 // Whether an answer can move the keyboard: it is nowhere, or still on one of `places`. Where the person moved it, it stays.
 const stillOn = (...places) => !document.activeElement || document.activeElement === document.body || places.includes(document.activeElement);
 const nameOf = (one) => one.getAttribute("aria-label") || one.textContent;
-// Draws what is inside `part` anew. The keyboard that was in it goes to the control of the same name, or to `else_`.
+// Draws what is inside `part` anew. The keyboard that was in it goes to the control of the same name, or to `other`.
 const anew = (part, other, draw) => {
   const at = document.activeElement, held = at && part.contains(at) ? nameOf(at) : null;
   draw();

@@ -1,9 +1,9 @@
 // The start screen: what needs the person now in all repositories, and below it what works.
 const PAUSE = 5000, FRESH_EVERY = 12;
 const squadsOf = (repo) => control("Open squads", "Open the squads of " + repo, () => squads(repo));
+// The words of a row whose command stands there neither as a button nor to copy.
+const inTerminal = (row) => (row.terminal ? ["This needs a terminal: the app cannot run it."] : []);
 // One thing: whose it is, what is wrong first, then its buttons, two at most.
-const NEEDS_A_TERMINAL = "This needs a terminal: the app cannot run it.";
-const inTerminal = (row) => (row.terminal ? [NEEDS_A_TERMINAL] : []);
 const entry = (key, title, sentences, acts, commands = []) => {
   const made = element("li");
   made.key = key;
