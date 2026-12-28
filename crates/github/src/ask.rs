@@ -20,6 +20,8 @@ use crate::writers::comments_of;
 use crate::writing::{self, is_one_line};
 use crate::{Gh, Policy, Session};
 
+mod round;
+
 /// What the runner answers to `calls` when it sends a message of its own.
 pub const MESSAGES: &str = "messages";
 const TITLE_CHARS: usize = 160;
@@ -263,20 +265,55 @@ pub fn waiting(comments: &[Comment], policy: &Policy) -> Option<Waiting> {
 /// A question with a fault asks GitHub nothing: the policy comes after the check.
 pub fn ask(gh: &Gh, session: &Session, policy: impl FnOnce() -> Result<Policy>, number: u64, draft: Draft) -> Result<()> {
     let mut question = draft.check()?;
-    let path = format!("/issues/{number}");
     let not_asked = |fault: Fault| fault.after(format!("could not ask on #{number}"));
     let policy = policy().map_err(not_asked)?;
-    let issue: Issue = gh.get(&path).map_err(not_asked)?;
+    let issue: Issue = gh.get(&format!("/issues/{number}")).map_err(not_asked)?;
     if !policy.trusts(issue.user.as_ref()) {
         return fail(format!("#{number} was opened by somebody who is not trusted: leave it to the human as it is"));
     }
     question.media = shown(&session.work(), number);
     if open_question(&comments_of(gh, number).map_err(not_asked)?, &policy).as_ref() != Some(&question) {
-        // The runner posts nothing here: only an issue gets a question, and a session may write there.
-        let owner = calls_itself(session).then(|| policy.trust.owner().login.clone());
-        let text = signed(session, &question.text(owner.as_deref()))?;
-        gh.post(&format!("{path}/comments"), &json!({"body": text})).map_err(not_asked)?;
+        post(gh, session, &policy, number, &question).map_err(not_asked)?;
     }
+    left_to_the_person(gh, number)
+}
+
+/// Ask for one more review round on a task, in pulsar's own words. With too few rounds on GitHub it asks nothing, and
+/// neither after an answer with no send-back since.
+pub fn ask_for_a_round(gh: &Gh, session: &Session, policy: impl FnOnce() -> Result<Policy>, number: u64) -> Result<()> {
+    let not_asked = |fault: Fault| fault.after(format!("could not ask on #{number}"));
+    let policy = policy().map_err(not_asked)?;
+    let written = match round::written(gh, &policy, number).map_err(not_asked)? {
+        Ok(written) => written,
+        Err(why) => return fail(format!("nothing was asked: {why}")),
+    };
+    let comments = comments_of(gh, number).map_err(not_asked)?;
+    if written.is_answered(&policy, &comments) {
+        let pull = written.pull;
+        return fail(format!(
+            "nothing was asked: the human answered this on #{number}, and #{pull} was not sent back since. Read the answer \
+             with `pulsar issue {number}` and do what it says. For one more round, rework #{pull} now"
+        ));
+    }
+    let asks = comments.iter().rev().find(|one| policy.is_record(one) && Question::of(one).is_some());
+    let stands = match asks.filter(|_| open_question(&comments, &policy).is_some()) {
+        Some(comment) => round::has_form(gh, &policy, number, comment).map_err(not_asked)?,
+        None => false,
+    };
+    if !stands {
+        post(gh, session, &policy, number, &written.question).map_err(not_asked)?;
+    }
+    left_to_the_person(gh, number)
+}
+
+fn post(gh: &Gh, session: &Session, policy: &Policy, number: u64, question: &Question) -> Result<()> {
+    // The runner posts nothing here: only an issue gets a question, and a session may write there.
+    let owner = calls_itself(session).then(|| policy.trust.owner().login.clone());
+    let text = signed(session, &question.text(owner.as_deref()))?;
+    gh.post(&format!("/issues/{number}/comments"), &json!({"body": text})).map(drop)
+}
+
+fn left_to_the_person(gh: &Gh, number: u64) -> Result<()> {
     to_human(gh, Path::new("."), number).map_err(|fault| {
         Fault::new(format!(
             "the question is on #{number}, but its state did not change: {}. Run the same command again",
