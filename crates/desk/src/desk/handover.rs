@@ -241,3 +241,26 @@ fn told(now: &Now, task: &Handover, old: &str, new: &str, sha: &str, agent: &str
     now.hands.github().post(&format!("/issues/{}/comments", task.issue), &json!({ "body": body }))?;
     Ok(())
 }
+
+/// What a session holds of a task, in words: the task itself or one of its open changes. None where nobody works on it.
+pub fn at_work(
+    computer: &base::Computer,
+    repo: &str,
+    hands: &crate::Hands,
+    github: &impl github::Asks,
+    task: u64,
+) -> Result<Option<String>> {
+    let pulls: Vec<github::data::Pull> = github.all("/pulls?state=open")?;
+    let of_the_task = |number: u64| pulls.iter().any(|pull| pull.number == number && github::order::tasks_of(pull).contains(&task));
+    for held in Locks::of(computer, repo, "")?.held(hands)? {
+        let at_work = match held.name {
+            Some(crate::Name::Issue(number)) => number == task,
+            Some(crate::Name::Pull(number)) => of_the_task(number),
+            _ => false,
+        };
+        if at_work {
+            return Ok(Some(held.said));
+        }
+    }
+    Ok(None)
+}

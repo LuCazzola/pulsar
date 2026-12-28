@@ -56,7 +56,7 @@ pub use goal::{Cause, Goal};
 pub use jobs_view::facts_of as job_facts;
 pub use jobs_view::without_private as job_text;
 pub use known::{Age, first_goal, note_question, open_questions};
-pub use order::order;
+pub use order::{acted_back, order};
 pub use publish::{PageLock, PageLoop, Work};
 pub use state::{available, here as state_here, shown_talks};
 

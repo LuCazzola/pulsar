@@ -3,6 +3,8 @@
 //! and only a person's comment counts.
 use std::collections::{BTreeMap, BTreeSet};
 
+use base::supervisor::{Acted, Filed, Sent};
+use base::text::plain_line;
 use base::told::{self, ENDED_SHOWN};
 use base::{Computer, Result, trouble};
 use github::data::{Issue, Pull};
@@ -24,6 +26,9 @@ pub(crate) struct Standing {
     seen: BTreeMap<u64, String>,
     /// The merged changes of the agents, for the tasks that the list names.
     changes: Vec<Change>,
+    /// The filed tasks that GitHub said are closed, each with when. A task that the look did not list can be newer than it.
+    #[serde(default)]
+    filed_closed: BTreeMap<u64, String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -133,7 +138,24 @@ pub(crate) fn read(
     }
     trouble::note(computer, repo, "told-end", &unended, Some(1))?;
 
-    let named: Option<BTreeSet<u64>> = told.map(|told| told.iter().map(|one| one.task).collect());
+    // Each order of the supervisor whose task closed ends here too, also while no supervisor is on.
+    let acted = Acted::of(computer, repo).ok();
+    if acted.is_some() {
+        github::order::close_supervised(gh, computer, repo)?;
+    }
+
+    let mut filed_closed = BTreeMap::new();
+    for one in Filed::all(computer, repo).unwrap_or_default() {
+        let Some(number) = one.number.filter(|number| one.back.is_none() && !numbers.contains(number)) else { continue };
+        if let Some(when) = before.filed_closed.get(&number).cloned().or_else(|| closed_at(number)) {
+            filed_closed.insert(number, when);
+        }
+    }
+
+    let named: Option<BTreeSet<u64>> = told.map(|told| {
+        let ordered = acted.iter().flat_map(|acted| acted.orders.iter().map(|one| one.task));
+        told.iter().map(|one| one.task).chain(ordered).collect()
+    });
     let mut changes: Vec<Change> = before.changes;
     for pull in closed.iter().filter(|pull| policy.whose(pull) == Whose::Agent) {
         let Some(when) = pull.merged_at.as_deref().and_then(iso) else { continue };
@@ -142,27 +164,119 @@ pub(crate) fn read(
         }
     }
     changes.retain(|one| named.as_ref().is_none_or(|named| !one.tasks.is_disjoint(named)));
-    Ok(Standing { orders, seen, changes })
+    Ok(Standing { orders, seen, changes, filed_closed })
+}
+
+/// A second since 1970, as the page reads a time. "" for none.
+fn time(second: i64) -> String {
+    Timestamp::from_second(second).ok().filter(|_| second > 0).map(|then| then.to_string()).unwrap_or_default()
+}
+
+/// One line of the list: whether it holds, the time that sorts it, and the line.
+type Line = (bool, String, Value);
+
+/// A line of an act of the supervisor. `end` is when it ended, and how.
+#[allow(clippy::too_many_arguments)]
+fn act(id: String, kind: &str, at: i64, squad: &str, task: u64, text: String, why: &str, end: Option<(i64, &str)>) -> Line {
+    let key = time(end.map_or(at, |(when, _)| when));
+    let holds = end.is_none();
+    let end = end.map(|(when, how)| json!({"when": time(when), "how": how}));
+    let line = json!({
+        "id": id, "kind": kind, "by": "supervisor", "when": time(at), "squad": squad, "task": task, "text": plain_line(&text),
+        "why": plain_line(why), "heard": false, "merged": [], "end": end,
+    });
+    (holds, key, line)
+}
+
+/// The acts of the supervisor that are no text: its orders, the tasks that it filed, the teams that it sent or called back and
+/// the squads that it started. All are from the runner's own records, so no comment or issue makes a line.
+fn acts(computer: &Computer, repo: &str, standing: &Standing) -> Result<Vec<Line>> {
+    let now = Timestamp::now().as_second();
+    let fresh = |second: i64| now - second < ENDED_SHOWN;
+    let mut lines = Vec::new();
+    let acted = Acted::of(computer, repo)?;
+    for one in &acted.orders {
+        let end = one.back.map(|when| (when, "back")).or_else(|| one.closed.map(|when| (when, "closed")));
+        if end.is_some_and(|(when, _)| !fresh(when)) {
+            continue;
+        }
+        let id = format!("s{}-{}", one.task, one.first);
+        let text = format!("#{} waits for #{}", one.task, one.first);
+        let mut line = act(id, "order", one.at, "", one.task, text, &one.why, end);
+        if one.back.is_some() {
+            line.2["merged"] = json!(merged_since(standing, one.task, one.at));
+        }
+        lines.retain(|(_, _, old): &Line| old["id"] != line.2["id"]);
+        lines.push(line);
+    }
+    for one in Filed::all(computer, repo)? {
+        let Some(number) = one.number else { continue };
+        let closed = standing.filed_closed.get(&number).map(|when| moment(when).map_or(one.at, |when| when.as_second()));
+        let end = one.back.map(|when| (when, "back")).or_else(|| closed.map(|when| (when, "closed")));
+        if end.is_some_and(|(when, _)| !fresh(when)) {
+            continue;
+        }
+        let text = format!("filed #{number}: {}", one.title);
+        lines.push(act(format!("f{number}"), "file", one.at, "", number, text, &one.cause, end));
+    }
+    for one in Sent::of(computer, repo)?.teams {
+        let goes = one.goes(computer)?;
+        let at = one.called.or(one.back).unwrap_or(one.sent);
+        if !goes && !fresh(at) {
+            continue;
+        }
+        let target = one.target();
+        let text = format!("sent {} to {target} for {} hours", one.who, one.hours);
+        let end = match (one.back, one.called) {
+            (Some(when), _) => Some((when, "back")),
+            (None, Some(_)) => Some((one.sent, "called")),
+            (None, None) => (!goes).then_some((one.sent, "over")),
+        };
+        lines.push(act(format!("m{}", one.id), "send", one.sent, "", one.task, text, &one.why, end));
+        // A call-back is an act of its own, with nothing to take back.
+        if let Some(called) = one.called {
+            let text = format!("called back {} from {target}", one.who);
+            lines.push(act(format!("c{}", one.id), "call-back", called, "", one.task, text, &one.why, Some((called, "called"))));
+        }
+    }
+    for one in &acted.starts {
+        let goes = one.starting() || one.running(computer)?.is_some();
+        if !goes && !fresh(one.back.unwrap_or(one.at)) {
+            continue;
+        }
+        let end = one.back.map(|when| (when, "back")).or_else(|| (!goes).then_some((one.at, "over")));
+        let text = format!("started {} again", one.squad);
+        lines.push(act(format!("a{}", one.id), "start", one.at, &one.squad, 0, text, &one.why, end));
+    }
+    Ok(lines)
+}
+
+/// The merged changes of the agents for a task since a time.
+fn merged_since(standing: &Standing, task: u64, since: i64) -> Vec<Value> {
+    let after = |change: &&Change| moment(&change.when).is_some_and(|then| then.as_second() >= since);
+    let of_the_task = standing.changes.iter().filter(|change| change.tasks.contains(&task));
+    of_the_task.filter(after).map(|change| json!({"number": change.number, "url": change.url})).collect()
 }
 
 /// The lines as the page has them: those that hold, the newest first, and then those that ended of late.
 pub(crate) fn shown(computer: &Computer, repo: &str, standing: &Standing) -> Result<Vec<Value>> {
     let now = Timestamp::now();
-    let time = |second: i64| Timestamp::from_second(second).map(|then| then.to_string()).unwrap_or_default();
     // The time of its end, or of its start while it holds, and the line.
-    let mut lines: Vec<(bool, String, Value)> = Vec::new();
+    let mut lines: Vec<Line> = acts(computer, repo, standing)?;
     for one in told::all(computer, repo)? {
-        let merged = standing
-            .changes
-            .iter()
-            .filter(|change| change.tasks.contains(&one.task) && moment(&change.when).is_some_and(|then| then.as_second() >= one.at));
-        let merged: Vec<Value> = merged.filter(|_| one.heard).map(|change| json!({"number": change.number, "url": change.url})).collect();
-        let at = if one.at > 0 { time(one.at) } else { String::new() };
+        // The person sees what of a task was merged since a text that a session had, or one of the supervisor that they took back.
+        let back = one.supervisor.is_some() && one.ended.is_some_and(|ended| ended.how == told::How::Back);
+        let merged = if one.heard || back { merged_since(standing, one.task, one.at) } else { Vec::new() };
+        let at = time(one.at);
         let end = one.ended.map(|ended| (time(ended.at), ended.how.word()));
         let key = end.as_ref().map_or_else(|| at.clone(), |(when, _)| when.clone());
         let end = end.map(|(when, how)| json!({"when": when, "how": how}));
+        let (kind, by, why) = match &one.supervisor {
+            Some(by) => ("instruct", "supervisor", by.why.as_str()),
+            None => ("tell", "", ""),
+        };
         let line = json!({
-            "id": one.id, "kind": "tell", "by": "", "when": at, "squad": one.squad, "task": one.task, "text": one.text,
+            "id": one.id, "kind": kind, "by": by, "when": at, "squad": one.squad, "task": one.task, "text": one.text, "why": why,
             "heard": one.heard, "merged": merged, "end": end,
         });
         lines.push((one.ended.is_none(), key, line));
@@ -189,6 +303,7 @@ pub(crate) fn shown(computer: &Computer, repo: &str, standing: &Standing) -> Res
 
 #[cfg(test)]
 mod tests {
+    use base::supervisor::{Ordered, Team};
     use base::systemd::Systemd;
 
     use super::*;
@@ -228,6 +343,7 @@ mod tests {
                 order(5, 3, "2026-01-01T00:00:00Z", Some("2026-01-02T00:00:00Z".into())),
             ],
             seen: BTreeMap::new(),
+            filed_closed: BTreeMap::new(),
             changes: vec![
                 change(30, "2099-01-01T00:00:00Z", 7),
                 change(29, "2020-01-01T00:00:00Z", 7),
@@ -239,6 +355,55 @@ mod tests {
         assert_eq!(told, [("t1", ""), ("o5-4", ""), ("t2", "back")]);
         assert_eq!(lines[0]["merged"], json!([{"number": 30, "url": ""}]));
         assert_eq!(lines[1]["text"], "#5 waits for #4");
+    }
+
+    #[test]
+    fn the_acts_of_the_supervisor_stand_in_the_list_with_their_reason() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let at = folder.path();
+        let computer = Computer::at(at, at.join("state"), at.join("config"), Systemd { units: at.join("units"), live: false }, vec![]);
+        let now = Timestamp::now().as_second();
+        Acted::change(&computer, "demo", |acted| {
+            let one = |task, back| Ordered { task, first: 4, why: "one file".into(), at: now - 60, waited: false, back, closed: None };
+            acted.orders = vec![one(5, None), one(7, Some(now))];
+            Ok(())
+        })
+        .expect("kept");
+        let filed = Filed { cause: "a cause".into(), id: "x".into(), number: Some(20), title: "A task".into(), at: now, back: None };
+        Filed::keep(&computer, "demo", &[filed]).expect("kept");
+        let change =
+            |number, task| Change { number, url: String::new(), when: "2099-01-01T00:00:00Z".into(), tasks: BTreeSet::from([task]) };
+        // #20 is in no look yet and GitHub said nothing of it, so its line holds.
+        let standing = Standing { changes: vec![change(30, 7)], ..Standing::default() };
+        let lines = shown(&computer, "demo", &standing).expect("the list");
+        let got: Vec<_> = lines.iter().map(|one| (one["id"].as_str().unwrap_or(""), one["why"].as_str().unwrap_or(""))).collect();
+        assert_eq!(got, [("f20", "a cause"), ("s5-4", "one file"), ("s7-4", "one file")]);
+        assert_eq!((&lines[2]["end"]["how"], &lines[2]["merged"]), (&json!("back"), &json!([{"number": 30, "url": ""}])));
+        assert!(lines.iter().all(|one| one["by"] == "supervisor"));
+        assert_eq!(lines[0]["end"], Value::Null, "a task that is newer than the last look is not closed");
+
+        let closed = BTreeMap::from([(20, iso(&Timestamp::now().to_string()).expect("a time"))]);
+        let lines = shown(&computer, "demo", &Standing { filed_closed: closed, ..Standing::default() }).expect("the list");
+        let filed = lines.iter().find(|one| one["id"] == "f20").expect("its line");
+        assert_eq!(filed["end"]["how"], "closed");
+    }
+
+    #[test]
+    fn a_team_of_a_goal_is_named_by_its_goal() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let at = folder.path();
+        let computer = Computer::at(at, at.join("state"), at.join("config"), Systemd { units: at.join("units"), live: false }, vec![]);
+        let now = Timestamp::now().as_second();
+        Sent::change(&computer, "demo", |sent| {
+            let team = Team { id: 1, goal: 3, who: "night".into(), hours: 2, sent: now, called: Some(now), ..Team::default() };
+            sent.teams.push(team);
+            sent.keep(&computer, "demo")
+        })
+        .expect("kept");
+        let lines = shown(&computer, "demo", &Standing::default()).expect("the list");
+        let mut texts: Vec<_> = lines.iter().map(|one| one["text"].as_str().unwrap_or("")).collect();
+        texts.sort_unstable();
+        assert_eq!(texts, ["called back night from goal #3", "sent night to goal #3 for 2 hours"]);
     }
 
     #[test]

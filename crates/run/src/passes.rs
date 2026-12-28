@@ -7,6 +7,7 @@ use std::time::Duration;
 use base::lines::Line;
 use base::repository::Clone;
 use base::runs::{self, After, Alone, AtWork, Ended, How, Note, Outcome, Way};
+use base::supervisor::Acted;
 use base::text::plain_line;
 use base::{Computer, Fault, Result, Routine, consent, copies, files, limit, pause, routines, sync, tables, trouble};
 use desk::watch::{self, Look, NoAlarm};
@@ -24,6 +25,7 @@ use session::agent;
 
 use crate::look::Wake;
 use crate::one::{self, Looked, Start};
+use crate::restless::teams;
 use crate::spend::{Budget, Ledger};
 use crate::{after, look, preflight, stop, waiting};
 
@@ -176,7 +178,7 @@ impl Drop for Running<'_> {
 }
 
 /// What a timer starts, with the id of a constellation or of an agent. Returns whether it went well.
-pub fn run(computer: &Computer, id: &str) -> Result<bool> {
+pub fn run(computer: &Computer, id: &str, again: Option<u64>) -> Result<bool> {
     let routine = routines::load(computer, id)?;
     let routine = match fresh(computer, &routine) {
         Ok(Some(routine)) => routine,
@@ -207,14 +209,34 @@ pub fn run(computer: &Computer, id: &str) -> Result<bool> {
     }
     let Some(running) = Running::begin(computer, id, false)? else {
         computer.tell(format!("{id}: skipped, this constellation is already running"));
+        if let Some(number) = again {
+            teams::again(computer, routine.repo(), number, None)?;
+        }
         return Ok(true);
     };
     stop::forget(computer, id)?;
+    // It names this run, also for the take-back of a start of the supervisor. After `forget`: a stop that comes now stays.
+    let since = runs::time(&Zoned::now());
+    let repo = routine.repo().to_string();
+    if let Some(number) = again {
+        // The note first: once the record has `since`, a take-back finds this run by its note.
+        between(computer, &routine, 1, runs_of(&routine), &since)?;
+        if !teams::again(computer, &repo, number, Some(&since))? {
+            computer.tell(format!("{id}: nothing ran, because you took this start of the supervisor back"));
+            running.end(&repo, None)?;
+            return Ok(true);
+        }
+    }
     if !preflight::may_start(computer, &routine)? {
+        running.end(&repo, None)?;
         return Ok(false);
     }
-    let repo = routine.repo().to_string();
-    let well = match in_a_row(computer, routine) {
+    let ran = in_a_row(computer, routine, &since);
+    // The start is over while the lock is still held: a run that begins in the same second has the same `since`.
+    if let Some(number) = again {
+        teams::again(computer, &repo, number, None)?;
+    }
+    let well = match ran {
         Ok(well) => {
             running.end(&repo, None)?;
             well
@@ -290,15 +312,18 @@ fn budget(computer: &Computer, clone: &Clone) -> Result<Budget> {
     Budget::of(&consent::accepted_config(computer, clone)?)
 }
 
+fn runs_of(routine: &Routine) -> u32 {
+    let runs = routine.0.get("runs").and_then(serde_json::Value::as_u64).and_then(|runs| u32::try_from(runs).ok());
+    runs.unwrap_or(1).max(1)
+}
+
 /// `runs` in the constellation's file: that many runs follow one another at each start. One that fails, or finds nothing to do,
 /// ends the row. The note of the run stays over all of them: the caller takes it away, and shows the end on the page.
-fn in_a_row(computer: &Computer, mut routine: Routine) -> Result<bool> {
-    let count = |key: &str| routine.0.get(key).and_then(serde_json::Value::as_u64).and_then(|count| u32::try_from(count).ok());
-    let of = count("runs").unwrap_or(1).max(1);
-    let since = runs::time(&Zoned::now());
+fn in_a_row(computer: &Computer, mut routine: Routine, since: &str) -> Result<bool> {
+    let of = runs_of(&routine);
     for run in 1..=of {
         if run > 1 {
-            between(computer, &routine, run, of, &since)?;
+            between(computer, &routine, run, of, since)?;
             match fresh(computer, &routine)? {
                 Some(now) => routine = now,
                 None => break,
@@ -310,7 +335,7 @@ fn in_a_row(computer: &Computer, mut routine: Routine) -> Result<bool> {
         }
         let label = if of > 1 { format!("run {run} of {of} ") } else { String::new() };
         let preference = Preference::of(&routine.names("prefer"));
-        let way = Way::Start { run, of, since: since.clone() };
+        let way = Way::Start { run, of, since: since.into() };
         let started = Zoned::now();
         let passed = Pass { computer, routine: &routine, started, way, label, preference, deadline: None, only: None }.run()?;
         if passed.failed {
@@ -336,7 +361,7 @@ fn stopped_after(computer: &Computer, routine: &Routine, run: u32, of: u32) -> R
     Ok(ends)
 }
 
-/// Show that the run waits for its next one, `way`: the constellation stays at work, so that a person can stop it.
+/// Show that the run waits for its run number `run`: the constellation stays at work, so that a person can stop it.
 fn between(computer: &Computer, routine: &Routine, run: u32, of: u32, since: &str) -> Result<()> {
     let held = Some(format!("run {run} of {of} starts in a moment"));
     let way = Way::Start { run, of, since: since.into() };
@@ -815,7 +840,7 @@ fn goes_to_another(computer: &Computer, step: &Routine, how: How, looked: Looked
             if free
                 && policy.is_reviewed(policy.whose(&pull))
                 && review_of(&gh, &pull.head.sha, &policy)?.0.is_empty()
-                && order::held_change(&gh, &policy, &pull)?.is_empty()
+                && order::held_change(&gh, &policy, &pull, &Acted::of(computer, step.repo())?)?.is_empty()
             {
                 open.insert((pull.number, pull.head.sha));
             }
@@ -862,7 +887,7 @@ fn waiting_changes(computer: &Computer, step: &Routine) -> Result<Vec<Change>> {
             continue;
         }
         let mut orders = BTreeSet::new();
-        let held = order::held_change_by(&gh, &policy, pull, |task| {
+        let held = order::held_change_by(&gh, &policy, pull, &Acted::of(computer, step.repo())?, |task| {
             let said = gh.comments_to_believe(&policy, task)?;
             let ordered = said.iter().filter(|comment| order::is_ordered_wait(comment, &policy));
             orders.extend(ordered.map(|comment| comment.node_id.clone()));

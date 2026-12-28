@@ -1,5 +1,5 @@
-//! The acts of a supervisor: `look`, `wait`, `advise`, `reply`, `note`, `report` and `file`, and `send`, `call-back` and
-//! `start`, which the runner does through [`Teams`]. The runner takes these from it and nothing else, so a request that is
+//! The acts of a supervisor: `look`, `wait`, `advise`, `reply`, `note`, `report`, `file`, `instruct` and `order`, and
+//! `send`, `call-back` and `start`, which the runner does through [`Teams`]. The runner takes these from it and nothing else, so a request that is
 //! new to pulsar is refused by itself. Its token writes nothing on GitHub: what `advise` posts and what `file` opens, the
 //! runner writes with its own hands, after its checks.
 use std::collections::BTreeMap;
@@ -74,6 +74,8 @@ impl Desk<'_> {
                 | Request::Note { .. }
                 | Request::Report { .. }
                 | Request::File { .. }
+                | Request::Instruct { .. }
+                | Request::Order { .. }
                 | Request::Send { .. }
                 | Request::CallBack { .. }
                 | Request::Start { .. }
@@ -204,6 +206,14 @@ impl Desk<'_> {
             Request::File { goal, title, text, cause } => {
                 guard::session::runner::decided(self.work, "supervise", 3, false).map_err(no)?;
                 self.file(&mut watch, *goal, title, text, cause)
+            }
+            Request::Instruct { squad, task, kind, text, why } => {
+                guard::session::runner::decided(self.work, "supervise", 9, false).map_err(no)?;
+                self.instruct(&mut watch, squad, *task, kind, text, why)
+            }
+            Request::Order { task, first, why } => {
+                guard::session::runner::decided(self.work, "supervise", 10, false).map_err(no)?;
+                self.order_tasks(&mut watch, *task, *first, why)
             }
             _ => fail("a supervisor session does not do this"),
         }

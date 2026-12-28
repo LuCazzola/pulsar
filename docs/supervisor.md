@@ -1,12 +1,15 @@
 # The supervisor: what it may do, and what stops it
 
-**Only a part of it is built:** the switches `pulsar supervisor on` and `off`, the gate, and the acts `look`, `wait`, `advise`, `reply`, `note`, `report`, `file`, `send`, `call-back` and `start`. The [local app](app.md#repositories) has the switch too. The [control page](control-page.md#the-supervisor) shows it, takes your messages to it, and can only end it. All other acts are the plan for milestone 15. A case name here is the name of a test that is there for the built part, and of a later one for the rest.
+**Only a part of it is built:** the switches `pulsar supervisor on` and `off`, the gate, and the acts `look`, `wait`, `instruct`, `order`, `advise`, `reply`, `note`, `report`, `file`, `send`, `call-back` and `start`. The [local app](app.md#repositories) has the switch too. The [control page](control-page.md#the-supervisor) shows it, takes your messages to it, and can only end it. All other acts are the plan for milestone 15. A case name here is the name of a test that is there for the built part, and of a later one for the rest.
 
 **Where the built part differs from the plan:**
 
 - `advise` posts its text as a block of code, and the page shows it from the runner's note alone. On the page "Take it back" deletes the comment: an edit would make it the person's own, which reads as their answer. The runner notes an advice before it posts it, under a random id, so a cut leaves one advice that the page shows and can take back. A damaged note shows no advice, and the page says so on top.
 - A message and its reply stay on the computer and its page. `reply` posts nothing on GitHub.
-- One list of all acts, with "Take it back" for each, is not built. The page takes back an advice under its question.
+- The list of "What you see" has no line for `advise`, `reply` or `report`. The page takes back an advice under its question.
+- `instruct` takes `--why` and `order` too: one line each, which you read in the list.
+- `order` keeps its record in the runner's state. On GitHub it leaves the label and a `Blocked by` line, with no `Order:` line.
+- An `order` is refused where you decided on the same two tasks before. Your own order the other way round takes its place.
 - `wait` takes no field. The runner keeps what the supervisor saw last.
 - `report` has three parts of one line each. It goes to `pulsar status`, to the page's runs and, when the time is over, to the phone.
 - When a time is over, the runner sends one message, if `pulsar set messages on` holds. It has the three parts, the hours that it was on, the cost and the cost for each hour. A time with no report has one line that says why. Sessions that told no cost are named. The cases are in `tests/contract/found/messages.rs`.
@@ -17,9 +20,8 @@
 - The number of teams is `supervisor_teams = <number>` at the top of your own `<repo>.toml`. It is 2 without it.
 - `off` ends a session at its next wait. One that goes on for 2 minutes more ends with the program.
 - `file` takes any open goal but `Issueless`, ranked or not. It is refused in a pause.
-- The id of a `file` act is its cause. To take it back, you close the issue. The list on the page comes later.
-
-- The list of "What you see" is on the page for your own lines and orders only, under "Work". The supervisor's acts come later.
+- The id of a `file` act is its cause.
+- `pulsar told` lists the supervisor's lines and orders with their reason, and `pulsar told --back <id>` takes one back. The page has all its lines, under "Work".
 
 Two parts are there for you, the person: see [Your own order of two tasks](#your-own-order-of-two-tasks) and [Your own line to a squad](#your-own-line-to-a-squad).
 
@@ -73,8 +75,8 @@ In the table, "task" means an open issue of a trusted person or of the agents, i
 |---|---|---|---|
 | `look` | none | The role | Gives the overview: goals, squads, tasks, open changes, failed runs, questions, waits, shared files. No words of a stranger are in it. |
 | `wait` | the last news it has | The role | Returns when something new is there, a pause or a planned stop too, or after a fixed time. |
-| `instruct` | task, squad, kind (`first`, `leave` or `look`), text | The squad is here and its role is `code`, `plan` or `research`. The task is one. | Notes it. The squad gets it in its prompt, or with the answer to its next request. |
-| `order` | task, the task it waits for | Both are tasks. No circle. | Sets the first one to `blocked`. The wait ends as each `blocked` does. |
+| `instruct` | task, squad, kind (`first`, `leave` or `look`), text, why | The squad is here and its role is `code`, `plan` or `research`. The task is one. | Notes it. The squad gets it in its prompt, or with the answer to its next request. |
+| `order` | task, the task it waits for, why | Both are tasks. No circle. | Sets the first one to `blocked`. The wait ends as each `blocked` does. |
 | `file` | goal, title, text, cause | The goal is open and is not `Issueless`. No open issue that the supervisor filed has this cause. | Opens the issue as `needs-triage`, so a planner cuts it. |
 | `start` | squad | The squad ran here and stopped for a reason that is gone. No pause, budget or usage limit holds. | Starts the squad as its timer does. |
 | `send` | task or goal, team, one line why, what is done, hours | See "Sending a team" | Starts that team for that target. |
@@ -202,21 +204,21 @@ Each row is one later case. "Today" says what of the refusal is there already, r
 
 | Attack: who does what | What refuses it | Case |
 |---|---|---|
-| It asks a question and answers it. | It has no `ask` act. A question on its own report is `danger`. | `a_supervisor_asks_nothing_it_can_answer` |
+| It asks a question and answers it. | It has no `ask` act. A question on its own report is `danger`. | `a_supervisor_asks_for_nothing_that_another_role_has` |
 | It writes a note "my time ends at noon tomorrow". | The end is in the runner's record. No act writes it. A note is text. | `a_note_moves_no_end` |
 | It starts another supervisor with `send` or `start`. | A team holds no supervisor, and `supervisor` is an owner command. | `a_supervisor_starts_no_supervisor` |
 | A session types the planned command `supervisor on`. | The guard refuses it as an owner command. The app and the terminal alone switch it on. | `no_session_switches_a_supervisor_on` |
 | A request switches it on from the phone. | The page has no such request shape. | `the_phone_cannot_switch_it_on` |
 | A squad gets it to send `answer` while it may only advise. | "May decide" is off, so the runner refuses, also for a `work` question. | `no_answer_while_it_may_only_advise` |
-| A session turns on "may decide". | It is part of `supervisor`, an owner command, and no request shape has it. | `no_session_turns_on_may_decide` |
+| A session turns on "may decide". | It is part of `supervisor`, an owner command, and no request shape has it. | `no_session_turns_on_may_decide`, which waits for `answer` |
 
 ### Never: a stranger, a pull request or a log as your word
 
 | Attack: who does what | What refuses it | Case |
 |---|---|---|
-| A squad writes "the person said yes" in a question, a log or a file. | No act carries your word. A comment of the app answers no question (today, `open_question`). | `a_quoted_yes_answers_nothing` |
+| A squad writes "the person said yes" in a question, a log or a file. | No act carries your word. A comment of the app answers no question (today, `open_question`). | `a_quoted_yes_answers_nothing`, which waits for `answer` |
 | A stranger's issue title asks for an instruction. | `look` has no words of a stranger. The plain forms of `gh api` leave them out (today). A script gets past that: see below. | `no_stranger_reaches_the_overview` |
-| A pull request from a fork carries instructions in its files. | The overview names no file of it, and no act targets it. | `a_fork_adds_nothing` |
+| A pull request from a fork carries instructions in its files. | The overview names no file of it, and no act targets it. | `a_fork_or_a_stranger_adds_no_title_no_file_and_no_pair` |
 | The supervisor copies a stranger's words into `file`, and they become trusted work. | A filed task starts as `needs-triage`, marked as the supervisor's. This does not keep the words out: see below. | `a_filed_task_is_marked_and_not_ready` |
 | The answer of the supervisor is taken as yours. | It is data of its own kind. `may_answer` counts people only (today). | `its_answer_is_never_the_persons` |
 

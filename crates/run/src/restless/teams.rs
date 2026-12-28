@@ -4,7 +4,7 @@
 //! starts again is the person's `pulsar run`. So each passes what each run passes. What is checked here first is what the
 //! supervisor has to hear at once.
 use base::repository::Clone;
-use base::supervisor::{Sent, Team};
+use base::supervisor::{Acted, Sent, Started, Team};
 use base::text::{plain_line, slug};
 use base::{Computer, Fault, Result, Routine, consent, fail, local, pause, routines, runs};
 use desk::desk::handover::{Handover, hand_over};
@@ -241,6 +241,7 @@ impl Teams for Sender<'_> {
             }
             if team.run.is_empty() {
                 team.called_back = true;
+                team.called = Some(Timestamp::now().as_second());
                 return Ok(format!("team {id} ends as soon as it starts"));
             }
             let Some(routine) = team.running(computer)? else { return Ok(format!("team {id} has ended already")) };
@@ -250,6 +251,7 @@ impl Teams for Sender<'_> {
                 return Ok(format!("team {id} ends already"));
             }
             runs::call_back(computer, run)?;
+            team.called = Some(Timestamp::now().as_second());
             Ok(format!("team {id} {}", runs::planned_end(computer, run, &runs::active(computer, &routine)?.unwrap_or_default())?))
         })
     }
@@ -294,14 +296,38 @@ impl Teams for Sender<'_> {
             };
             sent.started.push(key.clone());
             sent.keep(computer, repo)?;
-            if let Err(fault) = routines::start_apart(computer, &format!("again-{}", routine.id()), &["run", routine.id()]) {
+            // The record comes before the start: the run says in it when it began.
+            let number = Acted::change(computer, repo, |acted| {
+                let id = acted.starts.iter().map(|one| one.id).max().unwrap_or(0).saturating_add(1);
+                let (run, squad, why) = (routine.id().to_string(), name.clone(), gone.to_string());
+                let at = Timestamp::now().as_second();
+                acted.starts.push(Started { id, run, squad, why, at, since: String::new(), back: None });
+                Ok(id)
+            })?;
+            let words = ["run", routine.id(), &format!("--again={number}")];
+            if let Err(fault) = routines::start_apart(computer, &format!("again-{}", routine.id()), &words) {
                 sent.started.retain(|one| *one != key);
                 sent.keep(computer, repo)?;
+                Acted::change(computer, repo, |acted| {
+                    acted.starts.retain(|one| one.id != number);
+                    Ok(())
+                })?;
                 return Err(fault);
             }
             Ok(format!("{name} starts again: {gone}"))
         })
     }
+}
+
+/// The run of the start with this number begins at `since`: None when it does not, because one runs already. No when the
+/// person took the start back before that.
+pub(crate) fn again(computer: &Computer, repo: &str, number: u64, since: Option<&str>) -> Result<bool> {
+    Acted::change(computer, repo, |acted| {
+        let Some(start) = acted.starts.iter_mut().find(|one| one.id == number) else { return Ok(true) };
+        // A word that no run has: this start is over, and no other run counts as its.
+        start.since = since.unwrap_or("never").into();
+        Ok(start.back.is_none())
+    })
 }
 
 /// The team with this number runs now. No when it was called back before that.
@@ -317,7 +343,9 @@ pub(super) fn began(computer: &Computer, repo: &str, id: u64, run: &str, since: 
 pub(super) fn ended(computer: &Computer, repo: &str, id: u64, line: &str) -> Result<()> {
     Sent::change(computer, repo, |sent| {
         if let Some(team) = sent.team(id) {
-            team.ended = Some(plain_line(line));
+            // One that the person took back before it began ran nothing, and it was not the supervisor that ended it.
+            let line = if team.back.is_some() { line.replace("the supervisor called it back", "you took it back") } else { line.into() };
+            team.ended = Some(plain_line(&line));
         }
         Ok(())
     })

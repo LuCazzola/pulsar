@@ -1,4 +1,6 @@
 //! The acts of a supervisor that start and end runs: `supervise send`, `call-back` and `start`.
+use std::time::{Duration, Instant};
+
 use contract::github::{bot, stranger};
 use contract::stage::{Act, Stage, config};
 use contract::world::Running;
@@ -161,7 +163,126 @@ fn a_squad_starts_again_when_its_reason_to_stop_is_gone() {
     assert!(passed(&done[1]) && said(&done[1]).contains("its budget has room again"), "{}", said(&done[1]));
     assert!(said(&done[2]).contains("done already"), "{}", said(&done[2]));
     assert_eq!(started(world).len(), 1);
-    assert!(started(world)[0].ends_with("run demo-one"), "{:?}", started(world));
+    assert!(started(world)[0].ends_with("run demo-one --again=1"), "{:?}", started(world));
+
+    // The run that the supervisor started runs and ends. The person's own run, right after it, is none of its.
+    let ran = start_it(world, &started(world)[0]).end();
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    let before = world.sessions().len();
+    world.plays("builder", json!([{"calls": [waits(world, "go-builder")], "report": "nothing to do"}]));
+    let own = world.start(&["run", "demo-one"]);
+    world.wait_for("the person's builder", || world.sessions().len() > before);
+    let back = world.pulsar(&["told", "--back", "a1"]);
+    assert!(back.code == Some(0) && back.out.contains("has ended, so nothing is stopped"), "{back:?}");
+    world.write("go-builder", "");
+    let ran = own.end();
+    assert!(ran.code == Some(0) && !ran.out.contains("stopped by the person"), "{ran:?}");
+}
+
+/// A squad `one` that the budget held back, and that the supervisor started again. Nothing ran the start yet.
+fn started_again() -> Stage {
+    let stage = stage(world!(&format!("{}[budget]\ndaily_usd = 100\n", config())));
+    let world = &stage.world;
+    world.write("state/spent/demo.json", &spent(200));
+    world.pulsar(&["run", "demo-one"]);
+    let run = on(world, vec![waits(world, "go"), call("pulsar supervise start one")]);
+    world.write("state/spent/demo.json", "{}");
+    let done = end_after(world, run, 2);
+    assert!(passed(&done[1]), "{}", said(&done[1]));
+    stage
+}
+
+/// Covers: `supervise start`
+/// Covers: `told`
+#[test]
+fn take_it_back_stops_the_run_that_the_supervisor_started() {
+    let stage = started_again();
+    let world = &stage.world;
+    world.plays("builder", json!([{"calls": [waits(world, "go-builder")], "report": "Done."}]));
+    let squad = start_it(world, &started(world)[0]);
+    world.wait_for("the builder", || world.sessions().iter().any(|one| one["agent"] == "builder"));
+    let back = world.pulsar(&["told", "--back", "a1"]);
+    assert!(back.code == Some(0) && back.out.contains("one stops at its next safe point"), "{back:?}");
+    world.write("go-builder", "");
+    let ran = squad.end();
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    assert!(!world.sessions().iter().any(|one| one["agent"] == "reviewer"), "the run went on");
+}
+
+/// Covers: `supervise start`
+/// Covers: `told`
+#[test]
+fn a_start_that_is_taken_back_before_its_run_runs_nothing() {
+    let stage = started_again();
+    let world = &stage.world;
+    let back = world.pulsar(&["told", "--back", "a1"]);
+    assert!(back.code == Some(0) && back.out.contains("ends as soon as it starts"), "{back:?}");
+    let ran = start_it(world, &started(world)[0]).end();
+    assert!(ran.code == Some(0) && ran.out.contains("you took this start"), "{ran:?}");
+    assert!(world.sessions().iter().all(|one| one["agent"] == "supervisor"), "an agent started");
+}
+
+/// Covers: `supervise send`
+/// Covers: `told`
+#[test]
+fn take_it_back_stops_a_team_that_runs() {
+    let stage = stage(world!(&config()));
+    let world = &stage.world;
+    let done = watch(&stage, vec![call(SEND)]);
+    assert!(passed(&done[0]), "{}", said(&done[0]));
+    world.plays("builder", json!([{"calls": [waits(world, "go-builder")], "report": "Done."}]));
+    let team = start_it(world, &started(world)[0]);
+    world.wait_for("the builder", || world.sessions().iter().any(|one| one["agent"] == "builder"));
+    let back = world.pulsar(&["told", "--back", "m1"]);
+    assert!(back.code == Some(0) && back.out.contains("team 1 stops at its next safe point"), "{back:?}");
+    world.write("go-builder", "");
+    let ran = team.end();
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    assert!(!world.sessions().iter().any(|one| one["agent"] == "reviewer"), "the team went on");
+}
+
+/// Wait until the record says that the run began. It looks often: what is asked here comes right after that.
+fn wait_for_the_record(world: &World, file: &str, list: &str) {
+    let file = world.path(&format!("state/supervisor/{file}"));
+    let began = || {
+        let record: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap_or_default()).unwrap_or_default();
+        record[list][0]["since"].as_str().is_some_and(|since| !since.is_empty())
+    };
+    let end = Instant::now() + Duration::from_secs(120);
+    while !began() {
+        assert!(Instant::now() < end, "the run never said that it began");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// Covers: `supervise start`
+/// Covers: `told`
+#[test]
+fn a_start_taken_back_while_its_run_prepares_is_stopped() {
+    let stage = started_again();
+    let world = &stage.world;
+    let squad = start_it(world, &started(world)[0]);
+    wait_for_the_record(world, "demo.acts.json", "starts");
+    let back = world.pulsar(&["told", "--back", "a1"]);
+    let ran = squad.end();
+    assert!(back.code == Some(0) && back.out.contains("one stops at its next safe point"), "{back:?} {ran:?}");
+    assert!(world.sessions().iter().all(|one| one["agent"] == "supervisor"), "an agent started: {ran:?}");
+}
+
+/// Covers: `supervise send`
+/// Covers: `told`
+#[test]
+fn a_team_taken_back_while_its_run_prepares_is_stopped() {
+    let stage = stage(world!(&config()));
+    let world = &stage.world;
+    let done = watch(&stage, vec![call(SEND)]);
+    assert!(passed(&done[0]), "{}", said(&done[0]));
+    let team = start_it(world, &started(world)[0]);
+    wait_for_the_record(world, "demo.teams.json", "teams");
+    let back = world.pulsar(&["told", "--back", "m1"]);
+    let ran = team.end();
+    assert!(back.code == Some(0) && back.out.contains("team 1 stops at its next safe point"), "{back:?} {ran:?}");
+    assert!(world.sessions().iter().all(|one| one["agent"] == "supervisor"), "an agent started: {ran:?}");
 }
 
 fn end_after(world: &World, run: Running, calls: usize) -> Vec<Value> {
@@ -284,6 +405,8 @@ fn a_team_runs_reports_and_is_called_back_and_a_run_of_the_person_is_not() {
     assert!(text.contains("team 1 for #5: sent back three times"), "{text}");
     assert!(text.contains("the supervisor called it back") && text.contains("It cost $"), "{text}");
     assert!(!text.contains("stopped by the person"), "{text}");
+    let back = world.pulsar(&["told", "--back", "m1"]);
+    assert!(back.code == Some(0) && back.out.contains("has ended already, so nothing is stopped"), "{back:?}");
 }
 
 /// Covers: `supervise send`

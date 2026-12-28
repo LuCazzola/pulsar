@@ -202,6 +202,21 @@ fn the_app_tells_a_squad_one_line_as_the_command_does_and_once_for_two_presses()
 
 /// Covers: open
 #[test]
+fn the_words_of_the_supervisor_are_not_told_already_for_the_person() {
+    let mut stage = two();
+    // The supervisor said the same words to the same squad, about the same task.
+    let by = json!({"kind": "first", "why": "one file", "session": "s"});
+    let line = json!({"id": "t1", "squad": "day", "task": 5, "text": "take it first", "at": 1, "supervisor": by});
+    stage.world.write("state/told/demo.json", &json!({"last": 1, "all": [line]}).to_string());
+    let app = App::open(&mut stage.world);
+    let (ok, lines) = said(&tell(&app, "5", "day", "take it first").1);
+    assert!(ok && lines[0].starts_with("t2: day "), "{lines:?}");
+    let held = holds(&stage);
+    assert!(held.contains("t2 · day · #5 · take it first") && held.contains("from the supervisor"), "{held}");
+}
+
+/// Covers: open
+#[test]
 fn a_text_that_the_command_refuses_is_refused_in_its_words_and_nothing_is_told() {
     let mut stage = two();
     stage.issue(66, stranger(), &["ready-for-agent"]);

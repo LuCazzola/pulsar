@@ -4,13 +4,14 @@ use std::collections::BTreeSet;
 use base::lines::labels;
 use base::local::STRICT;
 use base::repository::collection;
+use base::supervisor::Acted;
 use base::text::{cut, pattern};
 use base::{Fault, Result};
 use github::data::{Comment, Issue, Pull};
 use github::labels::Labels;
 use github::takeback::{self, Asked};
 use github::trust::Whose;
-use github::unblock::{Waiting, release};
+use github::unblock::{Waiting, release_with};
 use github::{Asks, Policy};
 use github::{blocks, chores};
 use guard::session::{Goal, HOW_TO_ADD_A_CHORE, Lack};
@@ -180,7 +181,9 @@ pub(crate) fn close(now: &Now, merged: &[Pull], just_now: bool) -> Result<Vec<St
             Err(fault) => lines.push(format!("#{number} was not closed: {}", cut(fault.first_line(), 160))),
         }
     }
-    let freed = release(github, &now.policy, &labels, &Waiting::For(&ended), |number, back, by| {
+    // A supervisor's order gives the very state back here too, so the record is read.
+    let supervised = Acted::of(now.project.computer, now.project.routine.repo())?;
+    let freed = release_with(github, &now.policy, &labels, &Waiting::For(&ended), &supervised, |number, back, by| {
         let by: Vec<String> = by.iter().map(|one| format!("#{one}")).collect();
         let is = if back == "ready-for-agent" { "ready" } else { back };
         lines.push(format!("#{number} is {is}: {} closed", by.join(", ")));
@@ -198,10 +201,11 @@ pub(crate) fn close(now: &Now, merged: &[Pull], just_now: bool) -> Result<Vec<St
 fn free_ordered(now: &Now, lines: &mut Vec<String>) -> Result<()> {
     let azimuth = now.clone.text(".skills/azimuth/azimuth.toml")?;
     let labels = Labels::noted(&labels(azimuth.as_deref()));
-    release(now.hands.github(), &now.policy, &labels, &Waiting::Ordered, |number, back, by| {
+    let supervised = Acted::of(now.project.computer, now.project.routine.repo())?;
+    release_with(now.hands.github(), &now.policy, &labels, &Waiting::Ordered, &supervised, |number, back, by| {
         lines.push(format!("#{number} is {back} again: {} closed", github::order::numbers(by)));
-    })
-    .map(drop)
+    })?;
+    github::order::close_supervised(now.hands.github(), now.project.computer, now.project.routine.repo())
 }
 
 /// What a comment asks to take back. Only a person asks: a session comments as the agents' app.

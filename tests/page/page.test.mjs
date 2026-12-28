@@ -550,6 +550,25 @@ function moreLocks() {
     assert.equal(await at(), '#5 waits for #4');
   });
 
+  it('a line of the supervisor says who and why, and after its take-back what was merged since', async t => {
+    const line = (id, kind, text, more) => ({id, kind, by: 'supervisor', why: 'The two touch one file.', when: '2026-12-27T05:00:00Z', squad: 'nightly', task: 5, text, heard: false, merged: [], end: null, ...more});
+    const back = {end: {when: '2026-12-27T06:00:00Z', how: 'back'}};
+    const github = new GitHub(state({standing: [
+      line('s5-4', 'order', '#5 waits for #4'), line('f20', 'file', 'filed #20: The token ends too soon'), line('m1', 'send', 'sent builder to #5 for 2 hours'),
+      line('c1', 'call-back', 'called back builder from #5', {end: {when: '2026-12-27T06:00:00Z', how: 'called'}}),
+      line('t1', 'instruct', 'Look at the log', back)]}));
+    const page = await signed(t, {github});
+    await tab(page, 'work');
+    await page.press('Told to the squads (3)');
+    for (const words of ['The supervisor set this order', 'The supervisor told Nightly about #5', 'Why: The two touch one file.', 'Called back', 'Nothing of #5 was merged since.']) await page.says(words);
+    // A call-back has no button, and neither has what was taken back.
+    const names = await page.js(`[...document.querySelectorAll('.told button')].map(b => b.getAttribute('aria-label'))`);
+    assert.deepEqual(names, ['Take it back: #5 waits for #4', 'Take it back: filed #20: The token ends too soon', 'Take it back: sent builder to #5 for 2 hours']);
+    await page.press('Take it back: filed #20: The token ends too soon');
+    await page.press('Yes, take it back: filed #20: The token ends too soon');
+    assert.deepEqual(await sent(page), {do: 'line-back', line: 'f20'});
+  });
+
   it('with nothing told one line says so, and an older computer has no such list', async t => {
     for (const [more, wanted] of [[{standing: []}, true], [{}, false]]) {
       const page = await signed(t, {github: new GitHub(state(more))});

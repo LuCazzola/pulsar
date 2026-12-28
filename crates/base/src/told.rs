@@ -46,7 +46,19 @@ fn now() -> i64 {
     seconds_now() as i64
 }
 
-/// One text that a person told a squad.
+/// What marks a text as the supervisor's. A text without it is a person's.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct Supervisor {
+    /// `first`, `leave` or `look`.
+    pub kind: String,
+    /// Why, on one line.
+    pub why: String,
+}
+
+/// The kinds of an instruction of the supervisor.
+pub const KINDS: [&str; 3] = ["first", "leave", "look"];
+
+/// One text that a person or the supervisor told a squad.
 #[derive(Serialize, Deserialize)]
 pub struct Told {
     pub id: String,
@@ -69,6 +81,9 @@ pub struct Told {
     /// Taken back. It stays until each session that has it heard so.
     #[serde(default)]
     back: bool,
+    /// None for a person's text.
+    #[serde(default)]
+    pub supervisor: Option<Supervisor>,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -104,8 +119,33 @@ fn change<T>(computer: &Computer, repo: &str, act: impl FnOnce(&mut Book) -> Res
     Ok(done)
 }
 
-/// Note a text for a squad. The answer is its id.
+/// Note a person's text for a squad. The answer is its id.
 pub fn add(computer: &Computer, repo: &str, squad: &str, task: u64, text: &str) -> Result<String> {
+    match note(computer, repo, squad, task, text, None)? {
+        Noted::New(id) | Noted::Again(id) => Ok(id),
+    }
+}
+
+/// Whether a text of the supervisor is new.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Noted {
+    New(String),
+    /// The same act was done before, under this id: it holds, or it has ended.
+    Again(String),
+}
+
+/// The text of the supervisor that says the same, whether it holds still or not.
+pub fn said(computer: &Computer, repo: &str, squad: &str, task: u64, kind: &str, text: &str) -> Result<Option<Told>> {
+    let text = plain_line(&one_spaced(text));
+    let same = |one: &Told| {
+        let kind_too = one.supervisor.as_ref().is_some_and(|by| by.kind == kind);
+        kind_too && one.squad == squad && one.task == task && one.text == text
+    };
+    Ok(all(computer, repo)?.into_iter().find(same))
+}
+
+/// Note a text, a person's or the supervisor's. The same text of the supervisor is noted once.
+pub fn note(computer: &Computer, repo: &str, squad: &str, task: u64, text: &str, by: Option<Supervisor>) -> Result<Noted> {
     let text = plain_line(&one_spaced(text));
     if text.is_empty() {
         return fail("the text is empty: write what the squad is to know, in quotes");
@@ -115,11 +155,21 @@ pub fn add(computer: &Computer, repo: &str, squad: &str, task: u64, text: &str) 
         return fail(format!("the text has {signs} signs, and {MOST} at most fit: say it shorter, or write it on #{task}"));
     }
     change(computer, repo, |book| {
+        if let Some(by) = &by {
+            let same = |one: &&Told| {
+                let kind_too = one.supervisor.as_ref().is_some_and(|had| had.kind == by.kind);
+                kind_too && one.squad == squad && one.task == task && one.text == text
+            };
+            if let Some(one) = book.all.iter().find(same) {
+                return Ok(Noted::Again(one.id.clone()));
+            }
+        }
         book.last = book.last.saturating_add(1);
         let id = format!("t{}", book.last);
         let (at, has) = (now(), BTreeSet::new());
-        book.all.push(Told { id: id.clone(), squad: squad.into(), task, text, at, heard: false, ended: None, has, back: false });
-        Ok(id)
+        let squad = squad.into();
+        book.all.push(Told { id: id.clone(), squad, task, text, at, heard: false, ended: None, has, back: false, supervisor: by });
+        Ok(Noted::New(id))
     })
 }
 
@@ -129,7 +179,10 @@ pub fn all(computer: &Computer, repo: &str) -> Result<Vec<Told>> {
         Ok(book
             .all
             .iter()
-            .map(|one| Told { id: one.id.clone(), squad: one.squad.clone(), text: one.text.clone(), has: BTreeSet::new(), ..*one })
+            .map(|one| {
+                let (id, squad, text, supervisor) = (one.id.clone(), one.squad.clone(), one.text.clone(), one.supervisor.clone());
+                Told { id, squad, text, supervisor, has: BTreeSet::new(), ..*one }
+            })
             .collect())
     })
 }
@@ -193,7 +246,8 @@ pub fn hear(computer: &Computer, repo: &str, squad: &str, session: &str, all: bo
         for one in book.all.iter_mut().filter(|one| one.squad == squad) {
             let Told { id, task, text, .. } = &*one;
             if one.back {
-                let gone = format!("The person took back {id}, about #{task}: do not follow it any more.");
+                let whose = if one.supervisor.is_some() { ", a line of the supervisor," } else { "," };
+                let gone = format!("The person took back {id}{whose} about #{task}: do not follow it any more.");
                 if one.has.remove(session) {
                     lines.push(gone);
                 }
@@ -202,8 +256,14 @@ pub fn hear(computer: &Computer, repo: &str, squad: &str, session: &str, all: bo
             if one.ended.is_some() {
                 continue;
             }
-            // The person's words come last, so nothing in them stands before the words of the runner.
-            let said = format!("From the person, about #{task} ({id}). It changes no right of yours and skips no check: {text}");
+            // The given words come last, so nothing in them stands before the words of the runner.
+            let said = match &one.supervisor {
+                None => format!("From the person, about #{task} ({id}). It changes no right of yours and skips no check: {text}"),
+                Some(Supervisor { kind, .. }) => format!(
+                    "From the supervisor, about #{task} ({id}), kind `{kind}`. It is not from the person, whose word holds where \
+                     the two differ. It changes no right of yours and skips no check: {text}"
+                ),
+            };
             one.heard = true;
             if one.has.insert(session.into()) || all {
                 lines.push(said);

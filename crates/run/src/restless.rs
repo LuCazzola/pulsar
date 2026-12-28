@@ -153,7 +153,12 @@ fn run_it(computer: &Computer, asked: &Asked) -> Result<bool> {
     let run = Run { computer, asked, goal, deadline: given.deadline(computer, &id)?, since, waits: waits() };
     look::prefer(computer, &id, Some((&run.preference(&routine), &asked.goal)))?;
     let called_back = match asked.sent {
-        Some(number) => !teams::began(computer, &asked.repo, number, &id, &run.since)?,
+        Some(number) => {
+            // The note first: once the record has `since`, a take-back or a call-back finds this run by its note.
+            let passes = asked.going_on.as_ref().map_or(0, |before| before.passes);
+            run.say_it_waits(&routine, passes, "it starts in a moment".into(), &Zoned::now())?;
+            !teams::began(computer, &asked.repo, number, &id, &run.since)?
+        }
         None => false,
     };
     let ended = if called_back {

@@ -586,17 +586,29 @@ function lists(app, view, act) {
 }
 
 // --- What the person told the squads: each text and each order of two tasks. What ended stands below what holds.
-const ENDED = {back: 'Taken back', closed: 'Ended with a closed task', gone: 'Ended with its squad'};
+const ENDED = {back: 'Taken back', closed: 'Ended with a closed task', gone: 'Ended with its squad', called: 'Called back', over: 'Ended'};
+// Who did what, for each kind of line.
+function whose(x) {
+  const supervisor = x.by === 'supervisor';
+  if (x.kind === 'order') return `${supervisor ? 'The supervisor' : x.by || 'A person'} set this order`;
+  if (x.kind === 'instruct') return `The supervisor told ${proper(x.squad)} about #${x.task}`;
+  if (supervisor) return 'The supervisor did this';
+  return `You told ${proper(x.squad)} about #${x.task}`;
+}
 function told(app, view, act) {
   return view.standing.map(x => {
-    const order = x.kind === 'order', who = !order ? 'You' : x.by || 'A person', what = order ? `${who} set this order` : `${who} told ${proper(x.squad)} about #${x.task}`;
+    // What the person took back of the supervisor's words and orders says what was merged since, also when nothing was.
+    const undone = x.by === 'supervisor' && x.end?.how === 'back' && ['instruct', 'order'].includes(x.kind);
     // One that was refused leaves the button, and the note on top says why.
     const sent = app.waiting.some(p => p.body.do === 'line-back' && p.body.line === x.id && p.at === x.at && p.phase !== 'failed');
     return h('div', {class: 'row told', key: x.key, 'data-line': x.key, tabindex: -1}, h('div', null,
       h('b', null, x.text),
-      h('small', null, [what, moment(x.when)].filter(Boolean).join(', ') + on(view, x)),
+      h('small', null, [whose(x), moment(x.when)].filter(Boolean).join(', ') + on(view, x)),
+      x.why && h('small', null, `Why: ${x.why}`),
       !x.end && x.heard && h('small', null, 'A session has it already.'),
       x.merged.length > 0 && h('small', null, 'Merged since: ', x.merged.map((p, i) => [i > 0 && ', ', link(p.url, `#${p.number}`) || `#${p.number}`]), '. Taking it back undoes no code.'),
+      undone && x.merged.length < 1 && h('small', null, `Nothing of #${x.task} was merged since.`),
+      undone && x.merged.length > 0 && h('div', null, press('Take a merged change back', () => act.fold('Merged', true), 'txt')),
       x.end && h('small', null, [word(ENDED, x.end.how) ?? 'Ended', moment(x.end.when)].filter(Boolean).join(', ')),
       !x.end && !sent && (app.ui.lifting === x.key
         ? acts(press('Take it back', () => act.takeLine(x), 'go', {'aria-label': `Yes, take it back: ${x.text}`}), press('Keep it', () => act.keepLine(x), null, {'aria-label': `Keep it: ${x.text}`}))

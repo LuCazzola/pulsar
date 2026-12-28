@@ -116,6 +116,9 @@ pub struct Filed {
     pub number: Option<u64>,
     pub title: String,
     pub at: i64,
+    /// When the person took it back, which closed the issue.
+    #[serde(default)]
+    pub back: Option<i64>,
 }
 
 impl Filed {
@@ -162,6 +165,11 @@ pub struct Team {
     pub since: String,
     #[serde(default)]
     pub called_back: bool,
+    /// When the supervisor called it back, and when the person did.
+    #[serde(default)]
+    pub called: Option<i64>,
+    #[serde(default)]
+    pub back: Option<i64>,
     /// The one line of its end, with what it cost.
     #[serde(default)]
     pub ended: Option<String>,
@@ -171,10 +179,7 @@ impl Team {
     /// The routine of its run, while that goes on. Another run under the same id is none of the supervisor's. A run that
     /// died is noted here as ended from outside, as at each other look.
     pub fn running(&self, computer: &Computer) -> Result<Option<Routine>> {
-        let Ok(routine) = routines::load(computer, &self.run) else { return Ok(None) };
-        let began = runs::active(computer, &routine)?.and_then(|note| runs::began(&note));
-        let same = runs::noted_since(computer, &self.run).is_some_and(|since| since == self.since);
-        Ok((began.is_some() && same).then_some(routine))
+        run_since(computer, &self.run, &self.since)
     }
 
     /// It has not said yet that it runs, and it still can.
@@ -248,6 +253,117 @@ impl Sent {
 
     pub fn team(&mut self, id: u64) -> Option<&mut Team> {
         self.teams.iter_mut().find(|team| team.id == id)
+    }
+}
+
+/// One task that the supervisor made wait for another. The wait on GitHub is a `Blocked by` line under the agents' login,
+/// which any session could write. Only this record makes it the supervisor's order.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ordered {
+    /// The task that waits.
+    pub task: u64,
+    pub first: u64,
+    pub why: String,
+    pub at: i64,
+    /// It waited for `first` before the order, so an undo leaves that wait.
+    #[serde(default)]
+    pub waited: bool,
+    /// When the person took it back.
+    #[serde(default)]
+    pub back: Option<i64>,
+    /// When one of the two tasks was closed, so that it ended by itself.
+    #[serde(default)]
+    pub closed: Option<i64>,
+}
+
+impl Ordered {
+    pub fn holds(&self) -> bool {
+        self.back.is_none() && self.closed.is_none()
+    }
+}
+
+/// One squad that the supervisor started again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Started {
+    pub id: u64,
+    /// The id of the squad's routine.
+    pub run: String,
+    pub squad: String,
+    /// The reason that was gone.
+    pub why: String,
+    pub at: i64,
+    /// When the run that this start began says that it runs: the [`crate::runs::time`] in its note. Empty until then.
+    #[serde(default)]
+    pub since: String,
+    #[serde(default)]
+    pub back: Option<i64>,
+}
+
+/// How many of each are kept: the last ones. One that holds is never dropped.
+const KEPT_ACTS: usize = 100;
+
+/// What the runner keeps of the orders and the starts of supervisors, for the person's list. No session writes it.
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub struct Acted {
+    #[serde(default)]
+    pub orders: Vec<Ordered>,
+    #[serde(default)]
+    pub starts: Vec<Started>,
+}
+
+impl Started {
+    /// The routine of its run, while that goes on. A run that somebody else starts has another beginning.
+    pub fn running(&self, computer: &Computer) -> Result<Option<Routine>> {
+        run_since(computer, &self.run, &self.since)
+    }
+
+    /// Its run has not said yet that it runs, and it still can.
+    pub fn starting(&self) -> bool {
+        self.since.is_empty() && self.back.is_none() && Timestamp::now().as_second().saturating_sub(self.at) < STARTS_WITHIN
+    }
+}
+
+/// The routine `id`, while the run of it that began at `since` goes on.
+fn run_since(computer: &Computer, id: &str, since: &str) -> Result<Option<Routine>> {
+    let Ok(routine) = routines::load(computer, id) else { return Ok(None) };
+    let began = runs::active(computer, &routine)?.and_then(|note| runs::began(&note));
+    let same = runs::noted_since(computer, id).is_some_and(|noted| noted == since);
+    Ok((began.is_some() && same).then_some(routine))
+}
+
+impl Acted {
+    pub fn of(computer: &Computer, repo: &str) -> Result<Acted> {
+        let file = path(computer, repo, "acts.json");
+        let Some(text) = files::text(&file)? else { return Ok(Acted::default()) };
+        serde_json::from_str(&text).map_err(|error| Fault::at(&file, format!("is damaged: {error}")))
+    }
+
+    /// Read, change and write it, while no other process does.
+    pub fn change<T>(computer: &Computer, repo: &str, with: impl FnOnce(&mut Acted) -> Result<T>) -> Result<T> {
+        let _alone = files::lock(computer, &format!("supervisor-acts-{repo}.lock"), true)?;
+        let mut acted = Acted::of(computer, repo)?;
+        let out = with(&mut acted)?;
+        let mut over = acted.orders.len().saturating_sub(KEPT_ACTS);
+        acted.orders.retain(|one| {
+            let drop = over > 0 && !one.holds();
+            over -= usize::from(drop);
+            !drop
+        });
+        acted.starts.drain(..acted.starts.len().saturating_sub(KEPT_ACTS));
+        let text = serde_json::to_string(&acted).map_err(|error| Fault::new(format!("the acts of the supervisor: {error}")))?;
+        files::write_whole(&path(computer, repo, "acts.json"), &format!("{text}\n"))?;
+        Ok(out)
+    }
+
+    /// The tasks that an order which holds puts before this one.
+    pub fn before(&self, task: u64) -> Vec<u64> {
+        self.orders.iter().filter(|one| one.task == task && one.holds()).map(|one| one.first).collect()
+    }
+
+    /// The tasks that an order put before this one and the person did not take back, also when it has ended: what it gave
+    /// back when the wait ends.
+    pub fn given(&self, task: u64) -> Vec<u64> {
+        self.orders.iter().filter(|one| one.task == task && one.back.is_none()).map(|one| one.first).collect()
     }
 }
 

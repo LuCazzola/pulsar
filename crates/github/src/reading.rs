@@ -1,4 +1,5 @@
 //! What a session reads from GitHub, without a stranger's words: an issue, the lists, and the runs of the CI.
+use base::supervisor::{Acted, Ordered};
 use base::text::plain_line;
 use base::{Result, fail};
 use guard::trust::{Account, Standing};
@@ -172,6 +173,12 @@ fn place(issue: &Issue) -> (bool, u32, String, u64, u64) {
 /// The open pull requests, oldest first, and whose each one is.
 pub fn pulls(gh: &Gh, policy: &Policy, session: Option<&Session>) -> Result<Vec<String>> {
     let held = session.map(Session::held).transpose()?.unwrap_or_default();
+    // What the runner says of the supervisor's orders, among the names that others hold: `after-<task>-<first>`.
+    let order_in = |name: &String| {
+        let (task, first) = name.strip_prefix("after-")?.split_once('-')?;
+        Some(Ordered { task: task.parse().ok()?, first: first.parse().ok()?, ..Ordered::default() })
+    };
+    let supervised = Acted { orders: held.iter().filter_map(order_in).collect(), starts: Vec::new() };
     let mut pulls: Vec<Pull> = gh.all("/pulls?state=open")?;
     pulls.sort_by_key(|pull| pull.number);
     let ours = |pull: &&Pull| policy.is_reviewed(policy.whose(pull));
@@ -194,9 +201,10 @@ pub fn pulls(gh: &Gh, policy: &Policy, session: Option<&Session>) -> Result<Vec<
             lines.push(format!("{number} NOT YOURS to review, another agent reviews it now"));
             continue;
         }
-        let first = order::held_change(gh, policy, pull)?;
+        let first = order::held_change(gh, policy, pull, &supervised)?;
         if !first.is_empty() && policy.whose(pull) == Whose::Agent {
-            lines.push(format!("{number} NOT YOURS to review, it waits: {} goes first by the person's order", order::numbers(&first)));
+            let (first, whose) = (order::numbers(&first), order::whose(&supervised, order::tasks_of(pull)));
+            lines.push(format!("{number} NOT YOURS to review, it waits: {first} goes first by {whose}"));
             continue;
         }
         let (review, checks) = review_of(gh, &pull.head.sha, policy)?;

@@ -5,6 +5,7 @@
 //! request. Whatever goes wrong is an answer: a doubt does nothing.
 mod file;
 pub mod handover;
+mod instruct;
 mod supervise;
 pub use supervise::{Order, Teams};
 
@@ -318,6 +319,8 @@ impl<'a> Desk<'a> {
                 | Request::Send { .. }
                 | Request::CallBack { .. }
                 | Request::Start { .. }
+                | Request::Instruct { .. }
+                | Request::Order { .. }
         ) {
             return fail("only a `supervise` session does this");
         }
@@ -375,7 +378,9 @@ impl<'a> Desk<'a> {
             | Request::File { .. }
             | Request::Send { .. }
             | Request::CallBack { .. }
-            | Request::Start { .. } => fail("only a `supervise` session does this"),
+            | Request::Start { .. }
+            | Request::Instruct { .. }
+            | Request::Order { .. } => fail("only a `supervise` session does this"),
             Request::Heard {} => self.heard(false),
         }
     }
@@ -472,11 +477,13 @@ impl<'a> Desk<'a> {
 impl Now<'_> {
     /// Refuse a task that waits by a person's order.
     pub(crate) fn not_ordered_behind(&self, issue: u64) -> Result<()> {
-        let first = github::order::held_behind(self.hands.github(), &self.policy, issue)?;
+        let supervised = base::supervisor::Acted::of(self.project.computer, self.project.routine.repo())?;
+        let first = github::order::held_behind(self.hands.github(), &self.policy, issue, &supervised.before(issue))?;
         if first.is_empty() {
             return Ok(());
         }
-        fail(format!("#{issue} waits: {} goes first by the person's order. Take another one", github::order::numbers(&first)))
+        let (first, whose) = (github::order::numbers(&first), github::order::whose(&supervised, [issue]));
+        fail(format!("#{issue} waits: {first} goes first by {whose}. Take another one"))
     }
 }
 

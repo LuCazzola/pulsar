@@ -5,8 +5,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
+use base::supervisor::{Acted, Ordered as BySupervisor};
 use base::text::pattern;
-use base::{Result, fail};
+use base::{Computer, Result, fail};
 use guard::trust::Standing;
 use regex::Regex;
 use serde_json::json;
@@ -82,19 +83,22 @@ pub fn history(comments: &[Comment], policy: &Policy) -> Vec<Ordered> {
     all
 }
 
-/// The tasks that hold this one now: a person put each before it, and it is open still.
-pub fn held_behind(github: &impl Frees, policy: &Policy, task: u64) -> Result<Vec<u64>> {
-    behind(github, policy, github.comments_to_believe(policy, task))
+/// The tasks that hold this one now: a person or the supervisor put each before it, and it is open still. `supervised` is
+/// what the runner's own record says of the supervisor's orders on it: no comment tells that.
+pub fn held_behind(github: &impl Frees, policy: &Policy, task: u64, supervised: &[u64]) -> Result<Vec<u64>> {
+    behind(github, policy, github.comments_to_believe(policy, task), supervised)
 }
 
-fn behind(github: &impl Frees, policy: &Policy, comments: Result<Vec<Comment>>) -> Result<Vec<u64>> {
+fn behind(github: &impl Frees, policy: &Policy, comments: Result<Vec<Comment>>, supervised: &[u64]) -> Result<Vec<u64>> {
     let mut held = Vec::new();
     let comments = match comments {
         // A branch can name an issue that GitHub does not have: nobody ordered that one.
         Err(fault) if ["HTTP 404", "HTTP 410"].iter().any(|gone| fault.to_string().contains(gone)) => return Ok(Vec::new()),
         said => said?,
     };
-    for first in put_before(&comments, policy) {
+    let mut before = put_before(&comments, policy);
+    before.extend(supervised);
+    for first in before {
         if stands_open(github, policy, first)? {
             held.push(first);
         }
@@ -125,8 +129,8 @@ pub fn tasks_of(pull: &Pull) -> BTreeSet<u64> {
 }
 
 /// The same for an open change: what holds one of its tasks holds it.
-pub fn held_change(github: &impl Frees, policy: &Policy, pull: &Pull) -> Result<Vec<u64>> {
-    held_change_by(github, policy, pull, |task| github.comments_to_believe(policy, task))
+pub fn held_change(github: &impl Frees, policy: &Policy, pull: &Pull, supervised: &Acted) -> Result<Vec<u64>> {
+    held_change_by(github, policy, pull, supervised, |task| github.comments_to_believe(policy, task))
 }
 
 /// [`held_change`] for who has its own way to the comments of a task, such as a look that reads each task once.
@@ -134,11 +138,12 @@ pub fn held_change_by(
     github: &impl Frees,
     policy: &Policy,
     pull: &Pull,
+    supervised: &Acted,
     mut comments: impl FnMut(u64) -> Result<Vec<Comment>>,
 ) -> Result<Vec<u64>> {
     let mut held = BTreeSet::new();
     for task in tasks_of(pull) {
-        held.extend(behind(github, policy, comments(task))?);
+        held.extend(behind(github, policy, comments(task), &supervised.before(task))?);
     }
     Ok(held.into_iter().collect())
 }
@@ -169,13 +174,37 @@ fn waited_without(comments: &[Comment], policy: &Policy) -> BTreeSet<u64> {
     without
 }
 
+/// Whose order holds, for a refusal: `tasks` are those that wait.
+pub fn whose(supervised: &Acted, tasks: impl IntoIterator<Item = u64>) -> &'static str {
+    let supervisor = tasks.into_iter().any(|task| !supervised.before(task).is_empty());
+    if supervisor { "the supervisor's order" } else { "the person's order" }
+}
+
+/// A supervisor's order ends when one of its two tasks is closed, and stays ended when that one is opened again. A task
+/// that GitHub does not show keeps its order.
+pub fn close_supervised(github: &impl Frees, computer: &Computer, repo: &str) -> Result<()> {
+    let holds: Vec<(u64, u64)> =
+        Acted::of(computer, repo)?.orders.iter().filter(|one| one.holds()).map(|one| (one.task, one.first)).collect();
+    let closed = |number: u64| crate::Asks::get::<Issue>(github, &format!("/issues/{number}")).is_ok_and(|issue| issue.state == "closed");
+    let over: Vec<(u64, u64)> = holds.into_iter().filter(|(task, first)| closed(*task) || closed(*first)).collect();
+    if over.is_empty() {
+        return Ok(());
+    }
+    Acted::change(computer, repo, |acted| {
+        for one in acted.orders.iter_mut().filter(|one| one.holds() && over.contains(&(one.task, one.first))) {
+            one.closed = Some(base::computer::seconds_now() as i64);
+        }
+        Ok(())
+    })
+}
+
 /// `#4, #5`, for a sentence.
 pub fn numbers(all: &[u64]) -> String {
     all.iter().map(|one| format!("#{one}")).collect::<Vec<_>>().join(", ")
 }
 
 /// An open issue of a trusted person or of the agents. The refusal says which of the two it is not.
-fn task(github: &impl Frees, policy: &Policy, number: u64) -> Result<Issue> {
+pub fn task(github: &impl Frees, policy: &Policy, number: u64) -> Result<Issue> {
     let issue: Issue = crate::Asks::get(github, &format!("/issues/{number}"))?;
     if issue.pull_request.is_some() {
         return fail(format!("#{number} is a pull request: name the issue of the task. Nothing changed"));
@@ -209,8 +238,9 @@ fn waits(github: &impl Frees, policy: &Policy, labels: &Labels, issue: &Issue) -
     }
 }
 
-/// The way from `from` to `to` through what each task waits for, when there is one.
-fn way(github: &impl Frees, policy: &Policy, labels: &Labels, from: u64, to: u64) -> Result<Option<Vec<u64>>> {
+/// The way from `from` to `to` through what each task waits for, when there is one. `without` is one wait that is not
+/// counted: the task that waits, and what it waits for.
+fn way(github: &impl Frees, policy: &Policy, labels: &Labels, from: u64, to: u64, without: Option<(u64, u64)>) -> Result<Option<Vec<u64>>> {
     let mut came = BTreeMap::from([(from, from)]);
     let mut open = vec![from];
     while let Some(at) = open.pop() {
@@ -231,7 +261,7 @@ fn way(github: &impl Frees, policy: &Policy, labels: &Labels, from: u64, to: u64
         if issue.label_names().contains(&&*labels.name("blocked"))
             && let Some((_, Some((Some(by), _)))) = last_word(&comments, policy)
         {
-            next.extend(by);
+            next.extend(by.into_iter().filter(|one| without != Some((at, *one))));
         }
         for one in next {
             if let std::collections::btree_map::Entry::Vacant(new) = came.entry(one) {
@@ -250,8 +280,24 @@ fn state_of(labels: &Labels, issue: &Issue) -> String {
     (*found.unwrap_or(&"needs-triage")).to_string()
 }
 
-/// `waits` waits for `first` from now on. The answer is one line that says what happens.
-pub fn order(github: &impl Frees, policy: &Policy, labels: &Labels, waits_task: u64, first: u64) -> Result<String> {
+/// What a person's order has to know, when none of its checks refused it.
+struct Checked {
+    issue: Issue,
+    /// The tasks that a person put before this one before.
+    already: BTreeSet<u64>,
+    wait: Option<Wait>,
+    was: String,
+}
+
+/// Each refusal of a person's order. None when the order holds already.
+fn checked(
+    github: &impl Frees,
+    policy: &Policy,
+    labels: &Labels,
+    waits_task: u64,
+    first: u64,
+    without: Option<(u64, u64)>,
+) -> Result<Option<Checked>> {
     if waits_task == first {
         return fail("a task cannot wait for itself. Nothing changed");
     }
@@ -259,9 +305,9 @@ pub fn order(github: &impl Frees, policy: &Policy, labels: &Labels, waits_task: 
     task(github, policy, first)?;
     let already = put_before(&github.comments_to_believe(policy, waits_task)?, policy);
     if already.contains(&first) {
-        return Ok(format!("#{waits_task} waits for #{first} already"));
+        return Ok(None);
     }
-    if let Some(way) = way(github, policy, labels, first, waits_task)? {
+    if let Some(way) = way(github, policy, labels, first, waits_task, without)? {
         let circle = [waits_task].iter().chain(&way).map(|one| format!("#{one}")).collect::<Vec<_>>();
         return fail(format!("that makes a circle, so none of them would ever start: {}. Nothing changed", circle.join(" waits for ")));
     }
@@ -270,8 +316,29 @@ pub fn order(github: &impl Frees, policy: &Policy, labels: &Labels, waits_task: 
     if was == "ready-for-human" {
         return fail(format!("#{waits_task} waits for your answer. Answer it first. Nothing changed"));
     }
+    Ok(Some(Checked { issue, already, wait, was }))
+}
+
+/// Whether the wait of `task` for `first` is there by the supervisor's order alone.
+fn by_supervisor_alone(supervised: &Acted, task: u64, first: u64) -> bool {
+    supervised.orders.iter().any(|one| one.task == task && one.first == first && one.holds() && !one.waited)
+}
+
+/// Whether a person's [`order`] would pass once a supervisor's order the other way round is gone. The caller asks before it
+/// takes that one back, so that a refusal changes nothing.
+pub fn may_order(github: &impl Frees, policy: &Policy, labels: &Labels, waits_task: u64, first: u64, supervised: &Acted) -> Result<()> {
+    let without = by_supervisor_alone(supervised, first, waits_task).then_some((first, waits_task));
+    checked(github, policy, labels, waits_task, first, without).map(drop)
+}
+
+/// `waits` waits for `first` from now on. The answer is one line that says what happens.
+pub fn order(github: &impl Frees, policy: &Policy, labels: &Labels, waits_task: u64, first: u64, supervised: &Acted) -> Result<String> {
+    let Some(Checked { issue, already, wait, was }) = checked(github, policy, labels, waits_task, first, None)? else {
+        return Ok(format!("#{waits_task} waits for #{first} already"));
+    };
     let mut by: BTreeSet<u64> = wait.map(|wait| wait.by.into_iter().collect()).unwrap_or_default();
-    let waited = !by.insert(first);
+    // A wait that only the supervisor's order made was not there without the two orders.
+    let waited = !by.insert(first) && !by_supervisor_alone(supervised, waits_task, first);
     let was_line = if was.is_empty() { String::new() } else { format!(" Was: {was}.") };
     let mut body = format!("Blocked by {}.{was_line}", numbers(&by.iter().copied().collect::<Vec<_>>()));
     for one in already.iter().chain([&first]) {
@@ -287,7 +354,7 @@ pub fn order(github: &impl Frees, policy: &Policy, labels: &Labels, waits_task: 
 }
 
 /// Take the order back: this one wait, and no other.
-pub fn take_back(github: &impl Frees, policy: &Policy, labels: &Labels, waits_task: u64, first: u64) -> Result<String> {
+pub fn take_back(github: &impl Frees, policy: &Policy, labels: &Labels, waits_task: u64, first: u64, supervised: &Acted) -> Result<String> {
     let issue = task(github, policy, waits_task)?;
     let comments = github.comments_to_believe(policy, waits_task)?;
     let mut others = put_before(&comments, policy);
@@ -296,7 +363,8 @@ pub fn take_back(github: &impl Frees, policy: &Policy, labels: &Labels, waits_ta
     }
     let wait = waits(github, policy, labels, &issue)?;
     let mut body = format!("Order taken back: #{first}.");
-    let stays = waited_without(&comments, policy).contains(&first);
+    let supervisors = supervised.before(waits_task).contains(&first);
+    let stays = supervisors || waited_without(&comments, policy).contains(&first);
     let kept = |one: &u64| *one != first || stays;
     let left: Vec<u64> = wait.as_ref().map(|wait| wait.by.iter().copied().filter(kept).collect()).unwrap_or_default();
     if let Some(wait) = wait.as_ref().filter(|_| !left.is_empty()) {
@@ -309,7 +377,8 @@ pub fn take_back(github: &impl Frees, policy: &Policy, labels: &Labels, waits_ta
     github.post(&format!("/issues/{waits_task}/comments"), &json!({"body": body}))?;
     let Some(wait) = wait else { return Ok(format!("#{waits_task} waits for #{first} no more")) };
     if left.contains(&first) {
-        return Ok(format!("your order is taken back. #{waits_task} still waits for {}, as it did without the order", numbers(&left)));
+        let why = if supervisors { "by the supervisor's order" } else { "as it did without the order" };
+        return Ok(format!("your order is taken back. #{waits_task} still waits for {}, {why}", numbers(&left)));
     }
     if !left.is_empty() {
         return Ok(format!("#{waits_task} waits for #{first} no more, and still for {}", numbers(&left)));
@@ -317,6 +386,79 @@ pub fn take_back(github: &impl Frees, policy: &Policy, labels: &Labels, waits_ta
     let back = if KEPT.contains(&wait.was.as_str()) { wait.was.as_str() } else { "needs-triage" };
     github.patch(&format!("/issues/{waits_task}"), &json!({"labels": labels.moved(&issue.label_names(), back)}))?;
     Ok(format!("#{waits_task} waits for #{first} no more, and is {back} again"))
+}
+
+/// The supervisor's order: the same wait and the same refusals as a person's [`order`], with no line that only a person
+/// writes. What makes it an order is the record that the caller keeps: `keep` notes it before GitHub hears of it.
+pub fn supervised_order(
+    github: &impl Frees,
+    policy: &Policy,
+    labels: &Labels,
+    waits_task: u64,
+    first: u64,
+    recorded: bool,
+    keep: impl FnOnce(bool) -> Result<()>,
+) -> Result<()> {
+    if waits_task == first {
+        return fail("a task cannot wait for itself. Nothing changed");
+    }
+    let issue = task(github, policy, waits_task)?;
+    task(github, policy, first)?;
+    let comments = github.comments_to_believe(policy, waits_task)?;
+    if history(&comments, policy).iter().any(|one| one.first == first) {
+        return fail(format!("the person decided on the order of #{waits_task} and #{first}, and their word holds. Nothing changed"));
+    }
+    if let Some(way) = way(github, policy, labels, first, waits_task, None)? {
+        let circle = [waits_task].iter().chain(&way).map(|one| format!("#{one}")).collect::<Vec<_>>();
+        return fail(format!("that makes a circle, so none of them would ever start: {}. Nothing changed", circle.join(" waits for ")));
+    }
+    let wait = waits(github, policy, labels, &issue)?;
+    // The record and GitHub both have it. A record without its wait is what a cut left, and the rest is done now.
+    if recorded && wait.as_ref().is_some_and(|wait| wait.by.contains(&first)) {
+        return Ok(());
+    }
+    let was = wait.as_ref().map_or_else(|| state_of(labels, &issue), |wait| wait.was.clone());
+    if was == "ready-for-human" {
+        return fail(format!("#{waits_task} waits for the person's answer. Nothing changed"));
+    }
+    let mut by: BTreeSet<u64> = wait.map(|wait| wait.by.into_iter().collect()).unwrap_or_default();
+    let waited = !by.insert(first);
+    keep(waited)?;
+    let was_line = if was.is_empty() { String::new() } else { format!(" Was: {was}.") };
+    let body = format!("Blocked by {}.{was_line}", numbers(&by.iter().copied().collect::<Vec<_>>()));
+    github.post(&format!("/issues/{waits_task}/comments"), &json!({"body": body}))?;
+    github.patch(&format!("/issues/{waits_task}"), &json!({"labels": labels.moved(&issue.label_names(), "blocked")}))?;
+    Ok(())
+}
+
+/// Take the wait of a supervisor's order away again, and no other. A wait that a person ordered stays.
+pub fn lift_supervised(github: &impl Frees, policy: &Policy, labels: &Labels, order: &BySupervisor) -> Result<String> {
+    let (waits_task, first) = (order.task, order.first);
+    let done = format!("the order is taken back: #{waits_task} waits for #{first} no more");
+    let issue: Issue = crate::Asks::get(github, &format!("/issues/{waits_task}"))?;
+    if issue.state != "open" {
+        return Ok(done);
+    }
+    let comments = github.comments_to_believe(policy, waits_task)?;
+    let persons = put_before(&comments, policy);
+    let Some(wait) = waits(github, policy, labels, &issue)? else { return Ok(done) };
+    if order.waited || persons.contains(&first) || !wait.by.contains(&first) {
+        return Ok(format!("the order is taken back. #{waits_task} still waits for {}", numbers(&wait.by)));
+    }
+    let left: Vec<u64> = wait.by.iter().copied().filter(|one| *one != first).collect();
+    if !left.is_empty() {
+        let was = if wait.was.is_empty() { String::new() } else { format!(" Was: {}.", wait.was) };
+        let mut body = format!("Blocked by {}.{was}", numbers(&left));
+        for one in &persons {
+            body.push_str(&format!("\nOrder: #{one} goes first."));
+        }
+        github.post(&format!("/issues/{waits_task}/comments"), &json!({"body": body}))?;
+        return Ok(format!("{done}, and still waits for {}", numbers(&left)));
+    }
+    let back = if KEPT.contains(&wait.was.as_str()) { wait.was.as_str() } else { "needs-triage" };
+    github.post(&format!("/issues/{waits_task}/comments"), &json!({"body": format!("Order taken back: #{first}.")}))?;
+    github.patch(&format!("/issues/{waits_task}"), &json!({"labels": labels.moved(&issue.label_names(), back)}))?;
+    Ok(format!("{done}, and is {back} again"))
 }
 
 #[cfg(test)]

@@ -13,6 +13,7 @@ use crate::order::{KEPT, is_ordered_wait};
 use crate::records::{blockers, ends_a_block};
 use crate::writers::comments_of;
 use crate::{Asks, Gh, Policy, Runner};
+use base::supervisor::Acted;
 
 /// The states that make an issue the agents' work.
 const QUEUE: [&str; 2] = ["ready-for-agent", "in-progress"];
@@ -125,6 +126,18 @@ pub fn release(
     policy: &Policy,
     labels: &Labels,
     waiting: &Waiting,
+    freed: impl FnMut(u64, &str, &[u64]),
+) -> Result<Vec<(u64, Unread)>> {
+    release_with(github, policy, labels, waiting, &Acted::default(), freed)
+}
+
+/// [`release`] with what the runner's record says of the supervisor's orders: one gives the state back as a person's does.
+pub fn release_with(
+    github: &impl Frees,
+    policy: &Policy,
+    labels: &Labels,
+    waiting: &Waiting,
+    supervised: &Acted,
     mut freed: impl FnMut(u64, &str, &[u64]),
 ) -> Result<Vec<(u64, Unread)>> {
     let blocked = [labels.name("blocked"), "blocked".into()];
@@ -147,7 +160,10 @@ pub fn release(
         let comments = github.comments_to_believe(policy, issue.number)?;
         // Blocked by hand with no blocker named, a person releases it. The watcher of a job releases one of a job.
         let (by, was, ordered) = match waits_for(&comments, policy) {
-            Ok((comment, (Some(by), was))) => (by, was, is_ordered_wait(comment, policy)),
+            Ok((comment, (Some(by), was))) => {
+                let supervised = supervised.given(issue.number).iter().any(|first| by.contains(first));
+                (by, was, supervised || is_ordered_wait(comment, policy))
+            }
             Ok((_, (None, _))) => continue,
             Err(why) => {
                 unread.push((issue.number, why));

@@ -1,5 +1,6 @@
 //! `pulsar tell` and `pulsar told`: a person's line to a squad about a task.
 use base::repository::Clone;
+use base::supervisor::Acted;
 use base::{Computer, Result, fail, routines, told};
 use github::data::Issue;
 use github::{Gh, Policy};
@@ -45,17 +46,28 @@ pub fn note(computer: &Computer, repo: &str, squad: &str, task: u64, text: &str)
 pub fn told(computer: &Computer, repo: &str, back: Option<&str>) -> Result<()> {
     let repo = routines::named_or_here(computer, repo)?;
     if let Some(id) = back {
+        // An act of the supervisor that is no text: the page's list names them so.
+        if !id.starts_with('t') {
+            computer.tell(page::acted_back(computer, &repo, id)?);
+            return Ok(());
+        }
         let task = told::take_back(computer, &repo, id)?;
         computer.tell(told::taken_back(id, task));
         return Ok(());
     }
     close_the_closed(computer, &repo)?;
     let holding = told::holding(computer, &repo)?;
-    if holding.is_empty() {
+    let ordered: Vec<_> = Acted::of(computer, &repo)?.orders.into_iter().filter(|one| one.holds()).collect();
+    if holding.is_empty() && ordered.is_empty() {
         computer.tell("no text holds");
     }
     for one in holding {
-        computer.tell(format!("{} · {} · #{} · {}", one.id, one.squad, one.task, one.text));
+        let by = one.supervisor.map_or_else(String::new, |by| format!(" · from the supervisor, because: {}", by.why));
+        computer.tell(format!("{} · {} · #{} · {}{by}", one.id, one.squad, one.task, one.text));
+    }
+    for one in ordered {
+        let (task, first) = (one.task, one.first);
+        computer.tell(format!("s{task}-{first} · #{task} waits for #{first} · from the supervisor, because: {}", one.why));
     }
     Ok(())
 }

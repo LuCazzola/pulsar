@@ -297,9 +297,11 @@ impl app::Pulsar for Here<'_> {
             return fail("what a squad is told is the owner's to say; an agent's session tells none");
         }
         let _one = self.acting();
-        // The same text that holds still is not told twice.
+        // The same text of the person that holds still is not told twice. One of the supervisor is none of theirs.
         let line = plain_line(&one_spaced(text));
-        let held = told::holding(self.computer, repo)?.into_iter().find(|one| one.task == task && one.squad == squad && one.text == line);
+        let held = told::holding(self.computer, repo)?
+            .into_iter()
+            .find(|one| one.supervisor.is_none() && one.task == task && one.squad == squad && one.text == line);
         let id = match held {
             Some(one) => one.id,
             None => tell::note(self.computer, repo, squad, task, text)?,
