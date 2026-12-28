@@ -330,6 +330,13 @@ const act = app.act = {
     one.back?.(); save(); draw('h2');
   },
   again(p) { p.phase = 'held'; send(p); },
+  messages(m, on, quiet) { ask('messages', {on, quiet}, `Phone messages ${on ? 'on' : 'off'}`, {at: m.at}); },
+  // One hour alone is no span yet: it waits on the screen for the other one.
+  quiet(m, [from, to]) {
+    const whole = from && to && from !== to, none = !from && !to;
+    app.ui.quiet = {...app.ui.quiet, [m.at]: whole || none ? undefined : [from, to]};
+    if (whole || none) act.messages(m, true, whole ? `${from}-${to}` : ''); else draw();
+  },
   closeNews(t) { ask('news-close', {news: t.news, since: t.since}, 'News closed', {at: t.at, hide: newsId(t)}); draw('h2'); },
   drop(p) { app.waiting = app.waiting.filter(x => x !== p); save(); draw('h2'); },
   seen() { app.lost = 0; draw('h2'); },

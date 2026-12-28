@@ -490,6 +490,9 @@ fn run(computer: &Arc<Computer>, command: Command) -> Result<ExitCode> {
                 return Ok(answer(computer, &change));
             }
             set::set(computer, &change, &agents::Asked(computer))?;
+            if setting == "messages" && value.as_deref().is_some_and(|value| value.eq_ignore_ascii_case("on")) {
+                ::page::connect::keep_looking(computer)?; // what looks for something to tell
+            }
             ExitCode::SUCCESS
         }
         Command::Accept { repo } => accept::accept(computer, &repo)?.ends(),

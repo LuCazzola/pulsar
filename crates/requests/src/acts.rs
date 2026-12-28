@@ -3,7 +3,7 @@ use base::constellations::{self, Action};
 use base::repository::Clone as Cached;
 use base::runs::{self, After};
 use base::text::first_written;
-use base::{Fault, Result, Routine, claude_code, copies, pause, routines, set, tables, trouble};
+use base::{Fault, Result, Routine, claude_code, copies, messages, pause, routines, set, tables, trouble};
 use github::{Gh, branches, data, lines, milestones};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
@@ -129,6 +129,13 @@ impl<'a> Actions<'a> {
             Act::JobAsk { job, text } => {
                 let found = self.job(job)?;
                 Ok(self.desk.talks.ask_about(&talk::Id::of(&found.id)?, text.trim())?)
+            }
+            Act::Messages { on, quiet } => {
+                messages::change(computer, repo, Some(*on), Some(quiet))?;
+                if *on {
+                    page::connect::keep_looking(computer)?; // what looks for something to tell
+                }
+                Ok(if *on { "Pulsar tells your phone when it needs you." } else { "A question calls you itself." }.into())
             }
             // It starts nothing, so it works in a pause too.
             Act::NewsClose { news, since } => match trouble::close(computer, repo, news, since)? {

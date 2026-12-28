@@ -9,6 +9,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde_json::Value;
 
+use crate::messages::{Messages, Quiet};
 use crate::text::{json, pattern, slug};
 use crate::{Computer, Fault, Result, Table, claude_code, fail, files, tables};
 
@@ -39,6 +40,7 @@ pub struct Local {
     pub constellations: BTreeMap<String, OfConstellation>,
     /// How many of one constellation run at once at most.
     pub copies: Option<u64>,
+    pub messages: Messages,
 }
 
 #[derive(Debug, Default)]
@@ -75,11 +77,11 @@ pub fn read(computer: &Computer, repo: &str) -> Result<Local> {
         let fault = table.iter().find_map(|(key, value)| problem(keys, key, value));
         fault.map_or(Ok(()), |fault| Err(Fault::at(&path, format!("[{place}] {fault}"))))
     };
-    if let Some(kind) = given.keys().find(|kind| !["agents", "constellations", "copies"].contains(&kind.as_str())) {
+    if let Some(kind) = given.keys().find(|kind| !["agents", "constellations", "copies", "messages"].contains(&kind.as_str())) {
         return Err(Fault::at(
             &path,
             format!(
-                "`{kind}` cannot be set on one machine. It holds `copies`, [agents.<name>] and [constellations.<name>] only; \
+                "`{kind}` cannot be set on one machine. It holds `copies`, [messages], [agents.<name>] and [constellations.<name>] only; \
                  any other setting is the repository's, in .skills/pulsar/config.toml"
             ),
         ));
@@ -88,6 +90,16 @@ pub fn read(computer: &Computer, repo: &str) -> Result<Local> {
     if let Some(value) = given.get("copies") {
         let number = value.as_u64().filter(|number| *number >= 1);
         out.copies = Some(number.ok_or_else(|| Fault::at(&path, format!("`copies` is a whole number, 1 or more, not {value}")))?);
+    }
+    if let Some(value) = given.get("messages") {
+        let wrong = || Fault::at(&path, "[messages] holds `on = true` or `on = false`, and `quiet = \"22:00-07:00\"`, and nothing else");
+        for (key, value) in value.as_object().ok_or_else(wrong)? {
+            match key.as_str() {
+                "on" => out.messages.on = value.as_bool().ok_or_else(wrong)?,
+                "quiet" => out.messages.quiet = Some(value.as_str().and_then(Quiet::read).ok_or_else(wrong)?),
+                _ => return Err(wrong()),
+            }
+        }
     }
     for (name, table) in &out.agents {
         check(&format!("agents.{name}"), &AGENT_KEYS, table)?;

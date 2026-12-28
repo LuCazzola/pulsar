@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
 use base::computer::seconds_now;
+use base::messages::Messages;
 use base::repository::COLLECT;
 use base::routines::{agent_in, in_constellation, members};
 use base::text::{cut, json, line_of, pattern, plain_text, slug};
@@ -124,6 +125,8 @@ pub fn build(computer: &Computer, repo: &str, full: &str, known: &Known, depth: 
         "jobs": jobs, "places": jobs_view::places(computer, full)?,
     });
     state["goal"] = json!(goal::here(computer, repo, known.goal.clone()));
+    let messages = Messages::of(computer, repo)?;
+    state["messages"] = json!({"on": messages.on, "quiet": messages.quiet.map(|quiet| quiet.text()).unwrap_or_default()});
     // Only while it waits: the page hides it once the moment passed. A note that cannot be read is told by the run.
     if let Ok(Some(until)) = agent::named("").and_then(|agent| limit::until(computer, &agent.account(computer, repo)?)) {
         state["waits_until"] = until.to_string().into();
