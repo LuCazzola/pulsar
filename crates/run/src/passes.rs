@@ -10,12 +10,14 @@ use base::runs::{self, After, Alone, AtWork, Ended, How, Note, Outcome, Way};
 use base::text::plain_line;
 use base::{Computer, Fault, Result, Routine, consent, copies, files, limit, pause, routines, sync, tables, trouble};
 use desk::watch::{self, Look, NoAlarm};
-use desk::{Hands, Locks, Name};
+use desk::{Hands, Locks, Moment, Name};
 use github::data::Pull;
 use github::milestones::Preference;
 use github::reviews::review_of;
 use github::{Gh, Policy};
+use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp, Zoned};
+use serde_json::json;
 use session::agent;
 
 use crate::look::Wake;
@@ -37,10 +39,93 @@ pub(crate) fn held(computer: &Computer, step: &Routine) -> Result<Option<Timesta
     limit::until(computer, &agent::named(step.text("harness"))?.account(computer, step.repo())?)
 }
 
+/// An end by a time of day lasts no longer than this after its start, also when the clock on the wall goes back. One that
+/// was farther ahead lasts no longer than it was.
+const A_DAY: SignedDuration = SignedDuration::from_hours(24);
+
+/// When a run ends. It is counted on the clock since the start of the computer: its sleep counts there, and nobody can move
+/// it. A length, such as `--hours 8`, is that count alone. A time of day, such as "until 8:00", is over as soon as the clock
+/// on the wall says so, and at the latest when the count is.
+#[derive(Debug, Clone)]
+pub(crate) struct Deadline {
+    /// What the clock on the wall was to show at the end, when the run was given its time.
+    end: Timestamp,
+    by_the_wall: bool,
+    /// Which start of the computer [`Deadline::until`] counts from.
+    start: String,
+    /// The end of the count, in seconds since that start.
+    until: f64,
+}
+
+impl Deadline {
+    /// `time` from now. None when this computer cannot count so far.
+    pub(crate) fn length(time: SignedDuration, now: &Moment, wall: Timestamp) -> Option<Deadline> {
+        let end = wall.checked_add(time).ok()?;
+        Some(Deadline { end, by_the_wall: false, start: now.start.clone(), until: now.running + time.as_secs_f64() })
+    }
+
+    /// Until the clock on the wall shows `end`.
+    pub(crate) fn at(end: Timestamp, now: &Moment, wall: Timestamp) -> Deadline {
+        let most = end.duration_since(wall).max(A_DAY);
+        Deadline { end, by_the_wall: true, start: now.start.clone(), until: now.running + most.as_secs_f64() }
+    }
+
+    /// What the program before an update noted for the run that goes on. After a restart of the computer the count of the old
+    /// start says nothing, so it takes the smaller of what was left then and what the clock on the wall says.
+    pub(crate) fn noted(note: &base::Table, now: &Moment, wall: Timestamp) -> Option<Deadline> {
+        let number = |key: &str| note.get(key).and_then(serde_json::Value::as_f64);
+        let end = Timestamp::from_second(note.get("end")?.as_i64()?).ok()?;
+        let start = tables::text(note, "start");
+        let until = if start == now.start {
+            number("until")?
+        } else {
+            now.running + number("left")?.min(end.duration_since(wall).as_secs_f64()).max(0.0)
+        };
+        let by_the_wall = note.get("by_the_wall")?.as_bool()?;
+        Some(Deadline { end, by_the_wall, start: now.start.clone(), until })
+    }
+
+    /// Its form for [`Deadline::noted`].
+    pub(crate) fn note(&self, now: &Moment, wall: Timestamp) -> serde_json::Value {
+        json!({"end": self.end.as_second(), "by_the_wall": self.by_the_wall, "start": self.start, "until": self.until,
+               "left": self.left_at(now, wall).as_secs_f64()})
+    }
+
+    fn left_at(&self, now: &Moment, wall: Timestamp) -> SignedDuration {
+        let counted = SignedDuration::try_from_secs_f64(self.until - now.running).unwrap_or_default();
+        let left = if self.by_the_wall { counted.min(self.end.duration_since(wall)) } else { counted };
+        left.max(SignedDuration::ZERO)
+    }
+
+    /// How much time is left, at least none.
+    pub(crate) fn left(&self) -> Result<SignedDuration> {
+        Ok(self.left_at(&Moment::now()?, Timestamp::now()))
+    }
+
+    /// The time of day at which it ends, as the clock on the wall shows it now. A person reads this.
+    pub(crate) fn shown(&self) -> Result<Zoned> {
+        Ok(self.shown_at(&Moment::now()?, Timestamp::now()).to_zoned(TimeZone::system()))
+    }
+
+    fn shown_at(&self, now: &Moment, wall: Timestamp) -> Timestamp {
+        let left = self.left_at(now, wall);
+        let by_now = wall.checked_add(left).unwrap_or(self.end);
+        // The two clocks are never read at the very same time, so a small difference is no jump.
+        if left.is_zero() || by_now.duration_since(self.end).abs() < SignedDuration::from_secs(2) { self.end } else { by_now }
+    }
+
+    /// The time that it was set to, as a time of day. The program that goes on with the run is told this.
+    pub(crate) fn set_to(&self) -> Zoned {
+        self.end.to_zoned(TimeZone::system())
+    }
+}
+
 /// Why no session may start at this moment: too little time is left until the deadline, or its account waits. It is asked before
 /// the working copy is made, and again right before the session, because the setup command in between can take minutes.
-pub(crate) fn held_back(computer: &Computer, step: &Routine, deadline: Option<&Zoned>) -> Result<Option<Over>> {
-    if deadline.is_some_and(|deadline| deadline.duration_since(&Zoned::now()) < LEAST) {
+pub(crate) fn held_back(computer: &Computer, step: &Routine, deadline: Option<&Deadline>) -> Result<Option<Over>> {
+    if let Some(deadline) = deadline
+        && deadline.left()? < LEAST
+    {
         return Ok(Some(Over::Short));
     }
     Ok(held(computer, step)?.map(Over::Limited))
@@ -397,7 +482,7 @@ pub(crate) struct Pass<'a> {
     /// Before each line of the output.
     pub label: String,
     pub preference: Preference,
-    pub deadline: Option<&'a Zoned>,
+    pub deadline: Option<&'a Deadline>,
     /// For a waiting copy: the pass starts what its look found, and nothing else.
     pub only: Option<&'a Wake>,
 }
@@ -552,7 +637,7 @@ impl Pass<'_> {
 
     /// What ends the run before its next session.
     fn over(&self, step: &Routine, border: After, budget: &Budget) -> Result<Option<Over>> {
-        if self.is_late() {
+        if self.is_late()? {
             return Ok(Some(Over::Late));
         }
         if stop::ends(self.computer, self.routine.id(), border)? {
@@ -586,8 +671,8 @@ impl Pass<'_> {
         Ok(oldest)
     }
 
-    fn is_late(&self) -> bool {
-        self.deadline.is_some_and(|deadline| Zoned::now() >= *deadline)
+    fn is_late(&self) -> Result<bool> {
+        self.deadline.map_or(Ok(false), |deadline| Ok(deadline.left()?.is_zero()))
     }
 
     fn end(&self, over: Over, log: &mut Log) {
@@ -631,7 +716,7 @@ impl Pass<'_> {
     fn wait_turn(&self, step: &Routine, border: After) -> Result<()> {
         let mut told = false;
         while files::lock(self.computer, &format!("{}.lock", step.id()), false)?.is_none() {
-            if pause::on(self.computer, step.repo()) || self.is_late() || stop::ends(self.computer, self.routine.id(), border)? {
+            if pause::on(self.computer, step.repo()) || self.is_late()? || stop::ends(self.computer, self.routine.id(), border)? {
                 return Ok(());
             }
             if !told {
@@ -760,7 +845,7 @@ mod tests {
         (folder, computer, routine)
     }
 
-    fn pass(computer: &Computer, routine: &Routine, way: Way, deadline: Option<&Zoned>) -> Passed {
+    fn pass(computer: &Computer, routine: &Routine, way: Way, deadline: Option<&Deadline>) -> Passed {
         let pass = Pass {
             computer,
             routine,
@@ -787,7 +872,8 @@ mod tests {
         };
         let of = |outcome: &str, summary: &str| (outcome.to_string(), summary.to_string());
 
-        let before = &Zoned::now() - SignedDuration::from_secs(1);
+        let now = Timestamp::now();
+        let before = Deadline::at(now - SignedDuration::from_secs(1), &Moment::now().expect("the clocks"), now);
         assert_eq!(pass(&computer, &routine, restless(), Some(&before)).over, Some(Over::Late));
         assert_eq!(last(), of("success", "its time is over"));
 
@@ -811,6 +897,39 @@ mod tests {
         assert_eq!(runs::of(&computer, ID).len(), runs, "a timer that comes in a pause stops nothing");
         assert_eq!(pass(&computer, &routine, restless(), None).over, Some(Over::Paused));
         assert_eq!(last(), of("success", "the repository is paused"));
+    }
+
+    /// No case from outside can make the computer sleep or restart, so the two clocks are given here.
+    #[test]
+    fn a_run_counts_the_sleep_and_takes_the_smaller_time_after_a_restart() {
+        let hours = SignedDuration::from_hours;
+        let at = |running: SignedDuration, start: &str| Moment { wall: 0.0, running: running.as_secs_f64(), start: start.into() };
+        let wall = |after: i64| Timestamp::from_second(1_800_000_000).expect("a time") + hours(after);
+        let began = at(hours(100), "first");
+        let run = Deadline::length(hours(8), &began, wall(0)).expect("a run");
+        // The clock on the wall says nothing to a length. The clock since the start goes on while the computer sleeps.
+        for jump in [-24, 0, 24] {
+            assert_eq!(run.left_at(&at(hours(103), "first"), wall(3 + jump)), hours(5), "{jump}");
+            assert_eq!(run.shown_at(&at(hours(103), "first"), wall(3 + jump)), wall(8 + jump), "{jump}");
+        }
+        assert_eq!(run.left_at(&at(hours(108), "first"), wall(0)), SignedDuration::ZERO);
+
+        // A time of day ends by the wall clock, and at the latest a day after its start, or as far ahead as it was.
+        for (ahead, most) in [(8, 24), (72, 72)] {
+            let until = Deadline::at(wall(ahead), &began, wall(0));
+            assert_eq!(until.left_at(&at(hours(101), "first"), wall(1)), hours(ahead - 1));
+            assert_eq!(until.left_at(&at(hours(101), "first"), wall(ahead)), SignedDuration::ZERO);
+            assert_eq!(until.left_at(&at(hours(101), "first"), wall(-1000)), hours(most - 1), "the clock went back");
+        }
+
+        // Five hours were left. The computer was off for some time, which only the wall clock can tell.
+        let note = run.note(&at(hours(103), "first"), wall(3));
+        let note = note.as_object().expect("a table").clone().into_iter().collect();
+        for (now_is, left) in [(4, 4), (7, 1), (9, 0), (-20, 5)] {
+            let back = Deadline::noted(&note, &at(hours(1), "second"), wall(now_is)).expect("a note");
+            assert_eq!(back.left_at(&at(hours(1), "second"), wall(now_is)), hours(left), "the wall says {now_is}");
+        }
+        assert!(Deadline::noted(&base::Table::default(), &began, wall(0)).is_none());
     }
 
     /// No case from outside can cause a panic. Its note stays, so that the next look records the run as one that died.

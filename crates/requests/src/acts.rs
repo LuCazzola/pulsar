@@ -277,8 +277,9 @@ impl<'a> Actions<'a> {
             Prefer::Order(order) => Some(format!("--prefer={order}")),
             Prefer::Milestone(number) => Some(format!("--prefer={}", self.title(*number)?)),
         };
-        let hours = format!("{:.3}", left.as_secs_f64() / 3600.0);
-        let words = ["restless", name, "--repo", self.desk.repo, "--hours", &hours];
+        // The person chose a time of day, so the run gets that and no length.
+        let ends = until.to_string();
+        let words = ["restless", name, "--repo", self.desk.repo, "--ends", &ends];
         Ok(words.into_iter().map(String::from).chain(prefer).collect())
     }
 

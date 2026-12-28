@@ -576,19 +576,20 @@ fn run_once_starts_the_command_of_one_run() {
 }
 
 #[test]
-fn restless_starts_its_command_with_the_hours_and_the_preference() {
+fn restless_starts_its_command_with_the_end_and_the_preference() {
     for (prefer, word) in [(Value::Null, ""), (json!("fast"), "--prefer=*fast|"), (json!(3), "--prefer=Export the list|")] {
         let place = Place::new();
-        let (ok, said) = place.does_one("restless", json!({"constellation": "nightly", "until": hours(8), "prefer": prefer}));
+        let until = hours(8);
+        let (ok, said) = place.does_one("restless", json!({"constellation": "nightly", "until": until.as_str(), "prefer": prefer}));
         assert!(ok && said.starts_with("nightly runs until "), "{said}");
         let started = place.started();
         let words: Vec<&str> = started.splitn(6, '|').collect();
         assert_eq!(
             (&words[..4], words[5]),
-            (&["restless", "nightly", "--repo", "demo"][..], &*format!("{}|{word}", words[5].split('|').next().expect("hours")))
+            (&["restless", "nightly", "--repo", "demo"][..], &*format!("{}|{word}", words[5].split('|').next().expect("the end")))
         );
-        let hours: f64 = words[5].split('|').next().expect("hours").parse().expect("a number");
-        assert!(words[4] == "--hours" && (7.9..=8.0).contains(&hours), "{started}");
+        let ends: jiff::Timestamp = words[5].split('|').next().expect("the end").parse().expect("a time");
+        assert_eq!((words[4], ends), ("--ends", until.parse::<jiff::Timestamp>().expect("a time")), "{started}");
     }
 }
 
