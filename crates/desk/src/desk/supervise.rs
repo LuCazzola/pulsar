@@ -6,13 +6,14 @@ use std::collections::BTreeMap;
 
 use base::supervisor::{self, ADVICE, Advice, PART, REPLY, Report, Said, Watch};
 use base::text::random;
-use base::{Result, fail, pause, routines, runs};
+use base::{Result, claude_code, fail, limit, pause, routines, runs};
 use github::Asks;
 use github::blocks;
 use github::board::{self, Board, Reads};
+use github::checks;
 use github::data::{self, Issue};
 use github::labels::Labels;
-use github::struggles::timeless;
+use github::struggles::{Here, timeless};
 use github::waiting::{self, Waiting};
 use github::writing::calls_nobody;
 use jiff::Timestamp;
@@ -294,11 +295,11 @@ impl Desk<'_> {
     fn overview(&mut self) -> Result<(Value, Board)> {
         let local = self.local()?;
         let of_agent = self.squads_of_agents();
+        let (computer, repo) = (self.project.computer, self.project.routine.repo());
         let now = self.project.open()?;
-        // No record of runs goes with it: `local` tells the pause and the last run of each squad.
-        let (labels, when) = (Labels::of(self.work)?, Timestamp::now());
-        let mut board = board::read(now.hands.github(), &now.policy, &labels, &of_agent, None, when)?;
-        board.unseen = vec!["Why runs failed, and the usage limit of this computer, are not in this overview.".into()];
+        let (labels, here, when) = (Labels::of(self.work)?, Here::of(computer, repo), Timestamp::now());
+        let mut board = board::read(now.hands.github(), &now.policy, &labels, &of_agent, Some(&here), when)?;
+        board.read_checks(now.hands.github(), &now.policy, &checks::targets(&routines::of(computer, repo)));
         Ok((local, board))
     }
 
@@ -320,17 +321,25 @@ impl Desk<'_> {
         let mut squads = Vec::new();
         for routine in &all {
             let Some(name) = routine.constellation() else { continue };
-            let last = runs::last(computer, routine.id())?;
+            // A damaged record hides no overview: the board names it.
+            let last = match runs::last(computer, routine.id()) {
+                Ok(last) => json!(last.map(|run| json!({"outcome": run.text("outcome"), "ended": run.text("ended")}))),
+                Err(_) => json!("damaged"),
+            };
             squads.push(json!({
                 "name": name,
                 "works": runs::active(computer, routine)?.is_some(),
                 "stop_planned": runs::wish_path(computer, routine.id()).exists(),
-                "last_run": last.map(|run| json!({"outcome": run.text("outcome"), "ended": run.text("ended")})),
+                "last_run": last,
             }));
         }
         // The number of the last one, so that a new message of the person is news and a reply is none.
         let heard = Said::of(computer, repo)?.messages.last().map_or(0, |message| message.id);
-        Ok(json!({"paused": pause::on(computer, repo), "squads": squads, "last_message": heard}))
+        let limit = match claude_code::account(computer, repo).and_then(|account| limit::until(computer, &account)) {
+            Ok(until) => json!(until.map(limit::words)),
+            Err(_) => json!("not known"),
+        };
+        Ok(json!({"paused": pause::on(computer, repo), "usage_limit_until": limit, "squads": squads, "last_message": heard}))
     }
 }
 
@@ -365,9 +374,13 @@ fn shown_as_written(text: &str) -> Result<()> {
     calls_nobody(text)
 }
 
-/// One text for one state of the overview, to tell whether it changed. A wait that grew longer by an hour is no change.
+/// One text for one state of the overview, to tell whether it changed. A wait that grew longer by an hour is no change, and of
+/// the checks only the red ones count.
 fn sum(local: &Value, board: &Value) -> String {
     let mut board = board.clone();
+    if let Some(checks) = board["checks"].as_array_mut() {
+        checks.retain(|one| one["state"] == "red");
+    }
     for one in board["struggles"].as_array_mut().into_iter().flatten() {
         if let Some(says) = one["says"].as_str().map(timeless) {
             one["says"] = says.into();

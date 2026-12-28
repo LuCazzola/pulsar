@@ -14,6 +14,7 @@ use guard::trust::{Account, Written};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
+use crate::checks::{self, Check};
 use crate::data::{Comment, Issue, Milestone, Pull};
 use crate::labels::Labels;
 use crate::runner::Runner;
@@ -60,6 +61,12 @@ pub struct Board {
     pub shared: Vec<Pair>,
     pub struggles: Vec<Struggle>,
     pub repeats: Vec<Repeat>,
+    /// What the checks on GitHub say. None where [`Board::read_checks`] did not ask: a session's board has no such part.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub checks: Option<Vec<Check>>,
+    /// The head commit of each open change of the agents.
+    #[serde(skip)]
+    heads: Vec<(u64, String)>,
     /// What nobody could see from where the board was read. It is no fault, and the board is whole without it.
     pub unseen: Vec<String>,
     /// How many of `missing` are damaged records of this computer, which hide nothing that GitHub knows.
@@ -235,6 +242,9 @@ pub fn read(
     for pull in &pulls {
         let number = pull.number;
         let whose = policy.whose(pull);
+        if whose == Whose::Agent {
+            board.heads.push((number, pull.head.sha.clone()));
+        }
         if let Some((name, task)) = work(&pull.head.branch).filter(|_| whose == Whose::Agent) {
             agent_of(&mut agents, squads, name).changes.push(number);
             if let Some(task) = task {
@@ -454,6 +464,21 @@ impl Board {
         self.missing.iter().map(String::as_str).filter(|one| one.starts_with(UNANSWERED))
     }
 
+    /// Add what the checks on GitHub say of each of `targets` and of each open change of the agents. It asks GitHub once.
+    pub fn read_checks(&mut self, github: &impl Asks, policy: &Policy, targets: &[String]) {
+        let runs = checks::newest(github, policy).unwrap_or_else(|_| {
+            self.missing.push(unanswered("the checks on GitHub are not known"));
+            Vec::new()
+        });
+        let branches = targets.iter().map(|target| {
+            let here = runs.iter().filter(move |run| run.head_branch.as_deref() == Some(target));
+            checks::check(plain_line(target), here)
+        });
+        let changes =
+            self.heads.iter().map(|(number, sha)| checks::check(format!("#{number}"), runs.iter().filter(|run| run.head_sha == *sha)));
+        self.checks = Some(branches.chain(changes).collect());
+    }
+
     /// The board for a person. Each value of the JSON is in it.
     pub fn lines(&self) -> Vec<String> {
         let mut lines = Vec::new();
@@ -482,6 +507,10 @@ impl Board {
         for one in &self.changes {
             let draft = if one.draft { ", draft" } else { "" };
             lines.push(format!("  #{} by {}, {} into {}{draft}: {}", one.number, one.author, one.branch, one.into, one.title));
+        }
+        if let Some(checks) = &self.checks {
+            lines.push("Checks on GitHub".into());
+            lines.extend(checks.iter().map(Check::line));
         }
         lines.push("Questions that wait for you".into());
         lines.extend(self.questions.iter().map(|one| format!("  #{} {}", one.number, one.title)));
