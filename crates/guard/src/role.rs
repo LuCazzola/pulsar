@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use crate::call::{Asked, Call, Files};
-use crate::note::Note;
+use crate::note::{Note, Role};
 use crate::paths::{Places, Real};
 use crate::running::{GH_VALUES, GIT_VALUES, Run, running, subcommand, without_carried};
 use crate::session::api::Api;
@@ -59,6 +59,9 @@ pub fn check(asked: &Asked, work: &Path, places: &Places) -> Result {
     let note = Note::of(work)?;
     match &asked.call {
         Call::Command(command) => check_command(command),
+        Call::Files(files) if files.act.changes() && note.can == Role::Supervise => {
+            refuse("a supervisor changes no file. What needs code is a task or an instruction for a squad.")
+        }
         Call::Files(files) if files.act.changes() => check_edit(files, asked.folder(work), work, places, &note.protect),
         Call::Files(_) | Call::Subagent(_) | Call::Plain => Ok(()),
         // A connector (mail, files, GitHub...) acts outside every rule here, and anyone can write the text that an agent reads.
@@ -416,6 +419,29 @@ mod tests {
             "gh api repos/o/r/issues/3/comments -f body='see /git/refs/heads/x and git push origin main'",
         ] {
             assert_eq!(check_command(command), Ok(()), "{command}");
+        }
+    }
+
+    #[test]
+    fn a_supervisor_changes_no_file() {
+        let made = tempfile::tempdir().expect("a folder");
+        let top = made.path().canonicalize().expect("its real path");
+        let (work, temporary) = (top.join("work"), std::env::temp_dir());
+        std::fs::create_dir(&work).expect("a folder");
+        let places = Places { home: top.join("home"), state: top.join("state"), temporary };
+        let does = |can: &str, tool: &str, path: &str| {
+            let note = serde_json::json!({"can": can, "repository": "o/r", "protect": []});
+            std::fs::write(top.join("session.json"), note.to_string()).expect("a note");
+            let event = serde_json::json!({"tool_name": tool, "tool_input": {"file_path": path}}).to_string();
+            crate::claude_code::read(&event).and_then(|asked| check(&asked, &work, &places))
+        };
+        let outside = std::env::temp_dir().join("a.md");
+        for path in ["src/a.rs", "notes.md", outside.to_str().expect("UTF-8")] {
+            for tool in ["Edit", "Write"] {
+                assert!(does("supervise", tool, path).is_err_and(|said| said.to_string().contains("changes no file")), "{tool} {path}");
+                assert_eq!(does("code", tool, path), Ok(()), "{tool} {path}");
+            }
+            assert_eq!(does("supervise", "Read", path), Ok(()), "{path}");
         }
     }
 

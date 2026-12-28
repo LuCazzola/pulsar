@@ -142,7 +142,7 @@ pub fn look(computer: &Computer, clone: &Clone, routine: &Routine, idle: &BTreeM
     let red = waiting::target_is_red(clone, routine, &gh, &policy)?;
 
     let tasks = Tasks { computer, clone, repo, url, gh: &gh, policy: &policy };
-    let numbers = tasks.takeable(routine.copy(), |_| true)?;
+    let numbers = tasks.takeable(&all, routine.copy(), |_| true)?;
     let mut found_work = BTreeMap::new();
     let mut lines = routine.lines();
     if lines.is_empty() {
