@@ -1,4 +1,4 @@
-//! `pulsar supervisor`: one session that watches a repository and changes nothing.
+//! `pulsar supervisor`: one session that watches a repository and writes nothing itself.
 use std::path::Path;
 
 use contract::github::{bot, stranger};
@@ -545,13 +545,15 @@ fn record(stage: &Stage, cause: &str, number: Option<u64>) {
 #[test]
 fn a_filed_task_is_marked_and_not_ready() {
     let stage = filing(&[]);
-    let done = watch(&stage, vec![file(6, "The token ends too soon", "The same question came twice.", "The token ends too soon")]);
+    let cause = "PULSAR_HOME is  unset in Cargo.toml";
+    let done = watch(&stage, vec![file(6, "The token ends too soon", "The same question came twice.", cause)]);
     assert!(passed(&done[0]) && said(&done[0]).contains("filed as #20"), "{done:#?}");
     let sent = stage.sent("POST", "/issues");
     assert_eq!(sent.len(), 1, "{sent:#?}");
     assert_eq!((&sent[0]["milestone"], &sent[0]["labels"]), (&json!(6), &json!(["needs-triage"])), "{sent:#?}");
     let body = sent[0]["body"].as_str().expect("a text");
-    let first = "The supervisor of this repository filed this task. It is not checked yet.\n\n**Cause:** the token ends too soon\n";
+    let first =
+        "The supervisor of this repository filed this task. It is not checked yet.\n\n**Cause:** PULSAR_HOME is unset in Cargo.toml\n";
     assert!(body.starts_with(first) && body.contains("> The same question came twice."), "{body}");
     let status = stage.world.pulsar(&["status"]);
     assert!(status.out.contains("filed #20: The token ends too soon"), "{status:?}");
@@ -601,6 +603,21 @@ fn a_cut_after_the_issue_opens_no_second_one() {
     let done = watch(&stage, vec![file(6, "A", "B.", "The token ends too soon")]);
     assert!(!passed(&done[0]) && said(&done[0]).contains("#8 is open"), "{}", said(&done[0]));
     assert!(stage.sent("POST", "/issues").is_empty());
+}
+
+/// GitHub may have opened the issue and said a fault. The runner noted the id before it asked, so the next act finds it.
+#[test]
+fn a_cut_leaves_the_id_of_the_sent_text() {
+    let stage = filing(&[]);
+    stage.world.github.answer("POST /repos/acme/demo/issues", 502, json!({"message": "Bad Gateway"}));
+    let done = watch(&stage, vec![file(6, "A", "B.", "The token ends too soon")]);
+    assert!(!passed(&done[0]), "{done:#?}");
+    let asked = stage.world.github.requests();
+    let asked = asked.iter().find(|one| one.method == "POST" && one.path == "/repos/acme/demo/issues").expect("a request");
+    let body = asked.body["body"].as_str().expect("a text");
+    let kept = contract::world::json_file(&stage.world.path("state/supervisor/demo.filed.json"));
+    let id = kept[0]["id"].as_str().unwrap_or_else(|| panic!("no record: {kept}"));
+    assert!(body.contains(id) && kept[0]["number"].is_null(), "{kept}\n{body}");
 }
 
 #[test]

@@ -37,6 +37,7 @@ impl Desk<'_> {
         if self.project.is_paused() {
             return fail("pulsar is paused here, so nothing goes to GitHub: keep a note of it, and wait");
         }
+        let shown = one_spaced(cause);
         let cause = key(cause)?;
         let title = one_line("the title", title.trim(), TITLE)?;
         if text.trim().is_empty() || text.chars().count() > TEXT {
@@ -73,7 +74,7 @@ impl Desk<'_> {
         let label = Labels::of(self.work)?.name(STATE);
         let body = format!(
             "The supervisor of this repository filed this task. It is not checked yet.\n\n**Cause:** {}\n\n{}\n\n{}\n",
-            plain(&cause),
+            plain(&shown),
             quoted(text),
             blocks::write(BLOCK, &json!({"id": id}))
         );
