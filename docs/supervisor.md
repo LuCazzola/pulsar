@@ -88,7 +88,7 @@ Issue #556 builds them. This page asks two things of it:
 - **Software gives the kind, and keeps it in the runner's record.** A kind in a comment counts for nothing.
 - **A question in an agent's own words is `danger`.** Only a form that software fills can be `work`, such as "one more review round?". There the program writes the title, the choices and their effects, and checks the fact on GitHub itself.
 
-Today no question has such a form: a session writes each one (`Draft` in `crates/github/src/ask.rs`). Without the forms, the supervisor can only advise.
+One question has such a form: `pulsar ask <n> --one-more-round` (`crates/github/src/ask/round.rs`). A session writes each other one (`Draft` in `crates/github/src/ask.rs`), so the supervisor can only advise on it.
 
 A `work` answer opens nothing, whatever it says. A protected file opens only when the person merges a change of `[protect]` and the computer accepted it.
 
