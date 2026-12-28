@@ -11,7 +11,7 @@ use jiff::Zoned;
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::{Computer, Fault, Result, Routine, Table, files, tables, text};
 
@@ -524,6 +524,21 @@ pub fn wish(computer: &Computer, id: &str) -> Result<Option<After>> {
         Some(Some("round")) => Ok(Some(After::Round)),
         Some(_) => Err(Fault::at(&path, "is damaged: it does not say after what the run ends. `pulsar stop` writes it again")),
     }
+}
+
+/// Plan the end of a run after its session, as the call-back of a supervisor. A stop by the person writes the same file
+/// with no name, so it is theirs again.
+pub fn call_back(computer: &Computer, id: &str) -> Result<()> {
+    files::write_whole(&wish_path(computer, id), &text::json(&json!({"after": "session", "by": "supervisor"})))
+}
+
+/// Whether the end that this run takes is such a call-back. A wish of the person that came later counts.
+pub fn called_back(computer: &Computer, id: &str) -> bool {
+    let wish = files::object(&wish_path(computer, id)).and_then(|wish| match wish {
+        Some(wish) => Ok(Some(wish)),
+        None => files::object(&taken_path(computer, id)),
+    });
+    wish.ok().flatten().is_some_and(|wish| wish.get("by").and_then(Value::as_str) == Some("supervisor"))
 }
 
 /// The end that a person planned for the present run.

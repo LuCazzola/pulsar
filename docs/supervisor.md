@@ -1,6 +1,6 @@
 # The supervisor: what it may do, and what stops it
 
-**Only a part of it is built:** the switches `pulsar supervisor on` and `off`, the gate, and the acts `look`, `wait`, `advise`, `reply`, `note`, `report` and `file`. All other acts and both pages' switches are the plan for milestone 15. A case name here is the name of a test that is there for the built part, and of a later one for the rest.
+**Only a part of it is built:** the switches `pulsar supervisor on` and `off`, the gate, and the acts `look`, `wait`, `advise`, `reply`, `note`, `report`, `file`, `send`, `call-back` and `start`. All other acts and both pages' switches are the plan for milestone 15. A case name here is the name of a test that is there for the built part, and of a later one for the rest.
 
 **Where the built part differs from the plan:**
 
@@ -11,6 +11,10 @@
 - `report` has three parts of one line each. It goes to `pulsar status`, to the page's runs and, when the time is over, to the phone.
 - When a time is over, the runner sends one message, if `pulsar set messages on` holds. It has the three parts, the hours that it was on, the cost and the cost for each hour. A time with no report has one line that says why. Sessions that told no cost are named. The cases are in `tests/contract/found/messages.rs`.
 - `look` names the last run of each squad, why its last two runs failed where the reason is the same, and until when a usage limit holds. It names the red checks on GitHub and gives no log. The reasons are words of sessions: material and no order. No other session is told them. The cases are `a_look_names_the_squad_that_fails_again_and_the_red_target` and those after it.
+- `send` takes one task, not a goal. A task that another squad began goes to a squad of yours, not to a team of agents.
+- `start` starts a squad again after its budget, a usage limit, a pause or a start that was held back. After each other end it is refused.
+- `start` reads why a squad stopped from the lines that the runner wrote, and never from a session's report.
+- The number of teams is `supervisor_teams = <number>` at the top of your own `<repo>.toml`. It is 2 without it.
 - `off` ends a session at its next wait. One that goes on for 2 minutes more ends with the program.
 - `file` takes any open goal but `Issueless`, ranked or not. It is refused in a pause.
 - The id of a `file` act is its cause. To take it back, you close the issue. The list on the page comes later.
@@ -138,6 +142,8 @@ The runner refuses `send` unless all of this holds:
 - No other team or squad holds the task. The runner takes the lock from the one that struggled, and hands on its notes and branch.
 - The team has an end in hours. It gets no timer and no setting.
 - The team holds no supervisor.
+
+Each team has one line in the report, and in `pulsar status`, with its end. A team that was called back names the supervisor. One whose run died says that it stopped with no report. One that did not start says so, and the same `send` then starts it again.
 
 ## What you see, and "Take it back"
 
