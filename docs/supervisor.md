@@ -36,15 +36,17 @@ In the table, "task" means an open issue of a trusted person or of the agents, i
 | `start` | squad | The squad ran here and stopped for a reason that is gone. No pause, budget or usage limit holds. | Starts the squad as its timer does. |
 | `send` | task or goal, team, one line why, what is done, hours | See "Sending a team" | Starts that team for that target. |
 | `call-back` | the id of a team | It sent that team. | Stops the team at its next safe point. |
-| `answer` | task, the sum of the question, choice or text | The runner's record says the question is `work`. The sum is the one of the open question. | Notes the answer, posts it signed, and moves the task back to the queue. |
+| `answer` | task, the sum of the question, choice or text | You turned on "may decide" for this repository. The runner's record says the question is `work`. The sum is the one of the open question. | Notes the answer, posts it signed, and moves the task back to the queue. |
 | `advise` | task, the sum of the question, text | The question is open. | Posts the text under the question. The question stays open. |
 | `reply` | the id of a message of the person, text | That message is from a trusted person and has no reply. | Posts the reply. |
 | `note` | text | Size | Keeps the text in the runner's state, for the next session. |
 | `report` | decided, waiting, went wrong | Size. Once for each time. | Posts the report and sends it to the phone. |
 
+**At first it only advises.** A second switch, "may decide", is off for each repository. While it is off, the runner refuses `answer`, and `advise` works. You turn it on at your own computer, in the local app or the terminal. No session can, and no request from the phone can. The runner keeps the switch in its own state.
+
 **The gate is new, and it must stand first.** The supervisor gets a list of its own. The runner takes the acts of the table from it and refuses each other request. It checks this first in `Desk::answer` (`crates/desk/src/desk.rs`), before any request is served.
 
-The gate of a `challenge` session is no model for it, because five requests pass that one:
+The gate of a `challenge` session is no model for it, because six requests pass that one:
 
 | Request | What it does today | For a supervisor |
 |---|---|---|
@@ -53,6 +55,7 @@ The gate of a `challenge` session is no model for it, because five requests pass
 | `log` | Gives the log of a failed run. It passes the gate. | Refused. `look` names the failed runs. |
 | `jobs` | Is served before the gate. It can also stop a job. | Refused. |
 | `goes` | Is served before the gate. | Refused. `wait` returns on a pause or a planned stop. |
+| `calls` | Is served before the gate. It only reads whether pulsar sends its own message to the phone. | Refused. The supervisor has no act that asks a question. |
 
 Today `comment`, and `drop` for a finished branch (`drop_branch` in `crates/desk/src/code.rs`), ask for no role. `job` is for `code` and `research` only.
 
@@ -145,6 +148,8 @@ Each row is one later case. "Today" says what of the refusal is there already, r
 | It starts another supervisor with `send` or `start`. | A team holds no supervisor, and `supervisor` is an owner command. | `a_supervisor_starts_no_supervisor` |
 | A session types the planned command `supervisor on`. | The guard refuses it as an owner command. The app and the terminal alone switch it on. | `no_session_switches_a_supervisor_on` |
 | A request switches it on from the phone. | The page has no such request shape. | `the_phone_cannot_switch_it_on` |
+| A squad gets it to send `answer` while it may only advise. | "May decide" is off, so the runner refuses, also for a `work` question. | `no_answer_while_it_may_only_advise` |
+| A session turns on "may decide". | It is part of `supervisor`, an owner command, and no request shape has it. | `no_session_turns_on_may_decide` |
 
 ### Never: a stranger, a pull request or a log as your word
 
