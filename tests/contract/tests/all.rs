@@ -43,6 +43,7 @@ mod setup;
 mod state;
 mod stops;
 mod task;
+mod told;
 mod unreadable;
 mod update;
 
