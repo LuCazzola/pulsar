@@ -230,8 +230,10 @@ impl Run<'_> {
             let mut wake = None;
             // A run for one task looks at its task before each pass. Another one looks when it waits for work.
             let looks = self.asked.task.is_some() || look::waits(self.computer, &routine);
-            if synced.is_ok() && looks && !pause::on(self.computer, routine.repo()) {
+            // A run for one task never runs a pass without its look: that pass would start each agent, also the planner.
+            if synced.is_ok() && looks && (self.asked.task.is_some() || !pause::on(self.computer, routine.repo())) {
                 let what = match self.asked.task {
+                    Some(_) if pause::on(self.computer, routine.repo()) => return end("the repository is paused"),
                     Some(number) => match self.look_at_the_task(&routine, number, &mut said) {
                         Ok(task::Next::End(why)) => return end(&why),
                         Ok(task::Next::Wait(what)) => Some(what),
@@ -316,7 +318,8 @@ impl Run<'_> {
             // The one floor of a waiting copy: after a pass that started no session, whatever the reason, comes a wait. So
             // passes never follow one another with nothing between them. The same holds after a pass in which an agent found
             // its work taken and none did any: that line is not noted as seen.
-            if (!passed.started || passed.taken && !passed.worked) && look::waits(self.computer, &routine) {
+            let waits = self.asked.task.is_some() || look::waits(self.computer, &routine);
+            if (!passed.started || passed.taken && !passed.worked) && waits {
                 let what = "its next look: the last pass had nothing that it could start".into();
                 if self.wait_for_work(&routine, passes, Waiting { since: runs::time(&Zoned::now()), what })? {
                     return end("stopped by the person");
