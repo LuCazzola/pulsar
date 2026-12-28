@@ -441,3 +441,37 @@ fn a_task_that_proves_nothing_is_not_moved_into_the_goal_and_taken() {
         assert!(made[at]["allowed"] != true && said(&made[at]).contains("finish line"), "call {at}: {:#}", made[at]);
     }
 }
+
+/// A second run for the same goal has its own note too.
+#[test]
+fn two_runs_for_one_goal_each_start_their_planner_once() {
+    let stage = stage(world!(&config()), PLANNED);
+    let world = &stage.world;
+    world.constellation("two", "agents = [\"planner\"]\n");
+    world.constellation("three", "agents = [\"planner\"]\n");
+    world.sync();
+    world.plays("planner", json!([{"report": "nothing to do"}]));
+    let planned = || agents(world).iter().filter(|agent| *agent == "planner").count();
+    let waiting = |name: &str| {
+        std::fs::read_to_string(world.path(&format!("state/active/demo-{name}.json"))).unwrap_or_default().contains("waiting_for")
+    };
+    let mut first = run(world, &["--stay"]);
+    first.until("one to wait", || waiting("one").then_some(()));
+    let mut second = world.start(&["restless", "two", "--hours", "1", "--stay", "--only-goal", GOAL]);
+    second.until("two to wait", || waiting("two").then_some(()));
+    std::thread::sleep(std::time::Duration::from_secs(4));
+    let before = planned();
+    let mut nine = task(&stage, 9, 4, &[]);
+    nine["user"] = owner();
+    listed(&stage, &[nine]);
+    let mut third = world.start(&["restless", "three", "--hours", "1", "--stay"]);
+    third.until("three to wait", || waiting("three").then_some(()));
+    std::thread::sleep(std::time::Duration::from_secs(8));
+    let after = planned();
+    goals(&stage, &[milestone(3, GOAL, owner(), "closed")]);
+    ends(world, first, "its goal is closed");
+    second.end();
+    assert_eq!(world.pulsar(&["stop", "three"]).code, Some(0));
+    third.end();
+    assert_eq!((before, after), (2, 3), "planner sessions before and after the round of `three`: {:?}", agents(world));
+}

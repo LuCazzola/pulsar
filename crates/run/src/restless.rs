@@ -501,7 +501,7 @@ impl Run<'_> {
                 if let Some(there) = there {
                     rest.note(there.lines, &passed);
                     if passed.planned {
-                        look::planned(self.computer, routine.repo(), Some(&there.news), self.goal.as_ref().map(|goal| goal.number))?;
+                        look::planned(self.computer, routine.repo(), Some(&there.news), self.goal.as_ref().map(|_| routine.id()))?;
                     }
                 }
             } else {

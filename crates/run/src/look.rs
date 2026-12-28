@@ -97,14 +97,14 @@ pub fn planned_lately(computer: &Computer, repo: &str) -> bool {
 
 /// A planner's session ended. `news` is what it was woken for, and empty when a pass started it anyway.
 ///
-/// The note of what was seen is one for the repository, and each round replaces it. So a run for `goal` has one of its own too,
-/// which no other run replaces, and in the shared one it takes nothing away.
-pub fn planned(computer: &Computer, repo: &str, news: Option<&BTreeSet<String>>, goal: Option<u64>) -> Result<()> {
+/// The note of what was seen is one for the repository, and each round replaces it. So a run for one goal, `alone` by its id,
+/// has a note of its own too, which only that run writes, and in the shared one it takes nothing away.
+pub fn planned(computer: &Computer, repo: &str, news: Option<&BTreeSet<String>>, alone: Option<&str>) -> Result<()> {
     let mut shared = seen(&note_path(computer, repo));
     if let Some(news) = news {
-        match goal {
-            Some(goal) => {
-                files::write_whole(&goal_note_path(computer, repo, goal), &json!({"seen": news}).to_string())?;
+        match alone {
+            Some(run) => {
+                files::write_whole(&own_note_path(computer, repo, run), &json!({"seen": news}).to_string())?;
                 shared.extend(news.iter().cloned());
             }
             None => shared.clone_from(news),
@@ -113,8 +113,8 @@ pub fn planned(computer: &Computer, repo: &str, news: Option<&BTreeSet<String>>,
     files::write_whole(&note_path(computer, repo), &json!({"at": now(), "seen": shared}).to_string())
 }
 
-fn goal_note_path(computer: &Computer, repo: &str, goal: u64) -> std::path::PathBuf {
-    computer.state.join("planned").join(format!("goal-{goal}")).join(format!("{repo}.json"))
+fn own_note_path(computer: &Computer, repo: &str, run: &str) -> std::path::PathBuf {
+    computer.state.join("planned").join(run).join(format!("{repo}.json"))
 }
 
 fn seen(note: &std::path::Path) -> BTreeSet<String> {
@@ -288,8 +288,8 @@ pub fn look(
     let parts = passes::parts(computer, routine)?;
     let plans = parts.iter().any(|part| part.steps.iter().any(|step| step.text("can") == "plan"));
     let mut before = seen(&note_path(computer, repo));
-    if let Some(goal) = goal {
-        before.extend(seen(&goal_note_path(computer, repo, goal.number)));
+    if goal.is_some() {
+        before.extend(seen(&own_note_path(computer, repo, routine.id())));
     }
     let unseen = !news.is_subset(&before);
     // While another one has the round, its planner would only find it taken. The same holds for a coder and a repair.
