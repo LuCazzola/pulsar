@@ -659,12 +659,12 @@ impl Pass<'_> {
 }
 
 /// Whether another review session starts now. This one ended well, and one more pull request waits that no session was told to
-/// leave. It either decided one that no session of this pass had decided, or it read one and did not decide it: that one is then
-/// left to a later round, so that it holds up no other. Without an answer of GitHub none starts: the next round or run looks again.
+/// leave. It either decided one that no session of this pass had decided, or it decided none: then what it read, or else the
+/// oldest one, is left to a later round, so that it holds up no other. Without an answer of GitHub none starts: the next round or
+/// run looks again.
 fn goes_to_another(computer: &Computer, step: &Routine, how: How, looked: Looked, reviews: &mut Reviews) -> bool {
     let Looked { decided, read } = looked;
-    // A session of another role reads and decides nothing.
-    if how != How::Success || (decided.is_none() && read.is_empty()) {
+    if how != How::Success || step.text("can") != "review" {
         return false;
     }
     // Each decision counts once, and each pull request is left once, so the sessions end, whatever GitHub says and a session types.
@@ -691,6 +691,10 @@ fn goes_to_another(computer: &Computer, step: &Routine, how: How, looked: Looked
             None => {
                 let before = reviews.left.len();
                 reviews.left.extend(open.iter().filter(|(_, sha)| read.contains(sha)).map(|(number, _)| *number));
+                // It can see in the list alone that the oldest cannot be decided yet, and check nothing out.
+                if reviews.left.len() == before {
+                    reviews.left.extend(open.iter().map(|(number, _)| *number).find(|number| !reviews.left.contains(number)));
+                }
                 reviews.left.len() > before
             }
         };

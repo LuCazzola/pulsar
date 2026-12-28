@@ -664,10 +664,40 @@ fn the_reviews_of_a_timer_go_on_until_the_budget_of_the_day_is_spent() {
     assert_eq!(approvals(&stage, &pulls), 2, "{ran:?}");
 }
 
+/// The tests of the first pull request leave a file and a setting of git behind. The look at the second one sees neither.
+#[test]
+fn what_one_review_leaves_in_its_copy_is_not_there_for_the_next_one() {
+    let stage = Stage::new(world!(&config()));
+    let pulls: Vec<_> = (9..11).map(|number| stage.work(number)).collect();
+    stage.pulls(&pulls.iter().collect::<Vec<_>>());
+    let leaves = "echo x > left.txt && git config probe.left yes";
+    let clean = "test ! -e left.txt && ! git config --get probe.left";
+    let scenes: Vec<Value> = pulls
+        .iter()
+        .zip([leaves, clean])
+        .map(|(pull, first)| {
+            let says = "mkdir -p .pulsar-run && echo 'I ran the checks: all pass.' > .pulsar-run/say.md";
+            let reads = format!("git fetch -q origin && git checkout -q --detach {}", pull.sha);
+            // No verdict without the words, and no words when the copy is not as expected.
+            let says = format!("{first} && {says}");
+            let approves = format!("pulsar verdict {} --approve --text .pulsar-run/say.md", pull.number);
+            let calls: Vec<Value> =
+                [reads, says, approves].iter().map(|command| json!({"tool": "Bash", "input": {"command": command}})).collect();
+            json!({"calls": calls, "report": "Decided one."})
+        })
+        .collect();
+    stage.world.plays("reviewer", json!(scenes));
+    with_a_timer(&stage);
+    let ran = stage.world.pulsar(&["run", "demo-reviewer"]);
+    assert_eq!(approvals(&stage, &pulls), 2, "{ran:?} {:#?}", stage.world.sessions());
+    let copies: Vec<Value> = stage.world.sessions().iter().map(|one| one["work"].clone()).collect();
+    assert_ne!(copies[0], copies[1]);
+}
+
 /// Pull requests whose checks still run get no decision. They hold up none of the others, and the chain still ends.
 #[test]
 fn a_review_that_decides_nothing_holds_up_no_other_one() {
-    for (waiting, sessions, approved) in [(1, 2, 1), (2, 2, 0)] {
+    for (waiting, sessions, approved, checks_out) in [(1, 2, 1, true), (2, 2, 0, true), (1, 2, 1, false), (2, 2, 0, false)] {
         let stage = Stage::new(world!(&config()));
         let mut pulls: Vec<_> = (9..11).map(|number| stage.work(number)).collect();
         pulls.iter_mut().take(waiting).for_each(|pull| pull.check = "pending");
@@ -677,7 +707,7 @@ fn a_review_that_decides_nothing_holds_up_no_other_one() {
             .enumerate()
             .map(|(at, pull)| {
                 let reads = format!("git fetch -q origin && git checkout -q --detach {}", pull.sha);
-                let mut calls = vec![reads];
+                let mut calls = vec![if at >= waiting || checks_out { reads } else { "pulsar pulls".into() }];
                 if at >= waiting {
                     calls.push("mkdir -p .pulsar-run && echo 'I ran the checks: all pass.' > .pulsar-run/say.md".into());
                     calls.push(format!("pulsar verdict {} --approve --text .pulsar-run/say.md", pull.number));
@@ -691,7 +721,7 @@ fn a_review_that_decides_nothing_holds_up_no_other_one() {
         stage.world.sync();
         let ran = stage.world.pulsar(&["run", "demo-check"]);
         let had = stage.world.sessions();
-        assert_eq!((had.len(), approvals(&stage, &pulls)), (sessions, approved), "{waiting}: {ran:?}");
+        assert_eq!((had.len(), approvals(&stage, &pulls)), (sessions, approved), "{waiting} {checks_out}: {ran:?}");
         let second = had[1]["prompt"].as_str().expect("a prompt");
         assert!(second.contains("could not decide #9"), "{second}");
     }
