@@ -489,6 +489,8 @@ const NO_CASE: &[&str] = &[
     "desk/src/code.rs",
     "desk/src/desk.rs",
     "desk/src/identity.rs",
+    // Its own note of one decision, in the folder of the run, which no session can write. A damaged one refuses.
+    "desk/src/review.rs",
     "desk/src/watch.rs",
     "github/src/app.rs",
     "github/src/ask.rs",
