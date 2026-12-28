@@ -82,13 +82,19 @@ The CI shows the screen in a Chrome, with a stand-in for the program. It checks 
 
 ## Phones
 
-The screen does what `pulsar page`, `--devices` and `--lock-out` do ([the control page](control-page.md#sign-in)). The page itself is set up with `pulsar page` in a terminal first.
+The screen does what `pulsar page`, `--off`, `--devices` and `--lock-out` do ([the control page](control-page.md#sign-in)). You need no terminal for it, also after "Not now" during a link.
+
+- **Set the page up.** With no page on this computer, the screen offers it. Put a linked repository on the page. Before pulsar makes the private repository `pulsar-state`, the screen names it and waits for your yes. Then add your first phone below.
+- **Put a repository on the page, or take it off.** The screen shows which linked repositories are on the page. Taking one off needs your yes.
+- **Name this computer** in the field above the list. "Put on the page" takes the name along. With a repository on the page already, press "Save the name". Leave the field empty, and pulsar keeps the name that it has, or takes a free one.
+- **A second computer** asks for the code of the first one. The screen says where to find it: `pulsar page --code` there. A wrong code changes nothing, and you type it again. After a lock-out on another computer, this one gives its old secret up. The screen then says so, and "Type the code" takes the new one.
+- **When a condition fails**, such as the login of `gh`, the screen names it and what to do. Click again, and it goes on from there.
 
 - **Add a phone.** Give a nickname: 28 signs at most, small letters, digits and `-`. Make the token on GitHub's form, paste it, and scan the code. Then type the 12 characters on the phone. Your browser makes them, so no answer of the app holds them. The token is checked as `pulsar page` checks it. With many public repositories this takes minutes. The rest of the app answers meanwhile, also while GitHub is asked for the computers or for a lock-out.
 - **See each device.** The list has the nickname, the last day of the token and the last request of each phone or browser that signed in from this computer. A device from before the list shows "not known". The screen also lists the computers on the page, with their last sign of life.
-- **Lock a lost one out.** The app first says what follows. After your yes it makes a new secret and opens GitHub's tokens, where you delete `pulsar-page-<nickname>`.
+- **Lock a lost one out.** The app first says what follows. After your yes it makes a new secret and opens GitHub's tokens, where you delete `pulsar-page-<nickname>`. This works also with no repository on the page.
 
-The CI shows the screen in a Chrome, with a stand-in for the program. Not tried for real: no person has looked at the screen, and no phone has scanned a code of the app.
+The CI shows the screen in a Chrome, with a stand-in for the program. It checks the widths of 320 and 1440 pixels, by day and by night, and the keyboard. Not tried for real: no person has looked at the screen, no page on GitHub was set up from the app, and no phone has scanned a code of the app.
 
 ## Each command
 
@@ -105,7 +111,7 @@ A command for you is in the app, or stays in the terminal.
 | `pulsar open` | It opens the app. |
 | `pulsar list` | In the app: the place Squads. |
 | `pulsar logs` | Terminal only: the report under Squads says what each run did. |
-| `pulsar status` | In the app: the place Needs you. The settings in use are in the terminal. |
+| `pulsar status` | In the app: the place Needs you. The settings in use stay in the terminal: they are for a person who changes the files that they name. |
 | `pulsar pause` | In the app: the places Squads and Repositories. |
 | `pulsar resume` | In the app: the places Squads and Repositories. They do not end the wait for a usage limit: the place Accounts does. |
 | `pulsar stop` | In the app: the place Squads. |
@@ -120,9 +126,9 @@ A command for you is in the app, or stays in the terminal.
 | `pulsar doctor` | In the app: the place Pulsar. Its repairs that pulsar can do alone are buttons there and in Needs you. |
 | `pulsar compare` | Terminal only: the update skill reads it. |
 | `pulsar show` | Terminal only: for an agent session. |
-| `pulsar page` | Phones: add a phone, see the devices, lock one out. The first set-up of the page stays in the terminal. |
+| `pulsar page` | Phones: set the page up, put a repository on it or take it off, add a phone, see the devices, lock one out. `--code` and `--new-secret` stay in the terminal: they show the secret, and no answer of the app holds it. `--address` and `--site` stay there too: they are for a person who runs a page of their own. |
 | `pulsar publish` | Terminal only: pulsar runs it by itself. |
-| `pulsar setup` | Repositories: link one, and take one off. `setup plan` and `setup status` stay in the terminal. |
+| `pulsar setup` | Repositories: link one, and take one off. `setup plan` and `setup status` stay in the terminal as commands: a link in the app shows the plan and each step itself. |
 | `pulsar constellation` | In the app: the place Squads. |
 | `pulsar place` | The place Places. `login`, and the real test of `test --real`, stay in the terminal. |
 | `pulsar take-in` | Terminal only: for an agent session. |
