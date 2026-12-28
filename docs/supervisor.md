@@ -120,7 +120,7 @@ Software gives each question its kind, and no agent does (`matter` in `crates/gi
 - **A question in an agent's own words is never `work`.** One question has the form: `pulsar ask <n> --one-more-round` (`crates/github/src/ask/round.rs`). There the program writes the title, the choices and their effects, and checks the facts on GitHub.
 - **The header's two names are not checked.** The agent and the squad in it can be any word with no space. The question and its answers are pulsar's own still.
 - **A protected path counts** in another case, with `..`, as a folder above it, or as the end of its name. A word with no `.` and no `/`, such as "release", names nothing.
-- **Some names are not seen:** "the protected files", "the guard", or a letter of another alphabet that looks the same. Such a question is `fact` or `danger`, which stay with the person too.
+- **Some names are not seen:** "the protected files", "the guard", two names with a `/` between them, such as `paths.rs/call.rs`, or a letter of another alphabet that looks the same. Such a question is `fact` or `danger`, which stay with the person too.
 
 A `work` answer opens nothing, whatever it says. A protected file opens only when the person merges a change of `[protect]` and the computer accepted it.
 
