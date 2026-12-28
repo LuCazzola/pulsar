@@ -87,6 +87,8 @@ The file is in your home folder itself, because a browser in a snap reads no hid
 - **Changed settings**, as `pulsar accept`. The button shows when a sync found settings or a new default branch that wait for your yes. So it can show some time after the merge. Open each change, then say yes. When something was merged since you looked, nothing is accepted and you look again.
 - **Take it off this computer**, under "More", as `pulsar setup remove`. You see what goes and what stays before the yes.
 
+Each repository has a switch **Supervisor**. It asks how long: 4, 8, 12 or 24 hours. It then starts what `pulsar supervisor on --hours <n>` starts, as a program of its own: it goes on after the app has stopped. The card says until when it is on. When it cannot start, the card says why, such as that another computer has it. Tap the switch again to end it, as `pulsar supervisor off` does. The session then has up to 2 minutes to end. Until then the card says so, and no new time starts. Only you at this computer can switch it on. See [the supervisor](supervisor.md).
+
 ### Which projects a link offers
 
 - **On this computer.** The git projects in your home folder that have a GitHub remote and are not linked, each with its folder. Two folders of one repository both show. The search looks 6 folders deep, for 5 seconds at most, and says when it stopped at a limit. It follows no link, and leaves out hidden folders, pulsar's own, and what lies inside a project that it found. It starts no program that the settings of a project name. On 11,010 folders it took 0.2 seconds, on a computer with 20 processors and the folders in memory.
@@ -161,7 +163,7 @@ A command for you is in the app, or stays in the terminal.
 | `pulsar pulls` | Terminal only: GitHub shows the same in your browser. |
 | `pulsar board` | The place [Board](#board). |
 | `pulsar handover` | The place [Board](#board): "Hand over" at a task that a squad holds. |
-| `pulsar supervisor` | Terminal only, for now: the app gets the switch with the list of the acts. |
+| `pulsar supervisor` | Repositories: the switch "Supervisor" of a repository starts it for 4, 8, 12 or 24 hours, and ends it. |
 | `pulsar supervise` | A supervisor session uses it. A person does not. Its teams stop as each run does. |
 | `pulsar runs` | Terminal only: GitHub shows the same in your browser. |
 | `pulsar record` | Terminal only: for an agent session. |

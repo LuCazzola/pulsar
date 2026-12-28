@@ -230,6 +230,8 @@ requests! {
     "line-back" => LineBack { line: String = matching(&LINE_ID) };
     /// A message to the supervisor, while one is on. It switches nothing.
     "write-to-watch" => WriteToWatch { text: Words = words(1, 1000) };
+    /// `started` is that of the time which the person saw. There is no request that switches a supervisor on.
+    "supervisor-off" => SupervisorOff { started: String = matching(&SINCE) };
     /// Take the supervisor's advice on a question away. `head` is the question that the person saw it under.
     "advice-back" => AdviceBack { number: Number = number, head: String = matching(&HEAD) };
 }
@@ -588,7 +590,27 @@ mod tests {
     #[test]
     fn the_phone_cannot_switch_it_on() {
         let of_supervisor: Vec<&str> = kinds().filter(|kind| kind.contains("supervis")).collect();
-        assert!(of_supervisor.is_empty(), "{of_supervisor:?}");
+        assert_eq!(of_supervisor, ["supervisor-off"]);
+        let id = Id::of("01234567-89ab-cdef-0123-456789abcdef").expect("an id");
+        let now = Timestamp::UNIX_EPOCH;
+        let read = |kind: &str, keys: serde_json::Value| {
+            let mut asked = serde_json::json!({"v": 1, "id": "01234567-89ab-cdef-0123-456789abcdef", "made": now.to_string(), "do": kind});
+            asked.as_object_mut().expect("an object").extend(keys.as_object().expect("an object").clone());
+            Request::read(asked.to_string().as_bytes(), &id, now, now)
+        };
+        let started = serde_json::json!({"started": "2026-12-28T06:00:00Z"});
+        assert!(read("supervisor-off", started.clone()).is_ok());
+        for kind in ["supervisor", "supervisor-on", "supervise"] {
+            assert!(read(kind, started.clone()).is_err(), "{kind}");
+        }
+        for keys in [
+            serde_json::json!({}),
+            serde_json::json!({"started": "2026-12-28T06:00:00Z", "hours": 4}),
+            serde_json::json!({"started": "2026-12-28T06:00:00Z", "on": true}),
+            serde_json::json!({"started": "now"}),
+        ] {
+            assert!(read("supervisor-off", keys.clone()).is_err(), "{keys}");
+        }
     }
 
     /// A place is the person's to change at this computer alone: the page of a phone has no request for it. It can stop a job.

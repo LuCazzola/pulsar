@@ -12,6 +12,7 @@ const LEFT = [
   'the list of what the squads were told reads at 320 and at 1440 pixels, by day and by night',
   'the sentence on the first goal reads at 320 pixels, by day and by night',
   'what a question is about reads at 320 and at 1440 pixels, by day and by night',
+  'the row of a supervisor that is on reads at 320 and at 1440 pixels, by day and by night',
   'the advice of the supervisor and what is written to it read at 320 and 1440 pixels, by day and by night, with the keyboard alone',
   'a goal with long branch names reads at 320 pixels, in the list and on its page with the form open',
   'an address that other pages can share keeps nothing, and a frame gets no sign-in',

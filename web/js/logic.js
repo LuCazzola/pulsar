@@ -79,8 +79,8 @@ export function read(raw, repo) {
     computer: str(list(raw.computers, obj).find(c => c.serves === true)?.name, 60),
     // A computer from before 0.4.1 has no switch for messages.
     messages: some(raw.messages) ? {on: raw.messages.on === true, quiet: str(raw.messages.quiet, 11)} : null,
-    // None from a computer before the supervisor could be written to.
-    supervisor: some(raw.supervisor) ? {on: raw.supervisor.on === true,
+    // Absent from a computer before the supervisor. One that was never on has no times.
+    supervisor: some(raw.supervisor) ? {on: raw.supervisor.on === true, started: str(raw.supervisor.started, 40), until: str(raw.supervisor.until, 40),
       messages: rows(raw.supervisor.messages, m => ({text: str(m.text, 1000), when: str(m.when, 40), reply: str(m.reply, 600)})).filter(m => m.text)} : null,
     troubles: rows(raw.troubles, t => ({text: str(t.text), since: str(t.since), news: str(t.news, 90)})).filter(t => t.text),
     asks: rows(raw.asks, ask).filter(a => a.id),
@@ -243,6 +243,8 @@ export function ahead(state, waiting) {
     if (p.phase === 'failed') continue;
     if ((b.do === 'pause' || b.do === 'resume') && here && !['unsent', 'silent'].includes(p.phase)) here.asked = b.do;  // `paused` stays what the computer says
     if (b.do === 'messages' && here) here.messages = {on: b.on, quiet: b.quiet};
+    // Still on: the computer says when it has ended.
+    if (b.do === 'supervisor-off' && here?.supervisor?.started === b.started && !['unsent', 'silent'].includes(p.phase)) here.supervisor.asked = true;
     if (b.do === 'answer') s.asks = s.asks.filter(a => a.id !== b.ask);
     if (b.do === 'advice-back') s.asks = s.asks.map(a => a.id === `issue-${b.number}` && a.head === b.head ? {...a, advice: null} : a);
     if (b.do === 'write-to-watch' && here?.supervisor) here.supervisor = {...here.supervisor, messages: [...here.supervisor.messages, {text: b.text, when: b.made, reply: ''}]};

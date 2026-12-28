@@ -1,6 +1,6 @@
 # The supervisor: what it may do, and what stops it
 
-**Only a part of it is built:** the switches `pulsar supervisor on` and `off`, the gate, and the acts `look`, `wait`, `advise`, `reply`, `note`, `report`, `file`, `send`, `call-back` and `start`. All other acts and both pages' switches are the plan for milestone 15. A case name here is the name of a test that is there for the built part, and of a later one for the rest.
+**Only a part of it is built:** the switches `pulsar supervisor on` and `off`, the gate, and the acts `look`, `wait`, `advise`, `reply`, `note`, `report`, `file`, `send`, `call-back` and `start`. The [local app](app.md#repositories) has the switch too. The [control page](control-page.md#the-supervisor) shows it, takes your messages to it, and can only end it. All other acts are the plan for milestone 15. A case name here is the name of a test that is there for the built part, and of a later one for the rest.
 
 **Where the built part differs from the plan:**
 

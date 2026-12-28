@@ -532,6 +532,8 @@ fn asked_of_repos(method: &str, address: &str, asked: &Request) -> Option<Repos>
         ("POST", "/repositories/look") => Repos::Look { repo: repo()? },
         ("POST", "/repositories/open") => Repos::Open { look: word("x-look")?, change: word("x-change")?.parse().ok()? },
         ("POST", "/repositories/accept") => Repos::Accept { look: word("x-look")?, branch: word("x-branch")? },
+        ("POST", "/repositories/supervise") => Repos::Supervise { repo: repo()?, hours: word("x-hours")?.parse().ok()? },
+        ("POST", "/repositories/supervise-off") => Repos::SuperviseOff { repo: repo()?, started: word("x-started")? },
         ("POST", "/repositories/what-goes") => Repos::WhatGoes { repo: repo()? },
         ("POST", "/repositories/remove") => Repos::Remove { repo: repo()?, seen: word("x-seen")? },
         ("POST", "/link/start") => Repos::Link { folder: word("x-folder")? },

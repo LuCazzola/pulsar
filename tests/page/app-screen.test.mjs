@@ -125,7 +125,7 @@ const REPOSITORIES = {
   '/link/where': {folder: `/home/${LONG.repeat(3)}`, shown: `/home/${LONG.repeat(3)}`, there: false, same: false},
   '/state': {version: '9.9.9'},
   '/repositories/list': {repos: [{repo: LONG.repeat(3), paused: true, reason: PATH, waits: true, squads: [LONG, LONG],
-    account: {word: 'Claude account', folder: PATH, logged_in: false}}]},
+    account: {word: 'Claude account', folder: PATH, logged_in: false}, supervisor: {on: false, until: null, started: null, failed: PATH}}]},
   '/link': {running: false, folder: PATH, fault: PATH, question: {kind: 'plan', number: '0123456789', text: `${PATH}\n${'word '.repeat(60)}`},
     steps: [{kind: 'gate', name: 'tools', state: 'you', words: PATH, command: PATH}, {kind: 'command', words: PATH, command: PATH}]},
   '/repositories/look': {look: 'n', repo: LONG, commit: '0123456789', changes: [`environment.${LONG}`], branch: LONG, old_branch: 'main'},
@@ -170,6 +170,9 @@ describe('the screen Repositories of the local app', () => {
     await enter(button('From GitHub'));
     await enter(button('Pick of acme/site'));
     await page.says('into the new folder');
+    // The four lengths of the supervisor open by keyboard, and are measured with the rest.
+    await enter(button(`Supervisor: ${LONG.repeat(3)}`));
+    await page.says('24 hours');
 
     const fits = async () => {
       for (const width of [320, 1440]) {
