@@ -40,7 +40,7 @@ pub fn told(computer: &Computer, repo: &str, back: Option<&str>) -> Result<()> {
     let repo = routines::named_or_here(computer, repo)?;
     if let Some(id) = back {
         let task = told::take_back(computer, &repo, id)?;
-        computer.tell(format!("{id} about #{task} is taken back: no new session gets it, and one that has it hears so"));
+        computer.tell(told::taken_back(id, task));
         return Ok(());
     }
     close_the_closed(computer, &repo)?;

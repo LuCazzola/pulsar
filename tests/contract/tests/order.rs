@@ -5,6 +5,8 @@ use contract::world;
 use contract::world::Running;
 use serde_json::{Value, json};
 
+use crate::app_accounts::App;
+
 const WAIT: &str = "Blocked by #4. Was: in-review.\nOrder: #4 goes first.";
 
 /// Two open tasks, #5 and #4, and a squad with the reviewer alone.
@@ -369,6 +371,68 @@ fn an_order_that_comes_during_a_pass_wakes_the_reviewer_after_its_end() {
     release(&stage);
     stage.world.wait_for("the reviewer", || sessions_of(&stage, "reviewer") == 1);
     stop(&stage, &["look"], vec![run]);
+}
+
+/// Covers: open
+#[test]
+fn the_app_lists_each_line_and_order_and_takes_one_back_as_the_terminal_does() {
+    let mut stage = two("in-review");
+    ordered(&stage, "blocked");
+    stage.comments(5, &[(owner(), WAIT), (bot(), "Order: #3 goes first.")]);
+    let mut issue = stage.issue(5, bot(), &["blocked"]);
+    issue["comments"] = 2.into();
+    stage.world.github.answer("GET /repos/acme/demo/issues", 200, json!([issue, stage.issue(4, bot(), &["ready-for-agent"])]));
+    says(&stage, &["tell", "look", "5", "use <b>the</b> old name"]);
+    let app = App::open(&mut stage.world);
+
+    let post = |address: &str, body: &str| {
+        let length = body.len().to_string();
+        app.post(address, &[("X-Session", &app.session), ("Content-Length", &length)], body)
+    };
+    post("/refresh?repo=demo", "");
+    let standing = || {
+        let (status, body) = app.request("GET", "/look?repo=demo", &[("X-Session", &app.session)]);
+        assert_eq!(status, 200, "{body}");
+        let state: Value = serde_json::from_str(&body).expect("the state");
+        let lines = state["standing"].as_array().unwrap_or_else(|| panic!("no list: {state}"));
+        let told =
+            |one: &Value| format!("{} {} {}", one["id"].as_str().unwrap_or(""), one["text"].as_str().unwrap_or(""), one["end"]["how"]);
+        lines.iter().map(told).collect::<Vec<_>>()
+    };
+    // The comment of the agents that looks like an order is no line.
+    assert_eq!(standing(), ["t1 use <b>the</b> old name null", "o5-4 #5 waits for #4 null"]);
+
+    let made = stage.world.command("date".as_ref()).args(["-u", "+%FT%TZ"]).output().expect("the time").stdout;
+    let made = String::from_utf8_lossy(&made).trim().to_string();
+    let back = json!({"v": 1, "id": "00000000-0000-4000-8000-000000000001", "made": made, "do": "line-back", "line": "o5-4"});
+    let said = post("/request?repo=demo", &back.to_string());
+    assert!(said.contains("\"ok\":true") && said.contains("#5 waits for #4 no more, and is in-review again"), "{said}");
+    assert_eq!(last(&stage, "POST", "/issues/5/comments")["body"], "Order taken back: #4.");
+    assert_eq!(last(&stage, "PATCH", "/issues/5")["labels"], json!(["in-review"]));
+}
+
+/// Covers: open
+#[test]
+fn a_book_that_cannot_be_read_hides_the_list_alone_and_the_app_says_why() {
+    let mut stage = two("in-review");
+    says(&stage, &["tell", "look", "5", "use the old name"]);
+    let book = stage.world.path("state/told/demo.json");
+    let text = std::fs::read_to_string(&book).expect("the book");
+    std::fs::write(&book, &text[..text.len() / 2]).expect("a cut book");
+    let app = App::open(&mut stage.world);
+    let length = [("X-Session", app.session.as_str()), ("Content-Length", "0")];
+    app.post("/refresh?repo=demo", &length, "");
+
+    let (status, body) = app.request("GET", "/look?repo=demo", &[("X-Session", &app.session)]);
+    assert_eq!(status, 200, "{body}");
+    let state: Value = serde_json::from_str(&body).expect("the state");
+    // No empty list: that would say that nothing is told to a squad.
+    assert_eq!(state["standing"], Value::Null, "{state}");
+    let troubles = state["troubles"].to_string();
+    assert!(troubles.contains("cannot show what the squads were told") && troubles.contains("demo.json"), "{troubles}");
+    // The look at GitHub went on.
+    assert_eq!(state["tasks"][0]["number"], 5, "{state}");
+    assert!(!troubles.contains("cannot read acme/demo"), "{troubles}");
 }
 
 /// Covers: `restless`

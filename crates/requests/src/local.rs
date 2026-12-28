@@ -76,6 +76,8 @@ fn needs_github(act: &Act) -> bool {
         | Act::RestlessTask { .. }
         | Act::Team { .. }
         | Act::AdviceBack { .. } => true,
+        // A text of `tell` is of this computer alone, and an order is on GitHub.
+        Act::LineBack { line } => line.starts_with('o'),
         Act::Restless { prefer, .. } | Act::Another { prefer, .. } => matches!(prefer, Prefer::Milestone(_)),
         Act::Pause
         | Act::Resume
