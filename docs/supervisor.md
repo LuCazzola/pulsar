@@ -121,7 +121,7 @@ Software gives each question its kind, and no agent does (`matter` in `crates/gi
 
 - **It is worked out again where it is used.** No comment carries it, `pulsar ask` has no option for it, and the runner keeps no record of it. So an old kind cannot stay behind.
 - **Where GitHub does not answer,** a question that has the form of `work` is `danger`.
-- **A text that is longer than a question** is `danger`, and no word of it is compared. The limit is the 5,120 signs that `pulsar ask` can write, over the different words.
+- **A text that is longer than a question** is `danger`, and no word of it is compared. The limit is the 5,120 signs that `pulsar ask` can write. Each different word counts once.
 - **A question in an agent's own words is never `work`.** One question has the form: `pulsar ask <n> --one-more-round` (`crates/github/src/ask/round.rs`). There the program writes the title, the choices and their effects, and checks the facts on GitHub.
 - **The header's two names are not checked.** The agent and the squad in it can be any word with no space. The question and its answers are pulsar's own still.
 - **A protected path counts** in another case, with `..`, as a folder above it, or as the end of its name. A word with no `.` and no `/`, such as "release", names nothing.
