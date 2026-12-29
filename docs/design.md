@@ -95,6 +95,7 @@ The program reads and writes the files of 0.3, so an update keeps everything. It
 |---|---|---|
 | `crates/app` | the local app: the server on this computer, its codes and sessions, its page, and what each screen shows and does. Each screen but Places and Accounts reaches the rest of pulsar through one trait, which `crates/pulsar` fills | `crates/base`, `crates/jobs` and `crates/setup` |
 | `crates/base` | the files of this computer, settings, team, routines, timers, the cache clone, what this computer accepted, the small server on this computer | no other crate of ours |
+| `crates/client` | the Pulsar client: a program of its own with a small window and an icon beside the clock. The window is behind the feature `window`, because it needs the web view of the system | no other crate of ours |
 | `crates/desk` | what the runner does on GitHub with its own token: what a session asks for, the locks of several computers, and the watch over the default branch | `crates/base`, `crates/github`, `crates/guard` and `crates/jobs` |
 | `crates/generate` | made-up input with a seed, for the tests of other crates, and the cases that try each reader of outside data. No released program depends on it | no other crate of ours. Its tests use `crates/guard` and each crate that has a reader |
 | `crates/github` | issues, pull requests, runs, records, notebooks and milestones, whose word counts, the pull request of the collected work, the loop on one number, and the app: how it is made, its checks and its tokens | `crates/base` and `crates/guard` |

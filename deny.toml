@@ -1,6 +1,7 @@
 # What `cargo deny` lets into the Rust version of pulsar: the crates that the owner agreed to, and what they bring.
 [graph]
 targets = ["aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu"]
+all-features = true  # the window of the client is behind one
 
 [advisories]
 yanked = "deny"
@@ -11,6 +12,10 @@ unknown-git = "deny"
 
 [licenses]
 allow = ["MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-3-Clause", "CDLA-Permissive-2.0", "ISC", "Unicode-3.0", "Zlib"]
+exceptions = [
+  { crate = "ksni", allow = ["Unlicense"] },  # the icon of the client: public domain
+  { crate = "option-ext", allow = ["MPL-2.0"] },  # comes with `wry`, unchanged. Its source is on crates.io
+]
 unused-allowed-license = "allow"  # some come with crates that only later steps use
 
 [bans]
@@ -21,6 +26,7 @@ allow = [
   "clap", "flate2", "jiff", "regex", "ring", "rustix", "rustls", "serde", "serde_json", "tar", "tempfile", "toml", "ureq",
   # This repository's own, one on each line: two branches that each add a crate change no line in common.
   "app",
+  "client",
   "base",
   "contract",
   "desk",
@@ -44,4 +50,24 @@ allow = [
   "rustls-webpki", "serde_core", "serde_derive", "serde_spanned", "shlex", "simd-adler32", "strsim", "subtle", "syn", "toml_datetime",
   "toml_parser", "toml_writer", "unicode-ident", "untrusted", "ureq-proto", "utf8-zero", "utf8parse", "webpki-roots", "winnow", "xattr",
   "zeroize", "zmij",
+  # The Pulsar client (#664): the owner said yes to parts for a window and an icon. `tao` opens the window, `wry` puts the
+  # web view of the system in it, `webkit2gtk` turns its graphics card off, and `ksni` makes the icon. No other program has them.
+  "ksni", "tao", "webkit2gtk", "wry",
+  # What those bring.
+  "async-channel", "async-trait", "atk", "atk-sys", "autocfg", "cairo-rs", "cairo-sys-rs", "cfg-expr",
+  "concurrent-queue", "cookie", "crossbeam-channel", "crossbeam-queue", "crossbeam-utils", "deranged", "dirs",
+  "dirs-sys", "displaydoc", "dlopen2", "dlopen2_derive", "dpi", "endi", "equivalent", "event-listener",
+  "event-listener-strategy", "field-offset", "form_urlencoded", "futures-channel", "futures-core", "futures-executor",
+  "futures-io", "futures-macro", "futures-task", "futures-util", "gdk", "gdk-pixbuf", "gdk-pixbuf-sys", "gdk-sys",
+  "gdkwayland-sys", "gdkx11", "gdkx11-sys", "gio", "gio-sys", "glib", "glib-macros", "glib-sys", "gobject-sys", "gtk",
+  "gtk-sys", "gtk3-macros", "hashbrown", "hex", "icu_collections", "icu_locale_core", "icu_normalizer",
+  "icu_normalizer_data", "icu_properties", "icu_properties_data", "icu_provider", "idna", "idna_adapter", "indexmap",
+  "javascriptcore-rs", "javascriptcore-rs-sys", "litemap", "lock_api", "memoffset", "num-conv", "option-ext",
+  "ordered-stream", "pango", "pango-sys", "parking", "parking_lot", "parking_lot_core", "pastey", "pin-project-lite",
+  "pkg-config", "potential_utf", "powerfmt", "proc-macro-crate", "raw-window-handle", "rustc-hash", "scopeguard",
+  "serde_repr", "slab", "smallvec", "soup3", "soup3-sys", "stable_deref_trait", "synstructure", "system-deps",
+  "target-lexicon", "task-local", "thiserror", "thiserror-impl", "time", "time-core", "time-macros", "tinystr",
+  "toml_edit", "url", "utf8_iter", "utf_types", "uuid", "version-compare", "version_check", "webkit2gtk-sys",
+  "writeable", "x11", "x11-dl", "yoke", "yoke-derive", "zbus", "zbus_macros", "zbus_utils", "zcheapstr", "zerofrom",
+  "zerofrom-derive", "zerotrie", "zerovec", "zerovec-derive", "zocket", "zruntime",
 ]

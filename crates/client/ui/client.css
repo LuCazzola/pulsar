@@ -1,0 +1,26 @@
+@font-face { font-family: "Red Hat Text"; font-weight: 400 600; src: url(text.woff2) }
+@font-face { font-family: "Red Hat Display"; font-weight: 700; src: url(display.woff2) }
+:root { --ground: #dbe1f7; --card: #fff; --line: #d9def2; --ink: #11163a; --dim: #4c537c; --gold: #ffb84d; --blue: #1d5fc4 }
+* { box-sizing: border-box; margin: 0 }
+html, body { height: 100% }
+body {
+  display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--ink); border-radius: 16px;
+  background: var(--ground); color: var(--ink); font: 13px/1.4 "Red Hat Text", system-ui, sans-serif;
+  cursor: default; user-select: none;
+}
+h1, h2 { font: 700 16px "Red Hat Display", system-ui, sans-serif }
+header {
+  flex: none; height: 52px; padding: 0 8px 0 14px; display: flex; align-items: center; gap: 8px;
+  background: linear-gradient(170deg, #1b2250, #0b0e24); color: #f4f6ff;
+}
+header h1 { flex: 1 }
+header svg { overflow: visible; fill: #f4f6ff }
+header .blue { fill: #5eb0ff; opacity: .7 }
+header .gold { fill: var(--gold); opacity: .7 }
+header .ring { fill: none; stroke: #f4f6ff; stroke-width: 7; stroke-linecap: round }
+header button { width: 28px; height: 28px; border: 0; border-radius: 8px; background: none; color: #cdd4f3; font: 18px/1 inherit }
+header button:hover { background: #ffffff1c; color: #fff }
+header button:focus-visible { outline: 2px solid var(--gold) }
+main { flex: 1; overflow: auto; padding: 12px }
+section { padding: 14px; border-radius: 16px; background: var(--card) }
+section p { margin-top: 6px; color: var(--dim) }
