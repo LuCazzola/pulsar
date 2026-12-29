@@ -10,6 +10,8 @@ use contract::{World, program, world};
 use generate::{Seeded, hostile};
 use serde_json::{Value, json};
 
+use crate::places::with_far;
+
 struct Pipe {
     child: Child,
     ask: Option<ChildStdin>,
@@ -181,6 +183,131 @@ fn the_window_sets_the_page_up_adds_a_phone_and_locks_it_out() {
     pipe.close();
 }
 
+/// Covers: place
+/// The window adds a place and follows its test, one at a time. Its changes are those of `pulsar place`, with the refusals.
+#[test]
+fn the_window_adds_a_place_follows_its_test_changes_it_and_removes_it() {
+    let world = linked();
+    with_far(&world);
+    let mut pipe = Pipe::open(&world);
+    let place = |act: Value| json!({"id": 1, "ask": {"place": act}});
+    let image = format!("small=busybox@sha256:{}", "0".repeat(64));
+    let far = |name: &str, ssh: &str| {
+        place(json!({"act": "add", "name": name, "ssh": ssh, "folder": "~/jobs", "engine": "podman", "images": [image],
+                     "projects": ["acme/demo"]}))
+    };
+    let ended = |pipe: &mut Pipe| {
+        let end = Instant::now() + Duration::from_secs(60);
+        loop {
+            let shown = pipe.ask(&json!({"id": 2, "ask": "places"}));
+            if shown["answer"]["work"]["ok"].is_boolean() {
+                return shown["answer"].clone();
+            }
+            assert!(Instant::now() < end, "the test does not end: {shown}");
+            sleep(Duration::from_millis(50));
+        }
+    };
+    let shown = pipe.ask(&json!({"id": 2, "ask": "places"}));
+    assert_eq!((&shown["answer"]["list"], &shown["answer"]["work"]), (&json!([]), &Value::Null));
+    assert_eq!(pipe.ask(&far("bad", "-oProxyCommand=true")), json!({"id": 1, "answer": {"done": ""}}), "it starts");
+    let bad = ended(&mut pipe);
+    assert_eq!(bad["work"]["ok"], json!(false), "{bad}");
+    assert!(!world.path("config/places/bad.toml").exists());
+
+    assert_eq!(pipe.ask(&far("far", "zofia@big")), json!({"id": 1, "answer": {"done": ""}}));
+    let shown = ended(&mut pipe);
+    assert_eq!(
+        (&shown["work"]["title"], &shown["work"]["ok"], &shown["list"][0]["state"]),
+        (&json!("Add far"), &json!(true), &json!("ready")),
+        "{shown}"
+    );
+
+    let file = world.path("config/places/far.toml");
+    let said = pipe.ask(&place(json!({"act": "limit", "name": "far", "limits": ["hours=12"]})));
+    assert!(said["answer"]["done"].as_str().is_some_and(|words| words.contains("hours: 24 -> 12")), "{said}");
+    let before = fs::read(&file).expect("the file");
+    for act in [
+        json!({"act": "limit", "name": "far", "limits": ["hours=-1"]}),
+        json!({"act": "limit", "name": "../places/far", "limits": ["hours=1"]}),
+        json!({"act": "share", "name": "far", "project": "--all", "jobs": "1", "gpu_hours_week": "1"}),
+        json!({"act": "stop", "job": "../../x"}),
+        json!({"act": "remove", "name": "near"}),
+    ] {
+        let no = pipe.ask(&place(act.clone()));
+        assert!(no["fault"].as_str().is_some_and(|why| !why.is_empty()), "{act}: {no}");
+        assert_eq!(fs::read(&file).expect("the file"), before, "{act}");
+    }
+    // A word that the terminal does not have is no question.
+    for act in [json!({"act": "allow", "name": "far"}), json!({"act": "remove", "name": "far", "force": true})] {
+        assert_eq!(pipe.ask(&place(act))["id"], Value::Null);
+    }
+    let said = pipe.ask(&place(json!({"act": "remove", "name": "far"})));
+    assert!(said["answer"].is_object() && !file.exists(), "{said}");
+    pipe.close();
+}
+
+/// The way back installs the version before, opens nothing in the browser, and names the command that leads forward again.
+#[test]
+fn the_window_goes_back_to_the_version_before_and_opens_no_browser() {
+    let mut world = world!();
+    world.program("claude", "exit 0");
+    assert_eq!(world.pulsar(&["install"]).code, Some(0));
+    world.program("browser", &format!(": >'{}'", world.path("browsed").display()));
+    world.set("DISPLAY", ":0");
+    world.set("BROWSER", "browser");
+    let mut pipe = Pipe::open(&world);
+    let change = |act: &str| json!({"id": 1, "ask": {"change": {"act": act}}});
+    let ended = |pipe: &mut Pipe, act: &str| {
+        assert_eq!(pipe.ask(&change(act)), json!({"id": 1, "answer": {"started": true}}));
+        let end = Instant::now() + Duration::from_secs(60);
+        loop {
+            let shown = pipe.ask(&json!({"id": 2, "ask": "versions"}));
+            if shown["answer"]["work"]["ok"].is_boolean() {
+                return shown["answer"].clone();
+            }
+            assert!(Instant::now() < end, "it does not end: {shown}");
+            sleep(Duration::from_millis(50));
+        }
+    };
+    let shown = ended(&mut pipe, "go-back");
+    assert!(shown["work"]["ok"] == json!(false) && shown["work"]["lines"].to_string().contains("no version before"), "{shown}");
+    let shown = ended(&mut pipe, "update");
+    assert!(shown["work"]["ok"] == json!(false) && shown["work"]["lines"].to_string().contains("look for an update first"), "{shown}");
+    for act in ["install", "remove"] {
+        assert_eq!(pipe.ask(&change(act))["id"], Value::Null, "{act}");
+    }
+
+    let old = "state/bin/versions/0.1.0-0123456789ab";
+    let opened = world.path("opened-by-the-old-one");
+    world.write(&format!("{old}/pulsar_core/__init__.py"), "");
+    world.write(&format!("{old}/bin/pulsar"), &format!("#!/bin/sh\n[ \"$1\" = open ] && : >'{}'\nexit 0\n", opened.display()));
+    let file = world.path(&format!("{old}/bin/pulsar"));
+    fs::set_permissions(&file, std::os::unix::fs::PermissionsExt::from_mode(0o700)).expect("a program");
+    world.write("state/bin/before", "0.1.0-0123456789ab\n");
+    let shown = ended(&mut pipe, "go-back");
+    assert_eq!((&shown["work"]["ok"], &shown["installed"]), (&json!(true), &json!("0.1.0")), "{shown}");
+    let again = shown["again"].as_str().expect("the command that leads forward again");
+    assert!(shown["work"]["lines"].to_string().contains(&format!("run `{again}` in a terminal")), "{shown}");
+    assert!(!opened.exists() && !world.path("browsed").exists(), "the older app was opened");
+    pipe.close();
+}
+
+/// Two starts at once: the second one is refused, and the first one goes on.
+#[test]
+fn the_window_runs_one_test_of_a_place_at_a_time() {
+    let world = linked();
+    with_far(&world);
+    world.program("ssh", "sleep 2; exit 255");
+    let mut pipe = Pipe::open(&world);
+    for id in [1, 2] {
+        pipe.write(&json!({"id": id, "ask": {"place": {"act": "add", "name": format!("p{id}"), "ssh": "zofia@big", "folder": "~/jobs", "engine": "podman"}}}).to_string());
+    }
+    let answers = [pipe.hear(), pipe.hear()];
+    let refused = answers.iter().filter(|one| one["fault"].as_str().is_some_and(|why| why.contains("another test runs"))).count();
+    assert_eq!((refused, answers.iter().filter(|one| one["answer"].is_object()).count()), (1, 1), "{answers:?}");
+    pipe.close();
+}
+
 #[test]
 fn a_question_that_the_window_does_not_have_changes_nothing() {
     let world = linked();
@@ -227,11 +354,12 @@ fn a_question_that_the_window_does_not_have_changes_nothing() {
 /// Each line gets one answer, however it is broken, and the program goes on.
 #[test]
 fn a_broken_line_gets_an_answer_and_ends_nothing() {
-    const GOOD: [&str; 5] = [
+    const GOOD: [&str; 6] = [
         r#"{"id":1,"ask":"repositories"}"#,
         r#"{"id":1,"ask":{"pause":{"repo":"demo"}}}"#,
         r#"{"id":1,"ask":{"resume":{"repo":"demo","reason":""}}}"#,
         r#"{"id":1,"ask":{"account":{"repo":"demo","folder":"/tmp"}}}"#,
+        r#"{"id":1,"ask":{"place":{"act":"limit","name":"far","limits":["hours=1"]}}}"#,
         r#"{"id":1,"ask":{"what-follows":{"name":"my-phone"}}}"#,
     ];
     let world = linked();

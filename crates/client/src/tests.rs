@@ -106,6 +106,7 @@ fn own_folder() -> tempfile::TempDir {
 fn the_page_says_only_its_words_and_whole_questions() {
     assert_eq!(from_page("hide"), Some(Said::Word(Word::Hide)));
     assert_eq!(from_page("drag"), Some(Said::Word(Word::Drag)));
+    assert_eq!(from_page("renew"), Some(Said::Word(Word::Renew)));
     for said in ["", "quit", "show", "Hide", "hide ", "hide\n", "hide;drag", "\"hide\"", "[1]", "1", "{\"id\":1", "{} {}"] {
         assert_eq!(from_page(said), None, "{said:?}");
     }
@@ -206,4 +207,19 @@ fn a_folder_that_others_can_open_is_refused() {
     let link = own.path().join("link");
     std::os::unix::fs::symlink(own.path(), &link).expect("a link");
     assert!(start(&link).is_err(), "a link in its place");
+}
+
+#[test]
+fn after_another_version_is_installed_the_next_question_goes_to_a_new_child() {
+    let folder = own_folder();
+    let (mut door, heard) = door(folder.path(), "while read -r line; do echo \"{\\\"child\\\":$$}\"; done\n");
+    let ask = |door: &mut Door| {
+        door.ask("{}");
+        heard.recv_timeout(Duration::from_secs(20)).expect("an answer")
+    };
+    let first = ask(&mut door);
+    assert_eq!(ask(&mut door), first, "one child answers both");
+    door.renew();
+    let second = ask(&mut door);
+    assert!(matches!(second, Heard::Answer(_)) && second != first, "{second:?}");
 }

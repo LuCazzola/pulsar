@@ -22,8 +22,8 @@ header button { width: 28px; height: 28px; border: 0; border-radius: 8px; backgr
 header button:hover { background: #ffffff1c; color: #fff }
 header button:focus-visible { outline: 2px solid var(--gold) }
 main { flex: 1; overflow: auto; padding: 12px }
-main h2 { font-size: 13px; margin: 4px 4px 6px }
-ul + h2 { margin-top: 16px }
+main h2 { font-size: 13px; margin: 4px 4px 6px; overflow-wrap: anywhere }
+ul + h2, pre + h2 { margin-top: 16px }
 #fault { margin-bottom: 12px; padding: 12px; border: 1.5px solid var(--gold); border-radius: 16px; background: var(--card) }
 ul { padding: 0; list-style: none; border-radius: 16px; background: var(--card) }
 li { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 9px 12px }
@@ -53,7 +53,7 @@ button:focus-visible, select:focus-visible { outline: 2px solid var(--blue); out
 .switch::after { content: ""; position: absolute; left: 3px; top: 3px; width: 14px; height: 14px; border-radius: 50%; background: #cdd4f3 }
 .switch[aria-checked=true] { background: var(--gold) }
 .switch[aria-checked=true]::after { left: 17px; background: var(--ink) }
-footer { flex: none; min-height: 34px; padding: 8px 16px; border-top: 1px solid var(--line); background: var(--card); color: var(--dim); font-size: 12px }
+footer { flex: none; display: flex; align-items: center; justify-content: space-between; padding: 6px 12px 6px 16px; border-top: 1px solid var(--line); background: var(--card); color: var(--dim); font-size: 12px }
 .busy { cursor: progress }
 .busy main button { opacity: .5 }
 input { display: block; width: 100%; height: 34px; margin-top: 4px; padding: 0 10px; border: 1px solid var(--line); border-radius: 10px; background: #fff; color: var(--ink); font: inherit; user-select: text }
@@ -63,3 +63,9 @@ input:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px }
 .do + h2 { margin-top: 16px }
 .code { display: block; width: 240px; margin: 4px auto 10px; border-radius: 12px }
 .letters { margin: 8px 0 12px; font: 600 20px ui-monospace, monospace; text-align: center; user-select: all }
+pre { padding: 8px 10px; border-radius: 10px; background: var(--card); font: 12px/1.45 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text }
+#fault { white-space: pre-line; overflow-wrap: anywhere }
+.do + .do { width: 100%; margin-top: 10px }
+.tick { display: flex; align-items: center; gap: 8px }
+.tick input { flex: none; width: 16px; height: 16px; margin: 0 }
+summary { padding: 4px 0; color: var(--blue); font-weight: 600 }

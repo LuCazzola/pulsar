@@ -3,8 +3,8 @@ use std::collections::HashSet;
 use std::fs::File;
 use std::net::TcpStream;
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, Scope};
 use std::time::{Duration, Instant};
 
@@ -15,8 +15,7 @@ use base::{Computer, Fault, Result, files};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::places::{self, Lines};
-use crate::{Act, Item, Phones, Repos, accounts, drop_code, folder, itself, name, notes, redeem, young};
+use crate::{Act, Item, Phones, Repos, accounts, drop_code, folder, itself, name, notes, places, redeem, young};
 
 /// The one page that each may see. It does not name pulsar, and holds no data.
 const START: &str = include_str!("../web/start.html");
@@ -108,7 +107,7 @@ pub fn serve(computer: &Computer, pulsar: &dyn Pulsar, version: &str, idle: Dura
     }
     let door = Door::open().map_err(|error| Fault::new(format!("this computer opens no page: {error}")))?.with_bodies(BODY_MOST);
     files::write_private(&port, &door.port().to_string())?;
-    let (working, work) = (Arc::new(AtomicUsize::new(0)), Arc::new(Mutex::new(None)));
+    let (working, acts) = (Arc::new(AtomicUsize::new(0)), places::Acts::default());
     let own = itself::Screen::default();
     let mut app = App {
         computer,
@@ -117,7 +116,7 @@ pub fn serve(computer: &Computer, pulsar: &dyn Pulsar, version: &str, idle: Dura
         host: door.host(),
         sessions: HashSet::new(),
         working: working.clone(),
-        work: work.clone(),
+        places: acts.clone(),
         own: own.clone(),
     };
     let (used, swept) = (std::cell::Cell::new(Instant::now()), std::cell::Cell::new(Instant::now()));
@@ -136,7 +135,7 @@ pub fn serve(computer: &Computer, pulsar: &dyn Pulsar, version: &str, idle: Dura
                     }
                 }
                 // What waits for GitHub, a test that runs, a link and an act on pulsar are not cut off by the end of the app.
-                used.get().elapsed() >= idle && working.load(Ordering::SeqCst) == 0 && !busy(&work) && !own.busy() && !pulsar.linking()
+                used.get().elapsed() >= idle && working.load(Ordering::SeqCst) == 0 && !acts.busy() && !own.busy() && !pulsar.linking()
             },
             |asked, stream| {
                 if app.answer(scope, asked, stream) {
@@ -159,20 +158,6 @@ fn alone(lock: &Path) -> Result<Option<File>> {
     Ok(None)
 }
 
-/// The long act that runs, or the last one that ran.
-struct Work {
-    title: String,
-    lines: Lines,
-    /// None while it runs, then whether it went well.
-    ok: Option<bool>,
-}
-
-type Slot = Arc<Mutex<Option<Work>>>;
-
-fn busy(work: &Slot) -> bool {
-    work.lock().unwrap_or_else(PoisonError::into_inner).as_ref().is_some_and(|work| work.ok.is_none())
-}
-
 struct App<'a> {
     computer: &'a Computer,
     version: &'a str,
@@ -183,7 +168,8 @@ struct App<'a> {
     sessions: HashSet<String>,
     /// How many requests are answered beside the server now.
     working: Arc<AtomicUsize>,
-    work: Slot,
+    /// The acts of the screen Places.
+    places: places::Acts,
     /// The acts of the screen Pulsar.
     own: itself::Screen,
 }
@@ -221,7 +207,7 @@ impl<'a> App<'a> {
             ("POST", "/act") if here && self.has_session(&asked) => match act_of(&asked) {
                 Some(act) => {
                     let done = match act {
-                        Asked::Places(act) => self.act(scope, act),
+                        Asked::Places(act) => self.places.begin(scope, self.computer, act),
                         Asked::Accounts(act) => accounts::done(self.computer, act),
                         Asked::Pulsar(act) => self.own.act(scope, self.pulsar, act),
                     };
@@ -236,7 +222,7 @@ impl<'a> App<'a> {
                     "/app.css" => send(stream, "text/css", &style()),
                     "/accounts" => send(stream, "application/json", &accounts::view(self.computer).to_string()),
                     "/pulsar" => send(stream, "application/json", &self.own.view(self.pulsar).to_string()),
-                    _ => send(stream, "application/json", &self.places().to_string()),
+                    _ => send(stream, "application/json", &self.places.view(self.computer).to_string()),
                 }
                 true
             }
@@ -309,42 +295,6 @@ impl<'a> App<'a> {
             tell(stream, self.pulsar.repos(what));
         }
         true
-    }
-
-    /// A quick act is done at once. A long one starts, and the screen asks for its lines with the state.
-    fn act<'s>(&mut self, scope: &'s Scope<'s, '_>, act: places::Act) -> Value
-    where
-        'a: 's,
-    {
-        let computer = self.computer;
-        let lines = Lines::default();
-        if !act.is_long() {
-            let done = places::act(computer, act, &lines);
-            return json!({"ok": done.is_ok(), "lines": ended(&lines, done)});
-        }
-        if busy(&self.work) {
-            return json!({"ok": false, "lines": ["another test runs: wait for its end"]});
-        }
-        let work = Work { title: act.title(), lines: lines.clone(), ok: None };
-        *self.work.lock().unwrap_or_else(PoisonError::into_inner) = Some(work);
-        let slot = self.work.clone();
-        scope.spawn(move || {
-            let done = places::act(computer, act, &lines);
-            let ok = done.is_ok();
-            ended(&lines, done);
-            if let Some(work) = slot.lock().unwrap_or_else(PoisonError::into_inner).as_mut() {
-                work.ok = Some(ok);
-            }
-        });
-        json!({"ok": true, "started": true})
-    }
-
-    /// The screen Places, with the lines of the act that runs or ran last.
-    fn places(&self) -> Value {
-        let mut shown = places::view(self.computer);
-        let work = self.work.lock().unwrap_or_else(PoisonError::into_inner);
-        shown["work"] = json!(work.as_ref().map(|work| json!({"title": work.title, "lines": places::said(&work.lines), "ok": work.ok})));
-        shown
     }
 
     fn open_session(&mut self, asked: &Request) -> Option<String> {
@@ -456,14 +406,6 @@ fn done(stream: TcpStream, end: Result<Vec<String>>) {
         Err(fault) => (false, vec![fault.to_string()]),
     };
     send(stream, "application/json", &json!({"ok": ok, "lines": lines}).to_string());
-}
-
-/// The lines of an act that ended, with its fault at the end.
-fn ended(lines: &Lines, done: Result<()>) -> Vec<String> {
-    if let Err(fault) = done {
-        lines.lock().unwrap_or_else(PoisonError::into_inner).push(fault.to_string());
-    }
-    places::said(lines)
 }
 
 /// What `POST /act` can ask: an act of one of these screens. Each list refuses another word, and one key more.

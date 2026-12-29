@@ -33,8 +33,8 @@ const row = (title, small, ...more) => {
   return one;
 };
 // A row that leads to another screen.
-const door = (title, small, to) => {
-  const one = made("li", "", {className: "door"}), whole = button(to, "", () => go(to), {className: "to"}), about = made("span");
+const door = (title, small, to, key = to, first = () => {}) => {
+  const one = made("li", "", {className: "door"}), whole = button(key, "", () => { first(); go(to); }, {className: "to"}), about = made("span");
   about.append(made("b", title), made("small", small));
   whole.append(about, made("i", "›"));
   one.append(whole);
@@ -164,6 +164,87 @@ function addPhone() {
   });
 }
 
+// The places for jobs. `chosen` is the place whose own screen is open.
+let chosen = "", changed;
+const kinds = {here: "This computer", ssh: "SSH", slurm: "Slurm"}, units = {jobs: "jobs", hours: "hours", gpus: "GPUs", cpus: "CPUs", memory_gb: "GB", gpu_hours_week: "hours", disk_gb: "GB", result_gb: "GB"};
+const sentence = text => text.charAt(0).toUpperCase() + text.slice(1), several = text => text.split(/\s+/).filter(Boolean);
+const limitOf = (place, name) => place.limits.find(one => one.name === name)?.value ?? "";
+// One act on a place, then the screen `to` with what the program said. A test goes on alone, and the screens show its lines.
+async function onPlace(asked, to = "place") {
+  const done = await wait(() => ask("place", asked), "Pulsar asks the place.");
+  if (!done) return;
+  await go(to);
+  if (done.done) tell(done.done);
+}
+// The lines of the test that runs, or of the last one.
+function lines(work, meanwhile = "It runs. A test can wait in the queue of a cluster.") {
+  if (!work) return [];
+  if (work.ok === null) soon();
+  const now = words(work.ok === null ? meanwhile : work.ok ? "Done." : "It did not work.");
+  now.setAttribute("role", "status");
+  return [made("h2", work.title), now, ...work.lines.length ? [made("pre", work.lines.join("\n"))] : []];
+}
+function placeTest(place) {
+  const gpus = input("gpus", "GPUs to test with", "text", "0"), typed = input("typed", `Type ${place.name} to allow the network`, "text");
+  question("place", `Test ${place.name}?`, ["A small job runs there, and tries each lock of its box.",
+    ...place.network ? ["This place gives its jobs the network. A job can then send away what it reads.", typed] : [], gpus],
+  "Test", () => onPlace({act: "test", name: place.name, gpus: gpus.value(), typed: typed.value()}));
+}
+function placeLimits(place) {
+  const fields = place.limits.map(one => [one, input(one.name, `${sentence(one.meaning)}${one.missing ? " · missing" : ""}`, "text", String(one.value ?? ""))]);
+  // Only what the person changed goes.
+  question("place", `Limits of ${place.name}`, fields.map(([, field]) => field), "Save", () => onPlace({act: "limit", name: place.name,
+    limits: fields.filter(([one, field]) => field.value() !== String(one.value ?? "")).map(([one, field]) => `${one.name}=${field.value()}`)}));
+}
+function placeShare(place, project = "", jobs = limitOf(place, "jobs"), hours = limitOf(place, "gpu_hours_week")) {
+  const which = input("project", "Repository as owner/name", "text"), many = input("jobs", "Jobs at the same time", "text", String(jobs)), gpu = input("hours", "GPU hours in 7 days", "text", String(hours));
+  question("place", project ? `${project} at ${place.name}` : `Allow a repository at ${place.name}`, [...project ? [] : [which], many, gpu], "Save",
+    () => onPlace({act: "share", name: place.name, project: project || which.value(), jobs: many.value(), gpu_hours_week: gpu.value()}));
+}
+function job(one) {
+  const small = [[one.repo, one.issue ? `#${one.issue}` : "", one.stopping ? "stopping" : one.state].filter(Boolean).join(" · "), one.note];
+  return row(one.name, small, ...one.active && !one.stopping ? [button(`stop ${one.id}`, "Stop", () =>
+    question("place", `Stop ${one.name}?`, ["The job ends. Results that it did not save are lost."], "Yes, stop it", () => onPlace({act: "stop", job: one.id})))] : []);
+}
+// The usual fields first. The others have good values when they stay empty.
+function addPlace() {
+  const fields = {}, more = made("details", "", {className: "words"}), form = made("div");
+  more.append(made("summary", "More"));
+  const field = (where, key, label, value = "") => where.append((fields[key] = input(key, label, "text", value)).whole);
+  const tick = (where, key, label) => {
+    const whole = made("label", "", {className: "words tick"}), box = made("input", "", {type: "checkbox"});
+    box.dataset.key = key;
+    whole.append(box, label);
+    where.append(whole);
+    fields[key] = {value: () => box.checked};
+  };
+  field(form, "name", "Nickname, the only name that agents see");
+  field(form, "ssh", "Host of your ~/.ssh/config. Empty: this computer");
+  tick(form, "slurm", "It is the login computer of a Slurm cluster");
+  field(form, "folder", "Folder there for the jobs alone");
+  field(form, "projects", "Repositories that may use it, as owner/name");
+  field(form, "jobs", "Jobs at the same time", "1");
+  field(form, "hours", "The most hours for one job", "24");
+  field(more, "engine", "Box: bwrap, docker, podman or apptainer");
+  field(more, "images", "Images as name=pinned");
+  field(more, "data", "Data folders as name=path");
+  field(more, "programs", "For bwrap: folders with programs");
+  field(more, "gpus", "GPUs to test with", "0");
+  field(more, "about", "One line for the agents, with no private name");
+  field(more, "hide", "Words that no agent reads");
+  field(more, "account", "Slurm account");
+  field(more, "partition", "Slurm partition");
+  field(more, "qos", "Slurm QOS");
+  tick(more, "network", "Jobs reach the network, and can send away what they read");
+  field(more, "typed", "With the network: type the nickname again");
+  question("places", "Add a place", [form, more, "Put a space between two values. Pulsar then tests the place with a small job."], "Add and test", () => {
+    const asked = Object.fromEntries(Object.entries(fields).map(([key, one]) => [key, one.value()]));
+    for (const key of ["projects", "images", "data", "programs", "hide"]) asked[key] = several(asked[key]);
+    return onPlace({act: "add", ...asked}, "places");
+  });
+}
+const tests = {never: "Not tested.", failed: "The last test failed.", passed: "The last test passed.", changed: "The file changed since the last test."};
+
 // Each screen: its title, and its parts.
 const screens = {
   home: async () => {
@@ -171,7 +252,7 @@ const screens = {
     at("version").textContent = `Version ${version}`;
     return ["", made("h2", "Repositories"),
       list(...repos.length ? repos.map(repository) : [row("None yet", "In the folder of your project, run: pulsar setup")]),
-      made("h2", "This computer"), list(door("Phones", "Sign in, and lock a lost one out", "phones"), door("Accounts", "Logins, and what was spent", "accounts"), door("Health", "Check the setup, and repair it", "health"))];
+      made("h2", "This computer"), list(door("Phones", "Sign in, and lock a lost one out", "phones"), door("Accounts", "Logins, and what was spent", "accounts"), door("Places", "Computers and clusters for jobs", "places"), door("Health", "Check the setup, and repair it", "health"))];
   },
   phones: async () => {
     const [page, {devices, unnamed}] = await Promise.all([ask("page"), ask("phones")]);
@@ -185,6 +266,40 @@ const screens = {
     const {repos} = await ask("accounts");
     const meaning = [...new Set(repos.map(one => one.meaning).filter(Boolean))].map(words);
     return ["Accounts", repos.length ? list(...repos.map(account)) : words("No repository is linked yet."), ...meaning];
+  },
+  places: async () => {
+    const {list: all, faults, damaged, work} = await ask("places");
+    const shown = all.map(one => door(one.name, `${kinds[one.kind] ?? one.kind} · ${one.state}${one.active ? ` · ${one.active} now` : ""}`, "place", `place ${one.name}`, () => { chosen = one.name; }));
+    return ["Places", list(...shown.length ? shown : [row("None yet", "Jobs of your squads run at a place, such as a computer with a GPU")]),
+      ...faults.map(one => words(`${one.name} is not used: ${one.why}`)), ...damaged.map(words), button("add", "Add a place", addPlace, {disabled: work?.ok === null}), ...lines(work)];
+  },
+  place: async () => {
+    const {list: all, work} = await ask("places"), place = all.find(one => one.name === chosen);
+    if (!place) return [chosen, words("This place is gone.")];
+    const most = limitOf(place, "gpu_hours_week"), wrong = place.verdict.filter(([held]) => !held).map(([, what]) => what);
+    const state = row(sentence(place.state), [[kinds[place.kind] ?? place.kind, place.engine, place.network ? "with the network" : "no network"].join(" · "), place.about, place.why && `It takes no job: ${place.why}`,
+      `GPU hours in 7 days: ${place.used.toFixed(1)}${most ? ` of ${most}` : ""}`]);
+    if (place.login) state.firstChild.append(made("small", "It needs a login. In a terminal, run:"), made("code", place.login));
+    return [place.name, list(state, row("Test", [tests[place.tested], ...wrong.map(what => `Failed: ${what}`)], button("test", "Test", () => placeTest(place), {disabled: work?.ok === null}))), ...lines(work),
+      ...place.jobs.length ? [made("h2", "Jobs"), list(...place.jobs.map(job))] : [],
+      made("h2", "Limits"), list(...place.limits.map(one => row(sentence(one.meaning), one.value == null ? "Missing" : `${one.value} ${units[one.name] ?? ""}`))), button("limits", "Change the limits", () => placeLimits(place)),
+      made("h2", "Repositories"), list(...place.shares.map(one => row(one.project, `${one.jobs} jobs at once · ${one.used.toFixed(1)} of ${one.gpu_hours_week} GPU hours in 7 days`, button(`share ${one.project}`, "Change", () => placeShare(place, one.project, one.jobs, one.gpu_hours_week)))),
+        ...place.unallowed.map(one => row(one, "Not allowed yet", button(`share ${one}`, "Allow", () => placeShare(place, one))))), button("allow", "Allow a repository", () => placeShare(place)),
+      button("remove", "Remove this place", () => question("place", `Remove ${place.name}?`, ["Jobs no longer go there. A place with a job that runs stays."], "Yes, remove it", () => onPlace({act: "remove", name: place.name}, "places")))];
+  },
+  versions: async () => {
+    const now = await ask("versions"), {work, found} = now, runs = work?.ok === null, newer = found?.newer;
+    if (work) changed = work;
+    // The program that answers is the old one still. The next question starts the new one, which knows no lines of before.
+    if (work && !runs && now.installed && now.installed !== now.running) setTimeout(() => { say("renew"); look(); });
+    at("version").textContent = `Version ${now.installed ?? now.running}`;
+    const about = newer ? `Version ${newer} is there` : found ? "This is the newest version" : "Each release has the owner's seal, which Pulsar checks";
+    const next = newer ? button("next", `Update to ${newer}`, () => act(["change", {act: "update"}]), {disabled: runs})
+      : button("next", "Look for an update", () => act(["change", {act: "look-for-update"}]), {disabled: runs});
+    const back = now.back && button("before", `Go back to ${now.back}`, () => question("versions", `Go back to ${now.back}?`,
+      ["Your repositories, phones and places stay as they are.", "An older version may not know this window. The way forward again then stands here, as a command for a terminal."],
+      "Yes, go back", async () => { if (await wait(() => ask("change", {act: "go-back"}))) go("versions"); }), {disabled: runs});
+    return ["Updates", list(row(`Version ${now.installed ?? now.running}`, about)), ...newer ? found.news.map(words) : [], next, ...back ? [back] : [], ...lines(changed, "It runs.")];
   },
   health: async () => {
     const now = await ask("health"), check = () => act(["check"]);
@@ -207,8 +322,8 @@ function question(from, title, parts, yes, act) {
   go("question");
 }
 // A field with its name. Return presses the last button.
-function input(key, label, type) {
-  const whole = made("label", label, {className: "words"}), field = made("input", "", {type, autocomplete: "off", spellcheck: false});
+function input(key, label, type, value = "") {
+  const whole = made("label", label, {className: "words"}), field = made("input", "", {type, value, autocomplete: "off", spellcheck: false});
   field.dataset.key = key;
   field.onkeydown = event => { if (event.key === "Enter") document.querySelector("[data-key=yes]").click(); };
   whole.append(field);
@@ -231,10 +346,10 @@ async function wait(asks, meanwhile = "") {
 let here = "home", up = "home", drawn = 0, busy = false, timer;
 const go = to => {
   here = to;
-  if (to !== "question") up = "home";
+  if (to !== "question") up = to === "place" ? "places" : "home";
   at("main").scrollTop = 0;
   // The keyboard starts at the way back, which changes nothing, or at the first field.
-  look().then(() => (at("main").querySelector("input") ?? at("main").querySelector("button"))?.focus());
+  return look().then(() => (at("main").querySelector("input") ?? at("main").querySelector("button"))?.focus());
 };
 const soon = () => { clearTimeout(timer); timer = setTimeout(look, 500); };
 async function look() {
@@ -258,6 +373,7 @@ async function act(asked) {
 // The program calls this each time the window comes back.
 window.shown = () => { if (!busy) look(); };
 
+at("updates").onclick = () => { if (!busy) go("versions"); };
 at("minimize").onclick = at("close").onclick = () => say("hide");
 document.querySelector("header").onpointerdown = event => {
   if (event.button === 0 && !event.target.closest("button")) say("drag");

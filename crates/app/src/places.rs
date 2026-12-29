@@ -1,7 +1,8 @@
 //! The screen Places: what it shows, and what a person does there. Each act is the function that `pulsar place` and
 //! `pulsar job stop` call, with the words that they say. The app brings only its questions.
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread::Scope;
 
 use base::computer::in_session_of_an_agent;
 use base::{Computer, Fault, Result, fail};
@@ -102,12 +103,12 @@ impl Default for Add {
 
 impl Act {
     /// Whether it can take as long as a test of a box, which waits in the queue of a cluster.
-    pub(crate) fn is_long(&self) -> bool {
+    fn is_long(&self) -> bool {
         matches!(self, Act::Add(_) | Act::Test { .. })
     }
 
     /// What the screen calls it while it runs.
-    pub(crate) fn title(&self) -> String {
+    fn title(&self) -> String {
         match self {
             Act::Add(new) => format!("Add {}", new.name),
             Act::Test { name, .. } => format!("Test {name}"),
@@ -121,6 +122,73 @@ pub(crate) type Lines = Arc<Mutex<Vec<String>>>;
 
 pub(crate) fn said(lines: &Lines) -> Vec<String> {
     lines.lock().unwrap_or_else(PoisonError::into_inner).clone()
+}
+
+/// The lines of an act that ended, with its fault at the end.
+pub(crate) fn ended(lines: &Lines, done: Result<()>) -> Vec<String> {
+    if let Err(fault) = done {
+        lines.lock().unwrap_or_else(PoisonError::into_inner).push(fault.to_string());
+    }
+    said(lines)
+}
+
+/// The long act that runs, or the last one that ran.
+struct Work {
+    title: String,
+    lines: Lines,
+    /// None while it runs, then whether it went well.
+    ok: Option<bool>,
+}
+
+/// The acts of one window. One long act runs at a time.
+#[derive(Clone, Default)]
+pub(crate) struct Acts(Arc<Mutex<Option<Work>>>);
+
+impl Acts {
+    fn held(&self) -> MutexGuard<'_, Option<Work>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whether something runs that the end of the app would cut off.
+    pub(crate) fn busy(&self) -> bool {
+        self.held().as_ref().is_some_and(|work| work.ok.is_none())
+    }
+
+    /// A quick act is done at once. A long one starts, and the screen asks for its lines with the state.
+    pub(crate) fn begin<'s>(&self, scope: &'s Scope<'s, '_>, computer: &'s Computer, asked: Act) -> Value {
+        let lines = Lines::default();
+        if !asked.is_long() {
+            let done = act(computer, asked, &lines);
+            return json!({"ok": done.is_ok(), "lines": ended(&lines, done)});
+        }
+        {
+            // The look and the start are one step: two questions can come at once.
+            let mut work = self.held();
+            if work.as_ref().is_some_and(|work| work.ok.is_none()) {
+                return json!({"ok": false, "lines": ["another test runs: wait for its end"]});
+            }
+            *work = Some(Work { title: asked.title(), lines: lines.clone(), ok: None });
+        }
+        let slot = self.clone();
+        scope.spawn(move || {
+            let done = act(computer, asked, &lines);
+            let ok = done.is_ok();
+            ended(&lines, done);
+            if let Some(work) = slot.held().as_mut() {
+                work.ok = Some(ok);
+            }
+        });
+        json!({"ok": true, "started": true})
+    }
+
+    /// The screen, with the lines of the act that runs or ran last.
+    pub(crate) fn view(&self, computer: &Computer) -> Value {
+        // What runs is read first: an act that ended is seen with the places that it left.
+        let work = self.held().as_ref().map(|work| json!({"title": work.title, "lines": said(&work.lines), "ok": work.ok}));
+        let mut shown = view(computer);
+        shown["work"] = json!(work);
+        shown
+    }
 }
 
 /// The person at the screen. Their answers came with the request.
@@ -146,7 +214,7 @@ impl Person for AtScreen {
 }
 
 /// Do one act. What it says goes to `lines`, and its fault is the last word of it.
-pub(crate) fn act(computer: &Computer, act: Act, lines: &Lines) -> Result<()> {
+fn act(computer: &Computer, act: Act, lines: &Lines) -> Result<()> {
     if in_session_of_an_agent() {
         return fail("this is for a person: an agent's session changes no place and stops no job");
     }
@@ -224,7 +292,7 @@ fn add(computer: &Computer, new: Add, lines: &Lines) -> Result<()> {
 
 /// All that the screen shows. A file of a place holds names of the person's own computers. Only the person reads this,
 /// and the screen shows no more of them than `pulsar place list`.
-pub(crate) fn view(computer: &Computer) -> Value {
+fn view(computer: &Computer) -> Value {
     let (good, bad) = place::every(computer);
     let (jobs, damaged) = store::all(computer);
     let places: Vec<Value> = good.iter().map(|place| one(computer, place, &jobs)).collect();
