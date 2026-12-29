@@ -162,6 +162,8 @@ impl Environment {
         }
         self.set("GIT_CONFIG_COUNT", (given + GIT.len()).to_string());
         self.set("GIT_NO_LAZY_FETCH", "1"); // git fetches nothing by itself
+        // Code under review can leave a `git replace` in the copy. Then git would show another commit under the same number.
+        self.set("GIT_NO_REPLACE_OBJECTS", "1");
         self
     }
 
@@ -214,6 +216,37 @@ mod tests {
         let mut wanted: Vec<&str> = plain.split(' ').collect();
         wanted.sort_unstable();
         assert_eq!(there, wanted);
+    }
+
+    /// A reviewer reads the commit that its verdict names, also when the code under review put another one in its place.
+    #[test]
+    fn a_commit_that_was_replaced_in_the_copy_is_shown_as_it_is() {
+        let folder = tempfile::tempdir().expect("a folder");
+        // This test can run in a session itself, which has the setting already.
+        let plain = Environment::here().without(|name| name == "GIT_NO_REPLACE_OBJECTS");
+        let env = plain.clone().for_session(&Routine::default());
+        let git = |env: &Environment, args: &[&str]| {
+            let mut git = std::process::Command::new("git");
+            git.env_clear().envs(env.iter()).envs([("GIT_CONFIG_GLOBAL", "/dev/null"), ("GIT_CONFIG_NOSYSTEM", "1")]);
+            let done = git.args(["-c", "user.name=x", "-c", "user.email=x@example.com"]).args(args).current_dir(folder.path()).output();
+            let done = done.expect("git starts");
+            assert!(done.status.success(), "{args:?}: {}", String::from_utf8_lossy(&done.stderr));
+            String::from_utf8_lossy(&done.stdout).trim().to_string()
+        };
+        let commit = |text: &str| {
+            std::fs::write(folder.path().join("a"), text).expect("a file");
+            git(&env, &["add", "a"]);
+            git(&env, &["commit", "-qm", "x"]);
+            git(&env, &["rev-parse", "HEAD"])
+        };
+        git(&env, &["init", "-q"]);
+        let (harmless, real) = (commit("harmless"), commit("real"));
+        git(&env, &["replace", &real, &harmless]);
+        let shown = format!("{real}:a");
+        assert_eq!(git(&plain, &["show", &shown]), "harmless", "without the session's settings git shows the other one");
+        assert_eq!(git(&env, &["show", &shown]), "real");
+        let copy = crate::copy::WorkingCopy::at(folder.path()).expect("a copy");
+        assert_eq!(copy.git(&["show", &shown]).out, b"real");
     }
 
     #[test]

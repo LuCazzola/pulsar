@@ -55,6 +55,7 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 
 **Fixed**
 
+- A squad that waits reads the open tasks once in each look. Before, a task that appeared at that moment could start a second session for nothing.
 - The runner's log says that GitHub refused a push only when git or GitHub said so. A push that had no time, had no end or could not start git now names that cause.
 - A constellation with `runs` above 1 stays at work between two runs of one start. Before, the page called it idle there, a Stop was refused, and a stop after a run could leave it shown at work.
 - A planner reads what another copy prefers as the wish of that copy, and no longer as an order for its own run. So a copy with `*fast`, `*any` or `*even` does not switch off your ranking in the others.
@@ -62,6 +63,9 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 - A branch name of a goal has 120 signs at most. A longer one is refused, so the control page never writes a cut name into a goal.
 - What a cut session left reaches a later session also when the coding agent of a new one fails at its start. Before, it was lost.
 - A restless run that takes up an update is no longer recorded as dead by a look that comes at that moment.
+- Git shows an agent each commit as it is, also when code under review put another one in its place with `git replace`.
+- The role guard reads a call of `git` or `gh` the same behind any program that starts it, and with the repository between its words.
+- The release command seals only files that a machine of GitHub built. It puts the installer that checks the seal at its public address together with the first seal.
 
 ## 0.4.0 (2026-12-26)
 

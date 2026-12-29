@@ -204,7 +204,7 @@ window.call = async address => ({json: async () => JSON.parse(await window.get(a
     };
     await page.js(`C[0].focus()`);
     assert.deepEqual(await go(false, count - 1), all, `the Tab key: ${at}`);
-    assert.deepEqual(await go(true, 0), all.toReversed(), `Shift+Tab: ${at}`);
+    assert.deepEqual(await go(true, 0), [...all].reverse(), `Shift+Tab: ${at}`);
     assert.deepEqual([...unmarked], [], `no visible mark on the control with the focus: ${at}`);
   }
 

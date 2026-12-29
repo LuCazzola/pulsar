@@ -459,6 +459,8 @@ fn two_runs_for_one_goal_each_start_their_planner_once() {
     first.until("one to wait", || waiting("one").then_some(()));
     let mut second = world.start(&["restless", "two", "--hours", "1", "--stay", "--only-goal", GOAL]);
     second.until("two to wait", || waiting("two").then_some(()));
+    // A busy computer starts the second planner late. The seconds after it show that no more of them starts.
+    second.until("both planners", || (planned() >= 2).then_some(()));
     std::thread::sleep(std::time::Duration::from_secs(4));
     let before = planned();
     let mut nine = task(&stage, 9, 4, &[]);

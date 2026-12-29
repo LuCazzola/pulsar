@@ -294,7 +294,7 @@ fn ask(at: &Path, top: &Path, args: &[&str], most: Option<usize>) -> Said {
         git.env_remove(name);
     }
     git.env("GIT_DIR", at).env("GIT_WORK_TREE", top).env("GIT_CONFIG_GLOBAL", "/dev/null");
-    let on = ["GIT_CONFIG_NOSYSTEM", "GIT_ATTR_NOSYSTEM", "GIT_NO_LAZY_FETCH"].map(|name| (name, "1"));
+    let on = ["GIT_CONFIG_NOSYSTEM", "GIT_ATTR_NOSYSTEM", "GIT_NO_LAZY_FETCH", "GIT_NO_REPLACE_OBJECTS"].map(|name| (name, "1"));
     git.envs(on).envs([("GIT_OPTIONAL_LOCKS", "0"), ("GIT_TERMINAL_PROMPT", "0"), ("GIT_PAGER", "cat")]);
     match most {
         None => end_of(git, Some(ASK)),
