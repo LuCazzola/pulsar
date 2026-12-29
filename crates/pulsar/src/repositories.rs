@@ -144,6 +144,16 @@ impl Repositories {
                 self.link.heard.notify_all();
                 Ok(json!({}))
             }
+            Repos::OpenMerge => {
+                // The address is the link's own, never one that a screen sent.
+                let said = held(&self.link.said);
+                let address = said.steps.iter().rev().find(|step| step["kind"] == "merge").and_then(|step| step["address"].as_str());
+                let Some(address) = address.filter(|address| address.starts_with("https://github.com/")) else {
+                    return fail("no pull request of the link waits for you");
+                };
+                terminal::open_here(address);
+                Ok(json!({}))
+            }
             Repos::Found => self.search(computer),
             Repos::FromGithub => self.list_github(computer),
             Repos::Where { repo } => {

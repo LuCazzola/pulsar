@@ -50,7 +50,9 @@ function repository(repo) {
   turn.setAttribute("role", "switch");
   turn.setAttribute("aria-checked", String(!repo.paused));
   turn.setAttribute("aria-label", `${repo.repo} is active`);
-  return row(repo.repo, state(repo), turn);
+  const one = door(repo.repo, repo.waits ? "Changed settings wait for your yes" : state(repo), "repository", `repo ${repo.repo}`, () => { chosen = repo.repo; });
+  one.append(turn);
+  return one;
 }
 
 function account(one) {
@@ -164,18 +166,93 @@ function addPhone() {
   });
 }
 
-// The places for jobs. `chosen` is the place whose own screen is open.
-let chosen = "", changed;
-const kinds = {here: "This computer", ssh: "SSH", slurm: "Slurm"}, units = {jobs: "jobs", hours: "hours", gpus: "GPUs", cpus: "CPUs", memory_gb: "GB", gpu_hours_week: "hours", disk_gb: "GB", result_gb: "GB"};
-const sentence = text => text.charAt(0).toUpperCase() + text.slice(1), several = text => text.split(/\s+/).filter(Boolean);
-const limitOf = (place, name) => place.limits.find(one => one.name === name)?.value ?? "";
-// One act on a place, then the screen `to` with what the program said. A test goes on alone, and the screens show its lines.
-async function onPlace(asked, to = "place") {
-  const done = await wait(() => ask("place", asked), "Pulsar asks the place.");
+// One act, then the screen `to` with what the program said.
+async function finish(asked, to, meanwhile) {
+  const done = await wait(() => ask(...asked), meanwhile);
   if (!done) return;
   await go(to);
   if (done.done) tell(done.done);
 }
+// What the repository `chosen` can lose, and the settings that wait for a yes.
+async function takeOff(repo) {
+  const goes = await wait(() => ask("what-goes", {repo}), "This waits for GitHub.");
+  if (goes) question("repository", `Take ${repo} off this computer?`, [made("pre", goes.text)], "Yes, take it off", () => finish(["remove", {repo, seen: goes.seen}], "home", "This waits for GitHub."));
+}
+// The parts of a new value that the old one does not have are marked.
+function value(name, now, other) {
+  const shown = made("pre", now ?? "not set"), had = new Set(String(other ?? "").split(/\n|, /));
+  if (now != null && other !== undefined) shown.replaceChildren(...String(now).split(/(\n|, )/).map(part => made(had.has(part) || part === "\n" || part === ", " ? "span" : "mark", part)));
+  return [made("small", name), shown];
+}
+async function settings(repo, from) {
+  const seen = await wait(() => ask("look", {repo}), "This waits for GitHub.");
+  if (!seen) return;
+  if (!seen.changes.length && !seen.branch) return question(from, "Changed settings", ["No setting waits for your yes."]);
+  const left = new Set(seen.changes.keys()), count = made("p", "", {className: "words"});
+  const changes = seen.changes.map((name, number) => {
+    const one = row(name, "", button(`open ${number}`, "Open", async () => {
+      const shown = await wait(() => ask("open", {look: seen.look, change: number}));
+      if (!shown) return;
+      const about = made("span");
+      about.append(made("b", shown.sentence || shown.name), ...shown.text === undefined ? [...value("Before", shown.before), ...value("After", shown.after, shown.before ?? null)] : [made("pre", shown.text)]);
+      one.replaceChildren(about);
+      left.delete(number);
+      ready();
+    }));
+    return one;
+  });
+  const yes = question(from, "Changed settings", [`Settings of ${seen.repo} at commit ${seen.commit}. The sessions on this computer use them after your yes.`,
+    seen.branch && `GitHub's default branch is ${seen.branch} now, and it was ${seen.old_branch}. Say yes only when you made this change.`, changes.length && list(...changes), count],
+  seen.branch ? "Use settings and branch" : "Use these settings", () => finish(["accept", {look: seen.look, branch: seen.branch}], from, "This waits for GitHub."));
+  const ready = () => { yes.disabled = left.size > 0; count.textContent = left.size ? `Open ${left.size} more first.` : ""; };
+  ready();
+}
+
+// Link a repository: pick one, then follow the steps.
+const start = async asked => { if (await wait(() => ask(...asked), "Pulsar looks at the folder.")) go("linking"); };
+async function fromGithub() {
+  const got = await wait(() => ask("from-github"), "Asking GitHub.");
+  if (!got) return;
+  if (got.login) return question("link", "Log in to GitHub first", ["In a terminal, run:", made("code", got.login)]);
+  const rows = got.repos.map(repo => row(repo, "", button(`pick ${repo}`, "Pick", () => pick(repo)))), filter = input("filter", "Filter", "search");
+  filter.whole.oninput = () => rows.forEach((one, number) => { one.hidden = !got.repos[number].toLowerCase().includes(filter.value().toLowerCase()); });
+  question("link", "From GitHub", rows.length ? [filter, list(...rows)] : ["GitHub has no other repository that you may administer."], "Back to the list", () => go("link"));
+}
+async function pick(repo) {
+  const at = await wait(() => ask("where", {repo}));
+  if (!at) return;
+  if (at.same) return question("link", `Link ${repo}?`, [`${at.shown} is a copy of this repository already.`], "Link it", () => start(["link", {folder: at.folder}]));
+  if (at.there) return question("link", "This folder is taken", [`${at.shown} is there already, and it is something else. Pulsar does not write into it.`]);
+  question("link", `Clone ${repo}?`, [`Pulsar copies it into the new folder ${at.shown}, then links it.`], "Clone and link", () => start(["clone", {repo}]));
+}
+const stands = {pass: ["✓", "Done"], todo: ["○", "To do"], you: ["→", "Your turn"], FAIL: ["!", "Failed"], wait: ["○", "Waits"]};
+function step(one) {
+  const run = one.command ? [made("code", one.command)] : [], simple = (title, small, ...more) => { const made = row(title, small); made.firstChild.append(...run, ...more); return made; };
+  switch (one.kind) {
+    case "gate": {
+      const [sign, name] = stands[one.state] ?? ["○", one.state], shown = simple(one.name, [name, one.words].filter(Boolean).join(" · ")), mark = made("i", sign, {className: one.state === "pass" ? "good" : one.state === "FAIL" || one.state === "you" ? "wrong" : ""});
+      mark.setAttribute("aria-hidden", "true");
+      shown.prepend(mark);
+      return shown;
+    }
+    case "merge": return row("Merge the pull request", ["The link goes on by itself after it.", one.address], button("merge", "Open", () => wait(() => ask("open-merge"))));
+    case "can-go": return simple("You can go now", "The checks run, then the timers are made.");
+    case "command": return simple("Run this in a terminal", `Because ${one.words}`);
+    case "end": return simple(one.passed === one.of ? "All gates pass" : `${one.passed} of ${one.of} gates pass`, one.yours.length ? `Waiting for you: ${one.yours.join(", ")}. Link it again after that.` : "");
+    case "skills": return simple("Skills of the coding agent", one.command ? "Run in a terminal:" : "It has pulsar's skills.");
+    case "milestone": return simple("Write the first milestone", "The agents work on milestones only.");
+    default: return simple(one.words || one.address, "");
+  }
+}
+const questions = {plan: ["Start with this plan?", "Start the link"], command: ["Run this command now?", "Run it"], settings: ["Settings wait for your yes", "Go on"], "control-page": ["Set up the control page?", "Set it up"]};
+
+// The places for jobs. `chosen` is the place or the repository whose own screen is open.
+let chosen = "", changed, steps = "";
+const kinds = {here: "This computer", ssh: "SSH", slurm: "Slurm"}, units = {jobs: "jobs", hours: "hours", gpus: "GPUs", cpus: "CPUs", memory_gb: "GB", gpu_hours_week: "hours", disk_gb: "GB", result_gb: "GB"};
+const sentence = text => text.charAt(0).toUpperCase() + text.slice(1), several = text => text.split(/\s+/).filter(Boolean);
+const limitOf = (place, name) => place.limits.find(one => one.name === name)?.value ?? "";
+// One act on a place, then the screen `to` with what the program said. A test goes on alone, and the screens show its lines.
+const onPlace = (asked, to = "place") => finish(["place", asked], to, "Pulsar asks the place.");
 // The lines of the test that runs, or of the last one.
 function lines(work, meanwhile = "It runs. A test can wait in the queue of a cluster.") {
   if (!work) return [];
@@ -248,11 +325,42 @@ const tests = {never: "Not tested.", failed: "The last test failed.", passed: "T
 // Each screen: its title, and its parts.
 const screens = {
   home: async () => {
-    const [{repos}, {version}] = await Promise.all([ask("repositories"), ask("version")]);
+    const [{repos}, {version}, link] = await Promise.all([ask("repositories"), ask("version"), ask("linking")]);
     at("version").textContent = `Version ${version}`;
     return ["", made("h2", "Repositories"),
-      list(...repos.length ? repos.map(repository) : [row("None yet", "In the folder of your project, run: pulsar setup")]),
+      list(...repos.length ? repos.map(repository) : [row("None yet", "Link the first one: it takes some minutes")]),
+      link.running ? button("linking", link.question ? "The link waits for you" : "The link runs", () => go("linking")) : button("link", "Link a repository", () => go("link")),
+      ...!link.running && link.steps.length ? [button("linking", "How the last link ended", () => go("linking"))] : [],
       made("h2", "This computer"), list(door("Phones", "Sign in, and lock a lost one out", "phones"), door("Accounts", "Logins, and what was spent", "accounts"), door("Places", "Computers and clusters for jobs", "places"), door("Health", "Check the setup, and repair it", "health"))];
+  },
+  repository: async () => {
+    const one = (await ask("repositories")).repos.find(repo => repo.repo === chosen);
+    if (!one) return [chosen, words("This repository is not linked here any more.")];
+    const account = one.account.fault ?? `${one.account.folder}${one.account.logged_in ? "" : " (logged out)"}`;
+    return [one.repo, list(row("State", state(one)), row("Squads", one.squads.join(", ") || "No squad runs here"), row("Account", account)),
+      ...one.waits ? [button("settings", "Look at the changed settings", () => settings(one.repo, "repository"))] : [], button("off", "Take it off this computer", () => takeOff(one.repo))];
+  },
+  link: async () => {
+    const {projects, stopped} = await ask("found"), folder = input("folder", "Folder of another project, from /", "text");
+    return ["Link a repository", made("h2", "On this computer"), list(...projects.length ? projects.map(one => row(one.repo, one.shown, button(`link ${one.folder}`, "Link", () => start(["link", {folder: one.folder}])))) : [row("None found", "No other project is in your home folder")]),
+      ...stopped ? [words("The search stopped at its limit. Type the folder of a project that is not here.")] : [], button("github", "Get one from GitHub", fromGithub), folder.whole, button("yes", "Link this folder", () => start(["link", {folder: folder.value()}]))];
+  },
+  linking: async () => {
+    const now = await ask("linking"), text = JSON.stringify(now), asks = now.question;
+    if (now.running) soon();
+    if (text === steps) return; // drawn already: a command that the person marks stays marked
+    const parts = [words(now.folder), ...now.steps.length ? [list(...now.steps.map(step))] : []];
+    if (asks) {
+      const [title, yes] = questions[asks.kind] ?? ["Go on?", "Yes"], answer = yes => act(["answer", {question: asks.number, yes}]);
+      parts.push(made("h2", title), asks.kind === "control-page" ? words(`It shows what the agents do, and takes your answers, on your phone too. What it shows is sealed, in a private repository: ${asks.text}.`) : made("pre", asks.text));
+      if (asks.command) parts.push(made("code", asks.command));
+      if (asks.kind === "settings") parts.push(button("settings", "Look at the settings", () => settings(asks.repo, "linking")));
+      parts.push(button("yes", yes, () => answer(true)), button("no", "Not now", () => answer(false)));
+    }
+    if (now.fault) parts.push(words(now.fault));
+    const status = words(asks ? "It waits for your answer." : now.running ? "The link runs …" : now.fault ? "The link ended." : "Done.");
+    status.setAttribute("role", "status");
+    return Object.assign(["Link a repository", status, ...parts, now.running ? button("stop", "Stop the link", () => act(["stop-link"])) : button("done", "Done", () => go("home"))], {text});
   },
   phones: async () => {
     const [page, {devices, unnamed}] = await Promise.all([ask("page"), ask("phones")]);
@@ -320,6 +428,7 @@ function question(from, title, parts, yes, act) {
   screens.question = async () => [title, ...shown, last];
   up = from;
   go("question");
+  return last;
 }
 // A field with its name. Return presses the last button.
 function input(key, label, type, value = "") {
@@ -346,6 +455,7 @@ async function wait(asks, meanwhile = "") {
 let here = "home", up = "home", drawn = 0, busy = false, timer;
 const go = to => {
   here = to;
+  steps = "";
   if (to !== "question") up = to === "place" ? "places" : "home";
   at("main").scrollTop = 0;
   // The keyboard starts at the way back, which changes nothing, or at the first field.
@@ -355,8 +465,10 @@ const soon = () => { clearTimeout(timer); timer = setTimeout(look, 500); };
 async function look() {
   const mine = ++drawn, was = here;
   try {
-    const [title, ...parts] = await screens[was]();
-    if (mine !== drawn) return; // a newer look draws
+    const next = await screens[was]();
+    if (mine !== drawn || !next) return; // a newer look draws, or nothing changed
+    steps = next.text ?? ""; // only what is drawn counts as seen
+    const [title, ...parts] = next;
     const held = document.activeElement?.dataset.key;
     const back = title ? [button("back", "‹ Back", () => { if (!busy) go(up); }, {className: "back"}), made("h2", title)] : [];
     at("screen").replaceChildren(...back, ...parts);

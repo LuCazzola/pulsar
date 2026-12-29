@@ -183,6 +183,107 @@ fn the_window_sets_the_page_up_adds_a_phone_and_locks_it_out() {
     pipe.close();
 }
 
+/// The answer to `linking`, as soon as `done` holds.
+fn link_until(pipe: &mut Pipe, done: impl Fn(&Value) -> bool) -> Value {
+    let end = Instant::now() + Duration::from_secs(60);
+    loop {
+        let now = pipe.ask(&json!({"id": 9, "ask": "linking"}))["answer"].clone();
+        if done(&now) {
+            return now;
+        }
+        assert!(Instant::now() < end, "the link does not go on: {now}");
+        sleep(Duration::from_millis(50));
+    }
+}
+
+/// Covers: setup
+/// From a folder to a linked repository and off this computer again. Each yes counts only for what was shown.
+#[test]
+fn the_window_links_a_repository_and_takes_it_off() {
+    let mut world = world!().before_setup();
+    world.program("browse", &format!("printf '%s\\n' \"$1\" >> '{}'", world.path("browsed").display()));
+    world.set("DISPLAY", ":0");
+    world.set("BROWSER", "browse");
+    world.set("PULSAR_SETUP_WAIT", "60");
+    world.set("PULSAR_SETUP_LOOK", "0.1");
+    let mut pipe = Pipe::open(&world);
+    let folder = world.checkout().display().to_string();
+    for no in [
+        json!("open-merge"),
+        json!({"link": {"folder": "demo"}}),
+        json!({"link": {"folder": world.path("state")}}),
+        json!({"clone": {"repo": "acme/demo"}}),
+    ] {
+        let said = pipe.ask(&json!({"id": 1, "ask": no}));
+        assert!(said["fault"].is_string(), "{no}: {said}");
+    }
+    assert_eq!(pipe.ask(&json!({"id": 1, "ask": {"link": {"folder": folder}}})), json!({"id": 1, "answer": {}}));
+    let has = |now: &Value, kind: &str| now["steps"].as_array().is_some_and(|all| all.iter().any(|one| one["kind"] == kind));
+    let mut opened = false;
+    let last = loop {
+        let now = link_until(&mut pipe, |now| {
+            now["running"] == false || now["question"].is_object() || (!opened && now["question"].is_null() && has(now, "merge"))
+        });
+        if now["running"] == false {
+            break now;
+        }
+        if now["question"].is_object() {
+            let answer = |number: &Value, yes: bool| json!({"id": 1, "ask": {"answer": {"question": number, "yes": yes}}});
+            let wrong = pipe.ask(&answer(&json!("made-up"), true));
+            assert!(wrong["fault"].is_string(), "a yes to another question: {wrong}");
+            assert!(pipe.ask(&answer(&now["question"]["number"], now["question"]["kind"] == "plan"))["fault"].is_null());
+        } else {
+            // The link waits for the person's merge. The window opens the address of the link, and sends none.
+            let browsed = || fs::read_to_string(world.path("browsed")).unwrap_or_default().lines().count();
+            let before = browsed();
+            assert_eq!(pipe.ask(&json!({"id": 1, "ask": "open-merge"})), json!({"id": 1, "answer": {}}));
+            let end = Instant::now() + Duration::from_secs(20);
+            while browsed() == before {
+                assert!(Instant::now() < end, "the pull request was not opened");
+                sleep(Duration::from_millis(50));
+            }
+            opened = true;
+            world.merge_setup();
+        }
+    };
+    assert!(opened && last["fault"].is_null() && has(&last, "can-go"), "{last}");
+    let timer = world.path("units/pulsar-demo-dream-team.timer");
+    assert!(timer.is_file());
+
+    for no in [
+        json!({"look": {"repo": ""}}),
+        json!({"open": {"look": "made-up", "change": 0}}),
+        json!({"accept": {"look": "made-up", "branch": ""}}),
+        json!({"what-goes": {"repo": "other"}}),
+        json!({"remove": {"repo": "demo", "seen": "another"}}),
+    ] {
+        let said = pipe.ask(&json!({"id": 1, "ask": no}));
+        assert!(said["fault"].is_string(), "{no}: {said}");
+    }
+    assert!(timer.is_file());
+    let goes = pipe.ask(&json!({"id": 2, "ask": {"what-goes": {"repo": "demo"}}}));
+    let seen = goes["answer"]["seen"].as_str().unwrap_or_else(|| panic!("{goes}"));
+    assert!(goes["answer"]["text"].as_str().is_some_and(|text| text.contains("Goes:") && text.contains("Stays:")), "{goes}");
+    let done = pipe.ask(&json!({"id": 3, "ask": {"remove": {"repo": "demo", "seen": seen}}}));
+    assert!(done["answer"]["done"].is_string() && !timer.exists(), "{done}");
+    pipe.close();
+}
+
+/// A window that closes at a question: the program ends soon, and nothing was made.
+#[test]
+fn a_window_that_closes_during_a_link_ends_it_where_it_waits() {
+    let world = world!().before_setup();
+    let mut pipe = Pipe::open(&world);
+    let folder = world.checkout().display().to_string();
+    assert!(pipe.ask(&json!({"id": 1, "ask": {"link": {"folder": folder}}}))["answer"].is_object());
+    link_until(&mut pipe, |now| now["question"]["kind"] == "plan");
+    let begin = Instant::now();
+    pipe.close();
+    assert!(begin.elapsed() < Duration::from_secs(20), "{:?}", begin.elapsed());
+    assert!(!world.path("units/pulsar-demo-dream-team.timer").exists());
+    assert_eq!(world.git(&["-C", &folder, "status", "--porcelain"], ""), "");
+}
+
 /// Covers: place
 /// The window adds a place and follows its test, one at a time. Its changes are those of `pulsar place`, with the refusals.
 #[test]

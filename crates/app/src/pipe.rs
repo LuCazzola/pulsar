@@ -4,6 +4,7 @@ use std::io::{BufRead, Read, Write};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::thread::{self, Scope};
+use std::time::Duration;
 
 use base::{Computer, Result, fail};
 use serde::Deserialize;
@@ -98,6 +99,50 @@ enum Ask {
     Place(places::Act),
     /// The versions, what the last look for an update found, and the lines of the act that runs or ran last.
     Versions,
+    /// The git projects of the home folder that are not linked.
+    Found,
+    /// The repositories on GitHub that the person may administer.
+    FromGithub,
+    /// Which folder a clone of `repo` would make, and what is there.
+    Where {
+        repo: String,
+    },
+    /// Clone one of the last list from GitHub, and link it.
+    Clone {
+        repo: String,
+    },
+    /// Start a link of the repository in this folder.
+    Link {
+        folder: String,
+    },
+    /// The steps of the link, and the question that waits.
+    Linking,
+    Answer {
+        question: String,
+        yes: bool,
+    },
+    StopLink,
+    OpenMerge,
+    /// The settings that wait for a yes. Each change is opened by itself, and then they are accepted.
+    Look {
+        repo: String,
+    },
+    Open {
+        look: String,
+        change: usize,
+    },
+    Accept {
+        look: String,
+        branch: String,
+    },
+    /// What goes and what stays when `repo` is taken off this computer. `seen` is the hash of that text.
+    WhatGoes {
+        repo: String,
+    },
+    Remove {
+        repo: String,
+        seen: String,
+    },
     /// Start a look for an update, the update or the way back. `Versions` says how it goes.
     Change(itself::Act),
 }
@@ -143,6 +188,20 @@ impl Ask {
             Ask::Versions => Ok(own.view(*pulsar)),
             // The loop started it already.
             Ask::Change(_) => Ok(json!({"started": true})),
+            Ask::Found => pulsar.repos(Repos::Found),
+            Ask::FromGithub => pulsar.repos(Repos::FromGithub),
+            Ask::Where { repo } => pulsar.repos(Repos::Where { repo }),
+            Ask::Clone { repo } => pulsar.repos(Repos::Clone { repo }),
+            Ask::Link { folder } => pulsar.repos(Repos::Link { folder }),
+            Ask::Linking => pulsar.repos(Repos::Progress),
+            Ask::Answer { question, yes } => pulsar.repos(Repos::Answer { question, yes }),
+            Ask::StopLink => pulsar.repos(Repos::StopLink),
+            Ask::OpenMerge => pulsar.repos(Repos::OpenMerge),
+            Ask::Look { repo } => pulsar.repos(Repos::Look { repo }),
+            Ask::Open { look, change } => pulsar.repos(Repos::Open { look, change }),
+            Ask::Accept { look, branch } => pulsar.repos(Repos::Accept { look, branch }),
+            Ask::WhatGoes { repo } => pulsar.repos(Repos::WhatGoes { repo }),
+            Ask::Remove { repo, seen } => pulsar.repos(Repos::Remove { repo, seen }),
             Ask::Places => Ok(places.view(computer)),
             Ask::Place(act) => {
                 let began = places.begin(scope, computer, act);
@@ -202,4 +261,11 @@ pub fn pipe(computer: &Computer, pulsar: &dyn Pulsar, version: &str, input: impl
             });
         }
     });
+    // A link has a thread of its own. It stops where it waits, and a step that it does now ends first.
+    if pulsar.linking() {
+        let _ = pulsar.repos(Repos::StopLink);
+    }
+    while pulsar.linking() {
+        thread::sleep(Duration::from_millis(100));
+    }
 }

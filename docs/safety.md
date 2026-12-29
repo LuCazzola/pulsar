@@ -222,6 +222,7 @@ The client is a window of its own. It opens no port. It starts the installed pro
 | The owner's command | An agent session that starts the program in this form. |
 | One strict list of questions | A question with another word, or with one key more. Each act is the function of the terminal's command, with its refusals. |
 | A repository and an account from a list | An act on a repository that is not linked, or with no name. An account that the window was not offered. A repair that no check found. |
+| A yes for what was shown | A link, a change of settings or a removal that you did not see. Each yes carries the number of the question, of the look or of the text. A merged change after the look makes it void. The window sends no address to open. |
 | The typed nickname | A place that gives its jobs the network by one wrong press. The window asks for the same word as the terminal. |
 | No secret in an answer | A look at the window later. It gets no token, no secret of the page and no code of another computer. It makes the 12 characters itself, and they are gone after "Done". |
 | One page | A page that leads the window to another address. The window shows its own files only, and words from outside stay text. |
