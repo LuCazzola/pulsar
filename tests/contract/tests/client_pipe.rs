@@ -398,14 +398,26 @@ fn the_window_goes_back_to_the_version_before_and_opens_no_browser() {
 fn the_window_runs_one_test_of_a_place_at_a_time() {
     let world = linked();
     with_far(&world);
-    world.program("ssh", "sleep 2; exit 255");
+    let image = format!("small=busybox@sha256:{}", "0".repeat(64));
+    // The first one goes on until both answers are there, however slow the computer is.
+    let (reached, go) = (world.path("reached"), world.path("go"));
+    world.program("ssh", &format!(": >'{}'; until [ -e '{}' ]; do sleep 0.05; done; exit 255", reached.display(), go.display()));
     let mut pipe = Pipe::open(&world);
     for id in [1, 2] {
-        pipe.write(&json!({"id": id, "ask": {"place": {"act": "add", "name": format!("p{id}"), "ssh": "zofia@big", "folder": "~/jobs", "engine": "podman"}}}).to_string());
+        let place =
+            json!({"act": "add", "name": format!("p{id}"), "ssh": "zofia@big", "folder": "~/jobs", "engine": "podman", "images": [image]});
+        pipe.write(&json!({"id": id, "ask": {"place": place}}).to_string());
     }
     let answers = [pipe.hear(), pipe.hear()];
     let refused = answers.iter().filter(|one| one["fault"].as_str().is_some_and(|why| why.contains("another test runs"))).count();
     assert_eq!((refused, answers.iter().filter(|one| one["answer"].is_object()).count()), (1, 1), "{answers:?}");
+    let end = Instant::now() + Duration::from_secs(60);
+    while !reached.exists() {
+        let shown = pipe.ask(&json!({"id": 3, "ask": "places"}));
+        assert!(Instant::now() < end && shown["answer"]["work"]["ok"].is_null(), "the first one did not ask the place: {shown}");
+        sleep(Duration::from_millis(20));
+    }
+    world.write("go", "");
     pipe.close();
 }
 

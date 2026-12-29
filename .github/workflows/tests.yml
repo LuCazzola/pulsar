@@ -18,14 +18,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        machine: [ubuntu-24.04, ubuntu-24.04-arm]
+        machine: [ubuntu-22.04, ubuntu-22.04-arm, ubuntu-24.04, ubuntu-24.04-arm]  # a release is built on the older one
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - run: |
           sudo apt-get update -q && sudo apt-get install -yq libwebkit2gtk-4.1-dev xvfb x11-apps
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          sudo sysctl -e -w kernel.apparmor_restrict_unprivileged_userns=0  # the older one has no such lock
           rustup toolchain install stable --profile minimal --component clippy && rustup default stable
       - run: |
           cargo clippy --locked -p client --all-targets --features window -- -D warnings
