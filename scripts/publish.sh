@@ -211,6 +211,13 @@ main() {
     # The state of `main` that brought the seal in: the merge of its pull request.
     sealed="$(git log -1 --first-parent --format=%H origin/main -- .claude-plugin/release .claude-plugin/release.sig)"
 
+    # The page that all people share comes out before any computer gets the version: an older page opens no sign-in of a newer
+    # program. The program itself brings it, the one that GitHub attests.
+    case "$(uname -m)" in aarch64 | arm64) own=aarch64 ;; *) own=x86_64 ;; esac
+    chmod +x "$work/built/pulsar-$own-linux"
+    say "the control page: up to 12 minutes, until GitHub shows it"
+    "$work/built/pulsar-$own-linux" page --bring-out lucazzola-pulsar >&2 || stop "the control page did not come out"
+
     git clone -q "$from/$skills" "$work/skills" || stop "$skills did not come"
     cd "$work/skills"
     market=.claude-plugin/marketplace.json

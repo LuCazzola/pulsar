@@ -5,6 +5,8 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 ## 0.4.2
 
 - The code that signs a phone in fits the window of the terminal: larger where there is room, with the words beside it where the window is low. When you change the window or its letters, it is drawn again at once. Before, it could say that a window was too small which was not.
+- `pulsar page` shows no code while the page is of an older version that cannot open it, and says so. Before, the page refused the right characters.
+- A sign-in counts as soon as the token is good, also when you close the terminal at the code.
 - `pulsar update --back` in a terminal returns to 0.4.1.
 
 ## 0.4.1
