@@ -5,12 +5,12 @@ use base::{Computer, Result};
 use github::gh::quoted;
 use jiff::Zoned;
 use page::devices::{Devices, NAME_MOST};
-use page::qr;
+use page::qr::{self, Fit};
 use page::seal::{Link, Mark};
 use page::secret::Secret;
 use page::token::{DAYS, GitHub, TOKENS, Token, Unfit};
 
-use crate::terminal::{Screen, ask, line, open_here, says_yes};
+use crate::terminal::{Screen, ask, line, line_unless, open_here, says_yes};
 
 const TRIES: usize = 5;
 
@@ -27,9 +27,11 @@ pub struct SignIn<'a> {
     pub secret: &'a Secret,
     /// The devices that signed in from here: a nickname of one that is signed in is not taken twice.
     pub devices: &'a Devices,
+    /// Keeps a device whose token is good.
+    pub note: &'a dyn Fn(&SignedIn) -> Result<()>,
 }
 
-/// A device that signed in: its nickname, and the last day of its token.
+/// A device that signed in: its nickname, the last day of its token, and the mark that its requests name.
 pub struct SignedIn {
     pub device: String,
     pub ends: String,
@@ -37,16 +39,16 @@ pub struct SignedIn {
 }
 
 impl SignIn<'_> {
-    /// Take the person from no token to a phone that is signed in. None without a new one.
-    pub fn run(&self, computer: &Computer) -> Result<Option<SignedIn>> {
+    /// Take the person from no token to a phone that is signed in.
+    pub fn run(&self, computer: &Computer) -> Result<()> {
         let today = Zoned::now().date().to_string();
         let is_good = self.known > today.as_str();
         if is_good && !says_yes(&format!("\nA sign-in is good until {}. Make one more, for another device?", self.known)) {
-            return Ok(None);
+            return Ok(());
         }
         let again = "\nIs your phone, or another device, signed in to the page already? Then it shows this project too, and you are done.";
         if !is_good && self.was_used && says_yes(again) {
-            return Ok(None);
+            return Ok(());
         }
         let device = nickname(self.devices);
         if self.devices.named.iter().any(|one| one.name == device) {
@@ -76,14 +78,16 @@ impl SignIn<'_> {
             };
             let ends = phone.ends().to_string();
             computer.tell(format!("pass  the token opens {} and nothing else that pulsar can see. It ends on {ends}", self.full));
+            // Before the code: the person can close the terminal as soon as the phone is in.
+            (self.note)(&SignedIn { device: device.clone(), ends, mark: Mark::of(&phone) })?;
             show(&Link::new(self.address, &phone, self.secret)?)?;
             computer.tell(format!(
                 "This computer did not keep the token. To end this sign-in, delete pulsar-page-{device} on GitHub:\n{TOKENS}"
             ));
-            return Ok(Some(SignedIn { device, ends, mark: Mark::of(&phone) }));
+            return Ok(());
         }
         computer.tell("No phone is signed in. Go on at any time with: pulsar page");
-        Ok(None)
+        Ok(())
     }
 }
 
@@ -133,42 +137,62 @@ pub(crate) fn form(login: &str, name: &str, device: &str) -> String {
     format!("{TOKENS}/new?{}", fields.join("&"))
 }
 
-/// The code on the second screen, until the person is in.
+/// The code on the second screen, until the person is in. It is as large as the window lets it be, also when that changes.
 fn show(link: &Link) -> Result<()> {
+    /// The lines of the words and the question below the code, and the columns of the words beside it.
+    const BELOW: usize = 5;
+    const BESIDE: usize = 41;
     let code = qr::encode(link.address.as_bytes())?;
-    let drawn = qr::lines(&code);
     let typed: Vec<&str> = link.code.as_bytes().chunks(4).filter_map(|part| std::str::from_utf8(part).ok()).collect();
+    let (count, typed) = (link.code.len(), typed.join("-"));
     let said = format!(
-        "Then type these {} characters there: {}\nKeep them on this screen until you are in. Nobody else may see them.\n",
-        link.code.len(),
-        typed.join("-")
+        "Then type these {count} characters there: {typed}\nKeep them on this screen until you are in. Nobody else may see them.\n"
     );
-    let (wide, high) = (code.len() + 8, drawn.len() + 5);
+    let aside = [
+        "Scan it with your phone's camera.",
+        &format!("Then type these {count} characters there:"),
+        "",
+        &format!("  {typed}"),
+        "",
+        "Keep them on this screen until you are",
+        "in. Nobody else may see them.",
+    ];
     let screen = Screen::open();
     let mut as_address = false;
     loop {
-        let (columns, lines) = screen.size();
-        let fits = columns >= wide && lines >= high;
+        let size = screen.size();
+        let fit = Fit::largest(&code, size, BELOW, BESIDE);
         let question = if as_address {
             screen.show(&format!(
                 "The page opens in your browser. If it does not, open this address there. Send it to nobody.\n\n{}\n\n{said}",
                 link.address
             ));
             "Enter: done. "
-        } else if fits {
-            screen.show(&format!("{}\nScan it with your phone's camera. {said}", drawn.join("\n")));
+        } else if let Some(fit) = fit {
+            let mut drawn = qr::lines(&code, fit);
+            if fit.is_beside {
+                drawn.iter_mut().skip(2).zip(aside).for_each(|(line, words)| *line += &format!("  {words}"));
+                screen.show(&format!("{}\n", drawn.join("\n")));
+            } else {
+                screen.show(&format!("{}\nScan it with your phone's camera. {said}", drawn.join("\n")));
+            }
             "Enter: done. No phone? Type here: the page opens on this computer. "
         } else {
-            screen.show(&format!("This window is too small for the code. Make it {wide} columns wide and {high} lines high.\n"));
-            "Then press Enter: "
+            let (columns, lines) = size;
+            screen.show(&format!(
+                "The code needs a larger window than {columns} columns and {lines} lines. Make the window larger, or its letters smaller \
+                 (Ctrl and -). The code comes by itself.\n"
+            ));
+            "No phone? Type here: the page opens on this computer. "
         };
-        match line(question, true)?.to_lowercase().as_str() {
+        let Some(answer) = line_unless(question, || screen.size() != size)? else { continue };
+        match answer.to_lowercase().as_str() {
             "here" => {
                 as_address = true;
                 open_here(&link.address);
             }
             "link" => as_address = true, // it is only shown, for another computer
-            _ if as_address || fits => return Ok(()),
+            _ if as_address || fit.is_some() => return Ok(()),
             _ => {}
         }
     }

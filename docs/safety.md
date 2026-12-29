@@ -161,7 +161,7 @@ What is checked before a downloaded file runs:
 - `pulsar update --back` returns to the version before, when its program is still the installed one and starts.
 - An agent's session runs neither `pulsar install` nor `pulsar update`.
 - A program that a plugin holds is never run: it has no seal.
-- The owner makes a release with `scripts/publish.sh`. The tagged commit must be one that `main` itself was at, with green tests. A tag on another commit gets no seal.
+- The owner makes a release with `scripts/publish.sh`. The tagged commit must be one that `main` itself was at, with green tests. Those of its pull request count when the merge has exactly its files. A tag on another commit gets no seal.
 - The command seals only files that GitHub attests as built by the release workflow from that commit, on a machine of GitHub.
 - The command puts `release/installer.sh` at the public address `install.sh` together with the seal. So the installer that a person takes checks the seal from the first sealed release on.
 - The command pushes nothing to `main` of pulsar. The version and the seal each go in by a pull request, after its checks passed.

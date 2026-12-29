@@ -30,8 +30,13 @@ case "$1 $2" in
     [ ! -e "$at/cut-checks" ] || exit 1
     red="$(truth red-at none)"
     [ ! -e "$at/red-branch" ] || red="$(git -C "$bare" rev-parse "refs/heads/$(cat "$at/red-branch")" 2>/dev/null)"
+    # The runs of `main` itself can have no end yet, while those of a pull request do.
     if [ -e "$at/red" ] || [ "$(after --commit "$@")" = "$red" ]; then echo '[{"status":"completed","conclusion":"failure"}]'
+    elif [ -e "$at/main-runs" ] && git -C "$bare" rev-list --first-parent main | grep -qxF "$(after --commit "$@")"; then
+        echo '[{"status":"in_progress","conclusion":""}]'
     else echo '[{"status":"completed","conclusion":"success"}]'; fi ;;
+"api user") echo Owner ;;
+"api repos"*) truth author Owner ;;
 "release download")
     [ ! -e "$at/cut-build" ] || exit 1
     while [ "$1" != --dir ]; do shift; done
@@ -71,6 +76,15 @@ case "$1 $2" in
 esac
 "#;
 
+/// The built program. It brings the page out, unless that is cut, and says its version to all else.
+fn built() -> Vec<u8> {
+    format!(
+        "#!/bin/sh\nif [ \"$1\" = page ]; then\n    [ \"$*\" = 'page --bring-out lucazzola-pulsar' ] && [ ! -e \"$HOME/github/cut-page\" ] || exit 1\n    \
+         : >\"$HOME/github/page\"\n    exit 0\nfi\necho 'pulsar {NEW}'\n"
+    )
+    .into_bytes()
+}
+
 struct Owner {
     here: Here,
 }
@@ -83,7 +97,7 @@ impl Owner {
         program(&at("bin/gh"), GH.as_bytes());
         fs::create_dir_all(at("home/github/built")).expect("a folder");
         for cpu in ["aarch64", "x86_64"] {
-            fs::write(at("home/github/built").join(format!("pulsar-{cpu}-linux")), says(NEW)).expect("a built file");
+            fs::write(at("home/github/built").join(format!("pulsar-{cpu}-linux")), built()).expect("a built file");
         }
         fs::write(at("home/.gitconfig"), "[user]\n\tname = Owner\n\temail = owner@example.invalid\n[init]\n\tdefaultBranch = main\n")
             .expect("the settings of git");
@@ -209,6 +223,8 @@ fn one_command_makes_a_release_that_an_update_finds_and_a_cut_leaves_no_half_of_
     let here = &owner.here;
     assert!(here.start(Path::new(super::MINE), &["install"]).status.success());
     owner.cut("fork", "");
+    // The tests of each pull request count for its merge: nothing waits for the same files again.
+    owner.cut("main-runs", "");
     for (file, content, said) in [
         ("cut-checks", "", "did not list the runs"),
         ("red", "", "is not green"),
@@ -226,6 +242,7 @@ fn one_command_makes_a_release_that_an_update_finds_and_a_cut_leaves_no_half_of_
         ("cut-push", "pulsar: release: v9.0.0, sealed", "did not take the branch release/v9.0.0-sealed"),
         ("cut-pr", "release/v9.0.0-sealed", "did not open the pull request"),
         ("cut-merge", "release/v9.0.0-sealed", "is not merged yet"),
+        ("cut-page", "after the seal", "the control page did not come out"),
         ("cut-push", "skills: pulsar v9.0.0", "did not take the release"),
     ] {
         owner.cut(file, content);
@@ -235,7 +252,9 @@ fn one_command_makes_a_release_that_an_update_finds_and_a_cut_leaves_no_half_of_
         // `main` has a whole sealed release, or none. Nothing is sealed before GitHub attests the files.
         let (release, sig) = (owner.file("pulsar", ".claude-plugin/release"), owner.file("pulsar", ".claude-plugin/release.sig"));
         assert_eq!(release.is_some(), sig.is_some(), "{file} {content}");
-        assert_eq!(release.is_some(), content.starts_with("skills"), "{file} {content}");
+        assert_eq!(release.is_some(), content.starts_with("skills") || file == "cut-page", "{file} {content}");
+        // The page is out before a computer can get the version, and not before the seal.
+        assert_eq!(here.path("home/github/page").exists(), content.starts_with("skills"), "{file} {content}");
         // The installer that asks for a seal is never public before there is one.
         assert_eq!(owner.file("pulsar", "install.sh").as_deref() == Some(INSTALLER), release.is_some(), "{file} {content}");
         fs::remove_file(here.path("home/github").join(file)).expect("the cut");
@@ -268,10 +287,10 @@ fn one_command_makes_a_release_that_an_update_finds_and_a_cut_leaves_no_half_of_
     fs::create_dir_all(&plugin).expect("a folder");
     fs::write(plugin.join("release"), release).expect("the release");
     fs::write(plugin.join("release.sig"), sig).expect("its seal");
-    here.site.put(&download(NEW), &says(NEW), false);
+    here.site.put(&download(NEW), &built(), false);
     let done = here.update();
     assert!(done.status.success(), "{}", text(&done));
-    assert_eq!(fs::read(here.installed()).expect("it"), says(NEW));
+    assert_eq!(fs::read(here.installed()).expect("it"), built());
 }
 
 #[test]
@@ -322,6 +341,133 @@ fn a_tag_that_main_never_had_or_that_is_not_green_gets_no_seal() {
     assert_ne!(tagged, beside);
     owner.cut("red-at", &tagged);
     refused(&format!("tests.yml is not green for {tagged}"));
+}
+
+/// The tag of the release on a merge that `main` had, whose own tests have no end yet. `more` changes the merge itself.
+fn a_tagged_merge(owner: &Owner, files: &[&str], behind: bool, more: bool) {
+    let seed = owner.here.path("seed-pulsar");
+    let write = |file: &str, content: &str| {
+        fs::create_dir_all(seed.join(file).parent().expect("a folder")).expect("a folder");
+        fs::write(seed.join(file), content).expect("a file");
+        owner.git(&seed, &["add", "."]);
+    };
+    owner.git(&seed, &["checkout", "-qb", "change"]);
+    for file in files {
+        write(file, &format!("[workspace.package]\nversion = \"{NEW}\"\n"));
+    }
+    owner.git(&seed, &["commit", "-qm", "the change"]);
+    owner.git(&seed, &["checkout", "-q", "main"]);
+    if behind {
+        write("other", "main went on");
+        owner.git(&seed, &["commit", "-qm", "other"]);
+    }
+    owner.git(&seed, &["merge", "-q", "--no-ff", "--no-commit", "change"]);
+    if more {
+        write("more", "nobody tested this");
+    }
+    owner.git(&seed, &["commit", "-qm", "the merge"]);
+    owner.move_main();
+    owner.git(&owner.bare("pulsar"), &["tag", &format!("v{NEW}"), "main"]);
+    owner.cut("main-runs", "");
+}
+
+#[test]
+fn the_tests_of_a_pull_request_count_for_its_merge_only_with_the_same_files() {
+    let owner = Owner::new();
+    a_tagged_merge(&owner, &["Cargo.toml"], false, false);
+    let done = owner.publish();
+    assert!(done.status.success(), "{}", text(&done));
+
+    for (what, behind, more) in [("main went on beside it", true, false), ("the merge has another file", false, true)] {
+        let owner = Owner::new();
+        a_tagged_merge(&owner, &["Cargo.toml"], behind, more);
+        let done = owner.publish();
+        assert!(!done.status.success() && text(&done).contains("has no result"), "{what}: {}", text(&done));
+        assert!(owner.file("pulsar", ".claude-plugin/release").is_none() && !owner.offered(), "{what}");
+    }
+
+    // The pull request of a seal had only the short check. The version is there before it.
+    let owner = Owner::new();
+    let seed = owner.here.path("seed-pulsar");
+    fs::write(seed.join("Cargo.toml"), format!("[workspace.package]\nversion = \"{NEW}\"\n")).expect("a file");
+    owner.git(&seed, &["commit", "-qam", "the version"]);
+    a_tagged_merge(&owner, &["install.sh", ".claude-plugin/release"], false, false);
+    let done = owner.publish();
+    assert!(!done.status.success() && text(&done).contains("has no result"), "{}", text(&done));
+    assert!(!owner.offered());
+}
+
+#[test]
+fn an_address_that_github_does_not_know_as_the_owners_stops_the_release_before_it_changes_anything() {
+    let owner = Owner::new();
+    let before = owner.published();
+    for (author, address) in [("", None), ("Stranger", None), ("Owner", Some("new@example.invalid"))] {
+        owner.cut("author", author);
+        if let Some(address) = address {
+            owner.git(&owner.here.path("home"), &["config", "--global", "user.email", address]);
+        }
+        let done = owner.publish();
+        assert!(!done.status.success() && text(&done).contains("does not know the address"), "{author}: {}", text(&done));
+        assert_eq!(owner.published(), before, "{author}");
+    }
+}
+
+#[test]
+fn the_short_check_of_a_seal_passes_only_for_the_files_of_its_release() {
+    let owner = Owner::new();
+    assert!(owner.publish().status.success());
+    let checkout = owner.here.path("checkout");
+    owner.git(&owner.here.path("home"), &["clone", "-q", &owner.bare("pulsar").display().to_string(), &checkout.display().to_string()]);
+    let check = || {
+        let path = format!("{}:/usr/bin:/bin", owner.here.path("bin").display());
+        let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../../scripts/check-seal.sh");
+        owner.here.command(Path::new("/bin/sh"), &path).arg(script).current_dir(&checkout).output().expect("sh starts")
+    };
+    let done = check();
+    assert!(done.status.success(), "{}", text(&done));
+    let release = fs::read_to_string(checkout.join(".claude-plugin/release")).expect("the release");
+    for (file, content, said) in [
+        (".claude-plugin/release", release.replace(NEW, "9.0.1"), "has no seal"),
+        (".claude-plugin/release.sig", "no seal".into(), "has no seal"),
+        ("release/keys", "# none\n".into(), "has no seal"),
+        ("Cargo.toml", "[workspace.package]\nversion = \"9.0.1\"\n".into(), "does not name the version 9.0.1"),
+        ("install.sh", "echo 'checks no seal'\n".into(), "install.sh is not"),
+    ] {
+        fs::write(checkout.join(file), content).expect("a change");
+        let done = check();
+        assert!(!done.status.success() && text(&done).contains(said), "{file}: {}", text(&done));
+        owner.git(&checkout, &["checkout", "-q", "--", file]);
+    }
+    // GitHub has other bytes than the seal names.
+    fs::write(owner.here.path("home/github/built/pulsar-x86_64-linux"), says("9.0.1")).expect("other bytes");
+    let done = check();
+    assert!(!done.status.success() && text(&done).contains("with the digests"), "{}", text(&done));
+}
+
+#[test]
+fn the_button_starts_nothing_for_an_agent_and_never_holds_the_passphrase() {
+    let button = concat!(env!("CARGO_MANIFEST_DIR"), "/../../scripts/release-button.sh");
+    let owner = Owner::new();
+    let started = owner.here.path("home/started");
+    for name in ["zenity", "notify-send", "systemd-run", "systemctl", "journalctl"] {
+        program(&owner.here.path("bin").join(name), b"#!/bin/sh\n: >\"$HOME/started\"\n");
+    }
+    let path = format!("{}:/usr/bin:/bin", owner.here.path("bin").display());
+    for args in [&[][..], &["--run", NEW, "key"]] {
+        for name in ["PULSAR_CAN", "PULSAR_SESSION", "CLAUDECODE"] {
+            for seals in [None, Some(NEW)] {
+                let mut command = owner.here.command(Path::new("/bin/sh"), &path);
+                command.arg(button).args(args).env(name, "1").envs(seals.map(|version| ("PULSAR_SEALS", version)));
+                let done = command.output().expect("sh starts");
+                assert!(!done.status.success() && text(&done).contains("agent's session"), "{name}: {}", text(&done));
+                assert!(!started.exists(), "{name}: a window opened");
+            }
+        }
+    }
+    // The window for the passphrase takes the place of the script, so its answer goes to `ssh-keygen` alone.
+    let script = fs::read_to_string(button).expect("the script");
+    assert_eq!(script.matches("--password").count(), 1);
+    assert!(script.contains("exec zenity --password") && !script.contains("read -s"));
 }
 
 #[test]
