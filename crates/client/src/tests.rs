@@ -2,6 +2,96 @@ use super::*;
 use std::sync::mpsc;
 use std::thread;
 
+/// A program of the test in the place of `pulsar`.
+fn stands_in(folder: &Path, script: &str) -> std::path::PathBuf {
+    let file = folder.join("pulsar");
+    fs::write(&file, format!("#!/bin/sh\n{script}")).expect("a program");
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o700)).expect("its mode");
+    file
+}
+
+/// The door to that program, and what it hears.
+fn door(folder: &Path, script: &str) -> (Door, mpsc::Receiver<Heard>) {
+    let (say, heard) = mpsc::channel();
+    (Door::new(stands_in(folder, script), move |what| say.send(what).is_ok()), heard)
+}
+
+#[test]
+fn a_question_goes_to_pulsar_and_its_answer_comes_back() {
+    let folder = own_folder();
+    let (mut door, heard) =
+        door(folder.path(), "[ \"$*\" = 'open --pipe' ] || exit 1\nwhile read -r line; do echo \"{\\\"got\\\":$line}\"; done\n");
+    for id in 0..3 {
+        door.ask(&format!("{{\"id\":{id}}}"));
+        assert_eq!(heard.recv_timeout(Duration::from_secs(10)), Ok(Heard::Answer(format!("{{\"got\":{{\"id\":{id}}}}}"))));
+    }
+}
+
+/// What reaches the page is written as a script, so nothing but JSON may pass.
+#[test]
+fn what_is_no_json_never_reaches_the_page() {
+    let folder = own_folder();
+    let script = "read -r line\necho 'alert(1)'\necho '{\"a\":1});alert(1);({'\necho '\"text\"'\necho '{\"good\":\"</script>\"}'\n";
+    let (mut door, heard) = door(folder.path(), script);
+    door.ask("{}");
+    assert_eq!(heard.recv_timeout(Duration::from_secs(10)), Ok(Heard::Answer("{\"good\":\"</script>\"}".into())));
+    assert!(heard.recv_timeout(Duration::from_millis(200)).is_err());
+}
+
+/// Broken words of the page and broken answers of the program: only a whole JSON object on one line ever goes on.
+#[test]
+fn what_is_broken_on_either_side_goes_no_further() {
+    let is_object = |text: &str| !text.contains('\n') && serde_json::from_str::<serde_json::Value>(text).is_ok_and(|one| one.is_object());
+    let good = br#"{"id":1,"ask":{"pause":{"repo":"demo"}},"answer":["</script>",null]}"#;
+    let mut lines = Vec::new();
+    for seed in 1..=2_000 {
+        let broken = generate::hostile::broken(&mut generate::Seeded::new(seed), good);
+        if let Some(Said::Ask(line)) = from_page(&String::from_utf8_lossy(&broken)) {
+            assert!(is_object(&line) && line.len() < ASK_MOST, "seed {seed}: {line:?}");
+        }
+        lines.extend(broken);
+        lines.push(b'\n');
+    }
+    lines.extend(b"{\"last\":true}\n");
+    let folder = own_folder();
+    fs::write(folder.path().join("said"), &lines).expect("a file");
+    let (mut door, heard) = door(folder.path(), &format!("read -r line\ncat '{}'\nread -r line\n", folder.path().join("said").display()));
+    door.ask("{}");
+    loop {
+        let Ok(Heard::Answer(answer)) = heard.recv_timeout(Duration::from_secs(20)) else { panic!("the last answer never came") };
+        assert!(is_object(&answer), "{answer:?}");
+        if answer == "{\"last\":true}" {
+            return;
+        }
+    }
+}
+
+#[test]
+fn a_pulsar_that_ended_is_started_again_and_an_open_question_is_told() {
+    let folder = own_folder();
+    let (mut answers, heard) = door(folder.path(), "read -r line\necho \"$line\"\n");
+    for id in 1..4 {
+        answers.ask(&format!("{{\"id\":{id}}}"));
+        assert_eq!(heard.recv_timeout(Duration::from_secs(10)), Ok(Heard::Answer(format!("{{\"id\":{id}}}"))));
+        // Its end after the answer is no fault, and says nothing.
+        assert!(heard.recv_timeout(Duration::from_millis(200)).is_err());
+    }
+    let folder = own_folder();
+    let (mut silent, heard) = door(folder.path(), "read -r line\n");
+    for _ in 0..2 {
+        silent.ask("{}");
+        assert_eq!(heard.recv_timeout(Duration::from_secs(10)), Ok(Heard::Gone));
+    }
+}
+
+#[test]
+fn without_a_pulsar_the_window_hears_it() {
+    let folder = own_folder();
+    let (say, heard) = mpsc::channel();
+    Door::new(folder.path().join("none"), move |what| say.send(what).is_ok()).ask("{}");
+    assert_eq!(heard.recv_timeout(Duration::from_secs(10)), Ok(Heard::Gone));
+}
+
 fn own_folder() -> tempfile::TempDir {
     let folder = tempfile::tempdir().expect("a folder");
     fs::set_permissions(folder.path(), fs::Permissions::from_mode(0o700)).expect("its mode");
@@ -9,12 +99,14 @@ fn own_folder() -> tempfile::TempDir {
 }
 
 #[test]
-fn the_page_says_only_its_words() {
-    assert_eq!(from_page("hide"), Some(Word::Hide));
-    assert_eq!(from_page("drag"), Some(Word::Drag));
-    for said in ["", "quit", "show", "Hide", "hide ", "hide\n", "hide;drag", "{\"word\":\"hide\"}"] {
+fn the_page_says_only_its_words_and_whole_questions() {
+    assert_eq!(from_page("hide"), Some(Said::Word(Word::Hide)));
+    assert_eq!(from_page("drag"), Some(Said::Word(Word::Drag)));
+    for said in ["", "quit", "show", "Hide", "hide ", "hide\n", "hide;drag", "\"hide\"", "[1]", "1", "{\"id\":1", "{} {}"] {
         assert_eq!(from_page(said), None, "{said:?}");
     }
+    assert_eq!(from_page("{\"id\":1,\n\"ask\":\"a\\nb\"}"), Some(Said::Ask("{\"ask\":\"a\\nb\",\"id\":1}".into())));
+    assert_eq!(from_page(&format!("{{\"ask\":\"{}\"}}", "x".repeat(ASK_MOST))), None);
 }
 
 #[test]

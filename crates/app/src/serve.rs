@@ -521,7 +521,7 @@ fn asked_of_phones<'a>(method: &str, address: &str, asked: &'a Request) -> Optio
         ("GET", "/phones/computers") => Phones::Computers,
         ("GET", "/phones/what-follows") => Phones::WhatFollows { name: name()? },
         // What changes something, or takes a token, is never a plain look.
-        ("POST", "/phones/form") => Phones::Form { name: name()? },
+        ("POST", "/phones/form") => Phones::Form { name: name()?, open: false },
         ("POST", "/phones/add") => Phones::Add { name: name()?, token: asked.header("x-token")?, letters: asked.header("x-letters")? },
         ("POST", "/phones/lock-out") => Phones::LockOut { name: name()? },
         ("GET", "/phones/page") => Phones::Page,

@@ -19,9 +19,15 @@ def near(found, wanted):
 
 
 assert (width, height) == (380, 640), f"the window has {width} x {height} points"
-for what, at, wanted in (("the ground", (190, 600), (0xDB, 0xE1, 0xF7)), ("the card", (190, 72), (0xFF, 0xFF, 0xFF))):
+for what, at, wanted in ((
+    ("the ground", (190, 560), (0xDB, 0xE1, 0xF7)),
+    ("the card", (190, 98), (0xFF, 0xFF, 0xFF)),
+    # `pulsar.py` said that the first repository is active and the second is paused.
+    ("the switch that is on", (327, 118), (0xFF, 0xB8, 0x4D)),
+    ("the switch that is off", (348, 171), (0x2A, 0x31, 0x60)),
+)):
     assert near(color(*at), wanted), f"{what} has the color {color(*at)} and not {wanted}: the page is not drawn"
 assert max(color(190, 40)) < 0x60, f"the head has the color {color(190, 40)}"
-letters = sum(max(color(x, y)) < 0x60 for x in range(20, 200) for y in range(78, 100))
-assert letters > 100, "there are no letters on the card"
+letters = sum(max(color(x, y)) < 0x60 for x in range(20, 200) for y in range(100, 118))
+assert letters > 40, f"{letters} points of letters on the card"
 print("the window shows its page")

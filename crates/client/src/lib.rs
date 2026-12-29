@@ -5,6 +5,8 @@
 //! - **A program of its own.** The web view is a part of the system, so it cannot be in `pulsar`, which is one static file.
 //! - **No port.** The window gets its files from this program through the scheme `pulsar:`, and says one of a few [`Word`]s.
 //!   So no web page, no job and no other user can speak with it.
+//! - **Pulsar does the acts.** The window asks the installed `pulsar`, its child, through pipes ([`Door`]). So each act is
+//!   the function that the command calls, and nobody else holds the pipes.
 //! - **One window.** A second start says `show` to the first one through a socket that only this person can open. The first
 //!   one takes no other word there, so whoever gets past that brings a window to the front and nothing more.
 //! - **No graphics card.** Some drivers leave the web view blank, with no fault to see. This small page needs none.
@@ -16,6 +18,10 @@ use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::time::Duration;
+
+mod door;
+
+pub use door::{Door, Heard};
 
 /// All that the window, its icon or a second start can ask for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,13 +35,28 @@ pub enum Word {
     Quit,
 }
 
-/// What the page said. It is no word when it is not exactly one of these.
+/// What the page said.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Said {
+    Word(Word),
+    /// A question for `pulsar`, on one line. `pulsar` alone knows which ones there are.
+    Ask(String),
+}
+
+/// The longest question, as in `crates/app/src/pipe.rs`.
+const ASK_MOST: usize = 20_000;
+
+/// Reads what the page said. None when it is not exactly one of the words, or one JSON object of a fair length.
 #[must_use]
-pub fn from_page(said: &str) -> Option<Word> {
+pub fn from_page(said: &str) -> Option<Said> {
     match said {
-        "hide" => Some(Word::Hide),
-        "drag" => Some(Word::Drag),
-        _ => None,
+        "hide" => Some(Said::Word(Word::Hide)),
+        "drag" => Some(Said::Word(Word::Drag)),
+        _ => {
+            let ask: serde_json::Value = serde_json::from_str(said).ok().filter(serde_json::Value::is_object)?;
+            // Written anew, so it has no end of a line in it.
+            Some(ask.to_string()).filter(|line| line.len() < ASK_MOST).map(Said::Ask)
+        }
     }
 }
 

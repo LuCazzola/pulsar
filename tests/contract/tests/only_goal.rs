@@ -477,3 +477,33 @@ fn two_runs_for_one_goal_each_start_their_planner_once() {
     third.end();
     assert_eq!((before, after), (2, 3), "planner sessions before and after the round of `three`: {:?}", agents(world));
 }
+
+/// The start of a run is known by its second. The note of one run is still no note of the other, also when the other one looks
+/// only after it: here GitHub gives no answer at first, and the second program stands still meanwhile.
+#[test]
+fn two_runs_that_start_in_the_same_second_both_start_their_planner() {
+    let stage = stage(world!(&config()), PLANNED);
+    let world = &stage.world;
+    world.constellation("two", "agents = [\"planner\"]\n");
+    world.sync();
+    world.plays("planner", json!([{"report": "nothing to do"}]));
+    world.github.answer("GET /repos/acme/demo/issues", 500, json!({}));
+    let planned = || agents(world).iter().filter(|agent| *agent == "planner").count();
+    let state = |name: &str| std::fs::read_to_string(world.path(&format!("state/active/demo-{name}.json"))).unwrap_or_default();
+    // From the start of a second, so that both fall into it.
+    let past = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).expect("a clock").subsec_millis();
+    std::thread::sleep(std::time::Duration::from_millis(u64::from(1_010 - past)));
+    let mut first = run(world, &["--stay"]);
+    let mut second = world.start(&["restless", "two", "--hours", "1", "--stay", "--only-goal", GOAL]);
+    first.until("one to wait", || state("one").contains("waiting_for").then_some(()));
+    second.until("two to wait", || state("two").contains("waiting_for").then_some(()));
+    second.signal("STOP");
+    listed(&stage, &[]);
+    first.until("the note of one", || world.path("state/planned/demo-one/demo.json").exists().then_some(()));
+    assert_eq!(planned(), 1);
+    second.signal("CONT");
+    second.until("the planner of two", || (planned() >= 2).then_some(()));
+    goals(&stage, &[milestone(3, GOAL, owner(), "closed")]);
+    ends(world, first, "its goal is closed");
+    second.end();
+}

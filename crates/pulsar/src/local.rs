@@ -50,16 +50,13 @@ pub fn open(computer: &Computer) -> Result<()> {
 /// The process behind `open`. A test can make its time shorter, never longer.
 pub fn serve(computer: &Computer) -> Result<()> {
     let shorter = variable("PULSAR_APP_IDLE_SECONDS").and_then(|seconds| seconds.parse().ok()).map(Duration::from_secs);
-    let here = Here {
-        computer,
-        program: computer.running()?,
-        repairs: Mutex::default(),
-        looked: Mutex::default(),
-        update: Mutex::default(),
-        acting: Mutex::default(),
-        repositories: Repositories::new(),
-    };
-    app::serve(computer, &here, env!("CARGO_PKG_VERSION"), shorter.map_or(app::IDLE, |time| time.min(app::IDLE)))
+    app::serve(computer, &Here::new(computer)?, env!("CARGO_PKG_VERSION"), shorter.map_or(app::IDLE, |time| time.min(app::IDLE)))
+}
+
+/// The process behind the window of the Pulsar client: it answers on its own input and output.
+pub fn pipe(computer: &Computer) -> Result<()> {
+    app::pipe(computer, &Here::new(computer)?, env!("CARGO_PKG_VERSION"), std::io::stdin().lock(), std::io::stdout());
+    Ok(())
 }
 
 /// The repairs that each repository can have now, with the words for the person.
@@ -76,6 +73,20 @@ struct Here<'a> {
     /// Held while the app hands a task over, tells a squad or gives an order: two presses do one act.
     acting: Mutex<()>,
     repositories: Repositories,
+}
+
+impl<'a> Here<'a> {
+    fn new(computer: &'a Computer) -> Result<Here<'a>> {
+        Ok(Here {
+            computer,
+            program: computer.running()?,
+            repairs: Mutex::default(),
+            looked: Mutex::default(),
+            update: Mutex::default(),
+            acting: Mutex::default(),
+            repositories: Repositories::new(),
+        })
+    }
 }
 
 /// The word of each repair in an address of the app.

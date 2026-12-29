@@ -91,12 +91,12 @@ impl Repositories {
         match asked {
             Repos::List => list(computer),
             Repos::Pause { repo } => {
-                let repo = pause::known(computer, &repo)?;
+                let repo = linked(computer, &repo)?;
                 pause::put(computer, &repo)?;
                 Ok(json!({"done": format!("{repo}: paused")}))
             }
             Repos::Resume { repo, reason } => {
-                let repo = pause::known(computer, &repo)?;
+                let repo = linked(computer, &repo)?;
                 if plain_line(&pause::why(computer, &repo)?) != reason {
                     return fail("the reason of the pause is another one now, so nothing changed. Read it again");
                 }
@@ -105,13 +105,13 @@ impl Repositories {
             }
             Repos::Look { repo } => {
                 let asked = held(&self.link.said).settings == repo && !repo.is_empty();
-                self.look(computer, &if asked { repo } else { pause::known(computer, &repo)? })
+                self.look(computer, &if asked { repo } else { linked(computer, &repo)? })
             }
             Repos::Open { look, change } => self.open(&look, change),
             Repos::Accept { look, branch } => self.accept(computer, &look, &branch),
-            Repos::Supervise { repo, hours } => supervise(computer, &pause::known(computer, &repo)?, hours),
+            Repos::Supervise { repo, hours } => supervise(computer, &linked(computer, &repo)?, hours),
             Repos::SuperviseOff { repo, started } => {
-                let repo = pause::known(computer, &repo)?;
+                let repo = linked(computer, &repo)?;
                 supervisor::off_of(computer, &repo, &started)?;
                 Ok(json!({"done": format!("{repo}: the supervisor ends now")}))
             }
@@ -299,7 +299,7 @@ fn changes_of(look: &Look) -> Vec<(String, Value)> {
 
 /// The text of what goes and what stays, and whether the repository was taken off. Without `seen` it only looks.
 fn remove(computer: &Computer, repo: &str, seen: Option<&str>) -> Result<(String, bool)> {
-    let repo = pause::known(computer, repo)?;
+    let repo = linked(computer, repo)?;
     let heard = Mutex::new(Vec::<String>::new());
     let text = || held(&heard).join("\n");
     let removed = ::setup::remove::remove(computer, &repo, &computer.home, &|said| held(&heard).push(said.to_string()), &|| {
@@ -355,6 +355,11 @@ fn supervised(computer: &Computer, repo: &str) -> Value {
         "started": watch.as_ref().and_then(|watch| time(watch.started)).map(|moment| moment.to_string()),
         "failed": base::supervisor::failed(computer, repo).map(|why| plain_line(&why)),
     })
+}
+
+/// The repository that a screen named. A command takes the one of its folder for an empty name, and a screen has no folder.
+fn linked(computer: &Computer, repo: &str) -> Result<String> {
+    if repo.is_empty() { fail("no repository was named, so nothing changed") } else { pause::known(computer, repo) }
 }
 
 fn list(computer: &Computer) -> Result<Value> {

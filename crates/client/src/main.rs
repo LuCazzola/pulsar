@@ -2,7 +2,7 @@
 use std::borrow::Cow;
 use std::path::PathBuf;
 
-use client::{PAGE, POLICY, Start, Word, file, from_page, listen, may_open, start};
+use client::{Door, Heard, PAGE, POLICY, Said, Start, Word, file, from_page, listen, may_open, start};
 use ksni::blocking::TrayMethods;
 use ksni::menu::StandardItem;
 use tao::dpi::LogicalSize;
@@ -16,9 +16,18 @@ use wry::{NewWindowResponse, WebView, WebViewBuilder, WebViewBuilderExtUnix, Web
 
 type Fallible<T> = Result<T, Box<dyn std::error::Error>>;
 
+/// All that the loop of the window hears.
+#[derive(Debug)]
+enum News {
+    Word(Word),
+    /// The page asks `pulsar`.
+    Ask(String),
+    Heard(Heard),
+}
+
 /// The icon beside the clock.
 struct Icon {
-    say: EventLoopProxy<Word>,
+    say: EventLoopProxy<News>,
 }
 
 impl ksni::Tray for Icon {
@@ -32,12 +41,12 @@ impl ksni::Tray for Icon {
         vec![ksni::Icon { width: 48, height: 48, data: include_bytes!("../ui/calm.argb").to_vec() }]
     }
     fn activate(&mut self, _x: i32, _y: i32, _token: Option<String>) {
-        let _ = self.say.send_event(Word::Toggle);
+        let _ = self.say.send_event(News::Word(Word::Toggle));
     }
     fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
         let item = |label: &str, word: Word| {
             let activate = Box::new(move |icon: &mut Self, _token: Option<String>| {
-                let _ = icon.say.send_event(word);
+                let _ = icon.say.send_event(News::Word(word));
             });
             StandardItem { label: label.into(), activate, ..Default::default() }.into()
         };
@@ -59,7 +68,7 @@ fn answer(request: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
     made.unwrap_or_default()
 }
 
-fn view(window: &Window, say: EventLoopProxy<Word>) -> Fallible<WebView> {
+fn view(window: &Window, say: EventLoopProxy<News>) -> Fallible<WebView> {
     let view = WebViewBuilder::new()
         .with_transparent(true)
         .with_incognito(true)
@@ -69,9 +78,11 @@ fn view(window: &Window, say: EventLoopProxy<Word>) -> Fallible<WebView> {
         .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
         .with_download_started_handler(|_, _| false)
         .with_ipc_handler(move |said| {
-            if let Some(word) = from_page(said.body()) {
-                let _ = say.send_event(word);
-            }
+            let _ = match from_page(said.body()) {
+                Some(Said::Word(word)) => say.send_event(News::Word(word)),
+                Some(Said::Ask(line)) => say.send_event(News::Ask(line)),
+                None => Ok(()),
+            };
         })
         .build_gtk(window.default_vbox().ok_or("the window has no place for the page")?)?;
     let settings = view.webview().settings().ok_or("the web view has no settings")?;
@@ -83,10 +94,14 @@ fn view(window: &Window, say: EventLoopProxy<Word>) -> Fallible<WebView> {
 fn main() -> Fallible<()> {
     let folder = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).ok_or("this session has no folder for running programs")?;
     let Start::First(listener) = start(&folder)? else { return Ok(()) };
-    let events = EventLoopBuilder::<Word>::with_user_event().build();
+    let events = EventLoopBuilder::<News>::with_user_event().build();
     let say = events.create_proxy();
     let others = say.clone();
-    std::thread::spawn(move || listen(&listener, |word| others.send_event(word).is_ok()));
+    std::thread::spawn(move || listen(&listener, |word| others.send_event(News::Word(word)).is_ok()));
+    // The one that `pulsar install` keeps, and no other of that name on the way.
+    let home = std::env::var_os("HOME").map(PathBuf::from).ok_or("this session has no home folder")?;
+    let answers = say.clone();
+    let mut door = Door::new(home.join(".local/share/pulsar/bin/pulsar"), move |heard| answers.send_event(News::Heard(heard)).is_ok());
     let window = WindowBuilder::new()
         .with_title("Pulsar")
         .with_inner_size(LogicalSize::new(380.0, 640.0))
@@ -100,10 +115,18 @@ fn main() -> Fallible<()> {
     let icon = Icon { say }.spawn().ok();
     let mut shown = true;
     events.run(move |event, _, flow| {
-        let _ = &view;
         *flow = ControlFlow::Wait;
         let word = match event {
-            Event::UserEvent(word) => word,
+            Event::UserEvent(News::Word(word)) => word,
+            Event::UserEvent(News::Ask(line)) => return door.ask(&line),
+            Event::UserEvent(News::Heard(heard)) => {
+                let answer = match &heard {
+                    Heard::Answer(json) => json,
+                    Heard::Gone => "null",
+                };
+                let _ = view.evaluate_script(&format!("heard({answer})"));
+                return;
+            }
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => Word::Hide,
             _ => return,
         };
@@ -121,6 +144,7 @@ fn main() -> Fallible<()> {
             window.set_visible(true);
             window.set_minimized(false);
             window.set_focus();
+            let _ = view.evaluate_script("shown()");
         } else if icon.is_some() {
             window.set_visible(false);
         } else {

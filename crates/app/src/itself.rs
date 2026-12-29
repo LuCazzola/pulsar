@@ -126,10 +126,15 @@ impl Screen {
         };
         // What runs is read first: an act that ended is seen with the versions that it left.
         let work = held(&self.work).as_ref().map(|work| json!({"title": title(work.act), "lines": work.lines, "ok": work.ok}));
-        let health = held(&self.health).as_ref().map(|health| json!({"running": health.running, "items": health.items}));
+        let health = self.checked();
         let mut shown = pulsar.versions();
         shown["work"] = json!(work);
-        shown["health"] = json!(health);
+        shown["health"] = health;
         shown
+    }
+
+    /// What the health check found so far, null before the first one.
+    pub(crate) fn checked(&self) -> Value {
+        json!(held(&self.health).as_ref().map(|health| json!({"running": health.running, "items": health.items})))
     }
 }

@@ -12,11 +12,10 @@
   <button id="minimize" aria-label="Hide Pulsar">–</button>
   <button id="close" aria-label="Close the window. Pulsar stays beside the clock">×</button>
 </header>
-<main>
-  <section>
-    <h2>The Pulsar client</h2>
-    <p>Soon you set up this computer here. Until then, the command <code>pulsar</code> does it in a terminal.</p>
-  </section>
+<main id="main">
+  <p id="fault" role="alert" hidden></p>
+  <div id="screen"></div>
 </main>
+<footer id="version"></footer>
 <script src="client.js"></script>
 </html>

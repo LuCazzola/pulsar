@@ -552,7 +552,11 @@ const NO_CASE: &[&str] = &[
     "setup/src/plan.rs",
     "setup/src/remove.rs",
     "talk/src/interview.rs",
-    "app/src/serve.rs", // tried from outside: tests/contract/tests/app_repositories.rs
+    "app/src/pipe.rs",    // tried from outside: tests/contract/tests/client_pipe.rs
+    "app/src/serve.rs",   // tried from outside: tests/contract/tests/app_repositories.rs
+    "client/src/door.rs", // both tried in crates/client/src/tests.rs
+    "client/src/lib.rs",
+    "client/src/tests.rs",
     "base/src/consent.rs",
     "base/src/copies.rs",
     "base/src/github.rs",
