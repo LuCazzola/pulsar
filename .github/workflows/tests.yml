@@ -11,6 +11,38 @@ concurrency:
   group: tests-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  # The window of the client needs packages of the system, so it has a job of its own.
+  client:
+    runs-on: ${{ matrix.machine }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update -q && sudo apt-get install -yq libwebkit2gtk-4.1-dev xvfb x11-apps
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          rustup toolchain install stable --profile minimal --component clippy && rustup default stable
+      - run: |
+          cargo clippy --locked -p client --all-targets --features window -- -D warnings
+          cargo build --release --locked -p client --features window
+      - name: The window shows its page, and a second start opens no other
+        run: |
+          export XDG_RUNTIME_DIR="$(mktemp -d)"
+          xvfb-run -a -s '-screen 0 800x700x24' sh -eu -c '
+            target/release/pulsar-client & client=$!
+            for try in 1 2 3 4 5 6 7 8 9 10; do
+                sleep 1
+                xwd -silent -name Pulsar -out window.xwd && python3 -I tests/client/look.py window.xwd && break
+                [ "$try" != 10 ]
+            done
+            timeout 10 target/release/pulsar-client
+            [ "$(pgrep -xc pulsar-client)" = 1 ]
+            kill "$client"'
   # On both processors that pulsar supports.
   rust:
     runs-on: ${{ matrix.machine }}

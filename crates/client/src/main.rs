@@ -1,0 +1,130 @@
+//! Joins the client to the system: the window, the web view in it, and the icon beside the clock. `lib.rs` decides.
+use std::borrow::Cow;
+use std::path::PathBuf;
+
+use client::{PAGE, POLICY, Start, Word, file, from_page, listen, may_open, start};
+use ksni::blocking::TrayMethods;
+use ksni::menu::StandardItem;
+use tao::dpi::LogicalSize;
+use tao::event::{Event, WindowEvent};
+use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
+use tao::platform::unix::{WindowBuilderExtUnix, WindowExtUnix};
+use tao::window::{Window, WindowBuilder};
+use webkit2gtk::{HardwareAccelerationPolicy, SettingsExt, WebViewExt};
+use wry::http::{Request, Response};
+use wry::{NewWindowResponse, WebView, WebViewBuilder, WebViewBuilderExtUnix, WebViewExtUnix};
+
+type Fallible<T> = Result<T, Box<dyn std::error::Error>>;
+
+/// The icon beside the clock.
+struct Icon {
+    say: EventLoopProxy<Word>,
+}
+
+impl ksni::Tray for Icon {
+    fn id(&self) -> String {
+        "pulsar".into()
+    }
+    fn title(&self) -> String {
+        "Pulsar".into()
+    }
+    fn icon_pixmap(&self) -> Vec<ksni::Icon> {
+        vec![ksni::Icon { width: 48, height: 48, data: include_bytes!("../ui/calm.argb").to_vec() }]
+    }
+    fn activate(&mut self, _x: i32, _y: i32, _token: Option<String>) {
+        let _ = self.say.send_event(Word::Toggle);
+    }
+    fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
+        let item = |label: &str, word: Word| {
+            let activate = Box::new(move |icon: &mut Self, _token: Option<String>| {
+                let _ = icon.say.send_event(word);
+            });
+            StandardItem { label: label.into(), activate, ..Default::default() }.into()
+        };
+        vec![item("Open or hide Pulsar", Word::Toggle), ksni::MenuItem::Separator, item("Quit", Word::Quit)]
+    }
+}
+
+fn answer(request: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
+    let (status, kind, body) = match file(request.uri().path()) {
+        Some((kind, body)) => (200, kind, body),
+        None => (404, "text/plain", &b""[..]),
+    };
+    let made = Response::builder()
+        .status(status)
+        .header("content-type", kind)
+        .header("content-security-policy", POLICY)
+        .header("x-content-type-options", "nosniff")
+        .body(Cow::Borrowed(body));
+    made.unwrap_or_default()
+}
+
+fn view(window: &Window, say: EventLoopProxy<Word>) -> Fallible<WebView> {
+    let view = WebViewBuilder::new()
+        .with_transparent(true)
+        .with_incognito(true)
+        .with_devtools(false)
+        .with_custom_protocol("pulsar".into(), |_, request| answer(&request))
+        .with_navigation_handler(|address| may_open(&address))
+        .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
+        .with_download_started_handler(|_, _| false)
+        .with_ipc_handler(move |said| {
+            if let Some(word) = from_page(said.body()) {
+                let _ = say.send_event(word);
+            }
+        })
+        .build_gtk(window.default_vbox().ok_or("the window has no place for the page")?)?;
+    let settings = view.webview().settings().ok_or("the web view has no settings")?;
+    settings.set_hardware_acceleration_policy(HardwareAccelerationPolicy::Never);
+    view.load_url(PAGE)?;
+    Ok(view)
+}
+
+fn main() -> Fallible<()> {
+    let folder = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).ok_or("this session has no folder for running programs")?;
+    let Start::First(listener) = start(&folder)? else { return Ok(()) };
+    let events = EventLoopBuilder::<Word>::with_user_event().build();
+    let say = events.create_proxy();
+    let others = say.clone();
+    std::thread::spawn(move || listen(&listener, |word| others.send_event(word).is_ok()));
+    let window = WindowBuilder::new()
+        .with_title("Pulsar")
+        .with_inner_size(LogicalSize::new(380.0, 640.0))
+        .with_resizable(false)
+        .with_decorations(false)
+        .with_transparent(true)
+        .with_app_paintable(true)
+        .build(&events)?;
+    let view = view(&window, say.clone())?;
+    // A desktop with no place for icons: the window minimizes, so that it is never lost.
+    let icon = Icon { say }.spawn().ok();
+    let mut shown = true;
+    events.run(move |event, _, flow| {
+        let _ = &view;
+        *flow = ControlFlow::Wait;
+        let word = match event {
+            Event::UserEvent(word) => word,
+            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => Word::Hide,
+            _ => return,
+        };
+        shown = match word {
+            Word::Toggle => !shown,
+            Word::Show => true,
+            Word::Hide => false,
+            Word::Drag => return drop(window.drag_window()),
+            Word::Quit => {
+                *flow = ControlFlow::Exit;
+                return;
+            }
+        };
+        if shown {
+            window.set_visible(true);
+            window.set_minimized(false);
+            window.set_focus();
+        } else if icon.is_some() {
+            window.set_visible(false);
+        } else {
+            window.set_minimized(true);
+        }
+    });
+}
