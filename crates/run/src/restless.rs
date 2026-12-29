@@ -568,7 +568,8 @@ impl Run<'_> {
         let clone = Clone::open(self.computer, routine.repo(), routine.text("url"))?;
         self.after_work(&clone, routine, said); // first, so that the look sees what it merged and freed
         let narrow = self.goal.as_ref().map(|goal| {
-            let begins = Some(format!("goal #{} begins {}", goal.number, self.since));
+            // With the name of the run: another one can start in the same second.
+            let begins = Some(format!("goal #{} begins {} for {}", goal.number, self.since, routine.id()));
             look::Goal { number: goal.number, begins }
         });
         look::look(self.computer, &clone, routine, idle, narrow.as_ref())
