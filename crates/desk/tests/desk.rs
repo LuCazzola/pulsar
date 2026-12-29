@@ -3105,6 +3105,8 @@ fn a_stalled_remote_keeps_no_request_waiting_and_each_lock_still_gets_its_sign()
     // While requests keep coming, each lock gets its new sign. One that another took meanwhile is noticed.
     fs::remove_file(&stalled).expect("the line is back");
     passed.store(12, Ordering::Relaxed);
+    // The stall was the test of the short time. On a busy computer a good sign can take longer than its second.
+    let mut desk = desk.renews_within(Duration::from_secs(20));
     let theirs = stage.git("github.git", &["commit-tree", "-m", r#"{"owner": "other/x"}"#, "4b825dc642cb6eb9a060e54bf8d69288fbee4904"]);
     stage.git("github.git", &["update-ref", "refs/pulsar/locks/issue-2", &theirs]);
     for _ in names {

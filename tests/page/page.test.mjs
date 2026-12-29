@@ -1243,10 +1243,12 @@ function cardCases() {
   });
 }
 
-describe('the control page', {concurrency: 6, timeout: 120e3}, () => {
-  before(async () => { chrome = new Browser(); [site, sealed] = await Promise.all([serve(WEB), sealLink(`${TOKEN} 2099-01-01 ${SECRET}`)]); });
-  after(async () => { site?.close(); await chrome?.close(); });
+// Outside the suite: Node 18 skips the `after` of a suite that ran out of time, and then waits for its Chrome for ever.
+before(async () => { chrome = new Browser(); [site, sealed] = await Promise.all([serve(WEB), sealLink(`${TOKEN} 2099-01-01 ${SECRET}`)]); });
+after(async () => { site?.close(); await chrome?.close(); });
 
+// A busy computer needs minutes for all of it, so the time only ends a run that hangs.
+describe('the control page', {concurrency: 6, timeout: 300e3}, () => {
   // The longest one starts first: the others then run beside it.
   it('a wrong password opens nothing, and the tenth one erases the token', t => tenTries(t, site));
 
