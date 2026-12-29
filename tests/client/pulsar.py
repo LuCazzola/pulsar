@@ -7,6 +7,7 @@ assert sys.argv[1:] == ["open", "--pipe"], sys.argv
 ANSWERS = {
     "version": {"version": "1.2.3"},
     "repositories": {"repos": [{"repo": "tidepool", "paused": False, "reason": ""}, {"repo": "lighthouse", "paused": True, "reason": ""}]},
+    "linking": {"running": False, "steps": []},
 }
 for line in sys.stdin:
     asked = json.loads(line)
