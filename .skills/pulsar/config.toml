@@ -117,7 +117,7 @@ paths = [
   "crates/page/src/github_api.rs",
   "web/js/dom.js",
   # the owner's keys and the command that makes a release
-  "release/", "scripts/publish.sh", "scripts/release.sh",
+  "release/", "scripts/publish.sh", "scripts/release.sh", "scripts/check-seal.sh", "scripts/release-button.sh",
   # their tests, and what runs the cases from outside
   "tests/contract/attacks/", "tests/contract/src/", "crates/page/tests/token.rs", "crates/page/tests/token_pages.rs",
 ]

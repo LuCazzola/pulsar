@@ -207,12 +207,17 @@ pub enum Changed {
     Version(String),
 }
 
+/// The version that the page at `address` says it is of. None when it says none.
+pub fn version_at(address: &str) -> Result<Option<String>> {
+    let mark = served(address, MARK, MARK_BYTES)?.unwrap_or_default();
+    let version = serde_json::from_slice::<Value>(&mark).ok().and_then(|mark| mark["version"].as_str().map(base::text::plain_line));
+    Ok(version.map(|version| version.chars().take(20).collect()))
+}
+
 /// Compare the page at `address` with this version's. `org`: the organization whose site it is, "" for none.
 pub fn changed(address: &str, org: &str) -> Result<Changed> {
-    let mark = served(address, MARK, MARK_BYTES)?.unwrap_or_default();
-    let version = serde_json::from_slice::<Value>(&mark).ok().and_then(|mark| mark["version"].as_str().map(str::to_string));
-    if let Some(version) = version.filter(|version| *version != Version::mine().to_string()) {
-        return Ok(Changed::Version(base::text::plain_line(&version).chars().take(20).collect()));
+    if let Some(version) = version_at(address)?.filter(|version| *version != Version::mine().to_string()) {
+        return Ok(Changed::Version(version));
     }
     let mut files = files_of(if org.is_empty() { "x" } else { org });
     if org.is_empty()
@@ -263,6 +268,22 @@ mod tests {
             }
         });
         address
+    }
+
+    #[test]
+    fn a_page_that_cannot_open_a_new_sign_in_is_told_before_the_code() {
+        let why = |mark: Option<&str>| {
+            let files = mark.map(|version| (MARK, json!({"by": "pulsar", "version": version}).to_string().into_bytes()));
+            crate::keep::why_no_sign_in(&hosts(files.into_iter().collect()))
+        };
+        for old in ["0.3.21", "0.4.0", "0.4.1-rc.1"] {
+            assert!(why(Some(old)).contains(&format!("the one of pulsar {old}, and it cannot open a new sign-in")), "{old}");
+        }
+        // One of a newer version opens the older forms, and a page of another host says nothing of itself.
+        for fine in [Some("0.4.1"), Some("0.9.0"), Some("no version"), None] {
+            assert_eq!(why(fine), "", "{fine:?}");
+        }
+        assert_eq!(crate::keep::why_no_sign_in("http://127.0.0.1:1/"), "", "a page that does not answer");
     }
 
     #[test]

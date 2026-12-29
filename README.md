@@ -114,7 +114,7 @@ A task that needs another mix of roles gets a team of single agents, which is go
 - **No server.** Your browser and your computer speak with GitHub only. Nobody collects your data.
 - **A small key.** You make the token yourself on GitHub. It opens `pulsar-state` and not your code, and it
   ends after 90 days.
-- **A code to bring it to your phone.** The QR code holds the token encrypted. It opens only with the 8
+- **A code to bring it to your phone.** The QR code holds the token encrypted. It opens only with the 12
   characters on your computer's screen.
 - **A password to keep it there.** The phone stores the token encrypted (AES-256), and the password is stored
   nowhere. Ten wrong tries delete the token from the phone.
@@ -213,6 +213,7 @@ before the first night, or a smaller model.
   limits of that are in the page below.
 
 [docs/safety.md](docs/safety.md) says what each one stops, and what it does not.
+Did you find a hole? [SECURITY.md](SECURITY.md) says how to report it in private.
 
 ## How to stop it
 
