@@ -12,8 +12,11 @@ class Element {
   append(...more) { this.children.push(...more); }
   replaceChildren(...more) { this.children = more; this.textContent = ''; }
   setAttribute(name, value) { this.attributes[name] = value; }
+  getAttribute(name) { return this.attributes[name] ?? null; }
+  removeAttribute(name) { delete this.attributes[name]; }
   addEventListener(type, act) { this.heard[type] = act; }
   focus() {}
+  contains(other) { return this === other || this.children.some(one => one.contains?.(other)); }
   *all() { for (const child of this.children) { yield child; yield* child.all(); } }
 }
 const words = node => [node.textContent, ...node.children.map(words)].join(' ').replace(/\s+/g, ' ').trim();

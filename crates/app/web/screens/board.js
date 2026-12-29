@@ -11,7 +11,7 @@ function boardScreen(screen) {
   label.append(repos);
   const again = control("Look again", "Look again at GitHub", () => look());
   again.className = "single";
-  said.tabIndex = -1;
+  said.tabIndex = when.tabIndex = -1;
   said.setAttribute("aria-live", "polite");
   when.setAttribute("role", "status");
   screen.append(box("div", "box", label, again, when), said, out);
@@ -21,7 +21,7 @@ function boardScreen(screen) {
   const look = async () => {
     const asked = ++turn, repo = repos.value;
     if (repo !== shown) out.replaceChildren();
-    again.disabled = true;
+    waits(again, true);
     when.textContent = "Asking GitHub. This can take a while.";
     let view;
     try {
@@ -30,7 +30,7 @@ function boardScreen(screen) {
       view = {fault: fault.message};
     }
     if (asked !== turn) return;
-    again.disabled = false;
+    waits(again, false);
     if (view.fault) {
       // What was there stays, with its own time.
       when.textContent = "No new look: " + view.fault;
@@ -39,7 +39,7 @@ function boardScreen(screen) {
     shown = repo;
     when.textContent = "As of " + new Date(view.when).toLocaleString() + ".";
     const [name] = full.find(([, short]) => short === repo);
-    out.replaceChildren(...boardParts(view, "https://github.com/" + name, actsOn(repo)));
+    anew(out, when, () => out.replaceChildren(...boardParts(view, "https://github.com/" + name, actsOn(repo))));
   };
 
   // Send an act of the person, and show the lines of the command. `unsure` is what is not known without an answer.
@@ -50,12 +50,14 @@ function boardScreen(screen) {
     try {
       answer = await json(address, {method: "POST", ...how});
     } catch (fault) {
+      const here = stillOn(said);
       said.replaceChildren(element("h3", "No answer"), element("p", fault.message + " " + unsure));
-      said.focus();
+      if (here) said.focus();
       return null;
     }
+    const here = stillOn(said);
     said.replaceChildren(element("h3", answer.ok ? "Done" : "Not done"), ...answer.lines.map((line) => prose("p", line)));
-    said.focus();
+    if (here) said.focus();
     return answer;
   };
   const again_for = async (repo) => {
@@ -175,7 +177,7 @@ function boardParts(view, address, acts) {
 }
 
 // What the person reads before an order, with both titles.
-const orderSays = (waits, first) => "#" + waits.number + " “" + waits.title + "” waits until #" + first.number + " “" + first.title + "” is done.";
+const orderSays = (later, first) => "#" + later.number + " “" + later.title + "” waits until #" + first.number + " “" + first.title + "” is done.";
 
 // The order that `pulsar board` names for two changes that share files, as one button. None where one of the changes
 // names no open task in its branch, or both name the same.
@@ -185,15 +187,12 @@ function pairOrder(board, open, pair, acts) {
     const named = change && /\/issue-(\d+)/.exec(change.branch);
     return named && open.find((task) => task.number === Number(named[1]));
   };
-  const first = taskOf(pair.first), waits = taskOf(pair.second);
-  if (!first || !waits || first === waits) return [];
-  const yes = control("Put #" + first.number + " first", "Put #" + first.number + " before #" + waits.number, async () => {
-    if (yes.disabled) return;
-    yes.disabled = true;
-    if (!await acts.order(waits.number, first.number)) yes.disabled = false;
-  });
+  const first = taskOf(pair.first), later = taskOf(pair.second);
+  if (!first || !later || first === later) return [];
+  const yes = control("Put #" + first.number + " first", "Put #" + first.number + " before #" + later.number,
+    () => hold(yes, () => acts.order(later.number, first.number)));
   yes.className = "single";
-  return [element("p", orderSays(waits, first)), yes];
+  return [element("p", orderSays(later, first)), yes];
 }
 
 // The buttons of one task: "Tell the squad", and under "More" "Goes first" and, for a task that an agent holds, the
@@ -204,7 +203,8 @@ function taskActs(view, task, open, holders, acts) {
   // `back`: the keyboard goes to what opened the form that is gone.
   const start = (back) => {
     const tell = control("Tell the squad", "Tell the squad about #" + number,
-      () => tellForm(view, number, holders, made, acts, () => start("tell"), () => start()));
+      () => tellForm(view, number, holders, made, acts, () => start("tell"),
+        () => start(made.contains(document.activeElement) ? "tell" : undefined)));
     const under = [control("Goes first", "#" + number + " goes first", () => orderForm(task, open, made, acts, () => start("more")))];
     if (holders.length) {
       under.push(control("Hand over", "Hand over #" + number, () => handOver(view, number, holders[0], made, acts.move, () => start("more"))));
@@ -247,12 +247,9 @@ function tellForm(view, task, holders, made, acts, close, told) {
   };
   text.addEventListener("input", count);
   count();
-  const yes = control("Yes, tell", "Yes, tell the squad about #" + task, async () => {
-    if (yes.disabled) return;
-    yes.disabled = true;
+  const yes = control("Yes, tell", "Yes, tell the squad about #" + task, () => hold(yes, async () => {
     if (await acts.tell(task, squad.value, text.value)) told();
-    else yes.disabled = false;
-  });
+  }));
   const fields = [element("label", "Squad"), element("label", "Text")];
   fields[0].append(squad);
   fields[1].append(text);
@@ -284,11 +281,7 @@ function orderForm(first, open, made, acts, close) {
   waits.addEventListener("change", read);
   read();
   const words = "Yes, #" + first.number + " goes first";
-  const yes = control(words, words, async () => {
-    if (yes.disabled) return;
-    yes.disabled = true;
-    if (!await acts.order(chosen().number, first.number)) yes.disabled = false;
-  });
+  const yes = control(words, words, () => hold(yes, () => acts.order(chosen().number, first.number)));
   const field = element("label", "Task that waits");
   field.append(waits);
   made.replaceChildren(field, says, box("div", "act", yes, no));
@@ -325,15 +318,13 @@ function handOver(view, task, holder, made, move, close) {
   squad.addEventListener("change", tell);
   tell();
   no.setAttribute("role", "alert");
-  const yes = control("Yes, hand over", "Yes, hand over #" + task, async () => {
+  const yes = control("Yes, hand over", "Yes, hand over #" + task, () => {
     if (!why.value.trim()) {
       no.textContent = "Give the reason in one line.";
       why.focus();
       return;
     }
-    if (yes.disabled) return;
-    yes.disabled = true;
-    await move(task, squad.value, why.value.trim());
+    return hold(yes, () => move(task, squad.value, why.value.trim()));
   });
   const fields = [element("label", "Squad"), element("label", "Reason")];
   fields[0].append(squad);

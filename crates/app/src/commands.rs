@@ -69,7 +69,8 @@ const COMMANDS: [(&str, Option<&str>); 59] = [
 ];
 
 /// What of a command stays in the terminal although the command has a screen: the command, and the word after it.
-const IN_THE_TERMINAL: [(&str, &str); 8] = [
+const IN_THE_TERMINAL: [(&str, &str); 9] = [
+    ("app", "--key"),
     ("page", "--code"),
     ("page", "--new-secret"),
     ("page", "--address"),
@@ -90,6 +91,8 @@ pub struct Steps {
     pub screens: Vec<&'static str>,
     /// The commands that a terminal runs, each once.
     pub commands: Vec<String>,
+    /// A command that needs a terminal is named and does not stand there to copy, so the row has to say it.
+    pub terminal: bool,
 }
 
 /// The commands that `text` names between backticks.
@@ -130,8 +133,12 @@ pub fn steps<'a>(commands: impl IntoIterator<Item = &'a str>, copy: bool) -> Ste
                 }
             }
             None => {
-                if copy && harmless(command) && !found.commands.iter().any(|one| one == command) {
-                    found.commands.push(command.into());
+                if copy && harmless(command) {
+                    if !found.commands.iter().any(|one| one == command) {
+                        found.commands.push(command.into());
+                    }
+                } else if stays {
+                    found.terminal = true;
                 }
             }
         }
@@ -172,7 +179,7 @@ mod tests {
             ("`pulsar resume demo`", "Repositories"),
             ("`pulsar accept demo`", "Repositories"),
         ] {
-            assert_eq!(of(text), Steps { screens: vec![screen], commands: vec![] }, "{text}");
+            assert_eq!(of(text), Steps { screens: vec![screen], ..Steps::default() }, "{text}");
         }
         assert_eq!(of("`pulsar page`, `pulsar page` and `pulsar update`").screens, ["Phones", "Pulsar"]);
         // The row is on this screen already.
@@ -183,7 +190,7 @@ mod tests {
     fn a_command_of_the_terminal_is_copied_and_nothing_else_is() {
         for command in ["pulsar place login gpu-1", "pulsar place login gpu_2", "pulsar page --code", "pulsar sync"] {
             let steps = of(&format!("run `{command}`"));
-            assert_eq!(steps, Steps { screens: vec![], commands: vec![command.into()] }, "{command}");
+            assert_eq!(steps, Steps { commands: vec![command.into()], ..Steps::default() }, "{command}");
         }
         // What acts as the person, gives something away or removes is never copied: a note can quote an agent.
         for text in [
@@ -208,9 +215,20 @@ mod tests {
     }
 
     #[test]
+    fn a_key_from_a_file_needs_a_terminal_and_the_app_alone_has_its_screen() {
+        for copy in [true, false] {
+            let key = steps(quoted("run `pulsar app --key <file>`"), copy);
+            assert_eq!(key, Steps { terminal: true, ..Steps::default() }, "{copy}");
+        }
+        assert_eq!(of("run `pulsar app`"), Steps { screens: vec!["Repositories"], ..Steps::default() });
+        // A command that stands there to copy says it already.
+        assert!(!of("`pulsar page --code`").terminal);
+    }
+
+    #[test]
     fn a_text_of_an_agent_opens_screens_and_is_never_copied() {
         let said = "`pulsar approve 12` then `pulsar page` then `pulsar place login x`";
-        assert_eq!(steps(quoted(said), false), Steps { screens: vec!["Phones"], commands: vec![] });
+        assert_eq!(steps(quoted(said), false), Steps { screens: vec!["Phones"], terminal: true, ..Steps::default() });
     }
 
     #[test]
@@ -218,7 +236,7 @@ mod tests {
         let said = "did not start: run pulsar page, then pulsar page --code, pulsar paused it, and pulsar update.";
         let commands: Vec<String> = mentioned(said).collect();
         let steps = steps(commands.iter().map(String::as_str), false);
-        assert_eq!(steps, Steps { screens: vec!["Phones", "Pulsar"], commands: vec![] });
+        assert_eq!(steps, Steps { screens: vec!["Phones", "Pulsar"], terminal: true, ..Steps::default() });
     }
 
     #[test]

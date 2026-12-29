@@ -1,6 +1,8 @@
 // The start screen: what needs the person now in all repositories, and below it what works.
 const PAUSE = 5000, FRESH_EVERY = 12;
 const squadsOf = (repo) => control("Open squads", "Open the squads of " + repo, () => squads(repo));
+// The words of a row whose command stands there neither as a button nor to copy.
+const inTerminal = (row) => (row.terminal ? ["This needs a terminal: the app cannot run it."] : []);
 // One thing: whose it is, what is wrong first, then its buttons, two at most.
 const entry = (key, title, sentences, acts, commands = []) => {
   const made = element("li");
@@ -86,7 +88,7 @@ const request = async (repo, body) => {
 function needRows(data, act, open) {
   const questions = [], troubles = new Map();
   const of = (repo) => {
-    if (!troubles.has(repo)) troubles.set(repo, {says: [], repairs: [], commands: new Set(), screens: new Set(), squads: []});
+    if (!troubles.has(repo)) troubles.set(repo, {says: [], repairs: [], commands: new Set(), screens: new Set(), squads: [], terminal: false});
     return troubles.get(repo);
   };
   for (const repair of data.repairs) {
@@ -107,6 +109,7 @@ function needRows(data, act, open) {
     if (need.squad) trouble.squads.push(need.squad);
     (need.screens ?? []).forEach((title) => trouble.screens.add(title));
     (need.commands ?? []).forEach((text) => trouble.commands.add(text));
+    trouble.terminal ||= !!need.terminal;
   }
   const rows = [...troubles].map(([repo, trouble]) => {
     const acts = [];
@@ -126,7 +129,7 @@ function needRows(data, act, open) {
       "What happened with the " + squad.name + " squad of " + repo, () => open(repo, squad))));
     acts.push(...toScreens(repo, [...trouble.screens]));
     acts.push(squadsOf(repo));
-    return entry("trouble " + repo, repo, trouble.says, acts, [...trouble.commands]);
+    return entry("trouble " + repo, repo, [...trouble.says, ...inTerminal(trouble)], acts, [...trouble.commands]);
   });
   return [...rows, ...questions];
 }
@@ -168,11 +171,11 @@ addScreen("Needs you", (place) => {
       }
       await look(false).catch(gone);
     };
-    const news = data.news.map((n) => entry(["news", n.repo, n.news, n.since].join(" "), n.repo, [n.text],
+    const news = data.news.map((n) => entry(["news", n.repo, n.news, n.since].join(" "), n.repo, [n.text, ...inTerminal(n)],
       [control("Close", "Close the news of " + n.repo + ": " + n.text, () => act("Close", () => request(n.repo, {do: "news-close", news: n.news, since: n.since}))),
         ...toScreens(n.repo, n.screens ?? []), ...((n.screens ?? []).includes("Squads") ? [squadsOf(n.repo)] : [])], n.commands));
     const works = data.repos.map((r) => entry("works " + r.name, r.name,
-      [[squadState(r), r.waits_until ? "waits for its usage limit" : "", ...r.faults].filter(Boolean).join(". ")],
+      [[squadState(r), r.waits_until ? "waits for its usage limit" : "", ...r.faults].filter(Boolean).join(". "), ...inTerminal(r)],
       [...toScreens(r.name, r.screens ?? []), squadsOf(r.name)], r.commands));
     const none = "No repository is linked. Link one on the screen Repositories.";
     redraw(out, said, [

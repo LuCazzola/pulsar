@@ -37,6 +37,8 @@ function element(tag, run) {
       return under(this);
     },
     setAttribute(name, value) { this.attributes[name] = value; },
+    getAttribute(name) { return this.attributes[name] ?? null; },
+    removeAttribute(name) { delete this.attributes[name]; },
     // As in a browser, the value of an input is always text.
     set value(given) { this.held = String(given); },
     get value() { return this.held; },
@@ -537,7 +539,6 @@ async function acting(after) {
   const body = element('body'), document = {body, activeElement: body}, timers = [];
   const make = tag => {
     const made = Object.assign(element(tag), {isConnected: true});
-    made.getAttribute = name => made.attributes[name];
     made.focus = () => { if (!made.disabled) document.activeElement = made; };
     made.replaceChildren = (...more) => {
       if (made.children.some(one => one.contains(document.activeElement))) document.activeElement = body;

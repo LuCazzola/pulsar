@@ -214,18 +214,18 @@ impl app::Pulsar for Here<'_> {
             let steps = app::steps(commands, own);
             let squad = one.squad.as_ref().map(|squad| json!({"id": squad.id, "name": squad.name}));
             json!({"repo": one.repo, "text": one.text, "since": since(one.since), "next": one.next, "squad": squad,
-                   "screens": steps.screens, "commands": steps.commands})
+                   "screens": steps.screens, "commands": steps.commands, "terminal": steps.terminal})
         });
         let news = all.news.iter().map(|one| {
             let steps = app::steps(app::quoted(&one.text), true);
             json!({"repo": one.repo, "text": one.text, "news": one.note.0, "since": one.note.1,
-                   "screens": steps.screens, "commands": steps.commands})
+                   "screens": steps.screens, "commands": steps.commands, "terminal": steps.terminal})
         });
         let repos = all.repos.iter().map(|one| {
             let steps = app::steps(one.faults.iter().flat_map(|fault| app::quoted(fault)), true);
             json!({"name": one.name, "on": one.on, "constellations": one.constellations, "at_work": one.at_work,
                    "paused": one.paused, "waits_until": since(one.waits_until), "faults": one.faults,
-                   "screens": steps.screens, "commands": steps.commands})
+                   "screens": steps.screens, "commands": steps.commands, "terminal": steps.terminal})
         });
         let repairs: Vec<Value> = self
             .found()
