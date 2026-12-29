@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 use base::computer::{in_session_of_an_agent, variable};
 use base::programs::find;
 use base::{Fault, Result, fail};
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use rustix::io::Errno;
 use rustix::termios::{LocalModes, OptionalActions, SpecialCodeIndex, Termios, tcgetattr, tcgetwinsize, tcsetattr};
 
 use crate::paint;
@@ -43,7 +45,7 @@ impl Quiet {
             tcsetattr(stdin(), OptionalActions::Now, &now)?;
             Ok(before)
         };
-        let before = hides().map_err(|_: rustix::io::Errno| Fault::new("this terminal cannot hide what you paste. Use another one"))?;
+        let before = hides().map_err(|_: Errno| Fault::new("this terminal cannot hide what you paste. Use another one"))?;
         Ok(Quiet(before))
     }
 }
@@ -54,17 +56,46 @@ impl Drop for Quiet {
     }
 }
 
+const CTRL_C: u8 = 3;
+const CTRL_D: u8 = 4;
+
 /// One line that the person types or pastes. `shown`: whether the terminal shows it. Ctrl-C is a fault, so each guard that is
 /// alive cleans up.
 pub fn line(question: &str, shown: bool) -> Result<String> {
-    const CTRL_C: u8 = 3;
-    const CTRL_D: u8 = 4;
+    typed_line(question, shown, || stdin().lock().bytes().next().and_then(|key| key.ok()).unwrap_or(CTRL_D))
+}
+
+/// The same, and shown. None as soon as `is_over` says so, which is asked some times in each second.
+pub fn line_unless(question: &str, is_over: impl Fn() -> bool) -> Result<Option<String>> {
+    const LOOK: Timespec = Timespec { tv_sec: 0, tv_nsec: 250_000_000 };
+    let mut ended = false;
+    let said = typed_line(question, true, || {
+        loop {
+            match poll(&mut [PollFd::new(&stdin(), PollFlags::IN)], Some(&LOOK)) {
+                Ok(0) | Err(Errno::INTR) => {}
+                // Not through the buffer of `stdin`, which could take more than this key and hide it from `poll`.
+                _ => {
+                    let mut key = [CTRL_D];
+                    let _ = rustix::io::read(stdin(), &mut key); // no key means that the terminal is gone
+                    return key[0];
+                }
+            }
+            if is_over() {
+                ended = true;
+                return b'\n';
+            }
+        }
+    })?;
+    Ok((!ended).then_some(said))
+}
+
+fn typed_line(question: &str, shown: bool, mut next: impl FnMut() -> u8) -> Result<String> {
     const BACK: [u8; 2] = [8, 127];
     let _quiet = Quiet::new()?; // before the question, so no answer comes too early
     say(&paint::text(question));
     let mut typed = Vec::new();
-    for key in stdin().lock().bytes() {
-        match key.unwrap_or(CTRL_D) {
+    loop {
+        match next() {
             b'\n' | b'\r' | CTRL_D => break,
             CTRL_C => {
                 say("\n");
@@ -100,15 +131,15 @@ impl Screen {
         say(&format!("\x1b[2J\x1b[H{words}"));
     }
 
-    /// Its columns and its lines.
+    /// Its columns and its lines, as they are now. The variables count only where the terminal does not say: a shell sets
+    /// them once, and they stay as they were when the window gets another size.
     pub fn size(&self) -> (usize, usize) {
-        let given = |name: &str| variable(name)?.parse().ok().filter(|count| *count > 0);
         let real = tcgetwinsize(stdout()).ok();
-        let of = |count: Option<u16>, usual| count.map(usize::from).filter(|count| *count > 0).unwrap_or(usual);
-        (
-            given("COLUMNS").unwrap_or_else(|| of(real.map(|size| size.ws_col), 80)),
-            given("LINES").unwrap_or_else(|| of(real.map(|size| size.ws_row), 24)),
-        )
+        let of = |real: Option<u16>, name: &str, usual| {
+            let given = || variable(name)?.parse().ok().filter(|count| *count > 0);
+            real.map(usize::from).filter(|count| *count > 0).or_else(given).unwrap_or(usual)
+        };
+        (of(real.map(|size| size.ws_col), "COLUMNS", 80), of(real.map(|size| size.ws_row), "LINES", 24))
     }
 }
 
@@ -189,5 +220,52 @@ mod tests {
             .expect("it starts");
         let out = String::from_utf8_lossy(&done.stdout);
         assert!(done.status.success() && out.contains("1 passed") && !out.contains("Paste"), "{out}");
+    }
+
+    /// The variables of the shell say 200 columns and 90 lines, as a shell that started in a larger window. The window counts.
+    #[test]
+    fn a_window_that_gets_another_size_ends_the_question_and_its_true_size_counts() {
+        use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
+        use rustix::termios::{Winsize, tcsetwinsize};
+        if std::env::var_os("PULSAR_TEST_WINDOW").is_some() {
+            let screen = Screen(());
+            let before = screen.size();
+            let first = line_unless("first? ", || screen.size() != before).expect("a terminal");
+            let after = screen.size();
+            let second = line_unless("second? ", || screen.size() != after).expect("a terminal");
+            assert_eq!((before, first, after, second.as_deref()), ((80, 24), None, (120, 50), Some("here")));
+            return;
+        }
+        let ours = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).expect("a terminal");
+        grantpt(&ours).and_then(|()| unlockpt(&ours)).expect("the terminal opens");
+        let resize = |ws_col, ws_row| tcsetwinsize(&ours, Winsize { ws_col, ws_row, ws_xpixel: 0, ws_ypixel: 0 }).expect("a size");
+        resize(80, 24);
+        let name = ptsname(&ours, Vec::new()).expect("its name").into_string().expect("a path");
+        let theirs = std::fs::File::options().read(true).write(true).open(name).expect("the other end");
+        let mut child = Command::new(std::env::current_exe().expect("this program"));
+        child.args([
+            "--exact",
+            "--nocapture",
+            "terminal::tests::a_window_that_gets_another_size_ends_the_question_and_its_true_size_counts",
+        ]);
+        child.env("PULSAR_TEST_WINDOW", "1").env("COLUMNS", "200").env("LINES", "90");
+        let mut child =
+            child.stdin(theirs.try_clone().expect("it")).stdout(theirs.try_clone().expect("it")).stderr(theirs).spawn().expect("it starts");
+        let (mut reader, mut writer) =
+            (std::fs::File::from(ours.try_clone().expect("it")), std::fs::File::from(ours.try_clone().expect("it")));
+        let mut said = String::new();
+        let mut until = |wanted: &str| {
+            let mut bytes = [0; 512];
+            while !said.contains(wanted) {
+                let count = reader.read(&mut bytes).unwrap_or_else(|_| panic!("it ended before {wanted}: {said}"));
+                said += &String::from_utf8_lossy(&bytes[..count]);
+            }
+        };
+        until("first? ");
+        resize(120, 50);
+        until("second? ");
+        writer.write_all(b"here\r").expect("the person types");
+        until("test result: ");
+        assert!(child.wait().expect("it ends").success(), "{said}");
     }
 }

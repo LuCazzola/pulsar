@@ -48,12 +48,38 @@ pub fn encode(data: &[u8]) -> Result<Vec<Vec<bool>>> {
     Ok((0..8).map(drawn).min_by_key(|code| penalty(code)).unwrap_or_default())
 }
 
-/// The code for a terminal, with the quiet zone around it: two rows of modules in one line, black on white in any color scheme.
-pub fn lines(code: &[Vec<bool>]) -> Vec<String> {
-    const QUIET: usize = 4;
-    let size = code.len() + 2 * QUIET;
+/// How the code stands in a terminal, where one column is as wide as half a line is high.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Fit {
+    /// The columns of one module.
+    scale: usize,
+    /// The modules of the white zone on each side.
+    quiet: usize,
+    /// Whether the words stand beside the code, and not below it.
+    pub is_beside: bool,
+}
+
+impl Fit {
+    /// The largest one for `code` in a terminal with so many columns and lines. `below` lines hold the words below the code.
+    /// Beside it, they take `beside` columns, and one line stays for the question. None when nothing fits.
+    pub fn largest(code: &[Vec<bool>], (columns, lines): (usize, usize), below: usize, beside: usize) -> Option<Fit> {
+        // The standard asks for 4 white modules. The cameras of phones read a code with 2, so that comes before no code at all.
+        let all = (1..=4)
+            .rev()
+            .flat_map(|scale| [(4, false), (4, true), (2, false), (2, true)].map(|(quiet, is_beside)| Fit { scale, quiet, is_beside }));
+        all.into_iter().find(|fit| {
+            let wide = (code.len() + 2 * fit.quiet) * fit.scale;
+            let (more, under) = if fit.is_beside { (beside, 1) } else { (0, below) };
+            wide + more <= columns && wide.div_ceil(2) + under <= lines
+        })
+    }
+}
+
+/// The code for a terminal, with the quiet zone around it: two rows of points in one line, black on white in any color scheme.
+pub fn lines(code: &[Vec<bool>], fit: Fit) -> Vec<String> {
+    let size = (code.len() + 2 * fit.quiet) * fit.scale;
     let is_dark = |row: usize, column: usize| {
-        let of = |at: usize| at.checked_sub(QUIET);
+        let of = |at: usize| (at / fit.scale).checked_sub(fit.quiet);
         of(row).zip(of(column)).and_then(|(row, column)| code.get(row)?.get(column)).copied().unwrap_or(false)
     };
     // Both are of the fixed part of the 256 colors, which no theme changes.
@@ -266,5 +292,68 @@ mod too_long {
     #[test]
     fn a_text_that_no_code_holds_is_refused() {
         assert!(super::encode(&[b'x'; 858]).is_ok() && super::encode(&[b'x'; 859]).is_err());
+    }
+}
+
+#[cfg(test)]
+mod fits {
+    use super::*;
+
+    /// The words below take 5 lines, or 41 columns beside the code.
+    fn fit(code: &[Vec<bool>], size: (usize, usize)) -> Option<Fit> {
+        Fit::largest(code, size, 5, 41)
+    }
+
+    #[test]
+    fn the_code_is_as_large_as_the_window_lets_it_be_and_never_larger() {
+        let code = encode(&[b'x'; 280]).expect("a code"); // as long as a sign-in
+        assert_eq!(code.len(), 61);
+        let of = |scale, quiet, is_beside| Some(Fit { scale, quiet, is_beside });
+        for (size, wanted) in [
+            ((300, 160), of(4, 4, false)),
+            ((160, 80), of(2, 4, false)),
+            ((80, 40), of(1, 4, false)),
+            ((120, 36), of(1, 4, true)), // wide and low: the words go beside it
+            ((80, 38), of(1, 2, false)),
+            ((110, 34), of(1, 2, true)),
+            ((110, 33), None),
+            ((64, 80), None),
+            ((80, 24), None),
+            ((0, 0), None),
+        ] {
+            assert_eq!(fit(&code, size), wanted, "{size:?}");
+        }
+        for columns in (60..400).step_by(23) {
+            for rows in (20..200).step_by(7) {
+                let Some(fit) = fit(&code, (columns, rows)) else { continue };
+                let drawn = lines(&code, fit);
+                let wide = drawn[0].matches('▀').count();
+                assert!(wide + if fit.is_beside { 41 } else { 0 } <= columns, "{columns} x {rows}");
+                assert!(drawn.len() + if fit.is_beside { 1 } else { 5 } <= rows, "{columns} x {rows}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_larger_code_has_the_same_modules() {
+        let code = encode(b"https://example.org").expect("a code");
+        for scale in 1..=4 {
+            let drawn = lines(&code, Fit { scale, quiet: 4, is_beside: false });
+            // Each half of a line is one row of points: the front color is the upper one.
+            let points: Vec<Vec<bool>> = drawn
+                .iter()
+                .flat_map(|line| {
+                    let cells: Vec<&str> = line.split('▀').filter(|cell| cell.contains("38;5;")).collect();
+                    ["38;5;16;", "48;5;16m"].map(|dark| cells.iter().map(|cell| cell.contains(dark)).collect())
+                })
+                .collect();
+            for (row, modules) in code.iter().enumerate() {
+                for (column, dark) in modules.iter().enumerate() {
+                    for (down, right) in [(0, 0), (scale - 1, scale - 1)] {
+                        assert_eq!(points[(row + 4) * scale + down][(column + 4) * scale + right], *dark, "{scale}: {row}, {column}");
+                    }
+                }
+            }
+        }
     }
 }
