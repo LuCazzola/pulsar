@@ -7,6 +7,7 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 - **The Pulsar client:** `pulsar open` and the icon in the app menu now open a small window of its own for the setup of this computer. It links a repository, signs a phone in, and shows accounts, places, health and updates. It hides beside the clock, opens no port, and comes with the same install and the same update. It needs WebKitGTK 4.1 (`libwebkit2gtk-4.1-0`). Without it, or with `pulsar open --browser`, the app opens in your browser as before.
 - The code that signs a phone in fits the window of the terminal: larger where there is room, with the words beside it where the window is low. When you change the window or its letters, it is drawn again at once. Before, it could say that a window was too small which was not.
 - `pulsar page` shows no code while the page is of an older version that cannot open it, and says so. Before, the page refused the right characters.
+- The page says when a code is from a newer pulsar than the page. Before, it said that your characters were wrong.
 - A sign-in counts as soon as the token is good, also when you close the terminal at the code.
 - Two squads that start for one goal in the same second both start their planner. Before, the second one could go without it for its whole run.
 - `pulsar update --back` in a terminal returns to 0.4.1.
