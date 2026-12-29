@@ -1,5 +1,5 @@
 //! The person at this terminal, their answer, and their browser.
-use std::io::{Read, Write, stdin, stdout};
+use std::io::{Write, stdin, stdout};
 use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{Receiver, channel};
@@ -62,7 +62,14 @@ const CTRL_D: u8 = 4;
 /// One line that the person types or pastes. `shown`: whether the terminal shows it. Ctrl-C is a fault, so each guard that is
 /// alive cleans up.
 pub fn line(question: &str, shown: bool) -> Result<String> {
-    typed_line(question, shown, || stdin().lock().bytes().next().and_then(|key| key.ok()).unwrap_or(CTRL_D))
+    typed_line(question, shown, key)
+}
+
+/// The next key. Not through the buffer of `stdin`: that takes all that was typed ahead, and `poll` sees none of it.
+fn key() -> u8 {
+    let mut key = [CTRL_D];
+    let _ = rustix::io::read(stdin(), &mut key); // no key means that the terminal is gone
+    key[0]
 }
 
 /// The same, and shown. None as soon as `is_over` says so, which is asked some times in each second.
@@ -73,12 +80,7 @@ pub fn line_unless(question: &str, is_over: impl Fn() -> bool) -> Result<Option<
         loop {
             match poll(&mut [PollFd::new(&stdin(), PollFlags::IN)], Some(&LOOK)) {
                 Ok(0) | Err(Errno::INTR) => {}
-                // Not through the buffer of `stdin`, which could take more than this key and hide it from `poll`.
-                _ => {
-                    let mut key = [CTRL_D];
-                    let _ = rustix::io::read(stdin(), &mut key); // no key means that the terminal is gone
-                    return key[0];
-                }
+                _ => return key(),
             }
             if is_over() {
                 ended = true;
@@ -202,6 +204,8 @@ pub fn open_here(address: &str) {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Read;
+
     use super::*;
 
     #[test]

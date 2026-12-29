@@ -122,7 +122,7 @@ fn a_small_window_shows_no_half_code() {
     let (ran, _) = sign_in("20", "y\nVega\nMy phone\nTOKEN\nlink\n\n");
     let all = said(&ran);
     assert_eq!(ran.code, Some(0), "{ran:?}");
-    assert!(all.contains("too small") && !all.contains('▀'), "{all}");
+    assert!(all.contains("needs a larger window than 160 columns and 20 lines") && !all.contains('▀'), "{all}");
 }
 
 #[test]
