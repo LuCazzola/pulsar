@@ -132,6 +132,8 @@ pub enum Repos {
     },
     /// End the wait for the merge, or the question.
     StopLink,
+    /// Open the last pull request that the link names in the browser. A screen in a browser has a link of its own for it.
+    OpenMerge,
     /// The git projects in the home folder that are not linked.
     Found,
     /// The repositories on GitHub that the person may administer, without those that are linked or found.

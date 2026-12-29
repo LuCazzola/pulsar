@@ -143,7 +143,7 @@ export class Page {
 
   async go(address) {
     await this.call('Page.navigate', {url: address});
-    await this.wait(`document.readyState === 'complete' && !!document.querySelector('h1, nav.menu')`);
+    await this.wait(`document.readyState === 'complete' && !!document.querySelector('h1, nav.menu')`, 30);  // a busy computer loads a page slowly
   }
 
   async js(expression) {

@@ -12,7 +12,10 @@ const at = name => fileURLToPath(new URL(`../../${name}`, import.meta.url));
 const LONG = 'Zusammenarbeitsbereitschaft'.repeat(3), BAD = '<img src=x onerror="window.hit=1">';
 const ANSWERS = {
   version: {version: '9.9.9'},
-  repositories: {repos: [{repo: 'tidepool', paused: false, reason: ''}, {repo: 'lighthouse', paused: true, reason: `the budget is spent ${BAD}`}]},
+  repositories: {repos: [{repo: 'tidepool', paused: false, reason: '', squads: [LONG, BAD], account: {word: 'claude', folder: `/home/${LONG}`, logged_in: false}, waits: true},
+    {repo: 'lighthouse', paused: true, reason: `the budget is spent ${BAD}`, squads: [], account: {fault: 'not read'}, waits: false}]},
+  linking: {running: false, folder: '', steps: [], question: null, fault: null},
+  found: {projects: [{repo: 'sam/harbour', folder: '/home/sam/harbour', shown: `/home/sam/${LONG} ${BAD}`}], stopped: true},
   accounts: {repos: [
     {repo: 'tidepool', folder: '/home/sam/.claude', logged_in: true, login_step: '', others: ['/home/sam/.claude-work'], meaning: 'A subscription pays the sessions.',
       spending: {rows: [{name: 'All of it', today: '$4.20', week: '$61.75'}]}, wait: {until: '18:40', repos: ['tidepool']}},
@@ -71,7 +74,7 @@ const press = async (page, key) => assert.ok(await page.js(`{const one = [...doc
 const picture = async (page, name) => {
   if (process.env.PICTURES) await writeFile(join(process.env.PICTURES, `${name}.png`), Buffer.from((await page.call('Page.captureScreenshot')).data, 'base64'));
 };
-const TO = {home: 'Repositories', accounts: 'A subscription pays', health: '1 wrong', places: 'It did not work', versions: 'Update to 9.9.10', phones: 'Repositories on the page'};
+const TO = {home: 'Repositories', accounts: 'A subscription pays', health: '1 wrong', link: 'The search stopped', 'repo tidepool': 'Take it off this computer', places: 'It did not work', versions: 'Update to 9.9.10', phones: 'Repositories on the page'};
 
 describe('the window of the client', () => {
   for (const [name, words] of Object.entries(TO)) {
@@ -178,6 +181,92 @@ describe('the window of the client', () => {
     assert.ok(await page.js(`document.querySelector('[data-key=add]').disabled`));
     await page.js(`answers.places.work = {title: 'Add cluster', lines: ['pass  the box', 'cluster is ready'], ok: true}`);
     await page.says('cluster is ready');
+  }));
+
+  it('takes a repository off only after what goes was shown', () => opened(async page => {
+    await page.js(`answers['what-goes'] = {text: 'Goes:\\n  2 timers\\nStays:\\n  your code', seen: 'abc'}; answers.remove = {done: 'demo is off'}`);
+    await press(page, 'repo tidepool');
+    await page.says('Take it off this computer');
+    await press(page, 'off');
+    await page.says('your code');
+    assert.deepEqual(await said(page), [{'what-goes': {repo: 'tidepool'}}]);
+    await press(page, 'yes');
+    await page.says('demo is off');
+    assert.deepEqual(await said(page), [{remove: {repo: 'tidepool', seen: 'abc'}}]);
+  }));
+
+  it('takes a yes to settings only after each change was opened', () => opened(async page => {
+    await page.js(`answers.look = {look: 'n1', repo: 'tidepool', commit: 'abc1234', changes: ['setup', ${JSON.stringify(LONG)}], branch: '', old_branch: 'main'};
+      answers.open = {name: 'setup', sentence: 'What runs before a session', before: 'npm ci', after: ${JSON.stringify(`npm ci\n${LONG} ${BAD}`)}}`);
+    await press(page, 'repo tidepool');
+    await page.says('Look at the changed settings');
+    await press(page, 'settings');
+    await page.says('Open 2 more first.');
+    const off = () => page.js(`document.querySelector('[data-key=yes]').disabled`);
+    assert.equal(await off(), true);
+    await press(page, 'open 0');
+    await page.says('Open 1 more first.');
+    assert.equal(await off(), true);
+    await press(page, 'open 1');
+    await page.wait(`!document.querySelector('[data-key=yes]').disabled`);
+    await picture(page, 'settings');
+    assert.ok(await page.js(`document.querySelector('mark').textContent.includes(${JSON.stringify(LONG)}) && !document.querySelector('img') && !window.hit`));
+    await said(page);
+    await press(page, 'yes');
+    await page.wait('said.length');
+    assert.deepEqual(await said(page), [{accept: {look: 'n1', branch: ''}}]);
+  }));
+
+  it('links a project found here, and one from GitHub after a yes to its folder', () => opened(async page => {
+    await page.js(`answers.where = {folder: '/home/sam/site', shown: '/home/sam/site', there: false, same: false}; answers['from-github'] = {repos: ['sam/site', 'sam/other']}`);
+    const running = {running: true, folder: '/home/sam/harbour', fault: null, question: null, steps: [{kind: 'gate', name: 'GitHub login', state: 'pass', words: ''}, {kind: 'gate', name: 'sandbox', state: 'you', words: BAD, command: `sudo ${LONG}`}]};
+    const now = more => page.js(`answers.linking = ${JSON.stringify({...running, ...more}).replaceAll('<', '\\u003c')}`);
+    await press(page, 'link');
+    await page.says('sam/harbour');
+    await now({question: {kind: 'plan', number: '7', text: `It adds files ${BAD}`}});
+    await press(page, 'link /home/sam/harbour');
+    await page.says('Start with this plan?');
+    await picture(page, 'linking');
+    assert.deepEqual(await said(page), [{link: {folder: '/home/sam/harbour'}}]);
+    // What stands there stays the same element while nothing changes, so a marked command stays marked.
+    await page.js(`window.kept = document.querySelector('code'); new Promise(done => setTimeout(done, 15000))`);
+    assert.ok(await page.js(`kept.isConnected`));
+    // A look that comes while another one is on its way: the newer one draws.
+    await now({});
+    await page.js(`shown(); shown()`);
+    await page.says('The link runs');
+    await now({question: {kind: 'plan', number: '7', text: 'It adds files'}});
+    await page.says('Start with this plan?');
+    await press(page, 'yes');
+    await now({});
+    await page.says('The link runs');
+    assert.deepEqual(await said(page), [{answer: {question: '7', yes: true}}]);
+    await now({question: {kind: 'control-page', number: '8', text: 'sam/pulsar-state'}});
+    await page.says('Set up the control page?');
+    await press(page, 'no');
+    await page.wait('said.length');
+    assert.deepEqual(await said(page), [{answer: {question: '8', yes: false}}]);
+    await now({steps: [{kind: 'merge', address: 'https://github.com/sam/harbour/pull/1'}]});
+    await page.says('Merge the pull request');
+    await press(page, 'merge');
+    await page.wait('said.length');
+    assert.deepEqual(await said(page), ['open-merge']);
+    await now({running: false, steps: [{kind: 'end', passed: 9, of: 9, yours: []}]});
+    await page.says('All gates pass');
+    await press(page, 'done');
+    await page.says('How the last link ended');
+    await press(page, 'link');
+    await page.says('Get one from GitHub');
+    await press(page, 'github');
+    await page.says('sam/other');
+    await page.type('[data-key=filter]', 'SITE');
+    assert.equal(await page.js(`[...document.querySelectorAll('main li')].filter(e => e.getBoundingClientRect().height).length`), 1);
+    await press(page, 'pick sam/site');
+    await page.says('/home/sam/site');
+    assert.deepEqual(await said(page), [{where: {repo: 'sam/site'}}], 'no clone before the yes');
+    await press(page, 'yes');
+    await page.says('All gates pass');
+    assert.deepEqual(await said(page), [{clone: {repo: 'sam/site'}}]);
   }));
 
   it('updates in two presses, and then speaks with the new program', () => opened(async page => {
