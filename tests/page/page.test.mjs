@@ -244,6 +244,10 @@ function moreLocks() {
       assert.ok(!(await shown(page) + await kept(page)).includes(TOKEN), hash);
       assert.deepEqual(own(page), []);
     }
+    // The form of a newer pulsar is not the fault of the characters, and none are asked for.
+    const newer = await open(t, {path: `/#s2=${sealed}`});
+    await newer.says('from a newer pulsar than this page');
+    assert.deepEqual([await newer.js('location.hash'), await newer.js(`document.querySelector('input[name=code]')`), await kept(newer)], ['', null, '']);
     const index = await readFile(join(WEB, 'index.html'), 'utf8');
     assert.equal(index.match(/<script[^>]*>/)[0], '<script src="js/fragment.js">', 'the file that takes the sign-in out runs first');
     assert.ok(index.indexOf('fragment.js') < index.indexOf('<link'));

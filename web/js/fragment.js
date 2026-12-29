@@ -3,8 +3,9 @@
 {
   const take = () => {
     const hash = location.hash;
-    if (!/^#s=|github_pat_/.test(hash)) return '';
+    if (!/^#s\d*=|github_pat_/.test(hash)) return '';
     history.replaceState(null, '', location.pathname + location.search);
+    if (/^#s\d+=/.test(hash)) return '?';  // the form of a newer pulsar, which this page cannot open
     return /^#s=([\w-]{60,600})$/.exec(hash)?.[1] ?? '';
   };
   let first = take();

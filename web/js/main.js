@@ -192,10 +192,11 @@ const flush = () => Promise.all(app.waiting.filter(p => p.phase === 'held').map(
 // --- Signing in and out. The token is in memory while the page is open and unlocked, and nowhere else in the clear.
 const UNDONE = 'Your request was not done: the page cannot read that computer any more. Sign in again with “pulsar page”, then send it once more.';
 const OVER = 'The sign-in is wrong, or it has ended. Run “pulsar page” on your computer, and scan the new code.';
+const NEWER = 'This code is from a newer pulsar than this page, so your characters cannot open it. Load the page again. When that does not help, run “pulsar page” on your computer once more in an hour.';
 let retry = null;
 
 // From the QR code: the characters on the computer open it.
-function scanned(sealed) { dropped(); Object.assign(app, {phase: 'code', sealed, said: ''}); draw('input[name=code]'); }
+function scanned(sealed) { if (sealed === '?') return refuse(NEWER); dropped(); Object.assign(app, {phase: 'code', sealed, said: ''}); draw('input[name=code]'); }
 // A sign-in that is new here: whose it is comes first, then a password. What this device had stays until the new password is set.
 async function arrive(fresh) {
   dropped();
@@ -274,6 +275,7 @@ const act = app.act = {
     text = text.trim();
     const sealed = /^https?:\/\/\S+#s=([\w-]{60,600})$/.exec(text);
     if (sealed) return scanned(sealed[1]);
+    if (/^https?:\/\/\S+#s\d+=/.test(text)) return refuse(NEWER);
     app.said = !text ? 'Paste the address first.' : /gh[a-z]_|github_pat_/.test(text) ? 'That is a token. Give it to “pulsar page” on your computer only, never to a web page.' : 'That is not a complete sign-in address.';
     draw('input[name=address]');
   },

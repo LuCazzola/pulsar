@@ -61,6 +61,8 @@ impl Code {
 /// The two halves of a sign-in. Whoever has both has the token and the secret, so this has no `Debug` either.
 pub struct Link {
     /// The page's address, with the sealed token and secret behind the `#`. A browser sends that part to nobody.
+    /// A new form of the seal needs a new name in place of `s`: `s2`, then `s3`. A page that does not know it says so.
+    /// With the old name it would refuse the right characters.
     pub address: String,
     /// The characters that open it.
     pub code: String,
