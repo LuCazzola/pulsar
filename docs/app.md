@@ -1,10 +1,14 @@
 # The local app
 
-`pulsar open` opens the app in the browser of this computer. After `pulsar install`, the app menu has its icon too. It starts on what needs you now, runs your squads, and has the screens [Repositories](#repositories), [Phones](#phones), [Board](#board), [Places](#places) and [Pulsar](#pulsar), and your [accounts](#accounts).
+`pulsar open` opens pulsar's window for this computer: repositories, phones, accounts, places, health and updates. After `pulsar install`, the app menu has its icon too. The window hides beside the clock. The program has the window inside, so an update brings both, and the way back returns both.
+
+The window needs the web view of your system, WebKitGTK 4.1. On Ubuntu and Debian it is the package `libwebkit2gtk-4.1-0`. Where it is missing, `pulsar open` says so and opens the app in your browser. `pulsar open --browser` always does. The rest of this page is about the app in the browser.
+
+The app starts on what needs you now, runs your squads, and has the screens [Repositories](#repositories), [Phones](#phones), [Board](#board), [Places](#places) and [Pulsar](#pulsar), and your [accounts](#accounts).
 
 The install ends with the next step: the app menu where this computer has a desktop and the icon, else `pulsar setup` in a terminal. Inside a git repository it adds no such line, because the installer goes on with the setup there.
 
-It runs in the background, and stops after 30 minutes without a request. A tab that you see on the start screen or on the squads asks by itself, so close the tabs or hide them. A second `pulsar open` opens one more tab, and the first tab goes on. With no screen, such as in a remote shell, the command says so and ends.
+It runs in the background, and stops after 30 minutes without a request. A tab that you see on the start screen or on the squads asks by itself, so close the tabs or hide them. A second `pulsar open --browser` opens one more tab, and the first tab goes on. With no screen, such as in a remote shell, the command says so and ends.
 
 ## Keyboard and screen reader
 

@@ -226,6 +226,7 @@ The client is a window of its own. It opens no port. It starts the installed pro
 | The typed nickname | A place that gives its jobs the network by one wrong press. The window asks for the same word as the terminal. |
 | No secret in an answer | A look at the window later. It gets no token, no secret of the page and no code of another computer. It makes the 12 characters itself, and they are gone after "Done". |
 | One page | A page that leads the window to another address. The window shows its own files only, and words from outside stay text. |
+| The window inside the program | Another window than that of your version. `pulsar open` writes its file again when one byte differs, and the seal of the release holds for both. |
 | A socket that only shows | Another program that writes to the client's socket. It can bring the window up, and nothing more. The socket lies in a folder that is yours alone, which no session and no setup sees. |
 
 What it does not cover:

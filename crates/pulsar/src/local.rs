@@ -18,7 +18,7 @@ use setup::doctor::{self, Act, Found, Line, Repair};
 
 use crate::on_github::{board_of, handover};
 use crate::repositories::Repositories;
-use crate::{phones, tell, terminal};
+use crate::{phones, tell, terminal, window};
 
 /// The words with which this program serves the app in the background.
 const SERVE: [&str; 2] = ["open", "--serve"];
@@ -31,11 +31,16 @@ const REPAIRS_HOLD: Duration = Duration::from_secs(10 * 60);
 /// How long the installed program gets to open the app after it took the place of this one.
 const OPEN: Duration = Duration::from_secs(30);
 
-pub fn open(computer: &Computer) -> Result<()> {
+/// `in_browser`: the person wants no window.
+pub fn open(computer: &Computer, in_browser: bool) -> Result<()> {
     let Some(browser) = terminal::browser() else {
         computer.tell("no screen here: run `pulsar open` at the computer where you sit, and the app opens in its browser");
         return Ok(());
     };
+    if !in_browser && window::open(computer)? {
+        computer.tell("the window of pulsar is open. It hides beside the clock");
+        return Ok(());
+    }
     let port = app::start(computer, &computer.running()?, &SERVE)?;
     let page = app::ticket(computer, port)?;
     // The browser gets the name of the file, never the code: each user can read a command line.
