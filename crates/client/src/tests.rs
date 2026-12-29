@@ -1,11 +1,15 @@
 use super::*;
+use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::thread;
 
-/// A program of the test in the place of `pulsar`.
+/// A program of the test in the place of `pulsar`. `tee` writes it: a child that another test starts at this moment would hold
+/// the file open for writing, and Linux starts no such file ("Text file busy").
 fn stands_in(folder: &Path, script: &str) -> std::path::PathBuf {
     let file = folder.join("pulsar");
-    fs::write(&file, format!("#!/bin/sh\n{script}")).expect("a program");
+    let mut tee = Command::new("tee").arg(&file).stdin(Stdio::piped()).stdout(Stdio::null()).spawn().expect("tee starts");
+    tee.stdin.take().expect("a pipe").write_all(format!("#!/bin/sh\n{script}").as_bytes()).expect("tee reads its input");
+    assert!(tee.wait().expect("tee ends").success(), "no program");
     fs::set_permissions(&file, fs::Permissions::from_mode(0o700)).expect("its mode");
     file
 }
