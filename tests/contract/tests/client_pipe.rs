@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use contract::page::{Phone, STATE_REPOSITORY};
 use contract::{World, program, world};
+use generate::{Seeded, hostile};
 use serde_json::{Value, json};
 
 struct Pipe {
@@ -220,6 +221,34 @@ fn a_question_that_the_window_does_not_have_changes_nothing() {
     let mut pipe = Pipe::open(&world);
     let shown = pipe.ask(&json!({"id": 3, "ask": "repositories"}));
     assert_eq!(shown["answer"]["repos"][0]["paused"], json!(false));
+    pipe.close();
+}
+
+/// Each line gets one answer, however it is broken, and the program goes on.
+#[test]
+fn a_broken_line_gets_an_answer_and_ends_nothing() {
+    const GOOD: [&str; 5] = [
+        r#"{"id":1,"ask":"repositories"}"#,
+        r#"{"id":1,"ask":{"pause":{"repo":"demo"}}}"#,
+        r#"{"id":1,"ask":{"resume":{"repo":"demo","reason":""}}}"#,
+        r#"{"id":1,"ask":{"account":{"repo":"demo","folder":"/tmp"}}}"#,
+        r#"{"id":1,"ask":{"what-follows":{"name":"my-phone"}}}"#,
+    ];
+    let world = linked();
+    let mut pipe = Pipe::open(&world);
+    for seed in 1..=600 {
+        let mut seeded = Seeded::new(seed);
+        let good = seeded.below(GOOD.len());
+        let mut line = hostile::broken(&mut seeded, GOOD[good].as_bytes());
+        line.truncate(15_000);
+        line.iter_mut().filter(|byte| **byte == b'\n').for_each(|byte| *byte = b' ');
+        line.push(b'\n');
+        pipe.ask.as_mut().expect("it is open").write_all(&line).unwrap_or_else(|_| panic!("seed {seed}: the program is gone"));
+        let answer = pipe.hear();
+        let is_whole = answer.get("id").is_some() && (answer.get("answer").is_some() || answer["fault"].is_string());
+        assert!(is_whole, "seed {seed}: {:?} got {answer}", String::from_utf8_lossy(&line));
+    }
+    assert!(pipe.ask(&json!({"id": 2, "ask": "version"}))["answer"]["version"].is_string());
     pipe.close();
 }
 

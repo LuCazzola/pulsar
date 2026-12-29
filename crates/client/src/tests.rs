@@ -38,6 +38,34 @@ fn what_is_no_json_never_reaches_the_page() {
     assert!(heard.recv_timeout(Duration::from_millis(200)).is_err());
 }
 
+/// Broken words of the page and broken answers of the program: only a whole JSON object on one line ever goes on.
+#[test]
+fn what_is_broken_on_either_side_goes_no_further() {
+    let is_object = |text: &str| !text.contains('\n') && serde_json::from_str::<serde_json::Value>(text).is_ok_and(|one| one.is_object());
+    let good = br#"{"id":1,"ask":{"pause":{"repo":"demo"}},"answer":["</script>",null]}"#;
+    let mut lines = Vec::new();
+    for seed in 1..=2_000 {
+        let broken = generate::hostile::broken(&mut generate::Seeded::new(seed), good);
+        if let Some(Said::Ask(line)) = from_page(&String::from_utf8_lossy(&broken)) {
+            assert!(is_object(&line) && line.len() < ASK_MOST, "seed {seed}: {line:?}");
+        }
+        lines.extend(broken);
+        lines.push(b'\n');
+    }
+    lines.extend(b"{\"last\":true}\n");
+    let folder = own_folder();
+    fs::write(folder.path().join("said"), &lines).expect("a file");
+    let (mut door, heard) = door(folder.path(), &format!("read -r line\ncat '{}'\nread -r line\n", folder.path().join("said").display()));
+    door.ask("{}");
+    loop {
+        let Ok(Heard::Answer(answer)) = heard.recv_timeout(Duration::from_secs(20)) else { panic!("the last answer never came") };
+        assert!(is_object(&answer), "{answer:?}");
+        if answer == "{\"last\":true}" {
+            return;
+        }
+    }
+}
+
 #[test]
 fn a_pulsar_that_ended_is_started_again_and_an_open_question_is_told() {
     let folder = own_folder();
