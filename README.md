@@ -187,6 +187,7 @@ before the first night, or a smaller model.
   limits of that are in the page below.
 
 [docs/safety.md](docs/safety.md) says what each one stops, and what it does not.
+Did you find a hole? [SECURITY.md](SECURITY.md) says how to report it in private.
 
 ## How to stop it
 
