@@ -222,6 +222,7 @@ The client is a window of its own. It opens no port. It starts the installed pro
 | The owner's command | An agent session that starts the program in this form. |
 | One strict list of questions | A question with another word, or with one key more. Each act is the function of the terminal's command, with its refusals. |
 | A repository and an account from a list | An act on a repository that is not linked, or with no name. An account that the window was not offered. A repair that no check found. |
+| No secret in an answer | A look at the window later. It gets no token, no secret of the page and no code of another computer. It makes the 12 characters itself, and they are gone after "Done". |
 | One page | A page that leads the window to another address. The window shows its own files only, and words from outside stay text. |
 | A socket that only shows | Another program that writes to the client's socket. It can bring the window up, and nothing more. The socket lies in a folder that is yours alone, which no session and no setup sees. |
 

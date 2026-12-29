@@ -1,9 +1,11 @@
 //! `pulsar open --pipe`, which the window of the Pulsar client starts: what it answers, and what it refuses.
+use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use contract::page::{Phone, STATE_REPOSITORY};
 use contract::{World, program, world};
 use serde_json::{Value, json};
 
@@ -57,14 +59,14 @@ fn the_window_pauses_a_repository_and_lets_it_go_on_as_the_commands_do() {
     let paused = |answer: &Value| answer["answer"]["repos"][0]["paused"].clone();
     let shown = pipe.ask(&json!({"id": 1, "ask": "repositories"}));
     assert_eq!((&shown["id"], &shown["answer"]["repos"][0]["repo"], paused(&shown)), (&json!(1), &json!("demo"), json!(false)));
-    let said = pipe.ask(&json!({"id": 2, "ask": "pause", "repo": "demo"}));
+    let said = pipe.ask(&json!({"id": 2, "ask": {"pause": {"repo": "demo"}}}));
     assert_eq!(said, json!({"id": 2, "answer": {"done": "demo: paused"}}));
     assert!(world.path("state/paused/demo").exists() || world.pulsar(&["status", "demo"]).out.contains("paused"));
     assert_eq!(paused(&pipe.ask(&json!({"id": 3, "ask": "repositories"}))), json!(true));
     // The reason that the window showed is an old one: the person decides on another.
-    let old = pipe.ask(&json!({"id": 4, "ask": "resume", "repo": "demo", "reason": "the budget is spent"}));
+    let old = pipe.ask(&json!({"id": 4, "ask": {"resume": {"repo": "demo", "reason": "the budget is spent"}}}));
     assert!(old["fault"].as_str().is_some_and(|why| why.contains("another one now")), "{old}");
-    let said = pipe.ask(&json!({"id": 5, "ask": "resume", "repo": "demo", "reason": ""}));
+    let said = pipe.ask(&json!({"id": 5, "ask": {"resume": {"repo": "demo", "reason": ""}}}));
     assert_eq!(said, json!({"id": 5, "answer": {"done": "demo: resumed"}}));
     assert_eq!(paused(&pipe.ask(&json!({"id": 6, "ask": "repositories"}))), json!(false));
     pipe.close();
@@ -83,14 +85,14 @@ fn the_window_moves_a_repository_to_an_account_that_it_was_offered_and_to_no_oth
     assert_eq!((&one["repo"], &one["logged_in"], &one["others"]), (&json!("demo"), &json!(true), &json!([two])), "{shown}");
     assert!(!shown.to_string().contains("PLANTED"), "a part of a login: {shown}");
     let elsewhere = world.path("home/elsewhere").display().to_string();
-    let no = pipe.ask(&json!({"id": 2, "ask": "account", "repo": "demo", "folder": elsewhere}));
+    let no = pipe.ask(&json!({"id": 2, "ask": {"account": {"repo": "demo", "folder": elsewhere}}}));
     assert!(no["fault"].as_str().is_some_and(|why| why.contains("not one that this screen offers")), "{no}");
-    for ask in [json!({"id": 3, "ask": "account", "repo": "", "folder": two}), json!({"id": 3, "ask": "wait", "repo": "../demo"})] {
+    for ask in [json!({"id": 3, "ask": {"account": {"repo": "", "folder": two}}}), json!({"id": 3, "ask": {"wait": {"repo": "../demo"}}})] {
         let no = pipe.ask(&ask);
         assert!(no["fault"].as_str().is_some_and(|why| why.contains("not linked")), "{no}");
     }
     assert!(!world.path("state/accounts/demo").exists());
-    let said = pipe.ask(&json!({"id": 4, "ask": "account", "repo": "demo", "folder": two}));
+    let said = pipe.ask(&json!({"id": 4, "ask": {"account": {"repo": "demo", "folder": two}}}));
     assert!(said["answer"]["done"].as_str().is_some_and(|words| words.contains("the next session")), "{said}");
     assert_eq!(pipe.ask(&json!({"id": 5, "ask": "accounts"}))["answer"]["repos"][0]["folder"], json!(two));
     pipe.close();
@@ -101,7 +103,7 @@ fn the_window_checks_the_health_and_repairs_only_what_the_check_found() {
     let world = linked();
     let mut pipe = Pipe::open(&world);
     assert_eq!(pipe.ask(&json!({"id": 1, "ask": "health"})), json!({"id": 1, "answer": null}));
-    let repair = json!({"id": 2, "ask": "repair", "repo": "acme/demo", "act": "labels"});
+    let repair = json!({"id": 2, "ask": {"repair": {"repo": "acme/demo", "act": "labels"}}});
     let labels = || world.github.requests().into_iter().filter(|call| call.method == "POST" && call.path.ends_with("/labels")).count();
     assert!(pipe.ask(&repair)["fault"].is_string(), "a repair before the check");
     assert_eq!(labels(), 0);
@@ -118,12 +120,63 @@ fn the_window_checks_the_health_and_repairs_only_what_the_check_found() {
     let items = found["answer"]["items"].as_array().expect("items");
     assert!(items.iter().any(|item| item["repo"] == "acme/demo" && item["repair"] == "labels"), "{found}");
     for (repo, act) in [("acme/other", "labels"), ("demo", "labels"), ("acme/demo", "all")] {
-        let no = pipe.ask(&json!({"id": 5, "ask": "repair", "repo": repo, "act": act}));
+        let no = pipe.ask(&json!({"id": 5, "ask": {"repair": {"repo": repo, "act": act}}}));
         assert!(no["fault"].is_string(), "{repo} {act}: {no}");
     }
     assert_eq!(labels(), 0);
     assert_eq!(pipe.ask(&repair)["answer"]["done"], json!("Repaired."));
     assert!(labels() > 0, "the repair made no label");
+    pipe.close();
+}
+
+/// From no page to the drawn code and a lock-out. What the person typed comes back in no answer.
+#[test]
+fn the_window_sets_the_page_up_adds_a_phone_and_locks_it_out() {
+    let mut world = linked();
+    world.hosts_state();
+    world.program("browse", &format!("printf '%s\\n' \"$1\" >> '{}'", world.path("browsed").display()));
+    world.set("DISPLAY", ":0");
+    world.set("BROWSER", "browse");
+    let token = format!("github_pat_{}", "d".repeat(40));
+    let mut pipe = Pipe::open(&world);
+    let on = |create: &str| json!({"id": 1, "ask": {"put-on": {"repo": "demo", "create": create, "code": ""}}});
+    assert_eq!(pipe.ask(&json!({"id": 1, "ask": "page"}))["answer"]["set_up"], json!(false));
+    for create in ["", "acme/else"] {
+        let asked = pipe.ask(&on(create));
+        assert_eq!(
+            (&asked["answer"]["needs"], &asked["answer"]["repository"]),
+            (&json!("repository"), &json!(STATE_REPOSITORY)),
+            "{asked}"
+        );
+    }
+    assert!(!world.path("config/page.json").exists(), "something was made with no yes");
+    world.github.hosted(|page| page.about = Some(json!({"id": 20, "full_name": STATE_REPOSITORY, "private": true})));
+    let done = pipe.ask(&on(STATE_REPOSITORY));
+    assert_eq!(done["answer"]["done"], json!("demo is on the page."), "{done}");
+
+    let form = pipe.ask(&json!({"id": 2, "ask": {"form": {"name": "my-phone"}}}));
+    let opened = fs::read_to_string(world.path("browsed")).unwrap_or_default();
+    assert!(opened.starts_with("https://github.com/") && form["answer"]["form"] == json!(opened.trim()), "{opened} {form}");
+    let no = pipe.ask(&json!({"id": 2, "ask": {"form": {"name": "My phone"}}}));
+    assert!(no["fault"].is_string(), "{no}");
+
+    world.github.hosted(|page| page.phones.push(Phone { token: token.clone(), also: vec![], more: vec![] }));
+    let add = |letters: &str| json!({"id": 3, "ask": {"add-phone": {"name": "my-phone", "token": token, "letters": letters}}});
+    assert!(pipe.ask(&add("short"))["fault"].is_string());
+    let drawn = pipe.ask(&add("23456789ABCD"));
+    assert!(drawn["answer"]["code"][0].is_string(), "no code is drawn: {drawn}");
+    let secret = fs::read_to_string(world.path("config/page.key")).expect("the secret");
+    let list = pipe.ask(&json!({"id": 4, "ask": "phones"}));
+    assert_eq!(list["answer"]["devices"][0]["name"], json!("my-phone"), "{list}");
+    let out = pipe.ask(&json!({"id": 5, "ask": {"lock-out": {"name": "other"}}}));
+    assert!(out["fault"].is_string(), "{out}");
+    let out = pipe.ask(&json!({"id": 5, "ask": {"lock-out": {"name": "my-phone"}}}));
+    assert_eq!(out["answer"]["token"], json!("pulsar-page-my-phone"), "{out}");
+    for answer in [&drawn, &list, &out] {
+        let text = answer.to_string();
+        assert!(!text.contains(&token) && !text.contains("23456789ABCD") && !text.contains(secret.trim()), "{text}");
+    }
+    assert_ne!(fs::read_to_string(world.path("config/page.key")).expect("a secret"), secret, "the old phone still opens the page");
     pipe.close();
 }
 
@@ -135,18 +188,21 @@ fn a_question_that_the_window_does_not_have_changes_nothing() {
         "",
         "pause demo",
         "[]",
-        r#"{"id":1,"ask":"remove","repo":"demo"}"#,
-        r#"{"id":1,"ask":"accept","repo":"demo"}"#,
-        r#"{"id":1,"ask":"pause","repo":"demo","all":true}"#,
-        r#"{"id":1,"ask":"pause","repo":["demo"]}"#,
-        r#"{"ask":"pause","repo":"demo"}"#,
-        r#"{"id":-1,"ask":"pause","repo":"demo"}"#,
+        r#"{"id":1,"ask":{"remove":{"repo":"demo"}}}"#,
+        r#"{"id":1,"ask":{"accept":{"repo":"demo"}}}"#,
+        r#"{"id":1,"ask":{"pause":{"repo":"demo","all":true}}}"#,
+        r#"{"id":1,"ask":{"pause":{"repo":"demo"}},"all":true}"#,
+        r#"{"id":1,"ask":{"pause":{"repo":"demo"},"resume":{"repo":"demo","reason":""}}}"#,
+        r#"{"id":1,"ask":{"pause":{"repo":["demo"]}}}"#,
+        r#"{"id":1,"ask":"pause"}"#,
+        r#"{"ask":{"pause":{"repo":"demo"}}}"#,
+        r#"{"id":-1,"ask":{"pause":{"repo":"demo"}}}"#,
     ] {
         pipe.write(line);
         assert_eq!(pipe.hear(), json!({"id": null, "fault": "this pulsar does not know that question"}), "{line}");
     }
     for repo in ["", "other", "../demo", "demo/../demo", "demo\u{0}"] {
-        let said = pipe.ask(&json!({"id": 1, "ask": "pause", "repo": repo}));
+        let said = pipe.ask(&json!({"id": 1, "ask": {"pause": {"repo": repo}}}));
         assert!(said["fault"].is_string() && said["answer"].is_null(), "{repo:?}: {said}");
     }
     let shown = pipe.ask(&json!({"id": 2, "ask": "repositories"}));
@@ -155,10 +211,10 @@ fn a_question_that_the_window_does_not_have_changes_nothing() {
 
     // A line without an end, and one that is too long, are no question.
     let mut pipe = Pipe::open(&world);
-    write!(pipe.ask.as_mut().expect("open"), r#"{{"id":1,"ask":"pause","repo":"demo"}}"#).expect("the program reads");
+    write!(pipe.ask.as_mut().expect("open"), r#"{{"id":1,"ask":{{"pause":{{"repo":"demo"}}}}}}"#).expect("the program reads");
     pipe.close();
     let mut pipe = Pipe::open(&world);
-    let long = format!(r#"{{"id":1,"ask":"pause","repo":"demo"{}}}"#, " ".repeat(20_000));
+    let long = format!(r#"{{"id":1,"ask":{{"pause":{{"repo":"demo"}}}}{}}}"#, " ".repeat(20_000));
     let _ = writeln!(pipe.ask.as_mut().expect("open"), "{long}");
     pipe.close();
     let mut pipe = Pipe::open(&world);

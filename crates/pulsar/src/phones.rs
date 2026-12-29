@@ -32,7 +32,7 @@ pub fn answer(computer: &Computer, asked: Phones<'_>) -> Result<Value> {
         Phones::TakeOff { repo } => take_off(&repo),
         Phones::List => list(computer),
         Phones::Computers => computers(computer),
-        Phones::Form { name } => the_form(computer, name),
+        Phones::Form { name, open } => the_form(computer, name, open),
         Phones::Add { name, token, letters } => add(computer, name, token, letters),
         Phones::WhatFollows { name } => {
             let others = others_than(&devices::list(computer)?, name)?;
@@ -95,12 +95,16 @@ fn setup(computer: &Computer) -> Result<Setup> {
     Setup::read(computer)?.ok_or_else(|| Fault::new("the control page is not set up here: set it up on this screen first"))
 }
 
-fn the_form(computer: &Computer, name: &str) -> Result<Value> {
+fn the_form(computer: &Computer, name: &str, open: bool) -> Result<Value> {
     let name = nickname(computer, name)?;
     let setup = setup(computer)?;
     need_secret(computer)?;
     let (login, repo) = setup.state_repo().split_once('/').unwrap_or(("", setup.state_repo()));
-    Ok(json!({"form": form(login, repo, name), "repository": repo}))
+    let form = form(login, repo, name);
+    if open {
+        open_here(&form);
+    }
+    Ok(json!({"form": form, "repository": repo}))
 }
 
 /// [`Secret::need`] names a terminal, and this screen takes the code itself.

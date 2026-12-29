@@ -43,8 +43,8 @@ pub enum Phones<'a> {
     List,
     /// The computers on the page. GitHub is asked for them.
     Computers,
-    /// GitHub's form for the token of a new device.
-    Form { name: &'a str },
+    /// GitHub's form for the token of a new device. `open`: the program opens it, for a window that opens no address.
+    Form { name: &'a str, open: bool },
     /// Sign a device in: the token that the person pasted, and the characters that the browser made.
     Add { name: &'a str, token: &'a str, letters: &'a str },
     /// What a lock-out of this device would end.

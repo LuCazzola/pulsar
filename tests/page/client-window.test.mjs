@@ -19,6 +19,8 @@ const ANSWERS = {
     {repo: LONG, folder: `/home/${LONG}`, logged_in: false, login_step: `Run in a terminal, and log in: CLAUDE_CONFIG_DIR=/home/${LONG} claude`, others: [], meaning: '',
       spending: {rows: []}, wait: null},
     {repo: 'harbour', fault: `${BAD} cannot be read`}]},
+  page: {set_up: true, secret: true, name: 'desk', repos: [{repo: 'tidepool', on: true}, {repo: LONG, on: false}]},
+  phones: {devices: [{name: 'my-phone', ends: '2027-03-01', standing: 'signed-in', last: BAD}, {name: LONG, ends: '2027-01-01', standing: 'again', last: 'not known'}], unnamed: {ends: '2027-01-01', standing: 'ended'}},
   health: {running: false, items: [{repo: 'sam/tidepool', name: 'GitHub login', found: 'good', words: '', repair: null},
     {repo: 'sam/tidepool', name: 'labels', found: 'wrong', words: `2 labels are missing: ${BAD}`, repair: 'labels'},
     {repo: `sam/${LONG}`, name: LONG, found: 'note', words: LONG, repair: null}]},
@@ -27,9 +29,9 @@ const ANSWERS = {
 const PROGRAM = `window.said = []; window.faults = {}; window.answers = ${JSON.stringify(ANSWERS).replaceAll('<', '\\u003c')};
 window.ipc = {postMessage(word) {
   if (word[0] !== '{') return void said.push(word);
-  const {id, ...asked} = JSON.parse(word);
-  if (!(asked.ask in answers)) said.push(asked);
-  setTimeout(() => heard(faults[asked.ask] ? {id, fault: faults[asked.ask]} : {id, answer: answers[asked.ask] ?? {done: 'ok'}}));
+  const {id, ask} = JSON.parse(word), name = typeof ask === 'string' ? ask : Object.keys(ask)[0];
+  if (typeof ask !== 'string' || !(ask in answers)) said.push(ask);
+  setTimeout(() => heard(faults[name] ? {id, fault: faults[name]} : {id, answer: answers[name] ?? {done: 'ok'}}));
 }};`;
 
 let browser, server, folder;
@@ -63,7 +65,7 @@ const press = async (page, key) => assert.ok(await page.js(`{const one = [...doc
 const picture = async (page, name) => {
   if (process.env.PICTURES) await writeFile(join(process.env.PICTURES, `${name}.png`), Buffer.from((await page.call('Page.captureScreenshot')).data, 'base64'));
 };
-const TO = {home: 'Repositories', accounts: 'A subscription pays', health: '1 wrong'};
+const TO = {home: 'Repositories', accounts: 'A subscription pays', health: '1 wrong', phones: 'Repositories on the page'};
 
 describe('the window of the client', () => {
   for (const [name, words] of Object.entries(TO)) {
@@ -80,10 +82,10 @@ describe('the window of the client', () => {
   it('asks to pause, and lets go on with the reason that it showed', () => opened(async page => {
     await press(page, 'turn tidepool');
     await page.wait('said.length');
-    assert.deepEqual(await said(page), [{ask: 'pause', repo: 'tidepool'}]);
+    assert.deepEqual(await said(page), [{pause: {repo: 'tidepool'}}]);
     await press(page, 'turn lighthouse');
     await page.wait('said.length');
-    assert.deepEqual(await said(page), [{ask: 'resume', repo: 'lighthouse', reason: ANSWERS.repositories.repos[1].reason}]);
+    assert.deepEqual(await said(page), [{resume: {repo: 'lighthouse', reason: ANSWERS.repositories.repos[1].reason}}]);
   }));
 
   it('moves a repository to an account, ends a wait, checks and repairs', () => opened(async page => {
@@ -91,20 +93,90 @@ describe('the window of the client', () => {
     await page.says('A subscription pays');
     await page.js(`{const pick = document.querySelector('select'); pick.value = '/home/sam/.claude-work'; pick.onchange();}`);
     await page.wait('said.length');
-    assert.deepEqual(await said(page), [{ask: 'account', repo: 'tidepool', folder: '/home/sam/.claude-work'}]);
+    assert.deepEqual(await said(page), [{account: {repo: 'tidepool', folder: '/home/sam/.claude-work'}}]);
     await press(page, 'wait tidepool');
     await page.wait('said.length');
-    assert.deepEqual(await said(page), [{ask: 'wait', repo: 'tidepool'}]);
+    assert.deepEqual(await said(page), [{wait: {repo: 'tidepool'}}]);
     await press(page, 'back');
     await page.says('This computer');
     await press(page, 'health');
     await page.says('1 wrong');
     await press(page, 'check');
     await page.wait('said.length');
-    assert.deepEqual(await said(page), [{ask: 'check'}]);
+    assert.deepEqual(await said(page), ['check']);
     await press(page, 'repair sam/tidepool labels');
     await page.wait('said.length');
-    assert.deepEqual(await said(page), [{ask: 'repair', repo: 'sam/tidepool', act: 'labels'}]);
+    assert.deepEqual(await said(page), [{repair: {repo: 'sam/tidepool', act: 'labels'}}]);
+  }));
+
+  it('locks a device out only after a yes, and names the token to delete', () => opened(async page => {
+    await page.js(`answers['what-follows'] = {others: ['tablet'], token: 'pulsar-page-my-phone'}; answers['lock-out'] = {token: 'pulsar-page-my-phone', tokens: 'https://github.com/x', notes: []}`);
+    await press(page, 'phones');
+    await page.says('my-phone');
+    await press(page, 'out my-phone');
+    await page.says('must scan a new code: tablet');
+    await picture(page, 'lock-out');
+    assert.equal(await page.js('document.activeElement.dataset.key'), 'back');
+    assert.deepEqual(await said(page), [{'what-follows': {name: 'my-phone'}}]);
+    await press(page, 'back');
+    await page.says('Repositories on the page');
+    assert.deepEqual(await said(page), []);
+    await press(page, 'out my-phone');
+    await page.says('must scan a new code: tablet');
+    await press(page, 'yes');
+    await page.says('is locked out');
+    assert.deepEqual(await said(page), [{'what-follows': {name: 'my-phone'}}, {'lock-out': {name: 'my-phone'}}]);
+  }));
+
+  it('puts a repository on the page: the new repository and the code are asked for', () => opened(async page => {
+    await page.js(`answers['put-on'] = {needs: 'repository', repository: 'sam/pulsar-state'}`);
+    await press(page, 'phones');
+    await page.says('Repositories on the page');
+    await press(page, `page ${LONG}`);
+    await page.says('sam/pulsar-state');
+    await page.js(`answers['put-on'] = {needs: 'code', why: 'That code is wrong.'}`);
+    await press(page, 'yes');
+    await page.says('That code is wrong.');
+    await page.js(`answers['put-on'] = {done: 'ok'}`);
+    await page.type('input', ' a-code ');
+    await press(page, 'yes');
+    await page.says('Repositories on the page');
+    const put = (create, code) => ({'put-on': {repo: LONG, create, code}});
+    assert.deepEqual(await said(page), [put('', ''), put('sam/pulsar-state', ''), put('sam/pulsar-state', 'a-code')]);
+    await press(page, 'page tidepool');
+    await page.says('off the page?');
+    await press(page, 'yes');
+    await page.wait('said.length');
+    assert.deepEqual(await said(page), [{'take-off': {repo: 'tidepool'}}]);
+  }));
+
+  it('draws the code of a phone with 12 characters made here, and keeps no token', () => opened(async page => {
+    const token = 'github_pat_' + 'd'.repeat(40);
+    await page.js(`answers.form = {form: 'https://github.com/x', repository: 'pulsar-state'}; faults['add-phone'] = 'GitHub does not know this token'; answers['add-phone'] = {code: Array(45).fill('10'.repeat(22) + '1'), ends: '2027-03-01'}`);
+    await press(page, 'phones');
+    await page.says('Repositories on the page');
+    await press(page, 'add');
+    await page.type('[data-key=name]', 'my-phone');
+    await press(page, 'form');
+    await page.says('choose only pulsar-state');
+    await page.type('[data-key=token]', token);
+    await picture(page, 'add');
+    await press(page, 'yes');
+    await page.says('GitHub does not know this token');
+    assert.equal(await page.js(`document.querySelector('[data-key=token]').value + document.querySelector('[data-key=name]').value`), 'my-phone');
+    await page.js(`faults = {}`);
+    await page.type('[data-key=token]', token);
+    await press(page, 'yes');
+    await page.says('Show them to nobody else');
+    await picture(page, 'code');
+    const asked = (await said(page)).filter(one => one['add-phone']).map(one => one['add-phone']), shown = await page.js(`document.querySelector('.letters').textContent`);
+    assert.match(shown, /^([2-9A-HJ-NP-Z]{4}-){2}[2-9A-HJ-NP-Z]{4}$/);
+    assert.deepEqual(asked[1], {name: 'my-phone', token, letters: shown.replaceAll('-', '')});
+    assert.notEqual(asked[0].letters, asked[1].letters);
+    assert.ok(await page.js(`!document.documentElement.outerHTML.includes('github_pat_') && !!document.querySelector('svg.code path')`));
+    await press(page, 'yes');
+    await page.says('Repositories on the page');
+    assert.ok(await page.js(`!document.querySelector('.letters')`));
   }));
 
   it('says a fault and stays, and says when pulsar is gone', () => opened(async page => {

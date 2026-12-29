@@ -10,63 +10,87 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::itself::{self, Screen};
-use crate::{Pulsar, Repos, accounts};
+use crate::{Phones, Pulsar, Repos, accounts};
 
 /// The longest line. A longer one ends the talk: nothing after it can be told from its rest.
 const LINE_MOST: u64 = 20_000;
 /// How many questions are worked on at once. One more is refused.
 const AT_ONCE: usize = 8;
 
-/// All that the client can ask for. A line with another word, or with one key more, is refused.
+/// One line of the client. Another key makes it no question.
 #[derive(Deserialize)]
-#[serde(tag = "ask", rename_all = "lowercase", deny_unknown_fields)]
+#[serde(deny_unknown_fields)]
+struct Line {
+    id: u32,
+    ask: Ask,
+}
+
+/// All that the client can ask for. A line with another word, or with one key more, is refused. It has no `Debug`: one of them
+/// holds a token.
+#[derive(Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
 enum Ask {
     /// The version of this program.
-    Version {
-        id: u32,
-    },
+    Version,
     /// Each linked repository.
-    Repositories {
-        id: u32,
-    },
+    Repositories,
     Pause {
-        id: u32,
         repo: String,
     },
     /// `reason`: pulsar's own reason that the window showed, "" for a person's pause.
     Resume {
-        id: u32,
         repo: String,
         reason: String,
     },
     /// The account of each linked repository, what was spent, and how long it waits.
-    Accounts {
-        id: u32,
-    },
+    Accounts,
     /// Let the sessions of `repo` use another account, one that the window was offered.
     Account {
-        id: u32,
         repo: String,
         folder: String,
     },
     /// End the wait of the account of `repo` for its usage limit.
     Wait {
-        id: u32,
         repo: String,
     },
     /// Start the health check of each linked repository.
-    Check {
-        id: u32,
-    },
+    Check,
     /// What the health check found so far.
-    Health {
-        id: u32,
-    },
+    Health,
     /// Do one repair that the health check offered. `repo` is its full name, as the check says it.
     Repair {
-        id: u32,
         repo: String,
         act: String,
+    },
+    /// The devices that signed in from here.
+    Phones,
+    /// Which linked repositories are on the page.
+    Page,
+    /// Open GitHub's form for the token of a new device in the browser.
+    Form {
+        name: String,
+    },
+    /// Sign a device in. The answer is the drawn code, and never the token or the letters.
+    AddPhone {
+        name: String,
+        token: String,
+        letters: String,
+    },
+    /// What a lock-out of this device would end.
+    WhatFollows {
+        name: String,
+    },
+    LockOut {
+        name: String,
+    },
+    /// `create` and `code`: what the person said to an earlier answer, "" before.
+    PutOn {
+        repo: String,
+        create: String,
+        code: String,
+    },
+    TakeOff {
+        repo: String,
     },
 }
 
@@ -79,32 +103,34 @@ struct Reach<'a> {
 }
 
 impl Ask {
-    fn id(&self) -> u32 {
-        match self {
-            Ask::Version { id } | Ask::Repositories { id } | Ask::Accounts { id } | Ask::Check { id } | Ask::Health { id } => *id,
-            Ask::Pause { id, .. } | Ask::Resume { id, .. } | Ask::Account { id, .. } | Ask::Wait { id, .. } | Ask::Repair { id, .. } => *id,
-        }
-    }
-
     fn done(self, reach: &Reach<'_>) -> Result<Value> {
         let Reach { computer, pulsar, version, own } = reach;
         let of_account = |act| accounts::act_on(computer, act).map(|said| json!({"done": said}));
         match self {
-            Ask::Version { .. } => Ok(json!({"version": version})),
-            Ask::Repositories { .. } => pulsar.repos(Repos::List),
-            Ask::Pause { repo, .. } => pulsar.repos(Repos::Pause { repo }),
-            Ask::Resume { repo, reason, .. } => pulsar.repos(Repos::Resume { repo, reason }),
-            Ask::Accounts { .. } => Ok(accounts::view(computer)),
-            Ask::Account { repo, folder, .. } => of_account(accounts::Act::Account { repo, folder }),
-            Ask::Wait { repo, .. } => of_account(accounts::Act::Wait { repo }),
+            Ask::Version => Ok(json!({"version": version})),
+            Ask::Repositories => pulsar.repos(Repos::List),
+            Ask::Pause { repo } => pulsar.repos(Repos::Pause { repo }),
+            Ask::Resume { repo, reason } => pulsar.repos(Repos::Resume { repo, reason }),
+            Ask::Accounts => Ok(accounts::view(computer)),
+            Ask::Account { repo, folder } => of_account(accounts::Act::Account { repo, folder }),
+            Ask::Wait { repo } => of_account(accounts::Act::Wait { repo }),
             // The loop started it already.
-            Ask::Check { .. } | Ask::Health { .. } => Ok(own.checked()),
-            Ask::Repair { repo, act, .. } => {
+            Ask::Check | Ask::Health => Ok(own.checked()),
+            Ask::Repair { repo, act } => {
                 let Some((_, short)) = pulsar.repositories().into_iter().find(|(full, _)| *full == repo) else {
                     return fail("this repository is not linked on this computer");
                 };
                 pulsar.repair(&short, &act).map_or_else(fail, |()| Ok(json!({"done": "Repaired."})))
             }
+            Ask::Phones => pulsar.phones(Phones::List),
+            Ask::Page => pulsar.phones(Phones::Page),
+            Ask::Form { name } => pulsar.phones(Phones::Form { name: &name, open: true }),
+            Ask::AddPhone { name, token, letters } => pulsar.phones(Phones::Add { name: &name, token: &token, letters: &letters }),
+            Ask::WhatFollows { name } => pulsar.phones(Phones::WhatFollows { name: &name }),
+            Ask::LockOut { name } => pulsar.phones(Phones::LockOut { name: &name }),
+            // The computer keeps the name that it has, or gets a free one.
+            Ask::PutOn { repo, create, code } => pulsar.phones(Phones::PutOn { repo, name: String::new(), create, code }),
+            Ask::TakeOff { repo } => pulsar.phones(Phones::TakeOff { repo }),
         }
     }
 }
@@ -125,18 +151,17 @@ pub fn pipe(computer: &Computer, pulsar: &dyn Pulsar, version: &str, input: impl
                 Ok(1..) if line.ends_with(b"\n") => {}
                 _ => return, // the end, half a line, or one that is too long
             }
-            let Ok(ask) = serde_json::from_slice::<Ask>(&line) else {
+            let Ok(Line { id, ask }) = serde_json::from_slice(&line) else {
                 say(json!({"id": null, "fault": "this pulsar does not know that question"}));
                 continue;
             };
-            let id = ask.id();
             if working.fetch_add(1, Ordering::SeqCst) >= AT_ONCE {
                 working.fetch_sub(1, Ordering::SeqCst);
                 say(json!({"id": id, "fault": "too much at once: try again"}));
                 continue;
             }
             // Only this loop starts a check, so no two run at once.
-            if matches!(ask, Ask::Check { .. }) {
+            if matches!(ask, Ask::Check) {
                 let began = reach.own.act(scope, pulsar, itself::Act::Health {});
                 if began["ok"] != true {
                     say(json!({"id": id, "fault": began["lines"][0]}));
