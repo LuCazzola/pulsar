@@ -98,7 +98,7 @@ for 8 hours without pause. One more squad beside it, with tasks and priorities o
 - **No server.** Your browser and your computer speak with GitHub only. Nobody collects your data.
 - **A small key.** You make the token yourself on GitHub. It opens `pulsar-state` and not your code, and it
   ends after 90 days.
-- **A code to bring it to your phone.** The QR code holds the token encrypted. It opens only with the 8
+- **A code to bring it to your phone.** The QR code holds the token encrypted. It opens only with the 12
   characters on your computer's screen.
 - **A password to keep it there.** The phone stores the token encrypted (AES-256), and the password is stored
   nowhere. Ten wrong tries delete the token from the phone.

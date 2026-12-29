@@ -2,6 +2,11 @@
 
 What changed in each release, newest first. `/pulsar:init` reads this file when it updates a repository where pulsar is already installed.
 
+## 0.4.2
+
+- The code that signs a phone in fits the window of the terminal: larger where there is room, with the words beside it where the window is low. When you change the window or its letters, it is drawn again at once. Before, it could say that a window was too small which was not.
+- `pulsar update --back` in a terminal returns to 0.4.1.
+
 ## 0.4.1
 
 **New**

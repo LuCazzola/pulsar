@@ -4,12 +4,12 @@ use base::text::slug;
 use base::{Computer, Result};
 use github::gh::quoted;
 use jiff::Zoned;
-use page::qr;
+use page::qr::{self, Fit};
 use page::seal::Link;
 use page::secret::Secret;
 use page::token::{DAYS, GitHub, TOKENS, Token, Unfit};
 
-use crate::terminal::{Screen, ask, line, open_here, says_yes};
+use crate::terminal::{Screen, ask, line, line_unless, open_here, says_yes};
 
 const TRIES: usize = 5;
 
@@ -111,42 +111,62 @@ fn form(login: &str, name: &str, device: &str) -> String {
     format!("{TOKENS}/new?{}", fields.join("&"))
 }
 
-/// The code on the second screen, until the person is in.
+/// The code on the second screen, until the person is in. It is as large as the window lets it be, also when that changes.
 fn show(link: &Link) -> Result<()> {
+    /// The lines of the words and the question below the code, and the columns of the words beside it.
+    const BELOW: usize = 5;
+    const BESIDE: usize = 41;
     let code = qr::encode(link.address.as_bytes())?;
-    let drawn = qr::lines(&code);
     let typed: Vec<&str> = link.code.as_bytes().chunks(4).filter_map(|part| std::str::from_utf8(part).ok()).collect();
+    let (count, typed) = (link.code.len(), typed.join("-"));
     let said = format!(
-        "Then type these {} characters there: {}\nKeep them on this screen until you are in. Nobody else may see them.\n",
-        link.code.len(),
-        typed.join("-")
+        "Then type these {count} characters there: {typed}\nKeep them on this screen until you are in. Nobody else may see them.\n"
     );
-    let (wide, high) = (code.len() + 8, drawn.len() + 5);
+    let aside = [
+        "Scan it with your phone's camera.",
+        &format!("Then type these {count} characters there:"),
+        "",
+        &format!("  {typed}"),
+        "",
+        "Keep them on this screen until you are",
+        "in. Nobody else may see them.",
+    ];
     let screen = Screen::open();
     let mut as_address = false;
     loop {
-        let (columns, lines) = screen.size();
-        let fits = columns >= wide && lines >= high;
+        let size = screen.size();
+        let fit = Fit::largest(&code, size, BELOW, BESIDE);
         let question = if as_address {
             screen.show(&format!(
                 "The page opens in your browser. If it does not, open this address there. Send it to nobody.\n\n{}\n\n{said}",
                 link.address
             ));
             "Enter: done. "
-        } else if fits {
-            screen.show(&format!("{}\nScan it with your phone's camera. {said}", drawn.join("\n")));
+        } else if let Some(fit) = fit {
+            let mut drawn = qr::lines(&code, fit);
+            if fit.is_beside {
+                drawn.iter_mut().skip(2).zip(aside).for_each(|(line, words)| *line += &format!("  {words}"));
+                screen.show(&format!("{}\n", drawn.join("\n")));
+            } else {
+                screen.show(&format!("{}\nScan it with your phone's camera. {said}", drawn.join("\n")));
+            }
             "Enter: done. No phone? Type here: the page opens on this computer. "
         } else {
-            screen.show(&format!("This window is too small for the code. Make it {wide} columns wide and {high} lines high.\n"));
-            "Then press Enter: "
+            let (columns, lines) = size;
+            screen.show(&format!(
+                "The code needs a larger window than {columns} columns and {lines} lines. Make the window larger, or its letters smaller \
+                 (Ctrl and -). The code comes by itself.\n"
+            ));
+            "No phone? Type here: the page opens on this computer. "
         };
-        match line(question, true)?.to_lowercase().as_str() {
+        let Some(answer) = line_unless(question, || screen.size() != size)? else { continue };
+        match answer.to_lowercase().as_str() {
             "here" => {
                 as_address = true;
                 open_here(&link.address);
             }
             "link" => as_address = true, // it is only shown, for another computer
-            _ if as_address || fits => return Ok(()),
+            _ if as_address || fit.is_some() => return Ok(()),
             _ => {}
         }
     }

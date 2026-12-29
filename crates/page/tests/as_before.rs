@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use base::Table;
 use page::chart::Chart;
 use page::item::{Item, What};
+use page::qr::Fit;
 use page::store::Store;
 use page::{qr, site};
 use serde_json::{Value, json};
@@ -133,7 +134,8 @@ fn the_numbers_of_an_agent_become_the_same_chart() {
 fn a_terminal_shows_the_same_code() {
     let code = qr::encode(b"Acme").expect("it fits");
     let fixed: Value = serde_json::from_str(include_str!("fixed/code.json")).expect("JSON");
-    assert_eq!(json!(qr::lines(&code)), fixed);
+    let small = Fit::largest(&code, (code.len() + 8, usize::MAX), 0, 0).expect("it fits");
+    assert_eq!(json!(qr::lines(&code, small)), fixed);
 }
 
 /// A page of a person's own counts as old when its stamp differs, so the same files keep the same one. The files are invented:
