@@ -3,14 +3,14 @@
 use std::io::{BufRead, Read, Write};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
-use std::thread;
+use std::thread::{self, Scope};
 
 use base::{Computer, Result, fail};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::itself::{self, Screen};
-use crate::{Phones, Pulsar, Repos, accounts};
+use crate::{Phones, Pulsar, Repos, accounts, places};
 
 /// The longest line. A longer one ends the talk: nothing after it can be told from its rest.
 const LINE_MOST: u64 = 20_000;
@@ -92,6 +92,10 @@ enum Ask {
     TakeOff {
         repo: String,
     },
+    /// The places for jobs, and the lines of the test that runs or ran last.
+    Places,
+    /// One act on a place. A test starts, and `Places` says what it found so far.
+    Place(places::Act),
 }
 
 /// What the questions reach.
@@ -100,11 +104,12 @@ struct Reach<'a> {
     pulsar: &'a dyn Pulsar,
     version: &'a str,
     own: Screen,
+    places: places::Acts,
 }
 
 impl Ask {
-    fn done(self, reach: &Reach<'_>) -> Result<Value> {
-        let Reach { computer, pulsar, version, own } = reach;
+    fn done<'s>(self, scope: &'s Scope<'s, '_>, reach: &'s Reach<'_>) -> Result<Value> {
+        let Reach { computer, pulsar, version, own, places } = reach;
         let of_account = |act| accounts::act_on(computer, act).map(|said| json!({"done": said}));
         match self {
             Ask::Version => Ok(json!({"version": version})),
@@ -131,6 +136,12 @@ impl Ask {
             // The computer keeps the name that it has, or gets a free one.
             Ask::PutOn { repo, create, code } => pulsar.phones(Phones::PutOn { repo, name: String::new(), create, code }),
             Ask::TakeOff { repo } => pulsar.phones(Phones::TakeOff { repo }),
+            Ask::Places => Ok(places.view(computer)),
+            Ask::Place(act) => {
+                let began = places.begin(scope, computer, act);
+                let lines: Vec<&str> = began["lines"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+                if began["ok"] == true { Ok(json!({"done": lines.join("\n")})) } else { fail(lines.join("\n")) }
+            }
         }
     }
 }
@@ -138,7 +149,7 @@ impl Ask {
 /// Answer each line of `input` on `output`, until the client closes its end. A slow answer keeps no other one waiting.
 pub fn pipe(computer: &Computer, pulsar: &dyn Pulsar, version: &str, input: impl BufRead, output: impl Write + Send) {
     let (mut input, output, working) = (input, Mutex::new(output), AtomicUsize::new(0));
-    let reach = Reach { computer, pulsar, version, own: Screen::default() };
+    let reach = Reach { computer, pulsar, version, own: Screen::default(), places: places::Acts::default() };
     let say = |answer: Value| {
         let mut output = output.lock().unwrap_or_else(PoisonError::into_inner);
         // A client that is gone reads nothing, and the loop below ends by itself.
@@ -171,7 +182,7 @@ pub fn pipe(computer: &Computer, pulsar: &dyn Pulsar, version: &str, input: impl
             }
             let (say, working, reach) = (&say, &working, &reach);
             scope.spawn(move || {
-                say(match ask.done(reach) {
+                say(match ask.done(scope, reach) {
                     Ok(answer) => json!({"id": id, "answer": answer}),
                     Err(fault) => json!({"id": id, "fault": fault.to_string()}),
                 });
