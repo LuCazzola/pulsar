@@ -1,6 +1,8 @@
 //! `pulsar open --pipe`, which the window of the Pulsar client starts: what it answers, and what it refuses.
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Stdio};
+use std::thread::sleep;
+use std::time::{Duration, Instant};
 
 use contract::{World, program, world};
 use serde_json::{Value, json};
@@ -65,6 +67,63 @@ fn the_window_pauses_a_repository_and_lets_it_go_on_as_the_commands_do() {
     let said = pipe.ask(&json!({"id": 5, "ask": "resume", "repo": "demo", "reason": ""}));
     assert_eq!(said, json!({"id": 5, "answer": {"done": "demo: resumed"}}));
     assert_eq!(paused(&pipe.ask(&json!({"id": 6, "ask": "repositories"}))), json!(false));
+    pipe.close();
+}
+
+#[test]
+fn the_window_moves_a_repository_to_an_account_that_it_was_offered_and_to_no_other() {
+    let world = linked();
+    for folder in ["home/.claude", "home/.claude-two", "home/elsewhere"] {
+        let token = json!({"claudeAiOauth": {"accessToken": "sk-ant-oat01-PLANTED0123456789"}});
+        world.write(&format!("{folder}/.credentials.json"), &token.to_string());
+    }
+    let mut pipe = Pipe::open(&world);
+    let shown = pipe.ask(&json!({"id": 1, "ask": "accounts"}));
+    let (one, two) = (&shown["answer"]["repos"][0], world.path("home/.claude-two").display().to_string());
+    assert_eq!((&one["repo"], &one["logged_in"], &one["others"]), (&json!("demo"), &json!(true), &json!([two])), "{shown}");
+    assert!(!shown.to_string().contains("PLANTED"), "a part of a login: {shown}");
+    let elsewhere = world.path("home/elsewhere").display().to_string();
+    let no = pipe.ask(&json!({"id": 2, "ask": "account", "repo": "demo", "folder": elsewhere}));
+    assert!(no["fault"].as_str().is_some_and(|why| why.contains("not one that this screen offers")), "{no}");
+    for ask in [json!({"id": 3, "ask": "account", "repo": "", "folder": two}), json!({"id": 3, "ask": "wait", "repo": "../demo"})] {
+        let no = pipe.ask(&ask);
+        assert!(no["fault"].as_str().is_some_and(|why| why.contains("not linked")), "{no}");
+    }
+    assert!(!world.path("state/accounts/demo").exists());
+    let said = pipe.ask(&json!({"id": 4, "ask": "account", "repo": "demo", "folder": two}));
+    assert!(said["answer"]["done"].as_str().is_some_and(|words| words.contains("the next session")), "{said}");
+    assert_eq!(pipe.ask(&json!({"id": 5, "ask": "accounts"}))["answer"]["repos"][0]["folder"], json!(two));
+    pipe.close();
+}
+
+#[test]
+fn the_window_checks_the_health_and_repairs_only_what_the_check_found() {
+    let world = linked();
+    let mut pipe = Pipe::open(&world);
+    assert_eq!(pipe.ask(&json!({"id": 1, "ask": "health"})), json!({"id": 1, "answer": null}));
+    let repair = json!({"id": 2, "ask": "repair", "repo": "acme/demo", "act": "labels"});
+    let labels = || world.github.requests().into_iter().filter(|call| call.method == "POST" && call.path.ends_with("/labels")).count();
+    assert!(pipe.ask(&repair)["fault"].is_string(), "a repair before the check");
+    assert_eq!(labels(), 0);
+    assert!(pipe.ask(&json!({"id": 3, "ask": "check"}))["answer"]["items"].is_array());
+    let end = Instant::now() + Duration::from_secs(60);
+    let found = loop {
+        let shown = pipe.ask(&json!({"id": 4, "ask": "health"}));
+        if shown["answer"]["running"] == json!(false) {
+            break shown;
+        }
+        assert!(Instant::now() < end, "the check does not end: {shown}");
+        sleep(Duration::from_millis(50));
+    };
+    let items = found["answer"]["items"].as_array().expect("items");
+    assert!(items.iter().any(|item| item["repo"] == "acme/demo" && item["repair"] == "labels"), "{found}");
+    for (repo, act) in [("acme/other", "labels"), ("demo", "labels"), ("acme/demo", "all")] {
+        let no = pipe.ask(&json!({"id": 5, "ask": "repair", "repo": repo, "act": act}));
+        assert!(no["fault"].is_string(), "{repo} {act}: {no}");
+    }
+    assert_eq!(labels(), 0);
+    assert_eq!(pipe.ask(&repair)["answer"]["done"], json!("Repaired."));
+    assert!(labels() > 0, "the repair made no label");
     pipe.close();
 }
 

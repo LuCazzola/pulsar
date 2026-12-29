@@ -26,7 +26,7 @@ pub(crate) fn done(computer: &Computer, act: Act) -> Value {
     }
 }
 
-fn act_on(computer: &Computer, act: Act) -> Result<String> {
+pub(crate) fn act_on(computer: &Computer, act: Act) -> Result<String> {
     let (Act::Account { repo, .. } | Act::Wait { repo }) = &act;
     if !account::linked(computer).contains(repo) {
         return fail("this repository is not linked on this computer");

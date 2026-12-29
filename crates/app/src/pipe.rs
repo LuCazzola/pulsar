@@ -5,11 +5,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::thread;
 
-use base::Result;
+use base::{Computer, Result, fail};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::{Pulsar, Repos};
+use crate::itself::{self, Screen};
+use crate::{Pulsar, Repos, accounts};
 
 /// The longest line. A longer one ends the talk: nothing after it can be told from its rest.
 const LINE_MOST: u64 = 20_000;
@@ -38,28 +39,80 @@ enum Ask {
         repo: String,
         reason: String,
     },
+    /// The account of each linked repository, what was spent, and how long it waits.
+    Accounts {
+        id: u32,
+    },
+    /// Let the sessions of `repo` use another account, one that the window was offered.
+    Account {
+        id: u32,
+        repo: String,
+        folder: String,
+    },
+    /// End the wait of the account of `repo` for its usage limit.
+    Wait {
+        id: u32,
+        repo: String,
+    },
+    /// Start the health check of each linked repository.
+    Check {
+        id: u32,
+    },
+    /// What the health check found so far.
+    Health {
+        id: u32,
+    },
+    /// Do one repair that the health check offered. `repo` is its full name, as the check says it.
+    Repair {
+        id: u32,
+        repo: String,
+        act: String,
+    },
+}
+
+/// What the questions reach.
+struct Reach<'a> {
+    computer: &'a Computer,
+    pulsar: &'a dyn Pulsar,
+    version: &'a str,
+    own: Screen,
 }
 
 impl Ask {
     fn id(&self) -> u32 {
         match self {
-            Ask::Version { id } | Ask::Repositories { id } | Ask::Pause { id, .. } | Ask::Resume { id, .. } => *id,
+            Ask::Version { id } | Ask::Repositories { id } | Ask::Accounts { id } | Ask::Check { id } | Ask::Health { id } => *id,
+            Ask::Pause { id, .. } | Ask::Resume { id, .. } | Ask::Account { id, .. } | Ask::Wait { id, .. } | Ask::Repair { id, .. } => *id,
         }
     }
 
-    fn done(self, pulsar: &dyn Pulsar, version: &str) -> Result<Value> {
-        pulsar.repos(match self {
-            Ask::Version { .. } => return Ok(json!({"version": version})),
-            Ask::Repositories { .. } => Repos::List,
-            Ask::Pause { repo, .. } => Repos::Pause { repo },
-            Ask::Resume { repo, reason, .. } => Repos::Resume { repo, reason },
-        })
+    fn done(self, reach: &Reach<'_>) -> Result<Value> {
+        let Reach { computer, pulsar, version, own } = reach;
+        let of_account = |act| accounts::act_on(computer, act).map(|said| json!({"done": said}));
+        match self {
+            Ask::Version { .. } => Ok(json!({"version": version})),
+            Ask::Repositories { .. } => pulsar.repos(Repos::List),
+            Ask::Pause { repo, .. } => pulsar.repos(Repos::Pause { repo }),
+            Ask::Resume { repo, reason, .. } => pulsar.repos(Repos::Resume { repo, reason }),
+            Ask::Accounts { .. } => Ok(accounts::view(computer)),
+            Ask::Account { repo, folder, .. } => of_account(accounts::Act::Account { repo, folder }),
+            Ask::Wait { repo, .. } => of_account(accounts::Act::Wait { repo }),
+            // The loop started it already.
+            Ask::Check { .. } | Ask::Health { .. } => Ok(own.checked()),
+            Ask::Repair { repo, act, .. } => {
+                let Some((_, short)) = pulsar.repositories().into_iter().find(|(full, _)| *full == repo) else {
+                    return fail("this repository is not linked on this computer");
+                };
+                pulsar.repair(&short, &act).map_or_else(fail, |()| Ok(json!({"done": "Repaired."})))
+            }
+        }
     }
 }
 
 /// Answer each line of `input` on `output`, until the client closes its end. A slow answer keeps no other one waiting.
-pub fn pipe(pulsar: &dyn Pulsar, version: &str, input: impl BufRead, output: impl Write + Send) {
+pub fn pipe(computer: &Computer, pulsar: &dyn Pulsar, version: &str, input: impl BufRead, output: impl Write + Send) {
     let (mut input, output, working) = (input, Mutex::new(output), AtomicUsize::new(0));
+    let reach = Reach { computer, pulsar, version, own: Screen::default() };
     let say = |answer: Value| {
         let mut output = output.lock().unwrap_or_else(PoisonError::into_inner);
         // A client that is gone reads nothing, and the loop below ends by itself.
@@ -82,9 +135,18 @@ pub fn pipe(pulsar: &dyn Pulsar, version: &str, input: impl BufRead, output: imp
                 say(json!({"id": id, "fault": "too much at once: try again"}));
                 continue;
             }
-            let (say, working) = (&say, &working);
+            // Only this loop starts a check, so no two run at once.
+            if matches!(ask, Ask::Check { .. }) {
+                let began = reach.own.act(scope, pulsar, itself::Act::Health {});
+                if began["ok"] != true {
+                    say(json!({"id": id, "fault": began["lines"][0]}));
+                    working.fetch_sub(1, Ordering::SeqCst);
+                    continue;
+                }
+            }
+            let (say, working, reach) = (&say, &working, &reach);
             scope.spawn(move || {
-                say(match ask.done(pulsar, version) {
+                say(match ask.done(reach) {
                     Ok(answer) => json!({"id": id, "answer": answer}),
                     Err(fault) => json!({"id": id, "fault": fault.to_string()}),
                 });

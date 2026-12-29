@@ -55,7 +55,7 @@ pub fn serve(computer: &Computer) -> Result<()> {
 
 /// The process behind the window of the Pulsar client: it answers on its own input and output.
 pub fn pipe(computer: &Computer) -> Result<()> {
-    app::pipe(&Here::new(computer)?, env!("CARGO_PKG_VERSION"), std::io::stdin().lock(), std::io::stdout());
+    app::pipe(computer, &Here::new(computer)?, env!("CARGO_PKG_VERSION"), std::io::stdin().lock(), std::io::stdout());
     Ok(())
 }
 

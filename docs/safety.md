@@ -212,6 +212,24 @@ What it does not cover:
 - **A box that sends requests without end** can slow your tab. It cannot get a session.
 - **A project whose `[sandbox] deny_read` leaves your home folder open.** Its sessions can read the file with the code while it is there, for 60 seconds at most. The app's own folder stays hidden. A code gets a session only for one who reaches the port.
 
+## The Pulsar client
+
+The client is a window of its own. It opens no port. It starts the installed program as its child, and both speak through the pipes between them.
+
+| Lock | It stops |
+|---|---|
+| Pipes in place of a port | Another user, a page in your browser, a session, and a box that shares the network. None of them holds the pipes. |
+| The owner's command | An agent session that starts the program in this form. |
+| One strict list of questions | A question with another word, or with one key more. Each act is the function of the terminal's command, with its refusals. |
+| A repository and an account from a list | An act on a repository that is not linked, or with no name. An account that the window was not offered. A repair that no check found. |
+| One page | A page that leads the window to another address. The window shows its own files only, and words from outside stay text. |
+| A socket that only shows | Another program that writes to the client's socket. It can bring the window up, and nothing more. The socket lies in a folder that is yours alone, which no session and no setup sees. |
+
+What it does not cover:
+
+- **A program that runs as you**, outside every box, can start that child itself, as it can run each command.
+- **An X11 screen.** Each program that reaches the screen can press the buttons of each window, also of your terminal. The setup of a repository can reach it when your screen has a socket without a file. A session cannot.
+
 ## What this does not cover
 
 - **Folders outside your home folder**, such as `/mnt` and `/var/log`, are readable when your user can read them. Add them to `[sandbox] deny_read`.
