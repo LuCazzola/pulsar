@@ -1182,12 +1182,13 @@ fn a_waiting_copy_starts_no_session_for_what_is_not_its_own() {
     assert_eq!(of_the_copy(world), 0, "a stranger woke it");
 
     // A pull request from a fork, and one that another computer has.
+    // Its lock is there some looks before it: one look reads the locks first and the pull requests after.
+    world.lock_elsewhere("pull-10");
     world.github.answer("GET /repos/acme/demo/issues", 200, json!(held()));
     let mut fork = stage.work(9);
     fork.from = 11;
     stage.pulls(&[&fork]);
     looks(world, 2);
-    world.lock_elsewhere("pull-10");
     let mut taken = stage.work(10);
     taken.check = "pending";
     stage.pulls(&[&taken]);
