@@ -11,8 +11,34 @@ concurrency:
   group: tests-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  # The pull request of a seal changes three files, and the files of its release were tested in full before. It gets a check
+  # of these three alone. After its merge, the full suite runs on `main` as for each other one.
+  what:
+    runs-on: ubuntu-24.04
+    outputs:
+      seal: ${{ steps.what.outputs.seal }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2  # a pull request is checked out as its merge: the first parent is the base
+      - id: what
+        env:
+          SEAL: ${{ github.event_name == 'pull_request' && github.base_ref == 'main' && startsWith(github.head_ref, 'release/v') }}
+        run: |
+          if [ "$SEAL" = true ] && ! git diff --quiet HEAD^1 HEAD &&
+              git diff --quiet HEAD^1 HEAD -- . ':!.claude-plugin/release' ':!.claude-plugin/release.sig' ':!install.sh'; then
+              echo seal=true >>"$GITHUB_OUTPUT"
+          fi
+      - name: The seal, the digests and the public installer
+        if: steps.what.outputs.seal == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh scripts/check-seal.sh
   # On both processors that pulsar supports.
   rust:
+    needs: what
+    if: needs.what.outputs.seal != 'true'
     runs-on: ${{ matrix.machine }}
     timeout-minutes: 30
     strategy:
