@@ -135,6 +135,7 @@ fn main() -> Fallible<()> {
             Word::Show => true,
             Word::Hide => false,
             Word::Drag => return drop(window.drag_window()),
+            Word::Renew => return door.renew(),
             Word::Quit => {
                 *flow = ControlFlow::Exit;
                 return;

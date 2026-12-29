@@ -165,7 +165,7 @@ function addPhone() {
 }
 
 // The places for jobs. `chosen` is the place whose own screen is open.
-let chosen = "";
+let chosen = "", changed;
 const kinds = {here: "This computer", ssh: "SSH", slurm: "Slurm"}, units = {jobs: "jobs", hours: "hours", gpus: "GPUs", cpus: "CPUs", memory_gb: "GB", gpu_hours_week: "hours", disk_gb: "GB", result_gb: "GB"};
 const sentence = text => text.charAt(0).toUpperCase() + text.slice(1), several = text => text.split(/\s+/).filter(Boolean);
 const limitOf = (place, name) => place.limits.find(one => one.name === name)?.value ?? "";
@@ -177,10 +177,10 @@ async function onPlace(asked, to = "place") {
   if (done.done) tell(done.done);
 }
 // The lines of the test that runs, or of the last one.
-function lines(work) {
+function lines(work, meanwhile = "It runs. A test can wait in the queue of a cluster.") {
   if (!work) return [];
   if (work.ok === null) soon();
-  const now = words(work.ok === null ? "It runs. A test can wait in the queue of a cluster." : work.ok ? "Done." : "It did not work.");
+  const now = words(work.ok === null ? meanwhile : work.ok ? "Done." : "It did not work.");
   now.setAttribute("role", "status");
   return [made("h2", work.title), now, ...work.lines.length ? [made("pre", work.lines.join("\n"))] : []];
 }
@@ -287,6 +287,20 @@ const screens = {
         ...place.unallowed.map(one => row(one, "Not allowed yet", button(`share ${one}`, "Allow", () => placeShare(place, one))))), button("allow", "Allow a repository", () => placeShare(place)),
       button("remove", "Remove this place", () => question("place", `Remove ${place.name}?`, ["Jobs no longer go there. A place with a job that runs stays."], "Yes, remove it", () => onPlace({act: "remove", name: place.name}, "places")))];
   },
+  versions: async () => {
+    const now = await ask("versions"), {work, found} = now, runs = work?.ok === null, newer = found?.newer;
+    if (work) changed = work;
+    // The program that answers is the old one still. The next question starts the new one, which knows no lines of before.
+    if (work && !runs && now.installed && now.installed !== now.running) setTimeout(() => { say("renew"); look(); });
+    at("version").textContent = `Version ${now.installed ?? now.running}`;
+    const about = newer ? `Version ${newer} is there` : found ? "This is the newest version" : "Each release has the owner's seal, which Pulsar checks";
+    const next = newer ? button("next", `Update to ${newer}`, () => act(["change", {act: "update"}]), {disabled: runs})
+      : button("next", "Look for an update", () => act(["change", {act: "look-for-update"}]), {disabled: runs});
+    const back = now.back && button("before", `Go back to ${now.back}`, () => question("versions", `Go back to ${now.back}?`,
+      ["Your repositories, phones and places stay as they are.", "An older version may not know this window. The way forward again then stands here, as a command for a terminal."],
+      "Yes, go back", async () => { if (await wait(() => ask("change", {act: "go-back"}))) go("versions"); }), {disabled: runs});
+    return ["Updates", list(row(`Version ${now.installed ?? now.running}`, about)), ...newer ? found.news.map(words) : [], next, ...back ? [back] : [], ...lines(changed, "It runs.")];
+  },
   health: async () => {
     const now = await ask("health"), check = () => act(["check"]);
     const start = button("check", now ? "Check again" : "Check now", check, {disabled: !!now?.running});
@@ -359,6 +373,7 @@ async function act(asked) {
 // The program calls this each time the window comes back.
 window.shown = () => { if (!busy) look(); };
 
+at("updates").onclick = () => { if (!busy) go("versions"); };
 at("minimize").onclick = at("close").onclick = () => say("hide");
 document.querySelector("header").onpointerdown = event => {
   if (event.button === 0 && !event.target.closest("button")) say("drag");

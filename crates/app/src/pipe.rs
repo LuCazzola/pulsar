@@ -96,6 +96,10 @@ enum Ask {
     Places,
     /// One act on a place. A test starts, and `Places` says what it found so far.
     Place(places::Act),
+    /// The versions, what the last look for an update found, and the lines of the act that runs or ran last.
+    Versions,
+    /// Start a look for an update, the update or the way back. `Versions` says how it goes.
+    Change(itself::Act),
 }
 
 /// What the questions reach.
@@ -136,6 +140,9 @@ impl Ask {
             // The computer keeps the name that it has, or gets a free one.
             Ask::PutOn { repo, create, code } => pulsar.phones(Phones::PutOn { repo, name: String::new(), create, code }),
             Ask::TakeOff { repo } => pulsar.phones(Phones::TakeOff { repo }),
+            Ask::Versions => Ok(own.view(*pulsar)),
+            // The loop started it already.
+            Ask::Change(_) => Ok(json!({"started": true})),
             Ask::Places => Ok(places.view(computer)),
             Ask::Place(act) => {
                 let began = places.begin(scope, computer, act);
@@ -171,9 +178,14 @@ pub fn pipe(computer: &Computer, pulsar: &dyn Pulsar, version: &str, input: impl
                 say(json!({"id": id, "fault": "too much at once: try again"}));
                 continue;
             }
-            // Only this loop starts a check, so no two run at once.
-            if matches!(ask, Ask::Check) {
-                let began = reach.own.act(scope, pulsar, itself::Act::Health {});
+            // Only this loop starts one of these, so no two run at once.
+            let start = match &ask {
+                Ask::Check => Some(itself::Act::Health {}),
+                Ask::Change(act) => Some(*act),
+                _ => None,
+            };
+            if let Some(act) = start {
+                let began = reach.own.act(scope, pulsar, act);
                 if began["ok"] != true {
                     say(json!({"id": id, "fault": began["lines"][0]}));
                     working.fetch_sub(1, Ordering::SeqCst);

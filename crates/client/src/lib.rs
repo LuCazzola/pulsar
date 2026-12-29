@@ -32,6 +32,8 @@ pub enum Word {
     Hide,
     /// The person holds the head of the window.
     Drag,
+    /// Another version of `pulsar` is installed: the next question goes to it.
+    Renew,
     Quit,
 }
 
@@ -52,6 +54,7 @@ pub fn from_page(said: &str) -> Option<Said> {
     match said {
         "hide" => Some(Said::Word(Word::Hide)),
         "drag" => Some(Said::Word(Word::Drag)),
+        "renew" => Some(Said::Word(Word::Renew)),
         _ => {
             let ask: serde_json::Value = serde_json::from_str(said).ok().filter(serde_json::Value::is_object)?;
             // Written anew, so it has no end of a line in it.

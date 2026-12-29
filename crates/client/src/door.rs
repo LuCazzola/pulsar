@@ -62,6 +62,11 @@ impl Door {
         (self.hear)(Heard::Gone);
     }
 
+    /// The next question starts the program that is installed then. This one still ends what it does now.
+    pub fn renew(&mut self) {
+        self.end();
+    }
+
     fn start(&self) -> Option<Running> {
         let mut command = Command::new(&self.program);
         command.args(["open", "--pipe"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());

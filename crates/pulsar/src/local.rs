@@ -50,12 +50,12 @@ pub fn open(computer: &Computer) -> Result<()> {
 /// The process behind `open`. A test can make its time shorter, never longer.
 pub fn serve(computer: &Computer) -> Result<()> {
     let shorter = variable("PULSAR_APP_IDLE_SECONDS").and_then(|seconds| seconds.parse().ok()).map(Duration::from_secs);
-    app::serve(computer, &Here::new(computer)?, env!("CARGO_PKG_VERSION"), shorter.map_or(app::IDLE, |time| time.min(app::IDLE)))
+    app::serve(computer, &Here::new(computer, true)?, env!("CARGO_PKG_VERSION"), shorter.map_or(app::IDLE, |time| time.min(app::IDLE)))
 }
 
 /// The process behind the window of the Pulsar client: it answers on its own input and output.
 pub fn pipe(computer: &Computer) -> Result<()> {
-    app::pipe(computer, &Here::new(computer)?, env!("CARGO_PKG_VERSION"), std::io::stdin().lock(), std::io::stdout());
+    app::pipe(computer, &Here::new(computer, false)?, env!("CARGO_PKG_VERSION"), std::io::stdin().lock(), std::io::stdout());
     Ok(())
 }
 
@@ -65,6 +65,8 @@ type Repairs = BTreeMap<String, Vec<(Act, String)>>;
 struct Here<'a> {
     computer: &'a Computer,
     program: PathBuf,
+    /// Whether a new version opens its app in the browser. The window of the client starts the new program itself.
+    opens: bool,
     repairs: Mutex<Repairs>,
     /// When the repairs were looked for last.
     looked: Mutex<Option<Instant>>,
@@ -76,10 +78,11 @@ struct Here<'a> {
 }
 
 impl<'a> Here<'a> {
-    fn new(computer: &'a Computer) -> Result<Here<'a>> {
+    fn new(computer: &'a Computer, opens: bool) -> Result<Here<'a>> {
         Ok(Here {
             computer,
             program: computer.running()?,
+            opens,
             repairs: Mutex::default(),
             looked: Mutex::default(),
             update: Mutex::default(),
@@ -161,6 +164,15 @@ impl Here<'_> {
         // A version that is older than the one before can have no app, and no `open`.
         let back = was.filter(|(was, _)| now.as_ref().is_some_and(|now| now < was));
         let now = now.map_or_else(|| "that is installed".to_string(), |now| now.to_string());
+        if !self.opens {
+            if let Some((was, program)) = back {
+                let program = program.display();
+                hear(&format!(
+                    "version {now} may not know this window. To take version {was} again, run `{program} update --back` in a terminal"
+                ));
+            }
+            return;
+        }
         let mut command = Process::new(self.computer.installed());
         command.arg("open").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
         std::os::unix::process::CommandExt::process_group(&mut command, 0);

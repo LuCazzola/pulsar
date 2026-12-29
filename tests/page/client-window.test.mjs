@@ -21,6 +21,7 @@ const ANSWERS = {
     {repo: 'harbour', fault: `${BAD} cannot be read`}]},
   page: {set_up: true, secret: true, name: 'desk', repos: [{repo: 'tidepool', on: true}, {repo: LONG, on: false}]},
   phones: {devices: [{name: 'my-phone', ends: '2027-03-01', standing: 'signed-in', last: BAD}, {name: LONG, ends: '2027-01-01', standing: 'again', last: 'not known'}], unnamed: {ends: '2027-01-01', standing: 'ended'}},
+  versions: {running: '9.9.9', installed: '9.9.9', again: null, back: '9.9.8', account: '/home/sam/.claude', found: {there: '9.9.9', newer: '9.9.10', news: [`${LONG} ${BAD}`]}, work: {title: 'Look for an update', lines: [LONG], ok: true}, health: null},
   places: {faults: [{name: LONG, why: `no kind in /home/${LONG} ${BAD}`}], damaged: [], work: {title: `Test ${LONG}`, lines: [`FAIL  ${LONG} ${BAD}`], ok: false},
     list: [{name: 'gpu-1', kind: 'ssh', engine: 'podman', network: true, about: `${LONG} ${BAD}`, state: 'needs a login', why: LONG, login: 'pulsar place login gpu-1', used: 12.5, active: 1, tested: 'failed',
       verdict: [[true, 'the job ran'], [false, LONG]], limits: [{name: 'hours', meaning: 'the most hours for one job', value: 24, missing: false}, {name: 'gpu_hours_week', meaning: 'GPU hours in 7 days', value: null, missing: true}],
@@ -70,12 +71,13 @@ const press = async (page, key) => assert.ok(await page.js(`{const one = [...doc
 const picture = async (page, name) => {
   if (process.env.PICTURES) await writeFile(join(process.env.PICTURES, `${name}.png`), Buffer.from((await page.call('Page.captureScreenshot')).data, 'base64'));
 };
-const TO = {home: 'Repositories', accounts: 'A subscription pays', health: '1 wrong', places: 'It did not work', phones: 'Repositories on the page'};
+const TO = {home: 'Repositories', accounts: 'A subscription pays', health: '1 wrong', places: 'It did not work', versions: 'Update to 9.9.10', phones: 'Repositories on the page'};
 
 describe('the window of the client', () => {
   for (const [name, words] of Object.entries(TO)) {
     it(`shows ${name} with nothing too wide, a name for each control, and hostile words as text`, () => opened(async page => {
-      if (name !== 'home') await press(page, name);
+      if (name === 'versions') await page.js(`document.getElementById('updates').click()`);
+      else if (name !== 'home') await press(page, name);
       await page.says(words);
       await picture(page, name);
       assert.deepEqual(await page.js(`[...document.querySelectorAll('main *')].filter(e => e.getBoundingClientRect().right > 380.5 || e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).display !== 'inline').map(e => e.outerHTML.slice(0, 120))`), []);
@@ -176,6 +178,35 @@ describe('the window of the client', () => {
     assert.ok(await page.js(`document.querySelector('[data-key=add]').disabled`));
     await page.js(`answers.places.work = {title: 'Add cluster', lines: ['pass  the box', 'cluster is ready'], ok: true}`);
     await page.says('cluster is ready');
+  }));
+
+  it('updates in two presses, and then speaks with the new program', () => opened(async page => {
+    const set = more => page.js(`Object.assign(answers.versions, ${JSON.stringify(more)})`);
+    await set({found: null, work: null});
+    await page.js(`document.getElementById('updates').click()`);
+    await page.says('Look for an update');
+    await set({work: {title: 'Look for an update', lines: ['$ claude plugin update'], ok: null}});
+    await press(page, 'next');
+    await page.says('It runs.');
+    assert.ok(await page.js(`document.querySelector('[data-key=next]').disabled && document.querySelector('[data-key=before]').disabled`));
+    await set({work: {title: 'Look for an update', lines: ['the plugin is up to date'], ok: true}, found: {there: '9.9.9', newer: '9.9.10', news: ['Faster.']}});
+    await page.says('Faster.');
+    assert.deepEqual(await said(page), [{change: {act: 'look-for-update'}}]);
+    // The old program answers once more. The new one knows nothing of the act.
+    await page.js(`{const old = ipc.postMessage; ipc.postMessage = word => { if (word === 'renew') Object.assign(answers.versions, {running: '9.9.10', back: '9.9.9', work: null, found: null}); old(word); }}`);
+    await set({installed: '9.9.10', work: {title: 'Update', lines: ['version 9.9.10 is installed'], ok: true}});
+    await press(page, 'next');
+    await page.says('Go back to 9.9.9');
+    await page.says('version 9.9.10 is installed');
+    await page.js('new Promise(done => setTimeout(done, 4000))');
+    assert.deepEqual(await said(page), [{change: {act: 'update'}}, 'renew'], 'it starts the new program once');
+    assert.equal(await page.js(`document.getElementById('version').textContent`), 'Version 9.9.10');
+    await press(page, 'before');
+    await page.says('Go back to 9.9.9?');
+    assert.deepEqual(await said(page), []);
+    await press(page, 'yes');
+    await page.wait('said.length');
+    assert.deepEqual(await said(page), [{change: {act: 'go-back'}}]);
   }));
 
   it('locks a device out only after a yes, and names the token to delete', () => opened(async page => {

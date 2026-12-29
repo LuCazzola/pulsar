@@ -246,6 +246,52 @@ fn the_window_adds_a_place_follows_its_test_changes_it_and_removes_it() {
     pipe.close();
 }
 
+/// The way back installs the version before, opens nothing in the browser, and names the command that leads forward again.
+#[test]
+fn the_window_goes_back_to_the_version_before_and_opens_no_browser() {
+    let mut world = world!();
+    world.program("claude", "exit 0");
+    assert_eq!(world.pulsar(&["install"]).code, Some(0));
+    world.program("browser", &format!(": >'{}'", world.path("browsed").display()));
+    world.set("DISPLAY", ":0");
+    world.set("BROWSER", "browser");
+    let mut pipe = Pipe::open(&world);
+    let change = |act: &str| json!({"id": 1, "ask": {"change": {"act": act}}});
+    let ended = |pipe: &mut Pipe, act: &str| {
+        assert_eq!(pipe.ask(&change(act)), json!({"id": 1, "answer": {"started": true}}));
+        let end = Instant::now() + Duration::from_secs(60);
+        loop {
+            let shown = pipe.ask(&json!({"id": 2, "ask": "versions"}));
+            if shown["answer"]["work"]["ok"].is_boolean() {
+                return shown["answer"].clone();
+            }
+            assert!(Instant::now() < end, "it does not end: {shown}");
+            sleep(Duration::from_millis(50));
+        }
+    };
+    let shown = ended(&mut pipe, "go-back");
+    assert!(shown["work"]["ok"] == json!(false) && shown["work"]["lines"].to_string().contains("no version before"), "{shown}");
+    let shown = ended(&mut pipe, "update");
+    assert!(shown["work"]["ok"] == json!(false) && shown["work"]["lines"].to_string().contains("look for an update first"), "{shown}");
+    for act in ["install", "remove"] {
+        assert_eq!(pipe.ask(&change(act))["id"], Value::Null, "{act}");
+    }
+
+    let old = "state/bin/versions/0.1.0-0123456789ab";
+    let opened = world.path("opened-by-the-old-one");
+    world.write(&format!("{old}/pulsar_core/__init__.py"), "");
+    world.write(&format!("{old}/bin/pulsar"), &format!("#!/bin/sh\n[ \"$1\" = open ] && : >'{}'\nexit 0\n", opened.display()));
+    let file = world.path(&format!("{old}/bin/pulsar"));
+    fs::set_permissions(&file, std::os::unix::fs::PermissionsExt::from_mode(0o700)).expect("a program");
+    world.write("state/bin/before", "0.1.0-0123456789ab\n");
+    let shown = ended(&mut pipe, "go-back");
+    assert_eq!((&shown["work"]["ok"], &shown["installed"]), (&json!(true), &json!("0.1.0")), "{shown}");
+    let again = shown["again"].as_str().expect("the command that leads forward again");
+    assert!(shown["work"]["lines"].to_string().contains(&format!("run `{again}` in a terminal")), "{shown}");
+    assert!(!opened.exists() && !world.path("browsed").exists(), "the older app was opened");
+    pipe.close();
+}
+
 /// Two starts at once: the second one is refused, and the first one goes on.
 #[test]
 fn the_window_runs_one_test_of_a_place_at_a_time() {
