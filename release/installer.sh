@@ -40,7 +40,8 @@ main() {
     done
     command -v ssh-keygen >/dev/null 2>&1 || stop "ssh-keygen is missing: install it (the package openssh-client), then run this again"
     # The owner's public keys, one a line, as release/keys has them.
-    keys=""
+    keys="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMejuBTRUCha8mdn2cHNm2P/98/DSyihNwbX4dFxACY3 pulsar seal 1
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA58MLixgT6yEM9JuZTNetf1cysEi9WRjXdT/WU7zImt pulsar seal 2"
     site="${PULSAR_SITE:-https://github.com/LuCazzola/pulsar}"
     digests="${PULSAR_DIGESTS:-https://raw.githubusercontent.com/LuCazzola/pulsar/main/.claude-plugin/release}"
     # From an HTTPS address no redirect leads to a line that others can change. No file of a release is near the limit.
