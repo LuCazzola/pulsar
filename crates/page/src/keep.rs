@@ -53,6 +53,24 @@ pub fn renew_site(computer: &Computer) -> Result<()> {
     Ok(())
 }
 
+/// Why a device cannot sign in at the page now: it is older than the form of the code that this version makes, so it would
+/// refuse each code, with the right characters too. "" when it can, or when nothing says so: a page of another host has no mark.
+pub fn why_no_sign_in(address: &str) -> String {
+    /// The first page that opens the present form of the code (`crate::seal`).
+    const FIRST: &str = "0.4.1";
+    if base::computer::variable("PULSAR_NO_PAGE_CHECK").is_some() {
+        return String::new();
+    }
+    let version = site::version_at(address).unwrap_or_default().unwrap_or_default();
+    if !Version::of(&version).zip(Version::of(FIRST)).is_some_and(|(there, first)| there < first) {
+        return String::new();
+    }
+    format!(
+        "The page at {address} is still the one of pulsar {version}, and it cannot open a new sign-in. Try again in an hour. If the page is \
+         your own, `pulsar page` in a repository on it brings it up to date"
+    )
+}
+
 /// Once a day: whether the page that this computer's phones open holds the files of this version. Who can change them could
 /// read the token. A first difference is looked at again after an hour, because GitHub can show the old files for some
 /// minutes. Without an answer nothing is said, and it tries again after an hour.

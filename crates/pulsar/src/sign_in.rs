@@ -24,19 +24,21 @@ pub struct SignIn<'a> {
     pub was_used: bool,
     /// What opens the sealed page. The device gets it with the token.
     pub secret: &'a Secret,
+    /// Keeps the last day of a new token.
+    pub note: &'a dyn Fn(&str) -> Result<()>,
 }
 
 impl SignIn<'_> {
-    /// Take the person from no token to a phone that is signed in. Returns the last day of the token, None without a new one.
-    pub fn run(&self, computer: &Computer) -> Result<Option<String>> {
+    /// Take the person from no token to a phone that is signed in.
+    pub fn run(&self, computer: &Computer) -> Result<()> {
         let today = Zoned::now().date().to_string();
         let is_good = self.known > today.as_str();
         if is_good && !says_yes(&format!("\nA sign-in is good until {}. Make one more, for another device?", self.known)) {
-            return Ok(None);
+            return Ok(());
         }
         let again = "\nIs your phone, or another device, signed in to the page already? Then it shows this project too, and you are done.";
         if !is_good && self.was_used && says_yes(again) {
-            return Ok(None);
+            return Ok(());
         }
         let device = nickname();
         let (login, name) = self.full.split_once('/').unwrap_or((self.full, ""));
@@ -63,14 +65,16 @@ impl SignIn<'_> {
             };
             let ends = phone.ends().to_string();
             computer.tell(format!("pass  the token opens {} and nothing else that pulsar can see. It ends on {ends}", self.full));
+            // Before the code: the person can close the terminal as soon as the phone is in.
+            (self.note)(&ends)?;
             show(&Link::new(self.address, &phone, self.secret)?)?;
             computer.tell(format!(
                 "This computer did not keep the token. To end this sign-in, delete pulsar-page-{device} on GitHub:\n{TOKENS}"
             ));
-            return Ok(Some(ends));
+            return Ok(());
         }
         computer.tell("No phone is signed in. Go on at any time with: pulsar page");
-        Ok(None)
+        Ok(())
     }
 }
 

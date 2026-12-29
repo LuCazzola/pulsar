@@ -5,15 +5,20 @@ use std::time::Duration;
 use base::{Computer, Fault, Result, computer, fail, routines, tables};
 use clap::Args;
 use page::connect::{self, Person, Wish as Connect};
+use page::keep;
 use page::publish::{self, Outcome};
 use page::secret::Secret;
 use page::show::{self, Wish};
+use page::site;
 
 use crate::sign_in::{SignIn, show_secret};
 use crate::terminal::{ask, line, says_yes};
 
 /// So long the first build of a page of one's own may take at GitHub.
 const FIRST_BUILD: Duration = Duration::from_secs(5 * 60);
+
+/// And so long a page may take that is there already: GitHub keeps the old files for 10 minutes.
+const BRING_OUT: Duration = Duration::from_secs(12 * 60);
 
 /// It asks for all that it needs. Run it again to add a repository or a phone.
 #[derive(Args)]
@@ -41,12 +46,22 @@ pub struct Setup {
     /// A page of your own, at an organization that holds nothing else
     #[arg(long, value_name = "ORGANIZATION", conflicts_with = "address")]
     site: Option<String>,
+    /// For a release: bring this version's page to the site of an organization, and change nothing on this computer
+    #[arg(long, value_name = "ORGANIZATION", hide = true, conflicts_with_all = ["off", "name", "create", "address", "site", "repo", "code", "new_secret"])]
+    bring_out: Option<String>,
 }
 
 /// Connect a repository with the control page, or take it off.
 pub fn page(computer: &Computer, asked: &Setup) -> Result<()> {
     if computer::in_session_of_an_agent() {
         return fail("the control page is the owner's; an agent session does not set it up");
+    }
+    if let Some(org) = &asked.bring_out {
+        if !site::publish(computer, org, BRING_OUT)? {
+            return fail(format!("{} does not show the page of this version yet. Try again", site::address_of(org)));
+        }
+        computer.tell(format!("{} shows the page of this version", site::address_of(org)));
+        return Ok(());
     }
     if asked.code {
         if !crate::at_terminal() {
@@ -115,15 +130,18 @@ fn new_secret(computer: &Computer) -> Result<()> {
 
 /// Sign a device in, and note that one is.
 fn sign_in(computer: &Computer, full: &str, address: &str, known: &str, was_used: bool) -> Result<()> {
+    let why_not = keep::why_no_sign_in(address);
+    if !why_not.is_empty() {
+        return fail(why_not);
+    }
     let secret = Secret::need(computer)?;
-    let sign_in = SignIn { full, address, known, was_used, secret: &secret };
-    if let Some(ends) = sign_in.run(computer)? {
+    let note = |ends: &str| {
         let mut setup = connect::after_connect(computer)?; // the page's loop can have written it since
         setup.0.remove("sign_in_needed");
         setup.0.insert("sign_in_ends".into(), ends.into());
-        setup.write(computer)?;
-    }
-    Ok(())
+        setup.write(computer)
+    };
+    SignIn { full, address, known, was_used, secret: &secret, note: &note }.run(computer)
 }
 
 /// One for each task: the control page shows the last one. A question that you ask later on the same issue carries it too.
