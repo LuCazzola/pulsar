@@ -1,3 +1,3 @@
-version 0.4.0
-78721375fd1663f6201146ab019761ab2cdaaac58c8da64bab7c6dd6b1ed777b  pulsar-aarch64-linux
-684dad3f457b7ad372c1d0dbc4a342ff002956a11d5a7d9d73a371be2792879d  pulsar-x86_64-linux
+version 0.4.1
+aed6ef24984ed3fd9253d237826f2cc3c2deab341514757aa706bdac4f1c9607  pulsar-aarch64-linux
+f831cfbd25f175bca461ce3904dbffa88bf4c82bcffc1a8d518910703d8f6d82  pulsar-x86_64-linux
