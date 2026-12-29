@@ -83,7 +83,7 @@ install.sh                  the one command that installs all
 **A release**
 
 - The version is in the `Cargo.toml` at the top. `cargo run -q --example changes -p pulsar` moves the entries of `changes/` into `CHANGELOG.md`.
-- The owner runs `sh scripts/publish.sh <version> <key file>`. It sets the version in the other places, tags, seals and publishes to both repositories.
+- The owner opens `scripts/release-button.sh`, or runs `sh scripts/publish.sh <version> <key file>`. It sets the version in the other places, tags, seals and publishes to both repositories.
 
 **The public site** is alone on the branch `gh-pages`: one static file and its `assets/`. A push publishes it. Look at it at phone, tablet and desktop width first. `assets/site-hero.png` is a picture of its top.
 

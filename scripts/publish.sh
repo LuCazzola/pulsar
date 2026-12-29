@@ -1,9 +1,10 @@
 #!/bin/sh
 # The owner's one command for a release, in the owner's own terminal:
 #   sh scripts/publish.sh <version> <file of the sealing key>
-# It asks `main` to be green, sets the version there, tags it, waits for the build of the release workflow, takes only files
+# It asks that the tests of `main` did not fail, sets the version there, tags it, waits for the build of the release workflow, takes only files
 # that GitHub attests as built from the tagged commit, seals them and names the release on `main` and in the marketplace.
 # `main` takes no push, so the version and the seal each get a pull request, which the command merges once its checks passed.
+# The full tests pass once for exactly the files of the release.
 # It works in fresh copies and reads on GitHub what is done already, so after a cut the same command goes on.
 # A computer takes a release only through the last two steps: the merge of the seal, then one push to the marketplace.
 # For a test: PUBLISH_GIT names another place of the two repositories, PUBLISH_PAUSE and PUBLISH_TRIES shorten the waits.
@@ -12,17 +13,37 @@ repo=LuCazzola/pulsar skills=LuCazzola/skills
 say() { printf 'publish: %s\n' "$*" >&2; }
 stop() { say "$*. Run the same command again to go on"; exit 1; }
 
-# Whether all runs of the workflow $1 for the commit $2 passed. It waits for one that runs, and stops at one that failed.
+# What the newest run of the workflow $1 says of the commit $2: success, none, running, or how it ended.
+verdict() {
+    runs="$(gh run list --repo "$repo" --commit "$2" --workflow "$1" --json status,conclusion)" || stop "GitHub did not list the runs of $1"
+    printf '%s' "$runs" | jq -r '.[0] | if . == null then "none" elif .status != "completed" then "running" else .conclusion end'
+}
+
+# The commit that was tested with exactly the files of $1, or nothing. That is the head of the pull request which $1 merged,
+# when that head had all of `main` in it. The pull request of a seal does not count: it had only a short check.
+twin() {
+    git rev-parse -q --verify "$1^2" >/dev/null && ! git rev-parse -q --verify "$1^3" >/dev/null || return 0
+    git merge-base --is-ancestor "$1^1" "$1^2" || return 0
+    [ "$(git rev-parse "$1^{tree}")" = "$(git rev-parse "$1^2^{tree}")" ] || return 0
+    ! git diff --quiet "$1^1" "$1^2" -- . ':!.claude-plugin/release' ':!.claude-plugin/release.sig' ':!install.sh' || return 0
+    git rev-parse "$1^2"
+}
+
+# Whether the tests of the workflow $1 passed for the files of the commit $2. It waits for a run, and stops at one that failed.
 passed() {
+    same="$(twin "$2")"
     tries=0
     while :; do
-        runs="$(gh run list --repo "$repo" --commit "$2" --workflow "$1" --json status,conclusion)" || stop "GitHub did not list the runs of $1"
-        # The newest run counts.
-        case "$(printf '%s' "$runs" | jq -r '.[0] | if . == null then "none" elif .status != "completed" then "running" else .conclusion end')" in
+        said="$(verdict "$1" "$2")" || exit 1
+        case "$said" in
             success) return 0 ;;
             none | running) ;;
             *) stop "$1 is not green for $2" ;;
         esac
+        if [ -n "$same" ]; then
+            said="$(verdict "$1" "$same")" || exit 1
+            [ "$said" != success ] || return 0
+        fi
         pause "$1 has no result for $2 yet"
     done
 }
@@ -91,9 +112,17 @@ main() {
     key="$(realpath -- "$2")" && [ -f "$key" ] || stop "there is no sealing key at $2"
     work="$(mktemp -d)"
     trap 'rm -rf "$work"' EXIT
+    # The address of the checkout where this starts: the copies below would take the computer's.
+    mail="$(git config user.email)" || stop "git has no address here: git config user.email <the address of your GitHub account>"
+    export GIT_AUTHOR_EMAIL="$mail" GIT_COMMITTER_EMAIL="$mail"
     from="${PUBLISH_GIT:-https://github.com}"
     git clone -q "$from/$repo" "$work/pulsar" || stop "$repo did not come"
     cd "$work/pulsar"
+    # `main` takes a commit without a review only when GitHub knows its address as the owner's. A commit that is there shows it.
+    mine="$(git log --format='%H %ae' | awk -v mail="$mail" '$2 == mail { print $1; exit }')"
+    me="$(gh api user --jq .login)" && [ -n "$me" ] || stop "GitHub did not say who is logged in"
+    [ -n "$mine" ] && [ "$(gh api "repos/$repo/commits/$mine" --jq '.author.login // ""')" = "$me" ] ||
+        stop "GitHub does not know the address that git has here as one of $me, so the release would wait at main. Set it with: git config user.email"
     grep -qv -e '^#' -e '^[[:space:]]*$' release/keys || stop "release/keys has no key, so no computer would take a release"
     ! grep -q '^ *keys=""$' release/installer.sh || stop "release/installer.sh has no key, so no first install would take a release"
 
@@ -106,7 +135,9 @@ main() {
         [ "$(version_here)" = "$version" ] || stop "the tag $tag is on a commit of the version $(version_here)"
         passed tests.yml "$commit"
     else
-        passed tests.yml "$(git rev-parse HEAD)"
+        # The pull request of the version tests all that is on `main` now, so only a fault that is known stops here.
+        said="$(verdict tests.yml "$(git rev-parse HEAD)")" || exit 1
+        case "$said" in success | none | running) ;; *) stop "tests.yml is not green for main" ;; esac
         old="$(version_here)"
         [ -n "$old" ] || stop "Cargo.toml names no version"
         if [ "$old" != "$version" ]; then
@@ -118,6 +149,7 @@ main() {
                 [ "$(git rev-parse 'FETCH_HEAD^' 'FETCH_HEAD^{tree}')" = "$(git rev-parse 'HEAD^' 'HEAD^{tree}')" ]; then
                 git checkout -q --detach FETCH_HEAD
             fi
+            say "GitHub tests $version: about 20 minutes"
             land "release/$tag" "release: $tag"
             git checkout -q --detach origin/main
             [ "$(version_here)" = "$version" ] || stop "main has the version $(version_here) after the merge"
@@ -172,6 +204,7 @@ main() {
             git add .claude-plugin/release .claude-plugin/release.sig install.sh
             git commit -qm "release: $tag, sealed"
         fi
+        say "sealed. GitHub checks the seal: about 2 minutes"
         land "release/$tag-sealed" "release: $tag, sealed"
         say "main has the sealed release $version"
     fi
