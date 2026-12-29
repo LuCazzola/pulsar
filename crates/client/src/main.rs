@@ -1,6 +1,8 @@
 //! Joins the client to the system: the window, the web view in it, and the icon beside the clock. `lib.rs` decides.
 use std::borrow::Cow;
+use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
+use std::process::Command;
 
 use client::{Door, Heard, PAGE, POLICY, Said, Start, Word, file, from_page, listen, may_open, start};
 use ksni::blocking::TrayMethods;
@@ -92,6 +94,11 @@ fn view(window: &Window, say: EventLoopProxy<News>) -> Fallible<WebView> {
 }
 
 fn main() -> Fallible<()> {
+    // `pulsar open` asks this first: without the web view of the system not even this line runs.
+    if std::env::args().nth(1).as_deref() == Some("--check") {
+        println!("pulsar-client");
+        return Ok(());
+    }
     let folder = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).ok_or("this session has no folder for running programs")?;
     let Start::First(listener) = start(&folder)? else { return Ok(()) };
     let events = EventLoopBuilder::<News>::with_user_event().build();
@@ -99,9 +106,13 @@ fn main() -> Fallible<()> {
     let others = say.clone();
     std::thread::spawn(move || listen(&listener, |word| others.send_event(News::Word(word)).is_ok()));
     // The one that `pulsar install` keeps, and no other of that name on the way.
-    let home = std::env::var_os("HOME").map(PathBuf::from).ok_or("this session has no home folder")?;
+    let program = match std::env::var_os("PULSAR_HOME") {
+        Some(state) => PathBuf::from(state),
+        None => PathBuf::from(std::env::var_os("HOME").ok_or("this session has no home folder")?).join(".local/share/pulsar"),
+    }
+    .join("bin/pulsar");
     let answers = say.clone();
-    let mut door = Door::new(home.join(".local/share/pulsar/bin/pulsar"), move |heard| answers.send_event(News::Heard(heard)).is_ok());
+    let mut door = Door::new(program.clone(), move |heard| answers.send_event(News::Heard(heard)).is_ok());
     let window = WindowBuilder::new()
         .with_title("Pulsar")
         .with_inner_size(LogicalSize::new(380.0, 640.0))
@@ -136,6 +147,12 @@ fn main() -> Fallible<()> {
             Word::Hide => false,
             Word::Drag => return drop(window.drag_window()),
             Word::Renew => return door.renew(),
+            Word::Again => {
+                // This process becomes the start of the new one, so its lock is free then. After a fault this window goes on.
+                door.renew();
+                let _ = Command::new(&program).arg("open").exec();
+                return;
+            }
             Word::Quit => {
                 *flow = ControlFlow::Exit;
                 return;

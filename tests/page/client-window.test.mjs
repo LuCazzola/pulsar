@@ -282,13 +282,13 @@ describe('the window of the client', () => {
     await page.says('Faster.');
     assert.deepEqual(await said(page), [{change: {act: 'look-for-update'}}]);
     // The old program answers once more. The new one knows nothing of the act.
-    await page.js(`{const old = ipc.postMessage; ipc.postMessage = word => { if (word === 'renew') Object.assign(answers.versions, {running: '9.9.10', back: '9.9.9', work: null, found: null}); old(word); }}`);
+    await page.js(`{const old = ipc.postMessage; ipc.postMessage = word => { if (word === 'again') Object.assign(answers.versions, {running: '9.9.10', back: '9.9.9', work: null, found: null}); old(word); }}`);
     await set({installed: '9.9.10', work: {title: 'Update', lines: ['version 9.9.10 is installed'], ok: true}});
     await press(page, 'next');
     await page.says('Go back to 9.9.9');
     await page.says('version 9.9.10 is installed');
     await page.js('new Promise(done => setTimeout(done, 4000))');
-    assert.deepEqual(await said(page), [{change: {act: 'update'}}, 'renew'], 'it starts the new program once');
+    assert.deepEqual(await said(page), [{change: {act: 'update'}}, 'again'], 'the new version opens its window once');
     assert.equal(await page.js(`document.getElementById('version').textContent`), 'Version 9.9.10');
     await press(page, 'before');
     await page.says('Go back to 9.9.9?');

@@ -142,7 +142,7 @@ In a terminal, in the repo's folder. `pulsar --help` lists the rest.
 
 | Command | Does |
 |---|---|
-| `pulsar open` | Opens the [local app](docs/app.md) in your browser |
+| `pulsar open` | Opens pulsar's window for this computer. Where it cannot, or with `--browser`, the [local app](docs/app.md) opens in your browser |
 | `pulsar status`, `pulsar list` | The settings in use; every constellation with its next start |
 | `pulsar status --all` | What needs you now, in all repositories of this computer: questions, stops and settings that wait |
 | `pulsar board` | This repository at a look: who works on what, what waits for what, and which open changes touch the same files, with an order. Then who struggles, what repeats, and whether more hands help. For you, also the red checks on GitHub. `--json` too |

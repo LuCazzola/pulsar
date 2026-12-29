@@ -398,8 +398,9 @@ const screens = {
   versions: async () => {
     const now = await ask("versions"), {work, found} = now, runs = work?.ok === null, newer = found?.newer;
     if (work) changed = work;
-    // The program that answers is the old one still. The next question starts the new one, which knows no lines of before.
-    if (work && !runs && now.installed && now.installed !== now.running) setTimeout(() => { say("renew"); look(); });
+    // The program that answers is the old one still. A new version that is whole opens its own window. After a fault this
+    // window stays with the lines, and its next question starts the program that is installed now.
+    if (work && !runs && now.installed && now.installed !== now.running) setTimeout(() => { say(work.ok ? "again" : "renew"); look(); });
     at("version").textContent = `Version ${now.installed ?? now.running}`;
     const about = newer ? `Version ${newer} is there` : found ? "This is the newest version" : "Each release has the owner's seal, which Pulsar checks";
     const next = newer ? button("next", `Update to ${newer}`, () => act(["change", {act: "update"}]), {disabled: runs})

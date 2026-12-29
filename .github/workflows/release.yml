@@ -6,7 +6,29 @@ on:
 permissions:
   contents: read
 jobs:
+  # The window of the client. It is built on the oldest system here, because it starts only on one that is as new. No step
+  # of this job can sign.
+  client:
+    runs-on: ${{ matrix.machine }}
+    strategy:
+      matrix:
+        machine: [ubuntu-22.04, ubuntu-22.04-arm]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update -q && sudo apt-get install -yq libwebkit2gtk-4.1-dev
+          rustup toolchain install stable --profile minimal && rustup default stable
+          RUSTFLAGS="-C strip=symbols" cargo build --release --locked -p client --features window
+          target/release/pulsar-client --check
+          mkdir client && cp target/release/pulsar-client "client/pulsar-client-$(uname -m)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: client-${{ runner.arch }}
+          path: client
   build:
+    needs: client
     runs-on: ${{ matrix.machine }}
     permissions:
       contents: read
@@ -22,7 +44,11 @@ jobs:
       - run: |
           sudo apt-get update -q && sudo apt-get install -yq musl-tools
           rustup target add "$(uname -m)-unknown-linux-musl"
-      - run: sh scripts/release.sh out
+      - uses: actions/download-artifact@v4
+        with:
+          name: client-${{ runner.arch }}
+          path: client
+      - run: PULSAR_CLIENT="$PWD/client/pulsar-client-$(uname -m)" sh scripts/release.sh out
       - uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be  # v2
         with:
           subject-path: out/pulsar-*-linux
@@ -39,6 +65,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: out
+          pattern: pulsar-*
           merge-multiple: true
       - env:
           GH_TOKEN: ${{ github.token }}

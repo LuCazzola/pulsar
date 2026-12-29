@@ -107,6 +107,7 @@ fn the_page_says_only_its_words_and_whole_questions() {
     assert_eq!(from_page("hide"), Some(Said::Word(Word::Hide)));
     assert_eq!(from_page("drag"), Some(Said::Word(Word::Drag)));
     assert_eq!(from_page("renew"), Some(Said::Word(Word::Renew)));
+    assert_eq!(from_page("again"), Some(Said::Word(Word::Again)));
     for said in ["", "quit", "show", "Hide", "hide ", "hide\n", "hide;drag", "\"hide\"", "[1]", "1", "{\"id\":1", "{} {}"] {
         assert_eq!(from_page(said), None, "{said:?}");
     }

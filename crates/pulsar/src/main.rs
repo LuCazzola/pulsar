@@ -23,6 +23,7 @@ mod tell;
 mod terminal;
 mod update;
 mod verify;
+mod window;
 
 use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -136,8 +137,11 @@ enum Command {
         #[arg(default_value = "")]
         repo: String,
     },
-    /// Open the local app in the browser of this computer
+    /// Open pulsar's window on this computer, or the local app in its browser
     Open {
+        /// The local app in the browser, also where the window can open
+        #[arg(long)]
+        browser: bool,
         /// What `open` starts in the background
         #[arg(long, hide = true)]
         serve: bool,
@@ -510,7 +514,7 @@ fn run(computer: &Arc<Computer>, command: Command) -> Result<ExitCode> {
         }
         Command::Open { pipe: true, .. } => local::pipe(computer)?.ends(),
         Command::Open { serve: true, .. } => local::serve(computer)?.ends(),
-        Command::Open { .. } => local::open(computer)?.ends(),
+        Command::Open { browser, .. } => local::open(computer, browser)?.ends(),
         Command::Team { action: Team::Save { file, repo } } => team::save(computer, &file, &repo)?.ends(),
         Command::Team { action: Team::Take { file } } => team::take(computer, &file)?.ends(),
         Command::Compare(compare) => update::compare(computer, &compare)?.ends(),
