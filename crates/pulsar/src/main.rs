@@ -141,6 +141,9 @@ enum Command {
         /// What `open` starts in the background
         #[arg(long, hide = true)]
         serve: bool,
+        /// What the window of the Pulsar client starts: questions come in and answers go out, one on each line
+        #[arg(long, hide = true, conflicts_with = "serve")]
+        pipe: bool,
     },
     /// Show the routines, their time and their last result
     List,
@@ -505,8 +508,9 @@ fn run(computer: &Arc<Computer>, command: Command) -> Result<ExitCode> {
         Command::Open { .. } if base::computer::in_session_of_an_agent() => {
             return fail("`pulsar open` is the owner's; an agent session does not run it");
         }
-        Command::Open { serve: true } => local::serve(computer)?.ends(),
-        Command::Open { serve: false } => local::open(computer)?.ends(),
+        Command::Open { pipe: true, .. } => local::pipe(computer)?.ends(),
+        Command::Open { serve: true, .. } => local::serve(computer)?.ends(),
+        Command::Open { .. } => local::open(computer)?.ends(),
         Command::Team { action: Team::Save { file, repo } } => team::save(computer, &file, &repo)?.ends(),
         Command::Team { action: Team::Take { file } } => team::take(computer, &file)?.ends(),
         Command::Compare(compare) => update::compare(computer, &compare)?.ends(),

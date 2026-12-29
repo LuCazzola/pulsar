@@ -12,6 +12,7 @@ mod app_places;
 mod app_pulsar;
 mod app_repositories;
 mod app_supervisor;
+mod client_pipe;
 mod commands;
 mod copies;
 mod coverage;

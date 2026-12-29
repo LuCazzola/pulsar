@@ -22,5 +22,17 @@ header button { width: 28px; height: 28px; border: 0; border-radius: 8px; backgr
 header button:hover { background: #ffffff1c; color: #fff }
 header button:focus-visible { outline: 2px solid var(--gold) }
 main { flex: 1; overflow: auto; padding: 12px }
-section { padding: 14px; border-radius: 16px; background: var(--card) }
-section p { margin-top: 6px; color: var(--dim) }
+main h2 { font-size: 13px; margin: 4px 4px 6px }
+#fault { margin-bottom: 12px; padding: 12px; border: 1.5px solid var(--gold); border-radius: 16px; background: var(--card) }
+ul { padding: 0; list-style: none; border-radius: 16px; background: var(--card) }
+li { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 9px 12px }
+li + li { border-top: 1px solid var(--line) }
+li span { flex: 1; min-width: 0; overflow-wrap: anywhere }
+li b { display: block; font-weight: 600 }
+li small { display: block; color: var(--dim); font-size: 12px }
+.switch { position: relative; flex: none; width: 34px; height: 20px; border: 0; border-radius: 10px; background: #2a3160 }
+.switch::after { content: ""; position: absolute; left: 3px; top: 3px; width: 14px; height: 14px; border-radius: 50%; background: #cdd4f3 }
+.switch[aria-checked=true] { background: var(--gold) }
+.switch[aria-checked=true]::after { left: 17px; background: var(--ink) }
+.switch:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px }
+footer { flex: none; min-height: 34px; padding: 8px 16px; border-top: 1px solid var(--line); background: var(--card); color: var(--dim); font-size: 12px }

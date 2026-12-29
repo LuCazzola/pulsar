@@ -17,6 +17,7 @@
 mod accounts;
 mod commands;
 mod itself;
+mod pipe;
 mod places;
 mod serve;
 
@@ -33,6 +34,7 @@ use base::{Computer, Fault, Result, fail, files};
 
 pub use commands::{Steps, mentioned, quoted, steps};
 pub use itself::{Act, Item};
+pub use pipe::pipe;
 pub use serve::{Pulsar, serve};
 
 /// What the screen of the phones asks of this computer. It has no `Debug`: one of them holds a token.

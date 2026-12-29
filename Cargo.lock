@@ -297,6 +297,7 @@ version = "0.4.1"
 dependencies = [
  "ksni",
  "rustix",
+ "serde_json",
  "tao",
  "tempfile",
  "webkit2gtk",
