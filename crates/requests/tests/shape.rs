@@ -344,3 +344,48 @@ fn a_copy_is_started_and_stopped_by_a_name_that_is_a_name_and_the_limit_is_no_se
     many["copies"] = json!(9);
     assert_eq!(ask(many), "The request has the wrong keys: copies.");
 }
+
+/// The app has repairs, which are no request: a file of the state repository that asks for one is refused here, where each
+/// file is read.
+#[test]
+fn what_only_the_app_does_is_no_request() {
+    let id = "00000000-0000-4000-8000-000000000001";
+    for kind in ["repair", "refresh"] {
+        let one = json!({"v": 1, "id": id, "made": now().to_string(), "do": kind, "act": "labels"});
+        let read = Request::read(one.to_string().as_bytes(), &Id::of(id).expect("an id"), now(), now());
+        assert_eq!(read.expect_err("no request").to_string(), "Pulsar does not know this request.", "{kind}");
+    }
+}
+
+/// A project of this computer is for the person at it: the phone page has no request that searches, lists or clones.
+#[test]
+fn no_request_of_the_page_searches_lists_or_clones() {
+    let kinds = ["search", "found", "from-github", "link", "where", "clone"];
+    let texts: Vec<String> = kinds
+        .iter()
+        .map(|kind| json!({"v": 1, "id": ID, "made": MADE, "do": kind, "repo": "acme/demo"}).to_string())
+        .chain([json!({"v": 1, "id": ID, "made": MADE, "do": "pause"}).to_string()])
+        .collect();
+    let said = rust(&texts);
+    let (pause, refused) = said.split_last().expect("some answers");
+    assert!(pause.is_empty() && refused.iter().all(|why| !why.is_empty()), "{said:?}");
+}
+
+#[test]
+fn a_request_for_messages_with_a_time_that_is_none_or_a_wrong_key_is_refused() {
+    let id = Id::of(ID).expect("an id");
+    let read = |mut one: Value| {
+        for (key, value) in [("v", json!(1)), ("id", json!(ID)), ("made", json!(MADE)), ("do", json!("messages"))] {
+            one[key] = value;
+        }
+        Request::read(one.to_string().as_bytes(), &id, now(), now()).map_err(|why| why.to_string())
+    };
+    for good in ["", "22:00-07:00"] {
+        read(json!({"on": true, "quiet": good})).expect(good);
+    }
+    for wrong in [json!("24:00-07:00"), json!("22:00"), json!("night"), json!("22:00-22:00"), json!(null), json!(22)] {
+        assert_eq!(read(json!({"on": true, "quiet": wrong})), Err("The request's quiet is not valid.".into()), "{wrong}");
+    }
+    assert_eq!(read(json!({"on": "yes", "quiet": ""})), Err("The request's on is not valid.".into()));
+    assert!(read(json!({"on": true, "quiet": "", "repo": "x"})).is_err_and(|why| why.contains("wrong keys")));
+}

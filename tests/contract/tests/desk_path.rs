@@ -262,7 +262,17 @@ fn work_that_was_sent_back_goes_to_review_again_with_a_new_commit_only() {
     let pull = stage.work(5);
     stage.pulls(&[&pull]);
     let sends_back = "pulsar verdict 5 --send-back --text .pulsar-run/say.md";
-    stage.session("reviewer", vec![stage.reads(&pull.sha), stage.file(".pulsar-run/say.md", "The list is empty."), does(sends_back)]);
+    // The pull request merges cleanly, so no reason spares it its round.
+    let spared = format!("{sends_back} --reason conflict");
+    let said = [stage.reads(&pull.sha), stage.file(".pulsar-run/say.md", "The list is empty."), refused(spared), does(sends_back)];
+    stage.session("reviewer", said.into());
+    // The fake GitHub does not list what was posted, so the case hands it back.
+    let posted = stage.world.github.requests().into_iter();
+    let mut posted = posted.filter(|call| call.method == "POST" && call.path == "/repos/acme/demo/issues/5/comments");
+    let verdict = posted.next_back().expect("its comment").body;
+    stage.comments(5, &[(bot(), verdict["body"].as_str().expect("its text"))]);
+    let read = stage.session("builder", vec![does("pulsar pulls")]);
+    assert!(read[0].contains("review: failure, rounds: 1, checks"), "the builder counts by hand: {}", read[0]);
 
     let open = stage.issue(5, bot(), &["changes-requested"]);
     stage.world.github.answer("GET /repos/acme/demo/issues", 200, json!([open]));
@@ -278,4 +288,48 @@ fn work_that_was_sent_back_goes_to_review_again_with_a_new_commit_only() {
     let said = stage.session("builder", vec![does(moves[0]), does("pulsar pulls")]);
     let line = format!("#5     an agent's, review: none, checks: success, head {next}");
     assert!(said[1].contains(&line), "nobody would review it: {}", said[1]);
+}
+
+/// Covers: `board`
+#[test]
+fn a_planner_sees_the_board_and_a_builder_does_not() {
+    let stage = Stage::new(world!(&config()));
+    let open = stage.issue(5, bot(), &["ready-for-agent"]);
+    stage.world.github.answer("GET /repos/acme/demo/issues", 200, json!([open]));
+    stage.world.github.answer("GET /repos/acme/demo/milestones", 200, json!([]));
+    stage.world.github.answer("GET /repos/acme/demo/git/matching-refs/heads/agents/pulsar/", 200, json!([]));
+    stage.pulls(&[]);
+    let read = stage.session("planner", vec![does("pulsar board"), does("pulsar board --json")]);
+    assert!(read[0].contains("#5 [ready-for-agent]") && !read[0].contains("NOT COMPLETE"), "{}", read[0]);
+    assert!(read[1].contains("\"number\": 5"), "{}", read[1]);
+    assert!(read[0].contains("Who struggles") && read[0].contains("are not told to a session"), "{}", read[0]);
+    // Nothing of this computer: no folder, and no name of the constellation that has the agents.
+    let folder = stage.world.path("").display().to_string();
+    for said in &read {
+        assert!(!said.contains(folder.trim_end_matches('/')) && !said.contains("night"), "{said}");
+    }
+    let refused = stage.session("builder", vec![does("pulsar board 2>&1 || true")]);
+    assert!(refused[0].contains("is for a person and for a planner session") && !refused[0].contains("#5 ["), "{}", refused[0]);
+}
+
+#[test]
+fn a_session_finds_a_line_in_the_log_of_a_run_that_passed() {
+    let stage = Stage::new(world!(&config()));
+    let run = json!({"id": 5, "event": "push", "status": "completed", "conclusion": "success", "path": ".github/workflows/tests.yml",
+                     "head_branch": "main", "head_sha": "a", "created_at": "2026-12-24T01:00:00Z", "actor": owner(), "repository": {"id": 10},
+                     "head_repository": {"id": 10}});
+    let github = &stage.world.github;
+    github.answer("GET /repos/acme/demo/actions/runs/5", 200, run);
+    github.answer(
+        "GET /repos/acme/demo/actions/runs/5/jobs",
+        200,
+        json!({"total_count": 1, "jobs": [{"id": 7, "name": "gate", "status": "completed", "conclusion": "success"}]}),
+    );
+    github.answer("GET /repos/acme/demo/actions/jobs/7/logs", 200, json!("the page draws in 0.4 s"));
+    let said = stage.session(
+        "builder",
+        vec![does("pulsar runs --log 5 --find 'PAGE draws'"), does("pulsar runs --log 5"), refused("pulsar runs --find draws")],
+    );
+    assert!(said[0].contains("=== gate") && said[0].contains("0.4 s"), "{}", said[0]);
+    assert!(said[1].contains("--find"), "{}", said[1]);
 }

@@ -1,4 +1,7 @@
 //! `pulsar set`: a setting changed for this computer alone.
+use std::fs::File;
+use std::time::{Duration, Instant};
+
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -6,7 +9,7 @@ use crate::computer::in_session_of_an_agent;
 use crate::local::{self, AGENT_KEYS, CONSTELLATION_KEYS, STRICT};
 use crate::routines::{self, Routine, agent_in};
 use crate::text::{json as shown, slug};
-use crate::{Computer, Result, Table, claude_code, fail, files, sync, tables};
+use crate::{Computer, Result, Table, claude_code, fail, files, messages, sync, tables};
 
 /// A setting that `pulsar set` can change.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -98,6 +101,9 @@ pub fn set(computer: &Computer, change: &Change, agents: &dyn CodingAgents) -> R
         return questions(computer, change);
     }
     let repo = &routines::named_or_here(computer, change.repo)?;
+    if ["messages", "messages.quiet"].contains(&change.setting) {
+        return messages(computer, repo, change);
+    }
     let mut here = routines::by_id(computer, repo)?;
     here.retain(|_, routine| routine.copy().is_none());
     if change.setting.is_empty() {
@@ -144,7 +150,7 @@ pub fn set(computer: &Computer, change: &Change, agents: &dyn CodingAgents) -> R
     {
         return fail(problem);
     }
-    let _alone = files::lock(computer, &format!("{repo}.settings.lock"), true)?; // one change at a time
+    let _alone = one_change(computer, repo)?;
     let also = if keys == AGENT_KEYS {
         ask(agents, repo, key, value.as_ref())?;
         fitting(computer, &here[&format!("{repo}-{}", middle.as_ref().unwrap_or(&name))], &name, middle.as_deref(), key)?
@@ -188,6 +194,25 @@ pub fn set(computer: &Computer, change: &Change, agents: &dyn CodingAgents) -> R
         answer["also"] = also.into_iter().map(|(key, value)| (key.to_string(), value.unwrap_or_default())).collect::<Table>().into();
     }
     Ok(answer)
+}
+
+/// One change of the settings at a time. A change that asks GitHub holds the lock while it waits, so whoever must not wait for
+/// GitHub gives up after half a second.
+pub(crate) fn one_change(computer: &Computer, repo: &str) -> Result<Option<File>> {
+    let name = format!("{repo}.settings.lock");
+    if !computer.as_fetched {
+        return files::lock(computer, &name, true);
+    }
+    let began = Instant::now();
+    loop {
+        if let Some(lock) = files::lock(computer, &name, false)? {
+            return Ok(Some(lock));
+        }
+        if began.elapsed() > Duration::from_millis(500) {
+            return fail("Another change of the settings is under way, and it can wait for GitHub. Nothing changed. Send it again.");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 /// A value as a person types it.
@@ -241,6 +266,30 @@ fn fitting(computer: &Computer, step: &Routine, name: &str, middle: Option<&str>
     let other = |key: &str| if key == "model" { claude_code::MODEL } else { "max" };
     let new = |key: &'static str| (key, (!good(&under, key)).then(|| other(key).into()));
     Ok(["model", "effort"].into_iter().filter(|key| !good(&now, key)).map(new).collect())
+}
+
+/// `pulsar set messages on`, and `pulsar set messages.quiet 22:00-07:00`.
+fn messages(computer: &Computer, repo: &str, change: &Change) -> Result<Value> {
+    let value = if change.unset { "" } else { change.value.unwrap_or("") };
+    let now = if change.setting == "messages" {
+        let on = match value.to_lowercase().as_str() {
+            "on" => true,
+            "off" => false,
+            "" if change.unset => false,
+            _ => return fail("write `pulsar set messages on` or `pulsar set messages off`"),
+        };
+        messages::change(computer, repo, Some(on), None)?
+    } else {
+        if value.is_empty() && !change.unset {
+            return fail("write `pulsar set messages.quiet 22:00-07:00`, or --unset to end the quiet hours");
+        }
+        messages::change(computer, repo, None, Some(value))?
+    };
+    let quiet = now.quiet.map(|quiet| quiet.text());
+    let hours = quiet.as_ref().map_or_else(String::new, |quiet| format!(", none from {}", quiet.replace('-', " to ")));
+    let said = if now.on { format!("pulsar sends a message when it needs you{hours}") } else { "a question calls you itself".into() };
+    computer.tell(format!("{repo}: {said}. It holds from the next question"));
+    Ok(json!({"repo": repo, "setting": "messages", "on": now.on, "quiet": quiet}))
 }
 
 /// Whether pulsar asks the person before two actions in the person's own sessions. It does not, by default. This is for this

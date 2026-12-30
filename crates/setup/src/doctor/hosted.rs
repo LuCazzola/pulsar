@@ -1,4 +1,5 @@
 //! What GitHub holds: the locks on the branches, what a workflow may do, the locks of tasks, the labels.
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
@@ -8,14 +9,14 @@ use base::{Fault, Result, Table, consent, github as asked, routines, tables};
 use desk::{Hands, locks};
 use github::api::Api;
 use github::app::{About, App};
-use github::milestones::{BUCKET, is_bucket};
+use github::milestones::BUCKET;
 use github::reviews::REVIEW;
 use regex::Regex;
 use serde_json::{Value, json};
 
 use super::project::AZIMUTH;
-use super::{Found, Install, Report, not_known};
-use crate::project::wanted_labels;
+use super::{Act, Found, Install, Repair, Report, not_known};
+use crate::gates::hosted::{bucket, missing_labels};
 use crate::protection::{EVENT, OWNERS};
 
 const WORKFLOWS: &str = ".github/workflows/";
@@ -45,7 +46,7 @@ pub fn look(install: &Install, clone: &Clone, config: &Table, sessions_held: boo
         hub.target(target, &app, report);
     }
     owners_pulls(clone, config, report);
-    hub.plan(report);
+    plan(clone, report);
 
     let readable = "the settings that this computer accepted can be read";
     match consent::accepted_config(install.computer, clone) {
@@ -66,8 +67,8 @@ fn trial(install: &Install, report: &mut Report) {
     let hands = || Hands::open(install.computer, install.repo, install.url);
     let found = match locks::trial(install.computer, install.repo, hands) {
         Ok(true) => Found::Good("GitHub keeps a lock for each task".into()),
-        Ok(false) => Found::Wrong("GitHub takes no locks here, so let one computer alone work on this repository".into()),
-        Err(why) => Found::Wrong(format!("a lock could not be taken: {}", not_known(&Fault::new(why.to_string())))),
+        Ok(false) => Found::Wrong(Repair::Person("GitHub takes no locks here, so let one computer alone work on this repository".into())),
+        Err(why) => Found::Wrong(Repair::Person(format!("a lock could not be taken: {}", not_known(&Fault::new(why.to_string()))))),
     };
     report.say("two computers never take one task", found);
 }
@@ -171,6 +172,21 @@ impl Hub<'_> {
                 Err(fault) => report.note(item, not_known(&fault)),
             }
         }
+        // Said only when there is one. It stops nothing: the person decides what the secret is for.
+        match self.workflows_where(|text| starts_on_agents(text, &self.clone.default) && uses_a_secret(text)) {
+            Ok(found) if found.is_empty() => {}
+            found => report.note(
+                "workflows on the agents' branches that use a secret",
+                match found {
+                    Err(fault) => fault.to_string(),
+                    Ok(named) => format!(
+                        "{}. The agents' code runs there and can read the secret. Start it on your own branches only, or take the \
+                         secret out",
+                        named.join(", ")
+                    ),
+                },
+            ),
+        }
         let item = "workflows that ask for a login that writes";
         match self.writing_workflows() {
             Err(fault) => report.wrong(item, fault.to_string()),
@@ -187,12 +203,17 @@ impl Hub<'_> {
 
     /// The workflows of the default branch that ask for a login that writes code or statuses, but pulsar's own.
     fn writing_workflows(&self) -> Result<Vec<String>> {
+        self.workflows_where(asks_to_write)
+    }
+
+    /// The workflows of the default branch that `wanted` picks by their text, but pulsar's own.
+    fn workflows_where(&self, wanted: impl Fn(&str) -> bool) -> Result<Vec<String>> {
         let main = self.clone.main();
         let listed = self.clone.listed(&main)?;
         let mut asking = Vec::new();
         for (_, path) in listed.iter().filter(|(_, path)| path.starts_with(WORKFLOWS) && path != OWNERS) {
             let text = self.clone.show(&main, path).ok_or_else(|| Fault::new(format!("{} could not be read", plain_line(path))))?;
-            if asks_to_write(&String::from_utf8_lossy(&text)) {
+            if wanted(&String::from_utf8_lossy(&text)) {
                 asking.push(plain_line(&path[WORKFLOWS.len()..]));
             }
         }
@@ -207,11 +228,11 @@ impl Hub<'_> {
             // The owner's workflow, `pulsar approve` and the reviewer post it here: three sources.
             let found = match review_source(protection) {
                 None => Found::Good(String::new()),
-                Some(source) => Found::Wrong(format!(
+                Some(source) => Found::Wrong(Repair::Person(format!(
                     "it takes it from app {source} only, so GitHub refuses the merge when the owner's workflow, `pulsar approve` or the \
                      reviewer posted it. Run: {}",
                     self.source_fix(main, protection, ANY_SOURCE)
-                )),
+                ))),
             };
             report.say(format!("{main} takes {REVIEW} from any source"), found);
         }
@@ -298,32 +319,32 @@ impl Hub<'_> {
             self.full_name
         )
     }
+}
 
-    /// The labels of the states of a task, and the milestone for what no other one holds.
-    fn plan(&self, report: &mut Report) {
-        // Azimuth makes those of the states itself, with the names that the repository gave them.
-        let azimuth = self.clone.has(&format!("{}:{AZIMUTH}", self.clone.main()));
-        let found = match asked::all(&self.clone.folder, "repos/{owner}/{repo}/labels") {
-            Err(fault) => Found::Wrong(not_known(&fault)),
-            Ok(there) => {
-                let mut missing = wanted_labels(azimuth);
-                missing.retain(|name| !there.iter().any(|label| label["name"] == *name));
-                missing.sort_unstable();
-                if missing.is_empty() {
-                    Found::Good(String::new())
-                } else {
-                    Found::Wrong(format!("missing: {}. `pulsar setup` makes them", missing.join(", ")))
-                }
+/// The labels of the states of a task, and the milestone for what no other one holds.
+pub fn plan(clone: &Clone, report: &mut Report) {
+    // Azimuth makes those of the states itself, with the names that the repository gave them.
+    let azimuth = clone.has(&format!("{}:{AZIMUTH}", clone.main()));
+    report.mended("labels", || match asked::all(&clone.folder, "repos/{owner}/{repo}/labels") {
+        Err(fault) => Found::Wrong(Repair::Person(not_known(&fault))),
+        Ok(there) => {
+            let mut missing = missing_labels(&there, azimuth);
+            missing.sort_unstable();
+            if missing.is_empty() {
+                Found::Good(String::new())
+            } else {
+                let words = format!("missing: {}. `pulsar setup` makes them", missing.join(", "));
+                Found::Wrong(Repair::Pulsar(Act::Labels, words))
             }
-        };
-        report.say("labels", found);
-        let found = match asked::all(&self.clone.folder, "repos/{owner}/{repo}/milestones?state=open") {
-            Err(fault) => Found::Wrong(not_known(&fault)),
-            Ok(all) if all.iter().any(|one| one["title"].as_str().is_some_and(is_bucket)) => Found::Good(String::new()),
-            Ok(_) => Found::Wrong("missing: `pulsar setup` makes it".into()),
-        };
-        report.say(format!("the milestone {BUCKET}"), found);
-    }
+        }
+    });
+    report.mended(format!("the milestone {BUCKET}"), || match asked::all(&clone.folder, "repos/{owner}/{repo}/milestones?state=open") {
+        Err(fault) => Found::Wrong(Repair::Person(not_known(&fault))),
+        Ok(all) => match bucket(all) {
+            Some(_) => Found::Good(String::new()),
+            None => Found::Wrong(Repair::Pulsar(Act::Milestone, "missing: `pulsar setup` makes it".into())),
+        },
+    });
 }
 
 /// How GitHub takes "any source" for a required check. It answers with this one, or with null.
@@ -362,12 +383,130 @@ fn who_push(all: &[Value]) -> usize {
     all.iter().filter(|one| one["permissions"]["push"] == true && one["type"] != "Bot").count()
 }
 
+/// A workflow without its comments. As in YAML, a `#` begins one only at the start of a line or after a space.
+fn without_remarks(text: &str) -> Cow<'_, str> {
+    static REMARK: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?m)(^|[ \t])#.*$"));
+    REMARK.replace_all(text, "${1}")
+}
+
 /// Whether a workflow asks for a login that writes code, statuses or pull requests.
 fn asks_to_write(text: &str) -> bool {
-    static REMARK: LazyLock<Regex> = LazyLock::new(|| pattern("(?m)#.*$"));
     static WRITES: LazyLock<Regex> =
         LazyLock::new(|| pattern(r#"\b(contents|statuses|pull-requests)["']?\s*:\s*["']?write\b|\bpermissions\s*:\s*["']?write-all\b"#));
-    WRITES.is_match(&REMARK.replace_all(text, ""))
+    WRITES.is_match(&without_remarks(text))
+}
+
+/// Whether a workflow uses a secret other than the token that GitHub gives each run.
+fn uses_a_secret(text: &str) -> bool {
+    static SECRET: LazyLock<Regex> = LazyLock::new(|| {
+        pattern(r"(?i)\bsecrets\s*(?:\.\s*([a-z_][a-z0-9_-]*)|\[\s*'([^']*)'|\[)|\bsecrets\s*:\s*inherit\b|\btojson\s*\(\s*secrets\s*\)")
+    });
+    // A `run: |` block knows no comment, and GitHub puts a secret there also behind a `#`. So only a whole line is one.
+    let text: Vec<&str> = text.lines().filter(|line| !line.trim_start().starts_with('#')).collect();
+    SECRET.captures_iter(&text.join("\n")).any(|found| {
+        let name = found.get(1).or_else(|| found.get(2));
+        !name.is_some_and(|name| name.as_str().eq_ignore_ascii_case("GITHUB_TOKEN"))
+    })
+}
+
+/// Whether GitHub can start this workflow for a branch of the agents or their pull request. It reads the `on:` block by
+/// its indents, and in doubt says yes: only a list of branches that names none of theirs, or of tags alone, says no.
+/// A list that does not close on its line is not read, so it is a doubt.
+/// For a pull request and a merge queue that list names where the code goes, and the collection pull request takes the
+/// agents' code into `default`.
+fn starts_on_agents(text: &str, default: &str) -> bool {
+    static ON: LazyLock<Regex> = LazyLock::new(|| pattern(r#"^["']?on["']?\s*:(.*)$"#));
+    static WORD: LazyLock<Regex> = LazyLock::new(|| pattern("[A-Za-z_]+"));
+    // GitHub runs both reviews of a pull request and a merge queue on the merged code, as it does `pull_request`.
+    const OF_A_BRANCH: [&str; 9] = [
+        "push",
+        "pull_request",
+        "pull_request_target",
+        "pull_request_review",
+        "pull_request_review_comment",
+        "merge_group",
+        "create",
+        "delete",
+        "workflow_run",
+    ];
+    let text = without_remarks(text);
+    let mut lines = text.lines().filter(|line| !line.trim().is_empty());
+    let Some(first) = lines.by_ref().find_map(|line| ON.captures(line)) else { return false };
+    let inline = first.get(1).map_or("", |found| found.as_str());
+    if !inline.trim().is_empty() {
+        if goes_on(inline) {
+            return true;
+        }
+        return WORD.find_iter(inline).any(|word| OF_A_BRANCH.contains(&word.as_str()));
+    }
+    // Each trigger with the lines under it.
+    let mut triggers: Vec<(&str, Vec<&str>)> = Vec::new();
+    let mut depth = None;
+    for line in lines.take_while(|line| line.starts_with([' ', '-'])) {
+        let indent = line.len() - line.trim_start().len();
+        if indent <= *depth.get_or_insert(indent) {
+            if goes_on(line.trim_start()) {
+                return true;
+            }
+            triggers.push((WORD.find(line).map_or("", |found| found.as_str()), Vec::new()));
+        } else if let Some((_, under)) = triggers.last_mut() {
+            under.push(line);
+        }
+    }
+    triggers.iter().any(|(trigger, under)| {
+        let into = (trigger.starts_with("pull_request") || *trigger == "merge_group").then_some(default);
+        OF_A_BRANCH.contains(trigger) && reaches_agents(under, into)
+    })
+}
+
+/// Whether a list or a map begins here and does not close on this line.
+fn goes_on(value: &str) -> bool {
+    let value = value.trim();
+    let open = |value: &str| value.starts_with('[') && !value.ends_with(']') || value.starts_with('{') && !value.ends_with('}');
+    open(value) || value.split_once(':').is_some_and(|(_, after)| open(after.trim_start()))
+}
+
+/// Whether the filters of one trigger let a branch of the agents through, or the branch `into` which their code goes.
+fn reaches_agents(under: &[&str], into: Option<&str>) -> bool {
+    static FILTER: LazyLock<Regex> = LazyLock::new(|| pattern(r"\b(branches-ignore|branches|tags)\s*:(.*)$"));
+    static NAME: LazyLock<Regex> = LazyLock::new(|| pattern(r#"[^\s,\[\]"']+"#));
+    let (mut branches, mut tags, mut listing) = (None::<Vec<&str>>, false, false);
+    for line in under {
+        if let Some(found) = FILTER.captures(line) {
+            let part = |at| found.get(at).map_or("", |one: regex::Match| one.as_str());
+            let (key, rest) = (part(1), part(2));
+            if key == "branches-ignore" {
+                return true;
+            }
+            tags |= key == "tags";
+            listing = key == "branches";
+            if listing && goes_on(rest) {
+                return true;
+            }
+            if listing {
+                branches.get_or_insert_default().extend(NAME.find_iter(rest).map(|one| one.as_str()));
+            }
+        } else if let Some(item) = line.trim_start().strip_prefix('-').filter(|_| listing) {
+            branches.get_or_insert_default().extend(NAME.find_iter(item).map(|one| one.as_str()));
+        } else {
+            listing = false;
+        }
+    }
+    match branches {
+        // No name was read, such as from a list on the next line.
+        Some(names) if names.is_empty() => true,
+        Some(names) => names.iter().any(|name| may_name(name, "agents/") || into.is_some_and(|into| may_name(name, into))),
+        None => !tags,
+    }
+}
+
+/// Whether a name of a branch filter can stand for `branch`, or for a branch that begins with it where it ends in `/`.
+/// A pattern counts by what stands before its first special sign.
+fn may_name(name: &str, branch: &str) -> bool {
+    match name.split_once(['*', '?', '[', '+']) {
+        Some((lead, _)) => branch.starts_with(lead) || lead.starts_with(branch),
+        None => name == branch || (branch.ends_with('/') && name.starts_with(branch)),
+    }
 }
 
 /// Whether GitHub starts the workflow that passes the owner's pull requests. By default a public repository starts none on
@@ -412,6 +551,71 @@ mod tests {
         }
         assert!(said_of_protection(Ok(Value::Null)).is_err());
         assert!(said_of_protection(Ok(json!({}))).is_ok_and(|found| found.is_some()));
+    }
+
+    #[test]
+    fn a_workflow_that_the_agents_start_and_that_uses_a_secret_is_told_apart() {
+        for on in [
+            "on: push",
+            "on: [workflow_dispatch, pull_request]",
+            "on:\n  push:\n",
+            "on:\n  pull_request:\n    paths: [src/**]\n",
+            "'on':\n  push:\n    branches: [main, 'agents/pulsar/*']\n",
+            "on:\n  push:\n    branches:\n      - main\n      - '**'\n",
+            "on:\n  push:\n    branches-ignore: [gh-pages]\n",
+            "on:\n  push:\n    branches: ['ag*/**']\n",
+            // The collection pull request carries the agents' code into the default branch.
+            "on:\n  pull_request:\n    branches: [main]\n",
+            "on:\n  pull_request_target:\n    branches:\n      - 'ma*'\n",
+            // A review of a pull request and a merge queue run the agents' code too.
+            "on: pull_request_review",
+            "on: [issue_comment, pull_request_review_comment]",
+            "on:\n  issue_comment:\n  pull_request_review:\n    types: [submitted]\n",
+            "on: merge_group",
+            "on:\n  merge_group:\n    branches: [main]\n",
+            "on: {push:\n  null}",
+            "on:\n  push: {\n    branches: [main]}\n",
+            // A list over several lines is not read, so it counts.
+            "on: [\n  push,\n  pull_request\n]",
+            "on:\n  [workflow_dispatch,\n   push]",
+            "on:\n  push:\n    branches: [\n      main,\n      'agents/**'\n    ]\n",
+            "on:\n  push:\n    branches: ['v[0-9]',\n      'agents/**']\n",
+            "on:\n  push:\n    branches:\n      [main, 'agents/**']\n",
+        ] {
+            assert!(starts_on_agents(&format!("{on}\njobs: {{}}\n"), "main"), "{on}");
+        }
+        for on in [
+            "on: workflow_dispatch",
+            // A long list that names no trigger and no branch.
+            "on:\n  workflow_dispatch:\n    inputs:\n      to:\n        options: [\n          a, b]\n",
+            "on:\n  schedule:\n    - cron: '0 3 * * *'\n",
+            "on:\n  push:\n    tags: ['v*']\n",
+            "on:\n  push:\n    branches: [main]\n  pull_request:\n    branches:\n      - 'release/*'\n",
+        ] {
+            assert!(!starts_on_agents(&format!("{on}\njobs: {{}}\n"), "main"), "{on}");
+        }
+        for used in [
+            "${{ secrets.DEPLOY }}",
+            "${{ secrets['NPM'] }}",
+            "secrets: inherit",
+            "${{ secrets[matrix.name] }}",
+            "${{ toJSON(secrets) }}",
+            // In YAML a comment needs a space before its `#`.
+            "run: notify --to channel=#dev ${{ secrets.HOOK }}",
+            // A `run: |` block knows no comment, so only a whole line is taken as one.
+            "- run: |\n    gh release create v1 --notes \"Fixes #3\" --key ${{ secrets.DEPLOY }}",
+        ] {
+            assert!(uses_a_secret(used), "{used}");
+        }
+        for none in [
+            "${{ secrets.GITHUB_TOKEN }}",
+            "${{ secrets['github_token'] }}",
+            "# secrets.DEPLOY",
+            "  # key: ${{ secrets.DEPLOY }}",
+            "no secrets here",
+        ] {
+            assert!(!uses_a_secret(none), "{none}");
+        }
     }
 
     #[test]

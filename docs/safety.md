@@ -23,7 +23,9 @@ The short version: an agent can waste your plan and write a bad change on its ow
 - A private repo on GitHub's free plan has no branch protection. The first two locks hold it. `pulsar doctor` says for each branch which lock holds it.
 - Before each start and after each pass, the runner looks whether the agents' app changed your default branch. If it did, pulsar pauses and tells you. So it does for each other program that changed it, but those that you name in `[trust] bots`. After three looks in a row without an answer from GitHub, nothing starts.
 - A verdict of the reviewer counts only for a commit that the reviewer's own command named by its whole number.
+- A review session decides one pull request, because it ran that one's tests in its copy. The runner refuses a second verdict, and starts a new session, with a new copy, for the next one.
 - A task with work on another agent's branch stays that agent's. `git checkout <branch> -- <file>` takes single files from it once its issue is closed and no pull request of it is open. The runner asks GitHub at that moment, and no answer is a no. It takes no lock, and counts as no task.
+- Only you give a task to another squad, with `pulsar handover` or in the local app. A session that calls it is refused, and a comment that says it was handed over gives nothing. The pull request of a stranger on the branch of the task stops it.
 - That pause ends in a terminal only, with `pulsar resume`. The page and an agent cannot end it.
 - When GitHub names another default branch than this computer knows, nothing merges and nothing starts. `pulsar accept` asks you.
 - A pause and a spent budget hold everything that costs: runs, single agents and interviews. A pause also holds the merges and statuses of a session that runs now. A spent budget does not. `pulsar review`, which you start yourself, works in your own pause and merges nothing. A session that told no cost counts at the highest cost of its agent in 14 days.
@@ -53,14 +55,14 @@ A [job](jobs.md) is a command that an agent wrote. It can run on another compute
 **What this does not cover**
 
 - **A user in the `docker` group is as strong as root** on that computer. The options are fixed, but a hole in Docker is a hole here. A user of its own does not help against that.
-- **`bwrap` has no limit of memory, CPUs or processes**, also when your file names one. Only a container has, and a cluster for memory and CPUs.
+- **`bwrap` has no limit of memory, CPUs or processes**, also when your file names one. Apptainer has none either. Only Docker and Podman have, and a cluster for memory and CPUs.
 - **A hole in the kernel or in the GPU's driver** lets a job out of each of these boxes.
 - **With `network = true`** a job can send away its code and your data. It can also reach other computers in the network of the place. With `bwrap` it reaches the servers on that computer itself.
 - **Names in another form.** Pulsar finds a name as it is written. It does not find one that a job wrote in base64, cut in pieces, or put in a compressed file. A job inside a box can read the path of its own folder, and so the user's name: `pulsar place add` says when it does. A file of a place with a fault gives no words, and neither does a place that you removed. The owner and the name of the repository stay, also where a user of a machine has the same name. Words of one letter and usual words, such as `gpu` or `users`, stay: `pulsar place test` lists them.
 - **With `public_log = true` the end of a log goes to the issue.** In a public repository everybody reads it there.
 - **Data that a job reads** can stand in its log and its results, and so reach the agent that started it. An answer on the page can repeat a part of the log.
 - **A job can waste** the GPU hours that your limits allow, and can return wrong results.
-- **A limit of the disk** is measured once a minute. A fast job can write more before it is stopped.
+- **A limit of the disk** is measured once a minute. A fast job can write more before it is stopped. This computer measures it, so nothing measures while it is off or cannot reach the place.
 - **GPUs on a cluster** are given out by the cluster. When it does not lock the others, a job can see them.
 - **Your own `~/.ssh/config`** still counts, such as a `ProxyCommand`. Pulsar fixes only the options that matter here.
 - **The people who run a cluster** see each job and each file there.
@@ -90,6 +92,8 @@ A session and the setup command get none of your tokens, and no variable that le
 
 **Copies.** Only a person starts a second copy of a constellation: the guard refuses `pulsar restless` in a session. The most that run at once stands in the person's own file, which no repository and no session writes. A copy gets no right that its original has not, and `[budget]`, a pause and `free_gb` hold for all of them together.
 
+**A run for one task.** The limit of `restless --task` is the runner's: it refuses each request to it about another task, whatever the prompt or a text of the task says. A session's own token can still write labels and comments on other issues, as in each run.
+
 ## Strangers wait
 
 Anyone can open an issue, comment, or send a pull request from a fork on a public repo. Pulsar asks GitHub who wrote each text, and never trusts what the text says.
@@ -107,7 +111,14 @@ Anyone can open an issue, comment, or send a pull request from a fork on a publi
 - A person who can push but is not in `[trust]` is a stranger too. The agents do not read, review or merge a pull request of theirs.
 - Only you open the pull request that brings the agents' work into your branch, or the runner under your login. A `pulsar/review` status counts only from the agents' app or from you.
 - The runs of the CI are shown without their titles, because a fork chooses those.
-- A blocked issue goes back into the queue on a comment of the agents or of a trusted person only (`pulsar unblock`).
+- A blocked issue goes back into the queue on a comment of the agents or of a trusted person only (`pulsar unblock`). The runner does the same after a pass, and asks GitHub who changed a comment that was changed. When a stranger did, or GitHub does not say who, the runner frees nothing there.
+- A task that waits for a stranger's issue stays blocked when only a stranger closed it.
+- The page shows no title of a stranger's merged pull request, and `pulsar issue <n>` names no file of one.
+- A check run counts for nothing when its workflow run is of a pull request from a fork. In a review, the same holds for a run that a stranger caused with a pull request between two branches that are there, such as when they open it.
+  - **A later push gets past this.** A run names who caused it, not who opened its pull request. So when the agents push to the branch of a stranger's pull request, its checks count for that commit. A failure there holds the commit back. A success there can stand in for a check that did not run for your own base branch. `pulsar waiting` names each pull request of a stranger: close one that you did not expect.
+  - GitHub's [check runs](https://docs.github.com/en/rest/checks/runs) page says that the Checks API looks for pushes in the repository of the check alone, so a fork's run has no branch there. This note is from memory of that page, and no fork was tried for real.
+  - A check of another program than GitHub Actions belongs to no workflow run, and counts as before.
+  - Where the runner carries one collection branch into the next, only a fork's runs are left out.
 - `gh api` shows a session only the parts of its own repo that no stranger writes. Another repo, and a page of github.com, are refused.
 
 ## Other people who can push
@@ -118,6 +129,7 @@ Whoever can merge into your default branch changes what runs on your computer. `
 - None of these may be a link: you would read the link, and not what it leads to. The setup, `pulsar verify` and each start refuse it.
 - When they change, it asks GitHub who pushed or merged. If it was the account of this computer's own `gh` login, it takes the change and tells you in one line.
 - In each other case nothing starts. The run history and the page say why. `pulsar accept` shows the difference and asks you, in a terminal only.
+- Each changed setting stands there with its name, the value before and after, and one sentence that says what it decides. `OPENS MORE` marks a change that gives the repository more, such as one more host or a path that is protected no more. `may open more` marks one where pulsar cannot tell, such as a changed command. These lines stand first.
 - No answer from GitHub counts as "not you".
 - Who is trusted comes from the settings that you accepted, not from the newest merge.
 - The settings may open no folder with keys, tools or start-up files. Then nothing starts, also after your yes.
@@ -170,6 +182,58 @@ What is not covered:
 - `PULSAR_SITE` and `PULSAR_DIGESTS` in your own environment name other addresses. The seal and the digest of what comes from there still hold.
 - A program that you downloaded and start yourself with `install` takes the place of a newer one.
 
+## The local app
+
+`pulsar open` starts a small server on `127.0.0.1` ([the local app](app.md)). Each program and each user of the computer can connect to it, and so can a box that shares the network.
+
+| Lock | It stops |
+|---|---|
+| A code in a private file | Another user who wants a session. The code is 48 characters, opens one session, and lasts 60 seconds. It is on no command line, in no log and in no output. |
+| A header for the session | Another site in your browser. It cannot send the header to the app, and it gets no permission to read an answer. No cookie is used. |
+| The name in `Host` | A site that points its own name at this computer. |
+| One fixed refusal | Each request without a session. It does not name pulsar, and the start page does not either. |
+| Limits | Many requests or open connections. The oldest request that is not whole goes first, so your own gets in. |
+| The owner's command | An agent session that types `pulsar open`. |
+| No secret in an answer | A tab that is looked at later. The screen Phones gets no token, no secret of the page, no code of another computer and no 12 characters. It gets the drawing of the code, which the browser's own 12 characters open. |
+| A yes for what was shown | A yes to a plan with another number, to settings that the app did not show or that you did not open, and to settings that were merged since. A yes for another private repository than the one that the screen showed. A folder that is no repository or is one of pulsar's own. |
+| A clone from the list | A clone of a repository that the last list from GitHub did not offer, and a name with a path, an option or an address in it. A folder that is there already, also a link, and one that leads into pulsar's own files. |
+| A search that only reads | A program that the git settings of a found project name. The search asks git for the address of `origin` alone, and follows no link. |
+| The accounts and the version | A request with another act, or with one key more. An account is one that the screen offered, so the app takes no path. An agent's session changes no account, ends no wait and changes no version. An update installs only a release with the owner's seal, and no older one. No answer holds a part of a login file. |
+| One strict list of acts | A request with another act, or with one key more. Each act is the function of the terminal's command, with its refusals: a place with the network takes a job only after you typed its nickname. |
+| The list of requests | A request that the phone page could not send. The app's requests are read by the same code. |
+| Names from a list | A repository that is not linked, and a picture whose name is not the hash of one. |
+| The guards and the sandbox of a session | A session that reads the file with the code or the app's folder, or that connects to the port. Its commands reach the hosts of `allowed_domains` only. |
+
+What it does not cover:
+
+- **A program that runs as you**, outside every box, can read the file with the code. Through the app it can link a repository, accept its settings and take one off. It can set the phone page up, and put a repository on it or take it off. It can move one to another account, end a wait, update pulsar and go back a version, and do what `pulsar place` does.
+- **The browser of this computer** holds the token that you paste, and the code of another computer that you type. It makes the 12 characters. An extension that reads your pages reads all three.
+- **A box that shares the network**, such as the setup of a repository or a job at a place with `network = true`, can connect. It gets what each stranger gets.
+- **A box that sends requests without end** can slow your tab. It cannot get a session.
+- **A project whose `[sandbox] deny_read` leaves your home folder open.** Its sessions can read the file with the code while it is there, for 60 seconds at most. The app's own folder stays hidden. A code gets a session only for one who reaches the port.
+
+## The Pulsar client
+
+The client is a window of its own. It opens no port. It starts the installed program as its child, and both speak through the pipes between them.
+
+| Lock | It stops |
+|---|---|
+| Pipes in place of a port | Another user, a page in your browser, a session, and a box that shares the network. None of them holds the pipes. |
+| The owner's command | An agent session that starts the program in this form. |
+| One strict list of questions | A question with another word, or with one key more. Each act is the function of the terminal's command, with its refusals. |
+| A repository and an account from a list | An act on a repository that is not linked, or with no name. An account that the window was not offered. A repair that no check found. |
+| A yes for what was shown | A link, a change of settings or a removal that you did not see. Each yes carries the number of the question, of the look or of the text. A merged change after the look makes it void. The window sends no address to open. |
+| The typed nickname | A place that gives its jobs the network by one wrong press. The window asks for the same word as the terminal. |
+| No secret in an answer | A look at the window later. It gets no token, no secret of the page and no code of another computer. It makes the 12 characters itself, and they are gone after "Done". |
+| One page | A page that leads the window to another address. The window shows its own files only, and words from outside stay text. |
+| The window inside the program | Another window than that of your version. `pulsar open` writes its file again when one byte differs, and the seal of the release holds for both. |
+| A socket that only shows | Another program that writes to the client's socket. It can bring the window up, and nothing more. The socket lies in a folder that is yours alone, which no session and no setup sees. |
+
+What it does not cover:
+
+- **A program that runs as you**, outside every box, can start that child itself, as it can run each command.
+- **An X11 screen.** Each program that reaches the screen can press the buttons of each window, also of your terminal. The setup of a repository can reach it when your screen has a socket without a file. A session cannot.
+
 ## What this does not cover
 
 - **Folders outside your home folder**, such as `/mnt` and `/var/log`, are readable when your user can read them. Add them to `[sandbox] deny_read`.
@@ -177,20 +241,19 @@ What is not covered:
 - **Your own sessions.** A session that you start in the repository loads its `.claude/settings.json`, with the hooks in it, as it does without pulsar.
 - **What a session reads.** Its prompt names the `CLAUDE.md` and the skills of the commit that you accepted. The session reads the files themselves in its working copy, as text.
 - **Your own `CLAUDE.md`, settings and plugins** for the coding agent are loaded into each session too, with their hooks. A private note there can reach an agent that writes in public.
-- **Whether a task proves its line.** With a closed finish line, the guard sees that the "Done when" line is in the milestone. It cannot see that the task proves it, and a script gets past the guard, as past each of its rules. The values come from the person's own files and milestones, never from a task, a comment or the working copy.
+- **Whether a task proves its line.** With a closed finish line, the guard sees that the "Done when" line is in the milestone. It cannot see that the task proves it, and a script gets past the guard, as past each of its rules. A chores task is read part by part, and each part is compared with the issue of its chore. A session that may write a chore of its own can still write a false `Proves:` line into it, as into each other task, and it can rewrite a whole chores task into an ordinary one without its label and first sentence. The reviewer reads that. The values come from the person's own files and milestones, never from a task, a comment or the working copy.
 - **`curl` and other programs** can read any page of the hosts in `allowed_domains`, also a stranger's issue. The guard refuses the plain forms, and a script gets past it.
 - **What the code brings.** Dependencies, commit messages, and a file that an instruction file names are read as they are. So is the output of the CI.
 - **azimuth's `open_ticket.py`** can print the title of a similar open issue, also a stranger's.
 - **The setup sandbox shares the network with your computer.** A package that the setup installs can reach a server on `localhost`, and a socket without a file, such as that of an X server. A session cannot.
 - **Submodules, git LFS and `pre-commit install` in the setup.** They change git's own folder, so the setup fails, with that reason. Pulsar does not fetch submodules or LFS files for you.
 - **A workflow that asks for `write` itself.** Nothing starts while GitHub gives every workflow a login that writes, unless a person must approve each change of your branch. A workflow file can still ask for that login. `pulsar doctor` names each one.
+- **A workflow that uses a secret** can run the agents' code, which can then read the secret. `pulsar doctor` names each one that can start on their branches. It reads the workflow files of the default branch, not the actions that they call.
 - **No answer from GitHub about the workflows** stops nothing. The other questions to GitHub do.
 - **A runner that is stopped** takes its session with it, but it ends at once and tidies nothing: the session's temp folder stays, and its token for GitHub lives on until it expires, within an hour.
-- **A program that starts its own session** (`setsid`) can outlive the agent's session. It stays in the sandbox, also when that session is resumed in the same copy. It can still change the files there while the new session works.
-- **One reviewer reviews several pull requests in one copy.** The code of the first one ran there with its tests, and can have changed files of the copy. Git shows each commit as it is, also after a `git replace`. A program that such a test left can still change a file while the reviewer reads the next one. The CI checks the real commit.
+- **A program that starts its own session** (`setsid`) can outlive the agent's session. It stays in the sandbox, also when that session is resumed in the same copy. It can still change the files there while the new session works. A review of another pull request gets a copy of its own, which the sandbox of the earlier session does not open. No test shows that for a real coding agent.
 - **A link that changes at the right moment.** A program of the session can swap a folder for a link between the guard's look and the coding agent's own file tool. The coding agent has its own rules for your SSH keys, pulsar's settings and the logins. Another file of your home folder can be read that way. This was not tried in a real session.
-- **The secrets of your CI.** A workflow that starts on the agents' branches runs their code before a review. When it has repository secrets, that code can read them. Give such a workflow none.
-- **Other repositories inside a folder that you open** in `setup_writes` are looked for four levels deep only.
+- **Other repositories inside a folder that you open** in `setup_writes` are looked for four levels deep, and in the first 20,000 folders, only.
 - **Two people with pulsar on one repository** must name each other in `[trust] people`. Else each one's runner closes the other's pull request of the agents' work.
 - **Your own git filters.** A `.gitattributes` in the repository can choose one that you installed, such as git LFS. It runs as you when pulsar makes a copy.
 - **Git that the coding agent runs itself**, outside the sandbox. Pulsar keeps git's settings from the session, and refuses a command in `.git` or in a repository that the session made. A disguised `cd`, or a second working tree that is changed after the check, gets past that. Whether the coding agent then starts a program from there is not known.
@@ -240,11 +303,20 @@ What is not covered:
   - A text that is a variable, such as `--body "$text"`: the guard does not see an `@name` in it.
   - A file that a program of an earlier command still changes. An `@name` in a new text of `gh issue create` or `edit` behind `env -C`, which reads from another folder.
   - A link or a copy with the name of a program that only reads or prints, as `ln -s /usr/bin/env cat`. `hash -p`, an alias and a function with such a name are refused.
-  - A name of the tables `BASH_ALIASES` and `BASH_CMDS` that a variable makes, as `declare "${v}ES[echo]=env"`. By its name, a write to either is refused with `+=`, `declare`, `read`, `printf -v` and `${BASH_ALIASES[echo]:=env}`, and in any other word that begins with the name. A program that only carries the word passes, and so does `BASH_ALIASES[<name>]=` or `BASH_CMDS[<name>]=` with a name of its own. An arithmetic assignment can store only a number, and the guard does not promise to refuse it.
+  - A name of the tables `BASH_ALIASES` and `BASH_CMDS` that a variable makes, as `read "${v}ES[echo]" <<< env`. By its name, a write to either is refused with `+=`, `declare`, `read`, `printf -v` and `${BASH_ALIASES[echo]:=env}`, and in any other word that begins with the name. A program that only carries the word passes, and so does `BASH_ALIASES[<name>]=` or `BASH_CMDS[<name>]=` with a name of its own. An arithmetic assignment can store only a number, and the guard does not promise to refuse it.
 
   **A file is judged only when the command cannot change it first.** The guard reads it before the command runs. So a call that queues a task, gives it a milestone or gives a queued one a new text refuses a file with anything beside it but a `cd`. A bare redirect, as `> file`, counts as a command. The same holds for a redirect of the call itself, and for a relative name after a `cd` to another folder, or behind `env -C`. It also holds for a file of a comment, a label or a ref. Another new text of `gh issue create` or `edit` passes as before, so its `@name` is read from the file as it was. So does a new issue from a file of `--input`, unless the file as it is now queues it or gives it a milestone.
 
   **A new text and a place in the queue in one line.** Each call is judged by what GitHub has before the line runs. So when one call gives an issue a new text and another queues the same issue, the new text is judged like that of a queued task, in either order.
+
+  **The runner reads what is in the queue.** A command can write the file of a new issue after the guard read it. So after each pass the runner reads each task of the agents that has `ready-for-agent`. It goes to `needs-triage`, and a comment says why, in these cases:
+
+  - It has no text.
+  - The finish line of its milestone is closed, and its text proves no "Done when" line of it. A chores task is asked part by part.
+  - Its attack cases are no numbered list, and security work is listed for it.
+  - A line under "How to work" of its milestone cannot be read, and the rules above need it.
+
+  A claim asks the same, so no session takes such a task before the runner sees it. A task that a person wrote is not looked at.
 
   Behind `env -S`, `watch`, `parallel`, `xargs`, `find -exec`, `ssh`, `su`, `runuser`, `sg`, `script`, `tmux` and `screen`, a text that names `gh` or one of the two scripts is refused, written out or not. The guard does not open these texts. It does read the text of `sh -c` and `flock -c`. `ssh`, `su`, `runuser`, `sg`, `script` and `tmux` also run their input. So a text that names `gh` or a script is refused when the call writes it into that input, by a pipe, `<<<` or a here-document. `ssh` and `watch` join their words, so a `gh` call behind them with a quoted blank or another sign of the shell is refused. Behind `xargs` and `find -exec`, a text that a reading program gets still passes, as in `xargs grep 'gh api'`.
 
@@ -254,7 +326,7 @@ What is not covered:
 - **A held file can be old in a session.** After `pulsar take-in` or `pulsar switch`, the commit has the other side's protected file, and the working copy still has the one from before. The session's own checks run with that one. The checks on GitHub run with the file of the commit.
 - **A second name of a file**, made with `ln`, leads a file tool to a protected or hidden file. The runner still pushes no branch that changes a protected file.
 - **A session can change the text of your milestone** that way, and GitHub does not say who did it. The runner compares the milestones before and after each session. It keeps the old text and tells you, also on the page for 3 days.
-  - The old texts are in `~/.local/share/pulsar/milestones/before/`. `pulsar milestone edit <n> <file>` puts one back.
+  - The message names the file with the old text. `pulsar milestone edit <n> <file>` puts it back, unless it lacks a part that `pulsar milestone` asks for, or its due date is past.
   - It puts nothing back, because the change can be yours. Until you look, the next sessions follow the new text.
   - No session starts when pulsar cannot list and note the milestones first. So a GitHub error delays work.
   - The lines that choose a branch are the exception: `Branch:`, `Next:` and `Ask:`. A change during a session, or during one that was cut off, counts for nothing. No choice can name the default branch.
@@ -266,6 +338,19 @@ What is not covered:
 - **A list that an agent gets past the guard**, with a disguised command, can show a stranger's text. `pulsar issues` never lists such an issue as work.
 - **A picture from an agent** can hold any text. It goes to your own private repository only, sealed.
 - **The reviewer is a model too.** A weakened check can get past it. The page's question about your merge names each deleted test file and a changed CI: look at those yourself. It does not see a test that only got weaker.
+
+## Two ways in for a request
+
+The same list of requests comes in two ways. Each is read by the same code, so neither can ask for more than the list has.
+
+| | From the phone page | At this computer |
+|---|---|---|
+| Who asks | The seal of your secret, and GitHub's record of who pushed | The program that you started, which runs as you |
+| An agent's session | Its login reads no state repository and has no secret | It is refused, and its sandbox does not let it write pulsar's state |
+| Done once | By its id, written down before it runs | The same notes, so also once between the two ways |
+| Repository | Only the folder of this computer and repository | Only a repository that is linked here |
+
+A file in the state repository cannot make itself local: the way in is decided by who calls, and not by what the request says.
 
 ## If somebody steals the page's token
 
@@ -289,6 +374,8 @@ The thief can also put back an old state with an old question about a merge, unt
 
 **With the secret too.** Somebody who holds an unlocked device of yours, or the token and the secret, can do all that the page does: answer and ask the agents in your name, start and stop runs and jobs, change settings and milestones, and use up your plan up to your `[budget]`. No request merges into your default branch, or changes trust, the sandbox, protected files, accounts or tokens. That somebody also reads all that the page shows. That includes parts of your project: the questions and the draft of an interview, and what an answer about a job tells of its log, some sentences at a time. The limits below make this slow. They do not stop it.
 
+**What a request tells of its device.** A request holds a mark: a part of a hash of the device's token, inside the seal. From it nobody finds the token, and without the secret nobody reads it. The mark is **no proof**: each device has the same secret, so one could send the mark of another one. The time of the last request in `pulsar page --devices` is a help for you, and no guard rests on it.
+
 **A device with no secret** is one that signed in with a computer of an older pulsar. It sends nothing. It still shows a plain state, so until you scan a new code on it, the thief can show it an invented computer, or change the words of a question there.
 
 What limits an interview:
@@ -304,9 +391,9 @@ What the page says under your name on GitHub calls nobody. Each `@name` and each
 
 **After a lost phone,** or when a token or the secret may be known, in this order:
 
-1. Delete the device's token on [GitHub](https://github.com/settings/personal-access-tokens). Now it reaches the state repository no more.
-2. On one computer, run `pulsar page --new-secret` in a terminal, and scan the new code on each device that you still have. From now on, no old device and no old request does anything there.
-3. On each other computer, once it says in `pulsar status` that the secret changed, run `pulsar page`, and type the code that `pulsar page --code` shows on the first one. Until a computer has read the note of the change, it still takes the old secret, so look there too.
+1. Delete the device's token on [GitHub](https://github.com/settings/personal-access-tokens). Now it reaches the state repository no more. `pulsar page --devices` shows its nickname: the token is `pulsar-page-<nickname>`.
+2. On one computer, run `pulsar page --new-secret` in a terminal, and scan the new code on each device that you still have. From now on, no old device and no old request does anything there. `pulsar page --lock-out <nickname>` does the same for one device of the list, after your yes, and takes it off the list. It signs no other device in.
+3. On each other computer, once it says in `pulsar status` that the secret changed, run `pulsar page`, or press "Type the code" on the screen Phones of the local app. Give it the code that `pulsar page --code` shows on the first one. Until a computer has read the note of the change, it still takes the old secret, so look there too.
 4. Look through "Last requests" under "Work", and undo each one that is not yours.
 
 ## If somebody steals the app's key

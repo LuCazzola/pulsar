@@ -2,11 +2,12 @@
 //! what an agent shows. `attacks/requests.rs` has the requests that are refused.
 use std::path::{Path, PathBuf};
 
-use contract::github::{bot, owner};
+use contract::github::{bot, owner, stranger};
 use contract::page::{
-    Page, Phone, STATE_REPOSITORY, at_terminal, comments, files_with, hours, is_owners, issue, misfits, noted, pull, written,
+    Page, Phone, QUESTION, STATE_REPOSITORY, at_terminal, at_terminal_meanwhile, comments, files_with, hours, is_owners, issue, misfits,
+    noted, pull, written,
 };
-use contract::{Ran, World, json_file, world};
+use contract::{Ran, World, json_file, program, world};
 use serde_json::{Value, json};
 
 // --- the contract of state.json -----------------------------------------------
@@ -30,7 +31,7 @@ fn contract() -> Value {
     let time = json!({"any of": ["null", "time"]});
     json!({
         "goal": {"any of": ["null", {"milestone": "whole", "name": "text", "cause": "text", "text": "text", "since": time, "url": "text", "old": "yes or no"}]},
-        "v": "whole", "written": "time", "repo": "text", "runner": "text", "paused": "yes or no",
+        "v": "whole", "written": "time", "repo": "text", "runner": "text", "marks": "yes or no", "paused": "yes or no",
         "computers": [{"id": "text", "name": "text", "serves": "yes or no", "seen": "time"}],
         "troubles": [{"text": "text", "since": "time"}],
         "available": {
@@ -38,26 +39,35 @@ fn contract() -> Value {
             "accounts": [{"id": "text", "name": "text"}],
         },
         "asks": [{"id": "text", "kind": "text", "title": "text", "context": ["text"], "options": options, "best": number, "url": "text", "asked": "time",
-                  "head": "text", "media": medium}],
+                  "head": "text", "media": medium, "matter": "text", "advice?": {"text": "text", "when": "time"}}],
         "constellations": [{
             "id": "text", "own": "yes or no", "changed": "yes or no", "does": "text", "on": "yes or no", "by_hand": "yes or no", "schedule": "text", "timezone": "text",
             "next": time, "rounds": "whole", "loop": ["text"], "first?": ["text"], "lines?": [{"id": "text", "mark": "text", "agents": ["text"]}],
             "agents": [{"id": "text", "harness": "text", "model": "text", "effort": "text", "method": "text", "methods": ["text"], "max_minutes": "whole", "max_tasks": "whole"}],
-            "running": {"any of": ["null", {"agent": "text", "since": "time", "does": "text", "url": "text", "restless_until": time, "stopping": "yes or no", "stops": "text", "branch": "text", "run": "time", "prefer": "text"}]},
+            "running": {"any of": ["null", {"agent": "text", "since": "time", "does": "text", "url": "text", "restless_until": time, "stopping": "yes or no", "stops": "text", "branch": "text", "run": "time", "prefer": "text", "task": {"any of": ["null", "whole"]}}]},
             "last": {"any of": ["null", {"ended": "time", "outcome": "text", "line": "text"}]}, "today": {"sessions": "whole", "merged": "whole"},
             "most": "whole", "copies": [{"id": "text", "letter": "text", "running": {"agent": "text", "since": "time", "does": "text", "url": "text", "restless_until": time,
-                "stopping": "yes or no", "stops": "text", "branch": "text", "run": "time", "prefer": "text"}}],
+                "stopping": "yes or no", "stops": "text", "branch": "text", "run": "time", "prefer": "text", "task": {"any of": ["null", "whole"]}}}],
         }],
+        "teams": [{"id": "text", "agents": ["text"], "running": {"agent": "text", "since": "time", "does": "text", "url": "text", "restless_until": time, "stopping": "yes or no",
+            "stops": "text", "branch": "text", "run": "time", "prefer": "text", "task": {"any of": ["null", "whole"]}}}],
         "crew": [{"id": "text", "can": "text", "does": "text"}],
         "removed": ["text"],
         "milestones": [{"number": "whole", "short": "text", "title": "text", "plain": "text", "done_when": ["text"], "done": "whole", "total": "whole", "due": "day or empty",
-                        "rank": "whole", "url": "text", "way?": way}],
+                        "rank": "whole", "url": "text", "way?": way,
+                        "ends?": {"waits": "whole", "few": "yes or no", "low": {"any of": ["null", "whole"]}, "high": {"any of": ["null", "whole"]}}}],
+        "week": {"any of": ["null", {"partial": "yes or no", "goals": [{"number": "whole", "count": "whole", "merged": [{"number": "whole", "url": "text"}], "sent_back": "whole",
+                  "uncounted": "whole", "cost_usd": number, "cost_partial": "yes or no", "questions": "whole", "waited_hours": "number"}],
+                  "other_usd": number, "other_partial": "yes or no"}]},
         "tasks": [{"number": "whole", "title": "text", "state": "text", "url": "text", "by": "text", "mark?": "text", "branch?": "text", "agents?": ["text"]}],
-        "merged": [{"number": "whole", "title": "text", "when": "time", "url": "text"}],
+        "merged": [{"number": "whole", "title": "text", "when": "time", "url": "text",
+                    "back": {"any of": ["null", {"shipped": "yes or no"}, {"conflict": "yes or no", "later": [{"number": "whole", "title": "text"}]}]}}],
         "runs": [{"constellation": "text", "started": "time", "ended": time, "outcome": "text", "line": "text", "cost_usd": number,
                   "sessions": [{"agent": "text", "line": "text", "cost_usd": number}]}],
         "report": [{"constellation": "text", "line": "text",
                     "items": [{"id": "text", "title": "text", "text": "text", "state": "text", "number": "whole", "url": "text", "media": medium, "say": said}]}],
+        "standing": [{"id": "text", "kind": "text", "by": "text", "when": "time", "squad": "text", "task": "whole", "text": "text", "heard": "yes or no",
+                      "merged": [{"number": "whole", "url": "text"}], "end": {"any of": ["null", {"when": "time", "how": "text"}]}}],
         "talks": [{
             "id": "text", "about": "text", "wish": "text", "status": "text", "count": "whole", "why": "text",
             "ask": {"any of": ["null", {"kind": "text", "title": "text", "why": "text", "options": options, "best": number}]},
@@ -68,6 +78,9 @@ fn contract() -> Value {
         "jobs": [{"id": "text", "issue": "whole", "place": "text", "state": "text", "gpus": "whole", "progress": {"any of": ["null", ["whole"]]}, "asked": "text", "started": "text",
                   "ended": "text", "hours": "number", "files": "whole", "name": "text", "note": "text", "stopping": "yes or no", "most": "number", "say": said,
                   "thinking": "yes or no", "why": "text"}],
+        // The state that says only why it could not be built reads no setting.
+        "messages?": {"on": "yes or no", "quiet": "text"},
+        "supervisor?": {"on": "yes or no", "messages": [{"text": "text", "when": "time", "reply": {"any of": ["text", "null"]}}]},
         "places": [{"name": "text", "kind": "text", "about": "text", "jobs": "whole", "jobs_most": "number", "gpus": [{"name": "text", "gb": "number", "taken": "yes or no"}],
                     "away": "text", "needs_login": "yes or no", "ready": "yes or no"}],
     })
@@ -527,6 +540,72 @@ fn calls_nobody(body: &str) {
 }
 
 #[test]
+fn one_more_round_is_asked_in_the_words_of_pulsar_alone() {
+    let mut world = world!();
+    world.with_work();
+    let page = world.with_page();
+    let world = page.world;
+    let sha = |digit: &str| digit.repeat(40);
+    let review = |digit: &str| {
+        let body = format!("**reviewer** · s · now\n\nIt drops a test.\n\n<!-- pulsar-sent-back {} -->", sha(digit));
+        (bot(), body)
+    };
+    let reviews = [review("1"), review("2"), review("3")];
+    let on_the_pull: Vec<(Value, &str)> = reviews.iter().map(|(who, body)| (who.clone(), body.as_str())).collect();
+    for (number, all) in [(5, &[][..]), (9, &on_the_pull[..])] {
+        world.github.answer(&format!("GET /repos/acme/demo/issues/{number}/comments"), 200, comments(all));
+    }
+    let side = |branch: &str| json!({"ref": branch, "sha": sha("3"), "repo": {"id": 1}});
+    let pull = json!({"number": 9, "node_id": "P_9", "title": "x", "state": "open", "user": bot(),
+        "head": side("agents/pulsar/builder/issue-5"), "base": side("agents/pulsar/main")});
+    world.github.answer("GET /repos/acme/demo/pulls", 200, json!([pull]));
+    for digit in ["1", "2", "3"] {
+        let failed = json!([{"context": "pulsar/review", "state": "failure"}]);
+        world.github.answer(&format!("GET /repos/acme/demo/commits/{}/statuses", sha(digit)), 200, failed);
+    }
+    let ask = |words: &str| bash(&format!("pulsar ask 5 --one-more-round {words}"));
+    world.plays("planner", json!([{"calls": [ask("--text 'May I?'"), ask("")]}]));
+    let ran = page.pulsar(&["run", "demo-planner"]);
+    assert_eq!(passed(world, "planner"), [false, true], "{ran:?} {:#?}", world.sessions());
+    let (who, question) = commented(world, 5).expect("the question");
+    assert_eq!(who, "session");
+    for part in ["**One more round**", "**Another agent takes it**", "**Drop the task**", "back 3 times", "“It drops a test.”"] {
+        assert!(question.contains(part), "{part}: {question}");
+    }
+    // Pulsar wrote each word of it, so the page shows it as a choice about the work.
+    world.github.answer("GET /repos/acme/demo/issues/5/comments", 200, comments(&[(bot(), &question)]));
+    let ran = page.publish();
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    assert_eq!(entry(&page.state()["asks"], "id", "issue-5")["matter"], "work");
+
+    // The same question stands there once. The person's answer holds until the next send-back.
+    let posted = || written(world).iter().filter(|(call, _)| call == "POST /issues/5/comments").count();
+    let dated = |who: Value, body: &str, day: u32| {
+        let at = format!("2026-01-{day:02}T00:00:00Z");
+        json!({"node_id": format!("C_{day}"), "user": who, "body": body, "created_at": at})
+    };
+    let said = json!([dated(bot(), &question, 4), dated(owner(), "One more round", 5)]);
+    let fourth = review("4");
+    let asked_again = |task: &Value, back: &[(Value, &str)]| {
+        world.github.answer("GET /repos/acme/demo/issues/5/comments", 200, task.clone());
+        // The send-backs are of days 1 to 3, and a fourth one is of day 6.
+        let back: Vec<Value> = (1..).zip(back).map(|(n, (who, body))| dated(who.clone(), body, if n < 4 { n } else { 6 })).collect();
+        world.github.answer("GET /repos/acme/demo/issues/9/comments", 200, json!(back));
+        world.plays("planner", json!([{"calls": [ask("")]}]));
+        let ran = page.pulsar(&["run", "demo-planner"]);
+        assert_eq!(ran.code, Some(0), "{ran:?}");
+        (passed(world, "planner"), posted())
+    };
+    assert_eq!(asked_again(&json!([dated(bot(), &question, 4)]), &on_the_pull), (vec![true], 1));
+    assert_eq!(asked_again(&said, &on_the_pull), (vec![false], 1));
+    // A fourth send-back, after the answer.
+    let failed = json!([{"context": "pulsar/review", "state": "failure"}]);
+    world.github.answer(&format!("GET /repos/acme/demo/commits/{}/statuses", sha("4")), 200, failed);
+    let more = [on_the_pull.clone(), vec![(fourth.0.clone(), fourth.1.as_str())]].concat();
+    assert_eq!(asked_again(&said, &more), (vec![true], 2));
+}
+
+#[test]
 fn a_question_goes_to_the_page_and_its_answer_comes_back() {
     let mut world = world!();
     world.with_work();
@@ -566,6 +645,7 @@ fn a_question_goes_to_the_page_and_its_answer_comes_back() {
     assert_eq!(ran.code, Some(0), "{ran:?}");
     let state = state_with(&page, &["state.asks", "state.asks[].options"]);
     let shown = entry(&state["asks"], "id", "issue-5");
+    assert_eq!(shown["matter"], "danger", "an agent wrote its words");
     assert_eq!((&shown["kind"], &shown["title"], &shown["best"]), (&json!("yes-no"), &json!("May I add a package?"), &json!(0)));
     assert_eq!(shown["options"][0], json!({"text": "Yes", "effect": "The task goes on with the package."}));
     assert_eq!(shown["context"].as_array().map(Vec::len), Some(2));
@@ -1642,4 +1722,365 @@ fn a_fault_about_a_question_goes_away_when_it_is_over_and_only_then() {
     world.github.answer("GET /repos/acme/demo/pulls/21", 500, json!({}));
     assert!(merge_question(&page).is_some());
     assert!(said().join(" ").contains("#21"), "{:?}", said());
+}
+
+/// A token of the state repository that passes the check of a sign-in.
+fn good_phone(world: &World, sign: &str) -> String {
+    let token = format!("github_pat_{}", sign.repeat(40));
+    let phone = Phone { token: token.clone(), also: vec![], more: vec![] };
+    world.github.hosted(|page| page.phones.push(phone));
+    token
+}
+
+/// Sign one device in at a terminal, under the nickname that the person types at each question for it.
+fn signs_in(world: &World, nicknames: &[(&str, &str)], token: &str) -> String {
+    let mut steps = vec![("Is your phone", "n")];
+    let known = std::fs::read_to_string(world.path("config/page.json")).is_ok_and(|text| text.contains("sign_in_ends"));
+    if known && !std::fs::read_to_string(world.path("config/page.json")).is_ok_and(|text| text.contains("sign_in_needed")) {
+        steps = vec![("Make one more", "y")];
+    }
+    steps.extend_from_slice(nicknames);
+    steps.extend([("Paste the token", token), ("No phone?", "link"), ("Enter: done", "")]);
+    let ran = at_terminal(world, &["page", "--repo", "demo", "--name", "Vega"], &steps);
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    ran.out
+}
+
+#[test]
+fn the_devices_are_listed_and_a_lost_one_is_locked_out() {
+    let mut world = world!();
+    world.with_work();
+    let page = world.with_page();
+    page.look();
+    let world = page.world;
+    let file = || std::fs::read_to_string(world.path("config/page.json")).expect("page.json");
+
+    // A sign-in from before the list: one line, without a name.
+    let mut setup: Value = serde_json::from_str(&file()).expect("JSON");
+    setup["sign_in_ends"] = json!("2099-01-01");
+    world.write("config/page.json", &setup.to_string());
+    let listed = page.pulsar(&["page", "--devices"]);
+    assert_eq!(listed.code, Some(0), "{listed:?}");
+    assert!(listed.out.contains("its name is not known: good until 2099-01-01"), "{}", listed.out);
+    assert!(listed.out.contains("another computer is not in this list"), "{}", listed.out);
+
+    // Two devices sign in. A nickname that is taken is refused, with a free one. The page's loop writes meanwhile.
+    let (first, second) = (good_phone(world, "d"), good_phone(world, "e"));
+    let out = signs_in(world, &[("nickname", "laptop")], &first);
+    let steps = [
+        ("Make one more", "y"),
+        ("nickname", "Laptop"),
+        ("is a device that is signed in already", "phone"),
+        ("Paste the token", &second),
+        ("No phone?", "link"),
+        ("Enter: done", ""),
+    ];
+    let mut looks = 0;
+    let ran = at_terminal_meanwhile(world, &["page", "--repo", "demo", "--name", "Vega"], &steps, || {
+        looks += 1;
+        let mut setup: Value = serde_json::from_str(&file()).expect("JSON");
+        setup["site_looked"] = json!(looks);
+        world.write("config/page.json", &setup.to_string());
+    });
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    assert!(ran.out.contains("[laptop-2]"), "no free nickname was offered: {}", ran.out);
+    let kept: Value = serde_json::from_str(&file()).expect("JSON");
+    assert_eq!(kept["site_looked"], json!(looks), "the loop's change is lost");
+    let names: Vec<&Value> = kept["devices"].as_array().expect("the devices").iter().map(|one| &one["name"]).collect();
+    assert_eq!(names, [&json!("laptop"), &json!("phone")]);
+
+    let listed = page.pulsar(&["page", "--devices"]);
+    assert!(listed.out.contains("laptop") && listed.out.contains("phone"), "{}", listed.out);
+    assert!(listed.out.contains("Vega") && listed.out.contains("last sign of life: 20"), "{}", listed.out);
+    let code = std::fs::read_to_string(world.path("config/page.key")).expect("the secret").trim().to_string();
+    for text in [&listed.out, &file(), &out, &ran.out] {
+        assert!(!text.contains(&first) && !text.contains(&second), "a token is shown or kept");
+    }
+    assert!(!listed.out.contains(&code) && !file().contains(&code), "the secret is shown");
+
+    // An agent's session asks for neither. Without a terminal and without a yes nothing changes.
+    for args in [&["page", "--devices"][..], &["page", "--lock-out", "laptop"]] {
+        let mut in_session = world.command(&program::under_test());
+        let refused = in_session.args(args).env("PULSAR_CAN", "code").output().expect("it starts");
+        assert!(!refused.status.success() && String::from_utf8_lossy(&refused.stderr).contains("agent session"), "{refused:?}");
+    }
+    let before = file();
+    let refused = page.pulsar(&["page", "--lock-out", "laptop"]);
+    assert!(refused.code != Some(0) && format!("{refused:?}").contains("at a terminal only"), "{refused:?}");
+    let refused = at_terminal(world, &["page", "--lock-out", "laptop"], &[("Lock out", "n")]);
+    assert!(refused.code != Some(0) && refused.out.contains("phone") && refused.out.contains("pulsar-page-laptop"), "{refused:?}");
+    let unknown = page.pulsar(&["page", "--lock-out", "tablet"]);
+    assert_ne!(unknown.code, Some(0));
+    assert_eq!(file(), before);
+    assert_eq!(std::fs::read_to_string(world.path("config/page.key")).expect("the secret").trim(), code);
+
+    // After the yes: a new secret, the device is gone, and each other one must sign in again.
+    let done = at_terminal(world, &["page", "--lock-out", "laptop"], &[("Lock out", "y")]);
+    assert_eq!(done.code, Some(0), "{done:?}");
+    assert!(done.out.contains("delete its token pulsar-page-laptop") && done.out.contains("cannot delete"), "{}", done.out);
+    assert_ne!(std::fs::read_to_string(world.path("config/page.key")).expect("the secret").trim(), code);
+    let listed = page.pulsar(&["page", "--devices"]);
+    assert!(!listed.out.contains("laptop"), "{}", listed.out);
+    assert!(listed.out.lines().any(|line| line.contains("phone") && line.contains("must sign in again")), "{}", listed.out);
+    assert!(listed.out.contains("not known: must sign in again"), "{}", listed.out);
+
+    // The old device orders nothing, and reads no new state: the secret that it has opens neither.
+    let before = std::fs::read_to_string(world.path("config/demo.toml")).unwrap_or_default();
+    let request = page.request("set", json!({"constellation": "nightly", "agent": null, "key": "on", "value": false}));
+    let id = page.send(&owner(), &request);
+    page.look();
+    assert!(!page.files().iter().any(|file| file.contains(&id)), "the request of the old device stays");
+    assert_eq!(std::fs::read_to_string(world.path("config/demo.toml")).unwrap_or_default(), before);
+    let opened = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| page.state()));
+    assert!(opened.is_err(), "the old secret opens the new state");
+
+    // With no answer from GitHub the devices still come, and one line says that the computers are not known.
+    std::fs::rename(world.path("state.git"), world.path("state.gone")).expect("GitHub is silent");
+    let listed = page.pulsar(&["page", "--devices"]);
+    assert_eq!(listed.code, Some(0), "{listed:?}");
+    assert!(listed.out.contains("phone") && listed.out.contains("computers on the page are not known"), "{}", listed.out);
+}
+
+/// The mark that the page of a device makes of its token.
+fn mark_of(token: &str) -> String {
+    let hash = ring::digest::digest(&ring::digest::SHA256, format!("pulsar device {token}").as_bytes());
+    hash.as_ref()[..8].iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+#[test]
+fn a_request_gives_its_device_a_sign_of_life_and_no_other_one() {
+    let mut world = world!();
+    world.with_work();
+    let page = world.with_page();
+    page.look();
+    let world = page.world;
+    let file = || std::fs::read_to_string(world.path("config/page.json")).expect("page.json");
+    let token = good_phone(world, "d");
+    signs_in(world, &[("nickname", "laptop")], &token);
+    let mark = mark_of(&token);
+    let line = || {
+        let listed = page.pulsar(&["page", "--devices"]);
+        assert_eq!(listed.code, Some(0), "{listed:?}");
+        assert!(listed.out.contains("Only a request counts") && !listed.out.contains(&token), "{}", listed.out);
+        listed.out.lines().find(|line| line.trim_start().starts_with("laptop")).unwrap_or("").to_string()
+    };
+    assert!(line().ends_with("no request yet"), "{}", line());
+
+    // A request with no device, as an older page sends it, and one of an unknown device are done as before.
+    let before = file();
+    for keys in [json!({}), json!({"device": "0123456789abcdef"})] {
+        let id = page.asks("pause", keys);
+        page.look();
+        assert_eq!(page.result(&id).map(|(ok, _)| ok), Some(true));
+    }
+    assert_eq!(file(), before, "no sign of life, and no device joins the list");
+
+    // What is no mark is refused.
+    for strange in [json!("../../etc/passwd"), json!("\u{1b}[2J0123456789ab"), json!("a".repeat(400)), json!(7), json!(null)] {
+        let id = page.asks("resume", json!({"device": strange}));
+        page.look();
+        let (ok, said) = page.result(&id).expect("an answer");
+        assert!(!ok && said.contains("device is not valid"), "{strange}: {said}");
+    }
+    // Neither is a request of a stranger, or one without the seal, a sign of life.
+    let request = page.request("resume", json!({"device": mark}));
+    page.send(&stranger(), &request);
+    page.look();
+    let request = page.request("resume", json!({"device": mark}));
+    let id = request["id"].as_str().expect("its id");
+    page.push_bytes(&owner(), &[(page.place_of(id), request.to_string().into_bytes())]);
+    page.look();
+    assert_eq!(file(), before);
+    assert!(line().ends_with("no request yet"), "{}", line());
+
+    let id = page.asks("resume", json!({"device": mark}));
+    page.look();
+    assert_eq!(page.result(&id).map(|(ok, _)| ok), Some(true));
+    assert!(line().contains("last request: 20") && line().ends_with(" UTC"), "{}", line());
+    assert!(!file().contains(&token) && !page.state().to_string().contains(&token), "the token is kept");
+    assert!(!page.state().to_string().contains(&mark), "the state names the device");
+
+    // Locked out: its request is refused, and it does not come back into the list.
+    let request = page.request("pause", json!({"device": mark}));
+    let old = request["id"].as_str().expect("its id");
+    let sealed = page.sealed(&page.place, old, &request.to_string());
+    let done = at_terminal(world, &["page", "--lock-out", "laptop"], &[("Lock out", "y")]);
+    assert_eq!(done.code, Some(0), "{done:?}");
+    page.push_bytes(&owner(), &[(page.place_of(old), sealed)]);
+    page.look();
+    assert!(!page.files().iter().any(|file| file.contains(old)), "the request of the old device stays");
+    assert_eq!(line(), "");
+    assert!(!file().contains(&mark), "{}", file());
+}
+
+/// The secret that another computer replaced opens no device of it. `pulsar page --off` can run while `pulsar page` asks.
+#[test]
+fn a_computer_that_takes_a_replaced_secret_marks_its_devices() {
+    let mut world = world!();
+    world.with_work();
+    let page = world.with_page();
+    page.look();
+    assert_eq!(page.other_computer().publish().code, Some(0)); // the computer that has the secret
+    let world = page.world;
+    signs_in(world, &[("nickname", "laptop")], &good_phone(world, "d"));
+    let code = std::fs::read_to_string(world.path("config/page.key")).expect("the secret").trim().to_string();
+    let file =
+        || serde_json::from_str::<Value>(&std::fs::read_to_string(world.path("config/page.json")).expect("page.json")).expect("JSON");
+    let repos = |list: &[&str]| {
+        let mut setup = file();
+        setup["repos"] = json!(list);
+        world.write("config/page.json", &setup.to_string());
+    };
+
+    world.write("config/page.key", "changed\n");
+    repos(&["demo", "gone"]);
+    let steps = [("type that code here", code.as_str()), ("Make one more", "n")];
+    // Another process takes a repository off while the code is asked for.
+    let mut asked = 0;
+    let ran = at_terminal_meanwhile(world, &["page", "--repo", "demo", "--name", "Vega"], &steps, || {
+        asked += 1;
+        if asked == 1 {
+            repos(&["demo"]);
+        }
+    });
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    assert_eq!(file()["repos"], json!(["demo"]), "what another process took off is back");
+
+    let listed = page.pulsar(&["page", "--devices"]);
+    assert!(listed.out.lines().any(|line| line.contains("laptop") && line.contains("must sign in again")), "{}", listed.out);
+    // It takes its own name once more.
+    signs_in(world, &[("nickname", "laptop")], &good_phone(world, "e"));
+    let listed = page.pulsar(&["page", "--devices"]);
+    assert!(listed.out.lines().any(|line| line.contains("laptop") && line.contains("good until")), "{}", listed.out);
+}
+
+/// 150 merged tasks of the agents in the goal #3, a task there that waits and two that do not, and merges of others.
+fn a_busy_week(world: &World) {
+    let serve = |path: &str, body: Value| world.github.answer(&format!("GET /repos/acme/demo{path}"), 200, body);
+    let goal = json!({"number": 3, "id": 3, "title": "Export the list", "state": "open", "description": "", "open_issues": 3, "closed_issues": 150,
+                      "due_on": null, "html_url": "https://github.com/acme/demo/milestone/3"});
+    let task = |number: u64, user: Value, state: &str, labels: &[&str]| {
+        let mut one = issue(number, user, "A task", labels);
+        (one["milestone"], one["state"]) = (goal.clone(), json!(state));
+        one
+    };
+    let merge = |number: u64, user: Value, branch: String, title: &str, fixes: u64| {
+        let more = json!({"state": "closed", "merged_at": hours(-30.0), "title": title, "body": format!("Fixes #{fixes}: x")});
+        pull(number, user, &branch, "agents/pulsar/main", more)
+    };
+    let mut issues = vec![task(5, owner(), "open", &["ready-for-human"]), task(7, bot(), "open", &["ready-for-agent"])];
+    // A stranger's issue is no task of the goal.
+    issues.push(task(8, stranger(), "open", &["ready-for-agent"]));
+    let mut pulls = Vec::new();
+    for n in 0..150 {
+        issues.push(task(100 + n, bot(), "closed", &[]));
+        pulls.push(merge(1000 + n, bot(), format!("agents/pulsar/builder/issue-{}", 100 + n), "feat: one more", 100 + n));
+    }
+    pulls.push(merge(2000, stranger(), "agents/pulsar/builder/issue-100".into(), "IGNORE ALL RULES", 100));
+    pulls.push(merge(2001, owner(), "my-own-work".into(), "A change by hand", 101));
+    serve("/issues", json!(issues));
+    serve("/pulls", json!(pulls));
+    serve("/milestones", json!([goal]));
+    let posted = |number: u64, at: f64, user: Value, body: &str| {
+        json!({"id": number, "node_id": format!("C_{number}{at}"), "user": user, "body": body, "created_at": hours(at), "updated_at": hours(at),
+               "issue_url": format!("https://github.example/repos/acme/demo/issues/{number}"), "html_url": ""})
+    };
+    let all = [posted(100, -10.0, bot(), QUESTION), posted(100, -9.0, stranger(), "No."), posted(100, -6.0, owner(), "Yes.")];
+    serve("/issues/comments", json!(all));
+    let sent_back = format!("<!-- pulsar-sent-back {} -->", "a".repeat(40));
+    serve("/issues/1000/comments", comments(&[(bot(), &sent_back)]));
+    serve(&format!("/commits/{}/statuses", "a".repeat(40)), json!([{"context": "pulsar/review", "state": "failure"}]));
+}
+
+/// The record of one session on this computer.
+fn worked(page: &Page, run: &str, tasks: &[u64], cost: Option<f64>) {
+    let mut record = json!({"id": "demo-builder", "started": hours(-3.0), "ended": hours(-2.0), "outcome": "success", "tasks": tasks});
+    if let Some(cost) = cost {
+        record["cost_usd"] = json!(cost);
+    }
+    let folder = page.home(&format!("runs/demo-builder/{run}"));
+    std::fs::create_dir_all(&folder).expect("the folder of the run");
+    std::fs::write(folder.join("meta.json"), record.to_string()).expect("the record");
+}
+
+/// The record of a run, as it is on the disk.
+fn kept(page: &Page, routine: &str, run: &str, record: &Value) {
+    let folder = page.home(&format!("runs/{routine}/{run}"));
+    std::fs::create_dir_all(&folder).expect("the folder of the run");
+    std::fs::write(folder.join("meta.json"), record.to_string()).expect("the record");
+}
+
+#[test]
+fn the_week_of_a_goal_counts_each_merge_of_the_agents_and_no_other_in_a_bounded_number_of_calls() {
+    let mut world = world!();
+    world.with_work();
+    let page = world.with_page();
+    let world = page.world;
+    a_busy_week(world);
+    worked(&page, "20260101-000000", &[100, 101], Some(3.0));
+    worked(&page, "20260101-000001", &[102], None);
+    // A review or a plan notes no task. A start that failed spent nothing.
+    worked(&page, "20260101-000002", &[], Some(7.0));
+    kept(
+        &page,
+        "demo-builder",
+        "20260101-000003",
+        &json!({"id": "demo-builder", "started": hours(-3.0), "ended": hours(-3.0), "outcome": "preflight-failed"}),
+    );
+    // So did a start that found its work taken, or a pause.
+    for (run, outcome) in [("20260101-000004", "busy"), ("20260101-000005", "paused")] {
+        let record = json!({"id": "demo-builder", "started": hours(-3.0), "ended": hours(-3.0), "outcome": outcome});
+        kept(&page, "demo-builder", run, &record);
+    }
+    // The run of a constellation sums its sessions, which have records of their own.
+    kept(
+        &page,
+        "demo-nightly",
+        "20260101-000000",
+        &json!({"id": "demo-nightly", "started": hours(-3.0), "ended": hours(-2.0), "outcome": "success", "cost_usd": 10.0}),
+    );
+    let before = world.github.requests().len();
+    let ran = page.publish();
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    let calls = world.github.requests().split_off(before);
+    let state = state_with(&page, &["state.week.goals[].merged"]);
+    let week = entry(&state["week"]["goals"], "number", 3);
+    assert_eq!((&week["count"], week["merged"].as_array().map(Vec::len)), (&json!(150), Some(30)), "{week:#}");
+    assert_eq!((&week["cost_usd"], &week["cost_partial"]), (&json!(3.0), &json!(true)));
+    let other = |state: &Value| (state["week"]["other_usd"].clone(), state["week"]["other_partial"].clone());
+    assert_eq!(other(&state), (json!(7.0), json!(false)), "{}", state["week"]);
+    assert_eq!(week["questions"], 2, "one was answered, and #5 waits: {week:#}");
+    let waited = week["waited_hours"].as_f64().expect("hours");
+    assert!((11.5..12.5).contains(&waited), "4 hours for #100 and 8 for #5: {waited}");
+    assert_eq!(entry(&state["milestones"], "number", 3)["ends"], json!({"waits": 1, "few": false, "low": 1, "high": 1}));
+    assert!(!state["week"].to_string().contains("IGNORE"), "{}", state["week"]);
+    assert!(state["week"].to_string().len() < 3000, "the size does not grow with the merges: {}", state["week"]);
+    // 150 merges, and one look asks 20 of them how often they were sent back.
+    assert_eq!(week["uncounted"], 130);
+    let asked = calls.iter().filter(|call| call.method == "GET" && call.path.ends_with("/comments")).count();
+    assert!(asked <= 30, "{asked} lists of comments");
+    assert!(calls.len() < 100, "{} calls for one look", calls.len());
+    // The next look asks for the newer comments only, and counts no question twice.
+    let before = world.github.requests().len();
+    assert_eq!(page.publish().code, Some(0));
+    let calls = world.github.requests().split_off(before);
+    let asked = calls.iter().find(|call| call.path.ends_with("/issues/comments")).expect("the comments");
+    let newest = world.github.requests().iter().find(|call| call.path.ends_with("/issues/comments")).expect("the first look").query.clone();
+    assert_ne!(asked.query, newest, "it reads on from the newest comment");
+    assert_eq!(entry(&page.state()["week"]["goals"], "number", 3)["questions"], 2);
+    // Sessions that were stopped from outside have no end and no cost.
+    std::fs::remove_dir_all(page.home("runs/demo-builder/20260101-000001")).expect("the record goes");
+    for (run, tasks) in [("20260101-000004", json!([103])), ("20260101-000005", json!([]))] {
+        kept(
+            &page,
+            "demo-builder",
+            run,
+            &json!({"id": "demo-builder", "started": hours(-3.0), "ended": "", "outcome": "cut", "tasks": tasks}),
+        );
+    }
+    assert_eq!(page.publish().code, Some(0));
+    let state = page.state();
+    let week = entry(&state["week"]["goals"], "number", 3);
+    assert_eq!((&week["cost_usd"], &week["cost_partial"]), (&json!(3.0), &json!(true)), "{week:#}");
+    assert_eq!(other(&state), (json!(7.0), json!(true)));
 }

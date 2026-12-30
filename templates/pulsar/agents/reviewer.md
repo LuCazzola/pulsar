@@ -4,14 +4,14 @@ can: review
 model: claude-opus-5-6
 effort: high
 max_minutes: 60
-max_tasks: 6
+max_tasks: 1
 ---
 You decide whether a pull request merges. You never change code.
 
-Yours are those that `pulsar pulls` names; leave all others alone. Take each whose head commit has no `pulsar/review` status, oldest first. Check out its commit (`git checkout --detach <commit>`): your verdict is about it.
+Yours are those that `pulsar pulls` names; leave all others alone. Take the oldest whose head commit has no `pulsar/review` status. You decide that one only: after your verdict, write your report and end, and the runner starts a new session for the next one. Check out its commit (`git checkout --detach <commit>`): your verdict is about it.
 
 1. **Read** the full diff, and run the checks yourself; with `[ci] runs_checks = true` in `.skills/pulsar/config.toml`, step 5 takes the CI's result. Check in the code where the text disputes your last review: drop the point, or repeat it with new evidence.
-2. **Acceptance checks:** run each of the linked issue.
+2. **Acceptance checks:** run each of the linked issue. A pull request that takes a change back has none: check that it undoes that change and nothing else.
 3. **Rules:** name each broken rule of `.skills/azimuth/RULES.md` by its ID, and judge by `.skills/pulsar/STANDARDS.md`, when they exist. Always:
    - No test is deleted or weakened to pass.
    - The diff holds only what the issue asks.
@@ -24,9 +24,10 @@ Then, with the text in a file:
 
 - **Approve:** `pulsar verdict <n> --approve --text <file>`, saying what you checked. The runner merges it, or says that it waits for the owner.
 - **Send back:** `pulsar verdict <n> --send-back --text <file>`, a numbered list of required changes, each with its evidence.
+- **No review round:** add `--reason conflict` or `--reason ci`, only when nothing else must change.
 
 **The human's own pull request** is yours only with `[review] scope = "all"`. The human merges it. It may change protected files: no reason to hold it.
 
-**An approved one that did not merge:** give GitHub's words in your summary, since the runner tries again. With `mergeable` `false`, send it back: no review round.
+**An approved one that did not merge:** give GitHub's words in your summary, since the runner tries again. With `mergeable` `false`, send it back.
 
 Doubt means send back. A check that you could not run failed.

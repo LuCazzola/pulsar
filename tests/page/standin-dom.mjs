@@ -103,7 +103,7 @@ const BARS = ['inert', 'contenteditable', 'popover', 'popovertarget', 'popoverta
 // in a browser, so it is an error too.
 const TYPED = ['text', 'search', 'tel', 'password'];
 const LOCKABLE = [...TYPED, 'number', 'date', 'time', 'datetime-local'];
-const TYPES = {input: [...LOCKABLE, 'button', 'submit', 'hidden'], button: ['button', 'submit']};
+const TYPES = {input: [...LOCKABLE, 'button', 'checkbox', 'submit', 'hidden'], button: ['button', 'submit']};
 
 class Element extends Node {
   nodeType = 1; attributes = new Map(); #value = null; #checked = null; typed = false;
@@ -118,7 +118,9 @@ class Element extends Node {
   get nodeName() { return this.tagName; }
   get ownerSVGElement() { return this.namespaceURI === SVG ? this.parentElement?.closest('svg') ?? null : null; }
 
-  #put(name, value) { this.#judge(name, String(value)); this.attributes.set(name, String(value)); this.ownerDocument.version++; }
+  #put(name, value) { const had = this.attributes.has(name); this.#judge(name, String(value)); this.attributes.set(name, String(value)); this.ownerDocument.version++; if (!had) this.#toggled(name); }
+  // As a browser does: a details that opens or closes says so, a moment later.
+  #toggled(name) { if (name === 'open' && this.localName === 'details') queueMicrotask(() => this.dispatchEvent(new Event('toggle'))); }
   #judge(name, value) {
     if (name === 'type' && TYPES[this.localName]?.includes(value.toLowerCase()) === false) this.#unknown(`the type ${value} of <${this.localName}>`);
     const known = FIELDS[this.localName];
@@ -131,7 +133,7 @@ class Element extends Node {
   }
   getAttribute(name) { return this.attributes.get(name) ?? null; }
   hasAttribute(name) { return this.attributes.has(name); }
-  removeAttribute(name) { if (this.attributes.delete(name)) this.ownerDocument.version++; }
+  removeAttribute(name) { if (this.attributes.delete(name)) { this.ownerDocument.version++; this.#toggled(name); } }
   setAttribute(name, value) {
     const {view} = this.ownerDocument;
     if (name === 'style' && view.policy['style-src'] && !view.policy['style-src'].includes(`'unsafe-inline'`)) return view.tab.event('Log.entryAdded', {entry: {source: 'security', text: 'Refused to apply inline style'}});
@@ -197,7 +199,7 @@ class Element extends Node {
   load() {}
 
   // --- Places. The number of the element stands for its point, and nothing is ever over another thing.
-  getClientRects() { if (!rendered(this)) return []; const {points} = this.ownerDocument, at = points.push(this) - 1; return [{left: at, top: 0, width: 0, height: 0}]; }
+  getClientRects() { if (!rendered(this)) return []; const {points} = this.ownerDocument, at = points.includes(this) ? points.indexOf(this) : points.push(this) - 1; return [{left: at, top: 0, width: 0, height: 0}]; }
   getBoundingClientRect() { throw new Error('the stand-in has no layout: getBoundingClientRect'); }
   get scrollWidth() { throw new Error('the stand-in has no layout: scrollWidth'); }
   get clientWidth() { if (this.localName === 'html') return this.ownerDocument.view.tab.width; throw new Error('the stand-in has no layout: clientWidth'); }
@@ -388,7 +390,7 @@ export class Document extends Node {
     const at = el.closest('a[href], button, summary, label, input');
     if (!at || !at.isConnected) return;
     if (at.localName === 'a') { if (at.target !== '_blank') this.view.move(at.href); }
-    else if (at.localName === 'summary') { const up = at.parentElement; if (up?.localName === 'details') { up.open = !up.open; up.dispatchEvent(new Event('toggle')); } }
+    else if (at.localName === 'summary') { const up = at.parentElement; if (up?.localName === 'details') up.open = !up.open; }
     else if (at.localName === 'label') { const to = at.querySelector('input, select, textarea'); if (to && !to.contains(el)) { to.focus(); this.click(to); } }
     else if (at.type === 'submit' && at.form && !at.disabled) this.submit(at.form);
   }

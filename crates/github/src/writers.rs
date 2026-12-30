@@ -1,5 +1,6 @@
 //! Who wrote the text that is there now. GitHub goes on to name the author of an issue or a comment after somebody else
 //! changed it, so GraphQL is asked who did. `guard` decides it for an issue, and here for a whole list at once.
+use crate::Asks;
 use std::collections::HashMap;
 
 use base::{Fault, Result};
@@ -7,10 +8,10 @@ use guard::trust::{Account, Changed, Written};
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::data::{Comment, Issue, Pull};
+use crate::data::{self, Comment, Issue, Pull};
 use crate::{Gh, Policy};
 
-const COMMENTS: &str = "query($ids: [ID!]!) {nodes(ids: $ids) {... on Comment {... on Node {id} lastEditedAt editor {login __typename}}}}";
+const COMMENTS: &str = "query($ids: [ID!]!) {nodes(ids: $ids) {... on Comment {... on Node {id} lastEditedAt editor {login __typename ... on User {databaseId}}}}}";
 
 /// What GitHub says of one comment.
 #[derive(Deserialize)]
@@ -53,34 +54,51 @@ impl Writers {
     }
 }
 
-/// These comments, each with the one who wrote its present text as its `user`. One that somebody else changed is nobody's:
-/// its text is left out, and it answers nothing.
-pub fn as_written(gh: &Gh, mut comments: Vec<Comment>) -> Result<Vec<Comment>> {
-    let changed = |comment: &&mut Comment| {
-        // A review has no time of its last change, so GitHub is asked about each.
-        let later = comment.updated_at.is_some() && comment.updated_at != comment.created_at;
-        (comment.submitted_at.is_some() || later) && comment.user.as_ref().is_some_and(|user| matches!(&*user.kind, "User" | "Bot"))
-    };
-    let mut asked: Vec<&mut Comment> = comments.iter_mut().filter(changed).collect();
-    for part in asked.chunks_mut(100) {
-        let nodes: Vec<Node> = gh.nodes(COMMENTS, &part.iter().map(|comment| comment.node_id.as_str()).collect::<Vec<_>>())?;
-        let mut about: HashMap<String, Node> = nodes.into_iter().map(|node| (node.id.clone(), node)).collect();
-        for comment in part {
-            let editor = match about.remove(&comment.node_id) {
+/// Who changed the text of each of these comments after it was written, by its node. One that nobody changed is not there.
+/// Where GitHub does not say who, it is an account that nobody trusts.
+pub(crate) fn editors(github: &impl guard::GitHub, comments: &[&Comment]) -> Result<HashMap<String, Account>> {
+    let mut editors = HashMap::new();
+    for part in comments.chunks(100) {
+        let ids: Vec<&str> = part.iter().map(|comment| comment.node_id.as_str()).collect();
+        let mut answer = github.about(COMMENTS, &ids).map_err(Fault::new)?;
+        let nodes = answer.pointer_mut("/data/nodes").map(Value::take).unwrap_or_default();
+        let nodes = data::read::<Vec<Option<Node>>>(nodes, "graphql")?;
+        let mut about: HashMap<String, Node> = nodes.into_iter().flatten().map(|node| (node.id.clone(), node)).collect();
+        for id in ids {
+            let editor = match about.remove(id) {
                 Some(Node { last_edited_at: None, .. }) => continue,
                 Some(node) => Account::in_graphql(&node.editor),
                 None => Account::in_graphql(&Value::Null),
             };
-            if let Some(author) = comment.user.as_mut().filter(|author| !author.is(&editor)) {
-                *author = Account { login: format!("{}, who changed a comment of {}", editor.login, author.login), ..Account::default() };
-            }
+            editors.insert(id.to_string(), editor);
+        }
+    }
+    Ok(editors)
+}
+
+/// Whether GitHub is asked who changed this comment.
+pub(crate) fn may_be_changed(comment: &Comment) -> bool {
+    // A review has no time of its last change, so GitHub is asked about each.
+    let later = comment.updated_at.is_some() && comment.updated_at != comment.created_at;
+    (comment.submitted_at.is_some() || later) && comment.user.as_ref().is_some_and(|user| matches!(&*user.kind, "User" | "Bot"))
+}
+
+/// These comments, each with the one who wrote its present text as its `user`. One that somebody else changed is nobody's:
+/// its text is left out, and it answers nothing.
+pub fn as_written(gh: &impl guard::GitHub, mut comments: Vec<Comment>) -> Result<Vec<Comment>> {
+    let asked: Vec<&Comment> = comments.iter().filter(|comment| may_be_changed(comment)).collect();
+    let editors = editors(gh, &asked)?;
+    for comment in comments.iter_mut().filter(|comment| may_be_changed(comment)) {
+        let Some(editor) = editors.get(&comment.node_id) else { continue };
+        if let Some(author) = comment.user.as_mut().filter(|author| !author.is(editor)) {
+            *author = Account { login: format!("{}, who changed a comment of {}", editor.login, author.login), ..Account::default() };
         }
     }
     Ok(comments)
 }
 
 /// The comments of an issue or a pull request, oldest first.
-pub fn comments_of(gh: &Gh, number: u64) -> Result<Vec<Comment>> {
+pub fn comments_of(gh: &(impl Asks + guard::GitHub), number: u64) -> Result<Vec<Comment>> {
     let mut comments = as_written(gh, gh.all(&format!("/issues/{number}/comments"))?)?;
     comments.sort_by(|one, other| one.when().cmp(other.when()));
     Ok(comments)

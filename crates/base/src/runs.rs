@@ -3,12 +3,15 @@
 use std::fmt;
 use std::fs::{self, File};
 use std::io::ErrorKind;
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use jiff::Zoned;
+use jiff::civil::DateTime;
+use jiff::tz::TimeZone;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::{Computer, Fault, Result, Routine, Table, files, tables, text};
 
@@ -40,11 +43,32 @@ pub fn folder(computer: &Computer, id: &str) -> PathBuf {
     computer.state.join("runs").join(id)
 }
 
-/// The folder of each run of a routine, the oldest first, with its record when it has ended.
+/// The link that names the folder of the run that was made last. It is beside `runs/`, where each entry is a run.
+fn newest(computer: &Computer, id: &str) -> PathBuf {
+    computer.state.join("newest").join(id)
+}
+
+/// Keep which folder was made last. A link has no content, so a full disk or a limit on the size of files still takes it. When
+/// it cannot be made, the names alone give the order.
+fn note_newest(computer: &Computer, id: &str, folder: &Path) {
+    let link = newest(computer, id);
+    let (Some(all), Some(name)) = (link.parent(), folder.file_name()) else { return };
+    let _ = fs::create_dir_all(all);
+    let _ = fs::remove_file(&link);
+    let _ = symlink(name, &link);
+}
+
+/// The folder of each run of a routine, the oldest first, with its record when it has ended. The names are times of the clock of
+/// this computer, which can have been ahead. So the one that was made last comes last, whatever its name says.
 pub fn of(computer: &Computer, id: &str) -> Vec<PathBuf> {
     let there = fs::read_dir(folder(computer, id)).into_iter().flatten().flatten().map(|entry| entry.path());
     let mut found: Vec<PathBuf> = there.filter(|path| path.is_dir()).collect();
     found.sort();
+    if let Ok(name) = fs::read_link(newest(computer, id))
+        && let Some(at) = found.iter().position(|run| run.file_name() == Some(name.as_os_str()))
+    {
+        found[at..].rotate_left(1);
+    }
     found
 }
 
@@ -230,14 +254,29 @@ pub fn write_alone(folder: &Path, record: &Alone) -> Result<()> {
     files::write_whole(&folder.join("meta.json"), &format!("{text}\n"))
 }
 
+/// The names of the folders of runs: when each started.
+const STARTED: &str = "%Y%m%d-%H%M%S";
+
+/// A record with one of these ends and no cost is of a start that the coding agent never saw, so it spent nothing.
+pub const NEVER_BEGAN: [&str; 5] = ["preflight-failed", "setup-failed", "budget", "busy", "paused"];
+
+/// When the run of the folder `name` started, by the clock of this computer. None for a name that no run has.
+pub fn start_of(name: &str) -> Option<Zoned> {
+    let moment = DateTime::strptime(STARTED, name.trim_end_matches('x')).ok()?;
+    moment.to_zoned(TimeZone::system()).ok()
+}
+
 /// Make the folder of one run. Two runs can start within the same second, and each gets its own.
 pub fn new_folder(computer: &Computer, id: &str, started: &Zoned) -> Result<PathBuf> {
     let all = folder(computer, id);
     fs::create_dir_all(&all).map_err(|error| Fault::at(&all, error))?;
-    let mut at = all.join(started.strftime("%Y%m%d-%H%M%S").to_string());
+    let mut at = all.join(started.strftime(STARTED).to_string());
     loop {
         match fs::create_dir(&at) {
-            Ok(()) => return Ok(at),
+            Ok(()) => {
+                note_newest(computer, id, &at);
+                return Ok(at);
+            }
             Err(error) if error.kind() == ErrorKind::AlreadyExists => at.as_mut_os_string().push("x"),
             Err(error) => return Err(Fault::at(&at, error)),
         }
@@ -246,6 +285,12 @@ pub fn new_folder(computer: &Computer, id: &str, started: &Zoned) -> Result<Path
 
 /// Write the record of a run that ends now. Returns its folder.
 pub fn write(computer: &Computer, id: &str, ended: &Ended) -> Result<PathBuf> {
+    write_for(computer, id, ended, None)
+}
+
+/// The same for a run for one task, whose record names it. The report of the page finds by it what a team did, also once the
+/// team is gone.
+pub fn write_for(computer: &Computer, id: &str, ended: &Ended, task: Option<u64>) -> Result<PathBuf> {
     #[derive(Serialize)]
     struct Meta<'a> {
         id: &'a str,
@@ -255,6 +300,8 @@ pub fn write(computer: &Computer, id: &str, ended: &Ended) -> Result<PathBuf> {
         summary: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         run: Option<&'a Way>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        task: Option<u64>,
         sessions: &'a [Session],
         cost_usd: f64,
     }
@@ -267,6 +314,7 @@ pub fn write(computer: &Computer, id: &str, ended: &Ended) -> Result<PathBuf> {
         outcome: ended.outcome,
         summary: ended.lines.join("\n"),
         run: ended.way,
+        task,
         sessions: ended.sessions,
         cost_usd: cents(cost),
     };
@@ -326,7 +374,15 @@ fn note_path(computer: &Computer, id: &str) -> PathBuf {
     computer.state.join("active").join(format!("{id}.json"))
 }
 
+/// The caller is the run, and holds the lock of its constellation. So a note of another process is that of a run that
+/// died: its record comes first, because this note takes its place.
 pub fn write_note(computer: &Computer, id: &str, note: &Note) -> Result<()> {
+    if let Some(left) = read_note(&note_path(computer, id)).ok().flatten() {
+        let process = serde_json::from_value::<Process>(Value::Object(left));
+        if process.is_ok_and(|process| !process.lives()) {
+            write_stop(computer, id, &[ENDED_OUTSIDE.into()], Outcome::Error)?;
+        }
+    }
     let mut written = serde_json::to_value(note).unwrap_or_default();
     if let Value::Object(written) = &mut written {
         let (Way::Start { since, .. } | Way::Restless { since, .. }) = &note.way;
@@ -397,10 +453,18 @@ pub(crate) fn over(computer: &Computer, id: &str, process: impl FnOnce() -> Opti
 
 /// When the run of this note began, in the form of the page's times: it keeps that over all its passes and rounds.
 pub fn began(note: &Table) -> Option<String> {
+    Some(crate::trouble::time(began_at(note)?.timestamp()))
+}
+
+/// The same moment on this computer's clock. A note of an older program has no `since`: then it is the start of its pass.
+pub fn began_at(note: &Table) -> Option<Zoned> {
     let since = Some(tables::text(note, "since")).filter(|since| !since.is_empty()).unwrap_or(tables::text(note, "started"));
-    let zone = jiff::tz::TimeZone::system();
-    let moment = since.parse::<jiff::civil::DateTime>().ok()?.to_zoned(zone).ok()?.timestamp();
-    Some(crate::trouble::time(moment))
+    moment(since)
+}
+
+/// A [`time`] read back.
+pub fn moment(time: &str) -> Option<Zoned> {
+    time.parse::<jiff::civil::DateTime>().ok()?.to_zoned(jiff::tz::TimeZone::system()).ok()
 }
 
 /// What the note of this run says of its start, also between two processes of one run, when nobody holds its lock.
@@ -462,6 +526,30 @@ pub fn wish(computer: &Computer, id: &str) -> Result<Option<After>> {
     }
 }
 
+/// Plan the end of a run after its session, as the call-back of a supervisor. A stop by the person writes the same file
+/// with no name, so it is theirs again.
+pub fn call_back(computer: &Computer, id: &str) -> Result<()> {
+    files::write_whole(&wish_path(computer, id), &text::json(&json!({"after": "session", "by": "supervisor"})))
+}
+
+/// Plan the same end as the person's own stop: it takes the place of a call-back, and a stop that they planned already
+/// stays as it is.
+pub fn stop_for_person(computer: &Computer, id: &str) -> Result<()> {
+    if (wish(computer, id)?.is_none() && !taken_path(computer, id).exists()) || called_back(computer, id) {
+        files::write_whole(&wish_path(computer, id), &text::json(&json!({"after": "session"})))?;
+    }
+    Ok(())
+}
+
+/// Whether the end that this run takes is such a call-back. A wish of the person that came later counts.
+pub fn called_back(computer: &Computer, id: &str) -> bool {
+    let wish = files::object(&wish_path(computer, id)).and_then(|wish| match wish {
+        Some(wish) => Ok(Some(wish)),
+        None => files::object(&taken_path(computer, id)),
+    });
+    wish.ok().flatten().is_some_and(|wish| wish.get("by").and_then(Value::as_str) == Some("supervisor"))
+}
+
 /// The end that a person planned for the present run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Plan {
@@ -509,6 +597,17 @@ mod tests {
     use std::process::Command;
 
     use super::*;
+
+    /// A note of an older program has no `since`, and its run still has a start.
+    #[test]
+    fn a_run_began_at_its_since_and_else_at_the_start_of_its_pass() {
+        let began = |note: Value| began_at(note.as_object().expect("a table")).map(|moment| time(&moment));
+        let (since, started) = ("2026-12-24T22:00:00", "2026-12-25T03:00:00");
+        assert_eq!(began(serde_json::json!({"since": since, "started": started})).as_deref(), Some(since));
+        assert_eq!(began(serde_json::json!({"started": started})).as_deref(), Some(started));
+        assert_eq!(began(serde_json::json!({"since": "", "started": started})).as_deref(), Some(started));
+        assert_eq!(began(serde_json::json!({})), None);
+    }
 
     #[test]
     fn a_process_is_the_run_only_with_its_own_start_and_until_it_ends() {

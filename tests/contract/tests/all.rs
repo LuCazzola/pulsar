@@ -3,35 +3,62 @@
 //! The cases of one subject alone: `cargo test -p contract desk::`. A name is `<file>::<case>`, as in `COVERAGE.md`.
 #![recursion_limit = "256"] // the contract of `state.json` in `page.rs` is one large `json!`
 
+mod account;
 mod alarms;
+mod app_accounts;
+mod app_board;
+mod app_phones;
+mod app_places;
+mod app_pulsar;
+mod app_repositories;
+mod app_supervisor;
+mod client_pipe;
 mod commands;
 mod copies;
 mod coverage;
 mod desk_path;
+mod faults;
 mod github;
 mod goal;
+mod handover;
 mod held;
 mod isolation;
+mod jumps;
 mod kept_lines;
 mod kept_runner;
 mod kept_setup;
 mod kept_steady;
 mod kept_teams;
+mod killed;
 mod limits;
 mod loops;
+mod only_goal;
+mod order;
+mod overview;
 mod page;
 mod page_live;
+mod page_run;
 mod passes;
 mod places;
 mod plans;
 mod refusals;
+mod remove;
 mod repository;
 mod runs;
 mod setup;
 mod state;
+mod stay;
 mod stops;
+mod supervisor;
+mod supervisor_acts;
+mod task;
+mod teams;
+mod told;
+mod unreadable;
 mod update;
 
+#[path = "../found/app.rs"]
+mod app;
 #[path = "../found/attack_install.rs"]
 mod attack_install;
 #[path = "../found/boxes.rs"]
@@ -64,6 +91,8 @@ mod locks;
 mod logins;
 #[path = "../found/merge_rules.rs"]
 mod merge_rules;
+#[path = "../found/messages.rs"]
+mod messages;
 #[path = "../found/names_leave.rs"]
 mod names_leave;
 #[path = "../found/page_forged.rs"]

@@ -7,7 +7,7 @@ import {acts, back, bar, dim, empty, field, gh, head, link, live, menu, number, 
 import {there} from './vault.js';
 import {endless, icon, mark, moon, star, thinking, trace} from './sky.js';
 import {SOURCE, STATE_REPO, TOKENS} from './github.js';
-import {ago, ahead, arranged, behind, cap, copiesOf, cut, date, DAYS, daysLeft, dayname, goodDate, headline, isOld, local, LONGEST_BRANCH, moment, morning, moved, named, pendingSwitch, place, plan, pull, proper, ranks, relined, runs, same, schedule, second, short, since, SOON, switchKey, timer, waitsUntil, word} from './logic.js';
+import {ago, ahead, arranged, behind, cap, copiesOf, cut, date, DAYS, daysLeft, dayname, doneBy, goodDate, headline, isOld, local, LONGEST_BRANCH, moment, morning, moved, named, pendingSwitch, place, plan, pull, proper, ranks, relined, runs, same, schedule, second, short, since, SOON, switchKey, takable, timer, waitsUntil, weekly, otherCost, word} from './logic.js';
 
 const WEEK = 7 * 864e5;
 // Whether a computer is paused, or will be: a request that is on its way counts, and the words say that it is not there yet.
@@ -27,7 +27,7 @@ export function sky(app, view, act) {
     h('h1', null, title.split(/(\d+)/).map((t, i) => i % 2 ? h('b', null, t) : t), title === headline(0) && moon()),
     view.paused ? dim(stops(view) ? 'Nothing starts until you resume.' : 'The agents go on when your computer has your request.') : stops(view) && dim('Your computer pauses when it has your request.'),
     view.computers.filter(m => waitsUntil(m.waits_until)).map(m => h('p', {class: 'old', key: `limit ${m.at}`}, `${view.computers.length > 1 ? `${m.name} waits` : 'The agents wait'} until ${waitsUntil(m.waits_until)}: the usage limit is reached.`)),
-    app.trouble && h('p', {class: 'old'}, `${app.trouble === 'missing' ? 'The token cannot see this project now' : word(TITLES, app.trouble) ?? TITLES.github}. You see what was known ${ago(view.written)}.`),
+    app.trouble && h('p', {class: 'old'}, `${app.trouble === 'missing' ? 'The token cannot see this project now' : word(TITLES, app.trouble) ?? TITLES.github}. You see what was known ${ago(view.written)}.${app.trouble === 'app' ? ' Open it again with its icon.' : ''}`),
     old && !app.trouble && h('p', {class: 'old'}, `Last seen ${ago(view.written)}. ${view.computer ? `The computer ${view.computer}` : 'Your computer'} may be off.`),
     app.route.tab === 'now' && view.constellations.length > 0 && trace(view.constellations, app.width, act.star)));
 }
@@ -37,7 +37,7 @@ export const welcome = app => h('header', {class: 'hello', key: 'hello'}, h('div
 const stage = app => app.phase === 'trouble' ? app.trouble : app.phase;
 const PITCH = ['Your ', h('b', null, 'agents work 24/7'), ',', h('br'), h('b', null, h('u', null, 'You')), ' stay in ', h('b', null, 'control')];
 const TITLES = {sign: PITCH, lock: PITCH, code: 'Almost there', password: 'One last step', load: 'One moment', empty: 'No project yet', strangers: 'A new computer', offline: 'No connection', missing: `No ${STATE_REPO} yet`, limit: 'GitHub asks us to wait',
-  version: 'This page is out of step', plain: 'A computer needs an update', sealed: 'Something was changed', nosecret: 'Sign in once more', github: 'GitHub does not answer', framed: 'Open this page alone'};
+  version: 'This page is out of step', plain: 'A computer needs an update', sealed: 'Something was changed', nosecret: 'Sign in once more', github: 'GitHub does not answer', app: 'The app does not answer', framed: 'Open this page alone'};
 
 export const tabs = tab => h('nav', {'aria-label': 'Views'}, h('div', {class: 'in'},
   [['now', 'Now'], ['stars', 'Constellations'], ['report', 'Report'], ['work', 'Work']].map(([id, name]) => h('a', {href: `#${id}`, 'aria-current': id === tab && 'page'}, name))));
@@ -82,7 +82,7 @@ export function late(app, view) {
     late.map(m => h('p', {key: m.at}, `${m.name} has ${m.runner}. `, since(m.runner, '0.3.20') ? 'In a terminal on it, run: ' : 'Update the pulsar plugin of the coding agent there, then run: ',
       h('code', null, since(m.runner, '0.3.20') ? 'pulsar update' : 'pulsar install'))));  // before 0.3.20, no command does both
 }
-const NOT_SENT = {offline: 'Not sent: no connection. It goes out when the connection is back.', readonly: 'Not sent: the token may read but not write. Make a new one.', limit: 'Not sent: GitHub asks us to wait. It goes out after that.', github: 'Not sent: GitHub did not take it.', nosecret: 'Not sent: this sign-in cannot seal it. Run “pulsar page” on your computer, and scan the new code.'};
+const NOT_SENT = {offline: 'Not sent: no connection. It goes out when the connection is back.', readonly: 'Not sent: the token may read but not write. Make a new one.', limit: 'Not sent: GitHub asks us to wait. It goes out after that.', github: 'Not sent: GitHub did not take it.', app: 'Not sent: the app does not answer. Open it again with its icon.', nosecret: 'Not sent: this sign-in cannot seal it. Run “pulsar page” on your computer, and scan the new code.'};
 
 // --- Questions. A tap selects a choice, and Confirm sends it. A text is possible too.
 export function needs(view) {
@@ -109,7 +109,9 @@ const two = a => [['Yes', 'yes', /^yes\b/i], ['No', 'no', /^no\b/i]].map(([name,
 });
 const choice = o => [h('span', null, h('strong', null, o.text), o.best && h('i', null, 'Recommended')), o.effect && h('em', null, o.effect)];
 
-const asked = (a, note) => [h('h2', {tabindex: -1, class: a.title.length > 110 && 'long'}, a.title), note,
+// What a question is about, as the computer worked it out. None where an older pulsar wrote.
+const MATTERS = {work: 'A choice about the work', protected: 'Needs a file that only you change', fact: 'Asks for what you know', danger: 'Only you can decide'};
+const asked = (a, note) => [h('h2', {tabindex: -1, class: a.title.length > 110 && 'long'}, a.title), word(MATTERS, a.matter) && h('p', {class: 'tag'}, word(MATTERS, a.matter)), note,
   a.context?.length ? h('div', {class: 'ctx'}, a.context.map(x => h('p', null, x))) : a.why && dim(a.why), media(a.media)];
 
 // A merge into the default branch. The page cannot do it: the person does it on GitHub. The address is made here, from the project and the number, never from the data.
@@ -135,6 +137,7 @@ function card(app, a, id, send, more) {
   const mine = picks.find(o => ui.pick?.id === id && ui.pick.value === o.value);
   return h('article', {class: 'one', key: id},
     asked(a),
+    a.advice && advice(app, a),
     writing ? [field(app, id, 'Your answer', 3, {value: typed}), acts(press('Send', () => written(typed, v => send(v, v)), 'go'))]
       : [h('div', {class: 'pick'}, picks.map(o => press(choice(o),
         () => { ui.pick = o === mine ? null : {id, value: o.value}; redo(); }, null, {'aria-pressed': String(o === mine)}))),
@@ -142,6 +145,10 @@ function card(app, a, id, send, more) {
     h('p', {class: 'links'}, link(a.url, 'Read all of it'), !texts && press(writing ? 'Back to the choices' : 'Write instead', () => { ui.write = writing ? null : id; ui.pick = null; redo('#answer'); }, 'txt')),
     more);
 }
+
+// What the supervisor would do. It answers nothing: the choices below stay the person's.
+const advice = (app, a) => h('div', {class: 'ctx advice', key: 'advice'}, h('p', null, h('b', null, 'The supervisor advises')), h('p', {class: 'said'}, a.advice.text),
+  h('p', null, press('Take it back', () => app.act.unadvise(a), 'txt')));
 
 // What holds the first goal back, in the sentence of the computer. A cause that waits for the person has its link.
 const holds = ({goal}) => goal && h('div', {class: 'goal', key: 'goal'},
@@ -164,6 +171,34 @@ function question(app, view, act) {
 }
 
 // --- Constellations.
+const ends = ui => Date.parse(ui.until) > Date.now() && Date.parse(ui.until) <= Date.now() + WEEK;
+const until = (app, act) => h('label', null, 'Until', h('input', {type: 'datetime-local', value: app.ui.until, min: local(Date.now()), max: local(Date.now() + WEEK), onchange: e => { app.ui.until = e.target.value; act.redo(); }}));
+const taskChoices = (view, before) => takable(view.tasks).map(t => [String(t.number), `${before}#${t.number} ${cut(t.title, 60)}`]);
+// The task of the form, while it is still one that can be taken.
+const chosenTask = (view, ui) => takable(view.tasks).some(t => String(t.number) === ui.task) ? ui.task : '';
+
+// A team of single agents on one task: each one that runs, and the form that puts one together.
+function teams(app, view, act, m) {
+  const {ui} = app, open = ui.team?.at === m.at && ui.team, task = open && chosenTask(view, ui);
+  const running = view.teams.filter(t => t.at === m.at).map(t => {
+    const r = t.running, name = proper(t.id), stops = planned(r, m.paused);
+    return h('article', {class: 'mrow ed team', key: `team ${t.key}`, 'aria-label': name}, h('div', null, h('h3', null, name),
+      h('small', null, `${t.agents.map(cap).join(', ')}${r.restless_until ? `. Until ${moment(r.restless_until)}` : ''}`), job(r), stops && h('p', {class: 'when'}, live(stops))),
+    !['session', 'now'].includes(r.stops) && acts(press('Stop', () => act.stopTeam(t), 'halt', {'aria-label': `Stop ${name}`})));
+  });
+  if (!m.can || !m.crew.length || m.paused) return running;
+  if (!open) return [running, h('div', {class: 'act', key: `new team ${m.at}`, 'data-team': m.at}, press('Put a team together', () => { ui.team = {at: m.at, agents: []}; ui.rest = null; ui.until = morning(); ui.task = ''; act.redo(`[data-team="${m.at}"] input`); }))];
+  const agents = m.crew.filter(a => open.agents.includes(a.id));
+  const tick = a => h('label', {class: 'tick', key: a.id}, h('input', {type: 'checkbox', checked: open.agents.includes(a.id),
+    onchange: e => { open.agents = e.target.checked ? [...open.agents, a.id] : open.agents.filter(x => x !== a.id); act.redo(); }}), cap(a.id));
+  return [running, h('div', {class: 'mrow ed', key: `new team ${m.at}`, 'data-team': m.at}, h('div', {class: 'pan', role: 'group', 'aria-label': 'Put a team together'}, h('b', null, 'Put a team together'),
+    m.crew.map(tick),
+    h('label', null, 'Task', select([['', 'Choose one task'], ...taskChoices(view, '')], task, v => { ui.task = v; act.redo(); })),
+    until(app, act),
+    agents.length > 0 && !agents.some(a => a.can === 'review') && h('p', {class: 'bad'}, 'This team has no reviewer: its pull request waits for the reviewer of another squad.'),
+    acts(press('Start', () => act.team(m, open.agents, Number(task)), 'hot', {'aria-label': 'Start the team', disabled: !(open.agents.length && task && ends(ui))}), press('Cancel', () => { ui.team = null; act.redo(`[data-team="${m.at}"] button`); })),
+    h('small', null, 'The agents take turns in the order that you ticked them. It uses your plan until the task ends, or until this time.')))];
+}
 export function stars(app, view, act) {
   const able = view.computers.filter(m => m.crew.length), [what] = app.route.rest;
   if (able.length && (what === 'edit' || what === 'new')) return editing(app, view, act, what);
@@ -171,7 +206,34 @@ export function stars(app, view, act) {
   return [able.length > 0 && h('div', {class: 'hd', key: 'hd'}, head('Constellations'), press(app.ui.draft.length ? 'Edit: not saved yet' : 'Edit', () => act.go('stars/edit'))),
     lines.stray(view),
     !view.constellations.length && dim('No constellations yet. Tap “Edit” to make one.'),
-    view.computers.map(m => [view.computers.length > 1 && computer(view, act, m), view.constellations.map((c, i) => c.at === m.at && constellation(app, view, act, c, i))])];
+    view.computers.map(m => [view.computers.length > 1 && computer(view, act, m), view.constellations.map((c, i) => c.at === m.at && constellation(app, view, act, c, i)), teams(app, view, act, ahead(view, app.waiting.filter(p => p.repo === app.repo)).computers.find(x => x.at === m.at) ?? m)]),
+    ahead(view, app.waiting.filter(p => p.repo === app.repo)).computers.map(m => m.messages && messages(app, act, m, view.computers.length > 1)),
+    view.computers.map(m => m.supervisor && supervisor(app, view, act, m))];
+}
+
+// The supervisor of one computer: what the person writes to it, and what it replied. The page can end its time, and cannot
+// start one: that is the person's, at that computer. With none on, no message is taken.
+function supervisor(app, view, act, m) {
+  const id = `watch ${m.at}`, many = view.computers.length > 1, {on, started, until} = m.supervisor;
+  const sent = ahead(view, app.waiting.filter(p => p.repo === app.repo)).computers.find(x => x.at === m.at)?.supervisor ?? m.supervisor;
+  const where = app.client?.local ? 'You switch it on in this app, under Repositories.' : 'You switch it on at that computer: in the pulsar app under Repositories, or with “pulsar supervisor on”.';
+  const state = !on ? `No supervisor is on, so it takes no message. ${where}`
+    : sent.asked ? 'It ends when that computer has your request.' : `${until ? `On until ${moment(until)}.` : 'It is on.'} It reads a message within 2 minutes.`;
+  return h('div', {class: 'mrow ed', key: id}, h('div', null, h('b', null, many ? `Supervisor: ${m.name}` : 'Supervisor'), h('small', null, state)),
+  on && started && !sent.asked && acts(press('Turn off', () => act.supervisorOff(m), null, {'aria-label': `Turn off the supervisor${many ? ` of ${m.name}` : ''}`})),
+  sent.messages.map(x => h('div', {class: 'said'}, h('p', null, h('b', null, 'You: '), x.text), h('p', {class: x.reply ? '' : 'dim'}, x.reply ? [h('b', null, 'Supervisor: '), x.reply] : 'No reply yet.'))),
+  on && [field(app, id, 'Write to the supervisor', 2, {placeholder: 'For example: how is it going?'}),
+    acts(press('Send', () => written(app.ui.text[id], v => act.write(m, v, id)), null, {'aria-label': `Send to the supervisor${many ? ` of ${m.name}` : ''}`}))]);
+}
+
+// The switch for pulsar's own message to the phone, and the hours in which none comes.
+function messages(app, act, m, many) {
+  const [from, to] = app.ui.quiet?.[m.at] ?? (m.messages.quiet ? m.messages.quiet.split('-') : ['', '']);
+  const hour = (at, label) => h('label', null, label, h('input', {type: 'time', value: at ? to : from, onchange: e => act.quiet(m, at ? [from, e.target.value] : [e.target.value, to])}));
+  return h('div', {class: 'mrow ed', key: `messages ${m.at}`}, h('div', null, h('b', null, many ? `Phone messages: ${m.name}` : 'Phone messages'),
+    h('small', null, m.messages.on ? 'One message when something waits for you.' : 'Off. Each question calls you at once.'),
+    m.messages.on && h('div', {class: 'two'}, hour(0, 'Quiet from'), hour(1, 'to'))),
+  acts(press(m.messages.on ? 'Turn off' : 'Turn on', () => act.messages(m, !m.messages.on, m.messages.quiet), null, {'aria-label': `${m.messages.on ? 'Turn off' : 'Turn on'} phone messages${many ? ` of ${m.name}` : ''}`})));
 }
 
 // All constellations in a list. What the person changes is a draft on this page, until "Save".
@@ -272,12 +334,20 @@ function constellation(app, view, act, c, ci) {
   const checked = top ? !top.to : is, stuck = !top && !is && c.by_hand && (paused || r?.stops === 'now');
   const why = slow(view, c, top) || slow(view, c, bottom);
   const say = c.soon ? live(c.soon) : !many && r && planned(r, paused) && live(planned(r, paused));
-  const form = () => h('div', {class: 'pan in-rl'},
-    h('label', null, 'Until', h('input', {type: 'datetime-local', value: ui.until, min: local(Date.now()), max: local(Date.now() + WEEK), onchange: e => { ui.until = e.target.value; act.redo(); }})),
-    h('label', null, 'What goes first', select([['', `Your ranking${view.milestones[0] ? `: ${view.milestones[0].short}` : ''}`], ['fast', 'Most merges: small tasks first'], ['even', 'Even progress on all milestones'], ['any', 'No order: the agents choose'],
-      ...view.milestones.map(m => [String(m.number), `First: ${m.short}`])], ui.prefer, v => { ui.prefer = v; })),
-    acts(press('Start', () => act.restless(c), 'hot', {'aria-label': 'Start restless run', disabled: !(Date.parse(ui.until) > Date.now() && Date.parse(ui.until) <= Date.now() + WEEK)}), press('Cancel', () => { ui.rest = null; act.redo(); })),
-    h('small', null, 'It uses your plan until then, for 7 days at most. The checks and the review stay the same with each choice.'));
+  // What a computer from before cannot do is not offered to it.
+  const {can} = view.computers.find(m => m.at === c.at);
+  const form = () => {
+    const task = can ? chosenTask(view, ui) : '';
+    return h('div', {class: 'pan in-rl'},
+      until(app, act),
+      can && h('label', null, 'What it works on', select([['', 'All open tasks'], ...taskChoices(view, 'One task alone: ')], task, v => { ui.task = v; act.redo(); })),
+      !task && h('label', null, 'What goes first', select([['', `Your ranking${view.milestones[0] ? `: ${view.milestones[0].short}` : ''}`], ['fast', 'Most merges: small tasks first'], ['even', 'Even progress on all milestones'], ['any', 'No order: the agents choose'],
+        ...view.milestones.map(m => [String(m.number), `First: ${m.short}`])], ui.prefer, v => { ui.prefer = v; })),
+      can && !task && h('label', {class: 'tick'}, h('input', {type: 'checkbox', checked: ui.stay, onchange: e => { ui.stay = e.target.checked; }}), 'Stay until the time is over'),
+      !can && h('small', null, 'Update Pulsar on that computer to send a squad to one task, or to let it stay.'),
+      acts(press('Start', () => act.restless(c), 'hot', {'aria-label': 'Start restless run', disabled: !ends(ui)}), press('Cancel', () => { ui.rest = null; act.redo(); })),
+      h('small', null, 'It uses your plan until then, for 7 days at most. The checks and the review stay the same with each choice.'));
+  };
   return h('article', {class: all.length ? 'map now' : checked || c.by_hand ? 'map' : 'map off', key: c.key, id: `star-${ci}`},
     h('header', null, h('div', null, h('h3', {tabindex: -1}, name), h('small', null, c.does)),
       h('span', {class: 'state', role: 'status'}, top ? turning(top) : !checked && 'Off'),
@@ -295,7 +365,7 @@ function constellation(app, view, act, c, ci) {
     // A row of its own under the rest: it changes how the whole constellation works. What it asks opens below it.
     !many && h('button', {type: 'button', class: 'rl', role: 'switch', 'aria-checked': String(rest), 'aria-busy': String(!!bottom), 'aria-label': `${name} restless`,
       disabled: !bottom && (r ? !(r.restless_until && r.undo && r.stops !== 'now') : !!c.soon || paused),
-      onclick: () => { if (bottom) act.takeBack(c, 'restless'); else if (r) (rest ? act.stopRound : act.goOnRestless)(c); else { ui.rest = rests ? null : c.key; ui.until = morning(); act.redo(); } }},
+      onclick: () => { if (bottom) act.takeBack(c, 'restless'); else if (r) (rest ? act.stopRound : act.goOnRestless)(c); else { ui.rest = rests ? null : c.key; ui.team = null; ui.until = morning(); ui.task = ''; ui.stay = false; act.redo(); } }},
     endless(), h('span', null, 'Restless', h('small', null, bottom ? turning(bottom) : r ? during(r) : paused ? 'Resume Pulsar first' : 'Starts again each time it ends')), h('i')),
     !many && rests && form(),
     all.length > 0 && !c.soon && squads(act, name, c, all, paused));
@@ -318,7 +388,7 @@ function job(r) {
   const task = /\/(\d+)$/.exec(r.url)?.[1];
   // With no agent at work, such as in a wait for a usage limit, the sentence stands alone.
   const does = r.does && (r.agent ? r.does[0].toLowerCase() + r.does.slice(1) : r.does).replace(/[^.!?]$/, '$&.');
-  return h('p', {class: 'job'}, r.agent && [h('b', null, cap(r.agent)), ' '], does || 'is at work.', ' ', link(r.url, task && !r.does.includes(`#${task}`) ? `#${task}` : 'See it'), r.branch && h('small', {class: 'on'}, `Its work goes to ${r.branch}`));
+  return h('p', {class: 'job'}, r.agent && [h('b', null, cap(r.agent)), ' '], does || 'is at work.', ' ', link(r.url, task && !r.does.includes(`#${task}`) ? `#${task}` : 'See it'), r.task > 0 && h('small', {class: 'on'}, `For task #${r.task} alone`), r.branch && h('small', {class: 'on'}, `Its work goes to ${r.branch}`));
 }
 const FIRST = {'': 'your ranking', '*fast': 'small tasks first', '*even': 'even progress', '*any': 'no order'};
 // One of several copies: its letter, its end, what goes first, what it does, and its own stop.
@@ -354,19 +424,45 @@ export function report(app, view, act) {
   return [h('h2', {class: 'rh', tabindex: -1, key: 'rh'}, 'Last 24 hours'),
     // Closed, each constellation is one line. Open, each of its results is one line, and opens too.
     view.report.map(p => { const top = [h('h3', null, proper(p.constellation), on(view, p)), h('small', null, p.line)], key = `p ${p.at} ${p.constellation}`;
-      return p.items.length ? h('details', {class: 'proc', key}, h('summary', null, top), p.items.map(i => result(app, act, i))) : h('section', {class: 'proc', key}, top); }),
+      return p.items.length ? h('details', {class: 'proc', key}, h('summary', null, top), p.items.map(i => result(app, act, i, view.merged))) : h('section', {class: 'proc', key}, top); }),
     quiet.length > 0 && h('section', {class: 'proc', key: 'quiet'}, h('h3', null, 'Did not run'), h('small', null, quiet.map(c => proper(c.id) + on(view, c)).join(', '))),
-    !view.report.length && !quiet.length && h('p', {class: 'dim proc', key: 'none'}, 'Nothing ran.')];
+    !view.report.length && !quiet.length && h('p', {class: 'dim proc', key: 'none'}, 'Nothing ran.'),
+    week(view)];
+}
+
+// The last week of each goal. A state of an older pulsar has none, and then nothing is said.
+function week(view) {
+  const goals = view.week?.goals.map(g => [g, view.milestones.find(m => m.number === g.number)]).filter(([, m]) => m);
+  if (!goals?.length) return null;
+  const whose = view.computers.length > 1 ? 'the computers that write here' : 'this project’s computer';
+  return [h('h2', {class: 'rh', key: 'wh'}, 'Last week'),
+    goals.map(([g, m]) => h('section', {class: 'proc week', key: `w ${g.number}`}, h('h3', null, m.short), weekly(g).map(line => h('small', {key: line}, line)),
+      g.count > 0 && h('p', null, g.merged.map((p, i) => [i > 0 && ' ', link(p.url, `#${p.number}`)]), g.count > g.merged.length && ` and ${g.count - g.merged.length} more`))),
+    h('p', {class: 'dim', key: 'of'}, `Costs are of the sessions of ${whose} only.`, ' A goal has the cost of the sessions that noted its tasks.', otherCost(view.week) && ` ${otherCost(view.week)}`, view.week.partial && ' The week was too large to read whole, so its numbers are too low.')];
 }
 
 const SHOWS = {image: 'picture', compare: 'picture', video: 'video', chart: 'chart'};
-function result(app, act, i) {
+// A merged change of the agents can be taken back. What follows stands there before the second tap.
+function undo(app, act, i, merged) {
+  const back = i.state === 'merged' && merged.find(m => m.number === i.number)?.back, id = `back ${i.id}`;
+  if (!back) return null;
+  if (back.shipped) return h('p', null, 'It is in your main branch, so only you can undo it: ', link(i.url, 'Take it back on GitHub'));
+  if (app.ui.undoing !== i.id) return h('div', null, press('Take it back', () => act.undoing(i), 'txt', {'aria-label': `Take it back: ${i.title}`}));
+  return [h('p', null, back.conflict ? 'Later work stands on this change. No pull request opens: a builder undoes it by hand. Its task opens again.'
+    : 'A pull request that undoes this change goes through the usual review. Its task opens again with your reason.'),
+  back.later.length > 0 && h('ul', null, back.later.map(l => h('li', null, `#${l.number} ${l.title}`))),
+  field(app, id, 'Why do you take it back?', 2),
+  acts(press('Take it back', () => written(app.ui.text[id], v => act.undoChange(i, v, id)), 'go'), press('Keep it', () => { app.ui.undoing = null; act.redo(); }))];
+}
+
+function result(app, act, i, merged) {
   const {ui} = app, id = `about ${i.id}`, open = ui.about?.id === i.id && ui.about;
   return h('details', {class: 'res', key: i.id},
     h('summary', null, h('b', null, i.title), h('small', {class: i.state === 'waits' && 'live'}, [word(ENDS, i.state) ?? cap(i.state), word(SHOWS, i.media?.kind) && `with a ${SHOWS[i.media.kind]}`, i.say.at(-1)?.who === 'agent' && 'your question has an answer'].filter(Boolean).join(', '))),
     h('article', null, h('p', null, i.text, i.number > 0 && [' ', number(i)]),
     media(i.media),
     talked(i.say, 'The agent answers at its next session.'),
+    !open && undo(app, act, i, merged),
     open ? [field(app, id, 'Your question', 2, open.at != null && {placeholder: `What about this moment, at ${second(open.at)}?`}),
       acts(press('Send', () => written(ui.text[id], v => act.about(i, v, id)), 'go'), press('Cancel', () => { ui.about = null; act.redo(); }))]
       : h('div', null, press('Ask about it', e => act.wonder(i, e.target), 'txt', {'aria-label': `Ask about it: ${i.title}`}))));
@@ -389,7 +485,7 @@ export function work(app, view, act) {
     many && h('p', {class: 'dim', key: 'how'}, 'The agents work on number 1 first. Two with the same number are equally important.'),
     groups.map((group, n, all) => group.map(x => h('div', {class: 'mrow rank', key: `m${x.number}`},
       h('b', {class: 'nr', 'aria-label': `Rank ${n + 1}`}, n + 1),
-      h(order ? 'div' : 'button', {type: !order && 'button', class: 'open', onclick: order ? null : () => act.go(`work/${x.number}`)}, h('b', null, x.short), !order && x.plain && h('span', null, x.plain), h('small', null, far(x), date(x.due) && `, due ${date(x.due)}`), !order && x.way && h('small', {class: 'on'}, onBranch(x.way))),
+      h(order ? 'div' : 'button', {type: !order && 'button', class: 'open', onclick: order ? null : () => act.go(`work/${x.number}`)}, h('b', null, x.short), !order && x.plain && h('span', null, x.plain), h('small', null, far(x), date(x.due) && `, due ${date(x.due)}`), !order && x.ends && h('small', null, doneBy(x.ends)), !order && x.way && h('small', {class: 'on'}, onBranch(x.way))),
       order && h('div', {class: 'move'}, [[-1, 'higher', 'M4 10l5-5 5 5'], [1, 'lower', 'M4 6l5 5 5-5']].map(([by, word, d]) =>
         h('button', {type: 'button', 'aria-label': `${x.short}: ${word}`, disabled: group.length < 2 && !all[n + by], onclick: () => act.move(moved(groups, x, by))}, h('svg', {viewBox: '0 0 18 16', 'aria-hidden': 'true'}, h('path', {d}))))),
       bar(x.done, x.total)))),
@@ -397,7 +493,7 @@ export function work(app, view, act) {
       : acts(press('Save', () => act.sure(true), 'go', {disabled: same, 'aria-label': 'Save the order'}), press('Cancel', act.stay))),
     !view.milestones.length && h('p', {class: 'dim', key: 'no'}, 'No milestones yet. Make one with the planner.'),
     !order && jobs.entry(view, act),
-    lists(app, view)];
+    lists(app, view, act)];
 }
 
 // --- The branches of a goal. A state of an older pulsar has no `way`, and then nothing is said of them.
@@ -453,34 +549,72 @@ function milestone(app, view, act, m) {
   return h('div', {class: 'mile', key: `m${m.number}`}, h('div', {class: 'hd'}, back('work', 'Milestones'), head(m.short),
     menu(`More about ${m.short}`, [press(closing ? 'Tap again to close' : 'Close it', () => { if (closing) { app.ui.closing = null; act.close(m); } else { app.ui.closing = m.number; act.redo(); } }, 'halt'),
       dim(m.done < m.total ? 'When you close it, its open tasks go to the general list.' : 'It stays open until you close it, because work can come back.')], {key: `close ${m.number}`})), h('p', null, m.plain),
-    h('div', {class: 'far'}, bar(m.done, m.total), h('small', null, far(m))),
+    h('div', {class: 'far'}, bar(m.done, m.total), h('small', null, far(m)), m.ends && h('small', null, doneBy(m.ends))),
     m.done_when.length > 0 && [h('h3', null, 'Done when'), h('ul', null, m.done_when.map(x => h('li', null, x)))],
     branches(app, act, m),
     acts(press(open ? 'Go on' : 'Change it', () => act.go(open ? `work/talk/${open.id}` : `work/${m.number}/change`), null, {'aria-label': open ? 'Go on with the planner' : 'Change with the planner'}), link(m.url, 'GitHub', {class: 'btn'})));
 }
 
 const line = (title, small, side, cls) => h('div', {class: 'row'}, h('div', null, h('b', null, title), small && h('small', null, small)), h('span', {class: cls}, side));
-const fold = (name, items, none, n) => h('details', {key: name}, h('summary', null, name, n > 0 && h('span', {class: 'num'}, ` (${n})`)), items.length ? items : dim(none));
+// A closed list shows its name and number, and makes no rows: hundreds of them cost a slow phone a second.
+function fold(app, act, name, rows, none, n) {
+  const open = app.ui.folds.includes(name), items = open ? rows() : [];
+  return h('details', {key: name, open, ontoggle: e => { if (e.target.open !== open) act.fold(name, e.target.open); }},
+    h('summary', null, name, n > 0 && h('span', {class: 'num'}, ` (${n})`)), open && (items.length ? items : dim(none)));
+}
 
 // What the computers did with the last requests. Who has the page's token can send one too, and GitHub names the owner then: so the others are marked.
-const DID = {another: 'One more copy', 'copy-stop': 'A stop of a copy', pause: 'Pause', resume: 'Resume', answer: 'An answer', set: 'A setting', 'run-once': 'One run', restless: 'A restless run', stop: 'Stop after this session', 'stop-round': 'Stop after this round', 'stop-undo': 'A stop undone',
+const DID = {another: 'One more copy', 'copy-stop': 'A stop of a copy', pause: 'Pause', resume: 'Resume', answer: 'An answer', set: 'A setting', 'run-once': 'One run', restless: 'A restless run', 'restless-stay': 'A restless run that stays', 'restless-task': 'A run for one task', team: 'A team', stop: 'Stop after this session', 'stop-round': 'Stop after this round', 'stop-undo': 'A stop undone',
   'constellation-add': 'A new constellation', 'constellation-agents': 'The agents of a constellation', 'constellation-remove': 'A constellation removed', 'constellation-back': 'A constellation back',
   rank: 'The order of the milestones', 'milestone-close': 'A milestone closed', 'milestone-due': 'The due date of a milestone', 'milestone-way': 'The branch of a milestone', 'talk-start': 'A new interview', 'talk-answer': 'An answer in an interview',
-  'talk-create': 'A milestone from an interview', 'talk-cancel': 'An interview stopped', 'ask-about': 'A question about a result', 'task-line': 'A task on another line', 'job-stop': 'A job stopped', 'job-ask': 'A question about a job', 'news-close': 'News closed'};
+  'talk-create': 'A milestone from an interview', 'talk-cancel': 'An interview stopped', 'ask-about': 'A question about a result', 'task-line': 'A task on another line', 'job-stop': 'A job stopped', 'job-ask': 'A question about a job', 'news-close': 'News closed', 'take-back': 'A change taken back', 'line-back': 'A line to the squads taken back', messages: 'Phone messages', 'write-to-watch': 'A message to the supervisor', 'advice-back': 'Advice taken back', 'supervisor-off': 'The supervisor switched off'};
 const mine = (app, r) => app.sent.some(x => x.id === r.id && same(r, x.sum));
 const last = (app, view) => view.results.filter(r => r.when).sort((a, b) => a.when < b.when ? 1 : -1).slice(0, 30).map(r => line(Object.hasOwn(DID, r.what) ? DID[r.what] : 'A request that was not read',
   [moment(r.when) + on(view, r), !r.ok && 'Refused', r.text].filter(Boolean).join('. '), mine(app, r) ? 'This device' : `Not this device${r.by && r.by !== app.client.me ? `: ${r.by}` : ''}`, mine(app, r) ? 'tag' : 'tag w'));
 
-function lists(app, view) {
+function lists(app, view, act) {
   const cost = r => r.cost ? `$${r.cost.toFixed(2)}` : '';
   return h('div', {class: 'rest', key: 'rest'},
-    fold('Tasks in progress', view.tasks.map(t => line(t.title, (word(lines.WORDS, t.state) ?? cap(t.state).replaceAll('-', ' ')) + (t.by && t.by !== view.computers[0].name || view.computers.length > 1 && t.by ? `: ${t.by}` : '') + (t.branch ? `, on ${t.branch}` : ''), number(t), 'tag')), 'No task is in progress.', view.tasks.length),
-    fold('Merged', view.merged.map(t => line(t.title, moment(t.when), number(t), 'tag')), 'Nothing merged yet.', view.merged.length),
-    fold('Last requests', [...last(app, view), view.results.some(r => r.when && !mine(app, r)) && dim('Your other devices are “not this device” too. You sent none of these? Delete the token on GitHub.')].filter(Boolean), 'No request yet.', last(app, view).length),
-    fold('Runs', [...view.runs.map(r => [
+    view.stands && fold(app, act, 'Told to the squads', () => told(app, view, act), 'Nothing is told to a squad, and no order holds.', view.standing.filter(x => !x.end).length),
+    fold(app, act, 'Tasks in progress', () => view.tasks.map(t => line(t.title, (word(lines.WORDS, t.state) ?? cap(t.state).replaceAll('-', ' ')) + (t.by && t.by !== view.computers[0].name || view.computers.length > 1 && t.by ? `: ${t.by}` : '') + (t.branch ? `, on ${t.branch}` : ''), number(t), 'tag')), 'No task is in progress.', view.tasks.length),
+    fold(app, act, 'Merged', () => view.merged.map(t => line(t.title, moment(t.when), number(t), 'tag')), 'Nothing merged yet.', view.merged.length),
+    fold(app, act, 'Last requests', () => [...last(app, view), view.results.some(r => r.when && !mine(app, r)) && dim('Your other devices are “not this device” too. You sent none of these? Delete the token on GitHub.')].filter(Boolean), 'No request yet.', last(app, view).length),
+    fold(app, act, 'Runs', () => [...view.runs.map(r => [
       line(proper(r.constellation) + on(view, r), [moment(r.started), r.line].filter(Boolean).join('. '), r.outcome === 'running' ? 'At work' : r.outcome === 'ok' ? cost(r) || 'OK' : cap(r.outcome), r.outcome === 'ok' ? 'tag' : 'tag w'),
       r.sessions.length > 0 && h('details', null, h('summary', null, 'What each agent did'), r.sessions.map(s => line(cap(s.agent), s.line, cost(s), 'tag')))]),
       view.runs.length > 0 && dim('Costs are at list price. They are not a bill.')].filter(Boolean), 'No runs yet.', view.runs.length));
+}
+
+// --- What the person told the squads: each text and each order of two tasks. What ended stands below what holds.
+const ENDED = {back: 'Taken back', closed: 'Ended with a closed task', gone: 'Ended with its squad', called: 'Called back', over: 'Ended'};
+// Who did what, for each kind of line.
+function whose(x) {
+  const supervisor = x.by === 'supervisor';
+  if (x.kind === 'order') return `${supervisor ? 'The supervisor' : x.by || 'A person'} set this order`;
+  if (x.kind === 'instruct') return `The supervisor told ${proper(x.squad)} about #${x.task}`;
+  if (supervisor) return 'The supervisor did this';
+  return `You told ${proper(x.squad)} about #${x.task}`;
+}
+function told(app, view, act) {
+  return view.standing.map(x => {
+    // What the person took back of the supervisor's words and orders says what was merged since, also when nothing was.
+    const undone = x.by === 'supervisor' && x.end?.how === 'back' && ['instruct', 'order'].includes(x.kind);
+    // One that was refused leaves the button, and the note on top says why.
+    const sent = app.waiting.some(p => p.body.do === 'line-back' && p.body.line === x.id && p.at === x.at && p.phase !== 'failed');
+    return h('div', {class: 'row told', key: x.key, 'data-line': x.key, tabindex: -1}, h('div', null,
+      h('b', null, x.text),
+      h('small', null, [whose(x), moment(x.when)].filter(Boolean).join(', ') + on(view, x)),
+      x.why && h('small', null, `Why: ${x.why}`),
+      !x.end && x.heard && h('small', null, 'A session has it already.'),
+      x.merged.length > 0 && h('small', null, 'Merged since: ', x.merged.map((p, i) => [i > 0 && ', ', link(p.url, `#${p.number}`) || `#${p.number}`]), '. Taking it back undoes no code.'),
+      undone && x.merged.length < 1 && h('small', null, `Nothing of #${x.task} was merged since.`),
+      undone && x.merged.length > 0 && h('div', null, press('Take a merged change back', () => act.fold('Merged', true), 'txt')),
+      x.end && h('small', null, [word(ENDED, x.end.how) ?? 'Ended', moment(x.end.when)].filter(Boolean).join(', ')),
+      !x.end && !sent && (app.ui.lifting === x.key
+        ? acts(press('Take it back', () => act.takeLine(x), 'go', {'aria-label': `Yes, take it back: ${x.text}`}), press('Keep it', () => act.keepLine(x), null, {'aria-label': `Keep it: ${x.text}`}))
+        : h('div', null, press('Take it back', () => act.lifting(x), 'txt', {'aria-label': `Take it back: ${x.text}`}))),
+      !x.end && sent && h('small', {role: 'status'}, 'You asked to take it back.')));
+  });
 }
 
 // --- The interview for a milestone.
@@ -583,6 +717,7 @@ const HELP = {
   missing: `Set up pulsar on your computer first. If you did, your sign-in is for another repository: run “pulsar page” again, for ${STATE_REPO}.`,
   version: 'Update this page, or update pulsar on your computer.',
   framed: 'Another page shows this one inside it. That is not safe.',
+  app: 'Open it again with its icon.',
   plain: 'On that computer, run “pulsar update”, then “pulsar page”.',
   sealed: 'What is there was changed or moved, or the secret of the page was changed. After “pulsar page --new-secret”, scan the new code. If that was not you, delete your tokens on GitHub.',
   nosecret: 'On your computer, run “pulsar page”, and scan the new code.',
@@ -597,11 +732,12 @@ export const wait = (app, act) => {
 const FOUR = 340;  // the narrowest page on which four actions stand in one row
 export function foot(app, act) {
   if (!app.demo && !app.client) return null;
-  const own = app.demo ? [h('a', {href: '?'}, 'Leave it')] : app.key ? [press('Lock', act.lock), press(app.sure ? 'Tap again to forget' : 'Forget this device', act.leave)] : [press('Sign out', act.leave)];
-  const away = [!app.demo && link(TOKENS, 'Your tokens', {class: 'btn'}), link(`https://github.com/${SOURCE}`, 'GitHub', {class: 'btn'})].filter(Boolean);
+  const local = app.client?.local;
+  const own = app.demo ? [h('a', {href: '?'}, 'Leave it')] : local ? [press('Start', act.start)] : app.key ? [press('Lock', act.lock), press(app.sure ? 'Tap again to forget' : 'Forget this device', act.leave)] : [press('Sign out', act.leave)];
+  const away = [!app.demo && !local && link(TOKENS, 'Your tokens', {class: 'btn'}), link(`https://github.com/${SOURCE}`, 'GitHub', {class: 'btn'})].filter(Boolean);
   const all = [...own, ...away], fits = all.length < 4 || app.width >= FOUR;
   return h('footer', {class: 'foot', key: 'foot'}, h('div', {class: 'in'},
-    h('p', null, app.demo ? 'An example with an invented project' : ['Signed in as ', h('b', null, app.client.me)]),
+    h('p', null, app.demo ? 'An example with an invented project' : local ? 'At this computer' : ['Signed in as ', h('b', null, app.client.me)]),
     h('div', {class: 'ways'}, fits ? all : [own, menu('More actions', away)])));
 }
 

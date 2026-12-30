@@ -1,4 +1,5 @@
 //! What a session reads from GitHub, without a stranger's words: an issue, the lists, and the runs of the CI.
+use base::supervisor::{Acted, Ordered};
 use base::text::plain_line;
 use base::{Result, fail};
 use guard::trust::{Account, Standing};
@@ -9,7 +10,8 @@ use crate::blocks;
 use crate::data::{Comment, Issue, Pull, Run};
 use crate::gh::quoted;
 use crate::milestones::{is_bucket, rank_of};
-use crate::reviews::review_of;
+use crate::order;
+use crate::reviews::{review_of, rounds};
 use crate::trust::{Whose, word};
 use crate::writers::{Writers, as_written, comments_of};
 use crate::writing::UNSEEN;
@@ -30,8 +32,12 @@ pub fn issue(gh: &Gh, policy: &Policy, number: u64) -> Result<String> {
     let mut comments: Vec<(String, Comment)> = comments_of(gh, number)?.into_iter().map(|one| ("comment".into(), one)).collect();
     if issue.pull_request.is_some() {
         let on_lines = as_written(gh, gh.all(&format!("/pulls/{number}/comments"))?)?;
-        // The author of the pull request names its files, so a name may begin no line here.
-        let on_file = |one: &Comment| format!("comment on {}", plain_line(one.path.as_deref().unwrap_or("a file")));
+        // The author of the pull request names its files: a stranger's name is left out, and none may begin a line here.
+        let named = policy.trusts(issue.user.as_ref());
+        let on_file = |one: &Comment| match one.path.as_deref() {
+            Some(path) if named => format!("comment on {}", plain_line(path)),
+            _ => "comment on a file (name left out)".into(),
+        };
         comments.extend(on_lines.into_iter().map(|one| (on_file(&one), one)));
         let mut reviews: Vec<Comment> = gh.all(&format!("/pulls/{number}/reviews"))?;
         reviews.retain(|review| !review.text().trim().is_empty());
@@ -47,7 +53,9 @@ pub fn issue(gh: &Gh, policy: &Policy, number: u64) -> Result<String> {
             continue;
         };
         let by = if policy.is_record(comment) {
-            if !blocks::has_text(blocks::REPLY, comment) {
+            // Neither a reply nor the supervisor's advice takes the person's answer in.
+            let aside = blocks::read::<serde_json::Value>(blocks::ADVICE, comment.text()).is_some();
+            if !aside && !blocks::has_text(blocks::REPLY, comment) {
                 answers.clear();
             }
             "an agent".to_string()
@@ -165,6 +173,12 @@ fn place(issue: &Issue) -> (bool, u32, String, u64, u64) {
 /// The open pull requests, oldest first, and whose each one is.
 pub fn pulls(gh: &Gh, policy: &Policy, session: Option<&Session>) -> Result<Vec<String>> {
     let held = session.map(Session::held).transpose()?.unwrap_or_default();
+    // What the runner says of the supervisor's orders, among the names that others hold: `after-<task>-<first>`.
+    let order_in = |name: &String| {
+        let (task, first) = name.strip_prefix("after-")?.split_once('-')?;
+        Some(Ordered { task: task.parse().ok()?, first: first.parse().ok()?, ..Ordered::default() })
+    };
+    let supervised = Acted { orders: held.iter().filter_map(order_in).collect(), starts: Vec::new() };
     let mut pulls: Vec<Pull> = gh.all("/pulls?state=open")?;
     pulls.sort_by_key(|pull| pull.number);
     let ours = |pull: &&Pull| policy.is_reviewed(policy.whose(pull));
@@ -187,10 +201,18 @@ pub fn pulls(gh: &Gh, policy: &Policy, session: Option<&Session>) -> Result<Vec<
             lines.push(format!("{number} NOT YOURS to review, another agent reviews it now"));
             continue;
         }
+        let first = order::held_change(gh, policy, pull, &supervised)?;
+        if !first.is_empty() && policy.whose(pull) == Whose::Agent {
+            let (first, whose) = (order::numbers(&first), order::whose(&supervised, order::tasks_of(pull)));
+            lines.push(format!("{number} NOT YOURS to review, it waits: {first} goes first by {whose}"));
+            continue;
+        }
         let (review, checks) = review_of(gh, &pull.head.sha, policy)?;
         let changed = writers.stranger(pull.number).is_some();
+        let back = review == "failure" && policy.whose(pull) == Whose::Agent;
+        let count = if back { rounds(gh, policy, pull.number, "")?.said() } else { String::new() };
         lines.push(format!(
-            "{number} {says}, review: {}, checks: {}, head {}, {} into {}: {}",
+            "{number} {says}, review: {}{count}, checks: {}, head {}, {} into {}: {}",
             if review.is_empty() { "none" } else { &review },
             checks.word(),
             pull.head.sha,
@@ -240,12 +262,13 @@ pub fn runs(gh: &Gh, policy: &Policy, branch: &str, most: usize) -> Result<Vec<S
     Ok(lines)
 }
 
-/// The end of the log of each job that failed in a run. The runner reads it, because GitHub keeps a log on another host.
-pub fn log(session: &Session, run: u64) -> Result<String> {
+/// The end of the log of each job that failed in a run, or with `find` each line of its log that holds these words. The
+/// runner reads it, because GitHub keeps a log on another host.
+pub fn log(session: &Session, run: u64, find: Option<&str>) -> Result<String> {
     if run == 0 {
         return fail("a run has a number: `pulsar runs` lists them");
     }
-    session.ask("log", serde_json::json!({"run": run}))
+    session.ask("log", serde_json::json!({"run": run, "find": find}))
 }
 
 #[cfg(test)]

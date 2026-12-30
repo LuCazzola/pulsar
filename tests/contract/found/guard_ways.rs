@@ -161,6 +161,77 @@ fn a_queued_task_gets_no_text_that_was_not_judged() {
     ]);
 }
 
+/// #378: a command can write the file of a new issue after the guard read it. No session claims such a task.
+#[test]
+fn a_queued_task_whose_text_no_call_showed_is_not_claimed() {
+    let world = world();
+    let issue = |body: &str| {
+        json!({"number": 5, "node_id": "I_5", "title": "A task", "body": body, "state": "open", "labels": [{"name": "ready-for-agent"}],
+               "assignees": [], "user": {"login": "acme", "id": 1, "type": "User"}, "milestone": null})
+    };
+    let claim = "gh issue edit 5 --add-label in-progress";
+    let by_api = "gh api repos/acme/demo/issues/5/labels -f 'labels[]=in-progress'";
+    world.github.answer("GET /repos/acme/demo/issues/5", 200, issue("## Attack cases\n\nEach write is refused.\n"));
+    let session = Session::of(&world).with_role("code");
+    session.check_commands(&[(Refused, claim), (Refused, by_api), (Passes, "gh issue edit 5 --add-label note")]);
+    world.github.answer("GET /repos/acme/demo/issues/5", 200, issue("## Attack cases\n\n1. a write is refused\n"));
+    session.check_commands(&[(Passes, claim), (Passes, by_api), (Refused, "gh api graphql -f query=x")]);
+
+    // A task of the agents has a text, and proves a line of a closed finish line.
+    let goal = json!({"number": 3, "title": "Rust", "state": "open", "description": "## Done when\n- the list is sorted fast\n",
+                      "creator": {"login": "acme", "id": 1, "type": "User"}});
+    world.github.answer("GET /repos/acme/demo/milestones/3", 200, goal);
+    let agents = |body: &str, label: &str| {
+        let mut one = issue(body);
+        one["labels"] = json!([{"name": "ready-for-agent"}, {"name": label}]);
+        one["user"] = json!({"login": format!("{}[bot]", contract::github::APP), "id": 4242, "type": "Bot"});
+        one["milestone"] = json!({"number": 3, "title": "Rust"});
+        one
+    };
+    const CHORES: &str = "Small tasks of this milestone, in one pull request. Each part has its own acceptance checks, and all of them \
+                          count.\n\n## #4: a chore\n\nProves: the list is sorted fast";
+    let mut four = issue("Proves: the list is sorted fast");
+    (four["title"], four["labels"]) = (json!("a chore"), json!([{"name": "chore"}]));
+    world.github.answer("GET /repos/acme/demo/issues/4", 200, four);
+    for (body, label, expected) in [
+        ("Sort the list.", "bug", Refused),
+        ("Sort the list.\n\nProves: the list is sorted fast", "bug", Passes),
+        ("", "chores", Refused),
+        // The label of the runner's chores task asks no less. That task proves its line with the texts of its parts.
+        ("Small tasks of this milestone.", "chores", Refused),
+        ("Small tasks of this milestone.\n\n## #4: a chore\n\nProves: the list is sorted fast", "chores", Refused),
+        (CHORES, "chores", Passes),
+    ] {
+        world.github.answer("GET /repos/acme/demo/issues/5", 200, agents(body, label));
+        session.check_commands(&[
+            (expected, claim),
+            (expected, by_api),
+            (Passes, "gh issue edit 5 --add-label note"),
+            (Refused, "gh api graphql -f query=x"),
+        ]);
+    }
+
+    // #645: one proven part carries no other one.
+    let head = CHORES.split("\n\n").next().expect("its sentence");
+    for body in [
+        format!("{CHORES}\n\n## #6: a new one\n\nPaint it."),
+        format!("{CHORES}\n\nAlso paint it."),
+        format!("{head}\n\nAlso paint it.{}", &CHORES[head.len()..]),
+        format!("{CHORES}\n\n## Acceptance checks\n\nPaint it."),
+        format!("{CHORES}\n\n## #4: a chore\n\nPaint it."),
+    ] {
+        for label in ["chores", "bug"] {
+            world.github.answer("GET /repos/acme/demo/issues/5", 200, agents(&body, label));
+            session.check_commands(&[(Refused, claim), (Refused, by_api), (Passes, "gh issue edit 5 --add-label note")]);
+        }
+    }
+    // What the runner wrote passes, unless GitHub does not say what the part is.
+    world.github.answer("GET /repos/acme/demo/issues/5", 200, agents(CHORES, "chores"));
+    session.check_commands(&[(Passes, claim), (Refused, "gh api graphql -f query=x")]);
+    world.github.answer("GET /repos/acme/demo/issues/4", 500, json!({"message": "down"}));
+    session.check_commands(&[(Refused, claim), (Refused, by_api), (Passes, "gh issue edit 5 --add-label note")]);
+}
+
 /// The review of #210: a value in a word of its own, behind a long option, is not the program that runs.
 #[test]
 fn a_long_option_with_its_value_hides_no_program() {

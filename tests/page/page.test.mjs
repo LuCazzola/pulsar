@@ -58,7 +58,9 @@ async function sentAll(page, n) {
   await page.js('new Promise(done => setTimeout(done, 10e3))');
   assert.equal(github.requests.length, n, `${n} requests, and no one more`);
   assert.deepEqual([github.wrong, page.errors], [[], []]);
-  return github.requests.map(({v, id, made, ...asked}) => {
+  return github.requests.map(({v, id, made, device, ...asked}) => {
+    // Only a computer whose state says `marks` takes the mark of the device.
+    assert.equal(device, github.state.marks ? createHash('sha256').update(`pulsar device ${TOKEN}`).digest('hex').slice(0, 16) : undefined);
     assert.deepEqual(Object.keys(asked).sort(), ['do', ...KEYS[asked.do]].sort());
     assert.equal(v, 1);
     assert.match(made, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d/);
@@ -91,6 +93,12 @@ async function tenTries(t, at) {
 
 const MARKUP = '<img src=x onerror="window.hacked=1"><script>window.hacked=1</script><svg onload=window.hacked=1>';
 const LINKS = ['https://evil.example/x', 'javascript:window.hacked=1', 'https://github.com@evil.example/', 'https://github.com.evil.example/', 'http://github.com/'];
+// Opens each fold that fits. A list makes its rows only then, and a fold among them comes with them: so it goes on until none is closed.
+async function openAll(page, fits) {
+  const closed = `[...document.querySelectorAll(${JSON.stringify(fits)})].filter(d => !d.open)`;
+  for (let turn = 0; turn < 3; turn++) await page.js(`${closed}.forEach(d => { d.open = true; }); new Promise(done => setTimeout(done, 100))`);
+  assert.equal(await page.js(`${closed}.length`), 0, `a fold stayed closed: ${fits}`);
+}
 // Each text of the state becomes markup, and each address a bad one. The kind and the status stay: they choose what is drawn.
 function poison(value, key = '', turn = {n: 0}) {
   if (Array.isArray(value)) return value.map(x => poison(x, '', turn));
@@ -102,7 +110,8 @@ async function everywhere(t, at, check) {
   for (const name of ['now', 'stars', 'report', 'work', 'work/7', 'work/jobs']) {
     await tab(page, name);
     await check(page, name);
-    await page.js(`document.querySelectorAll('details').forEach(d => { d.open = true; }); document.querySelectorAll('.map g[role], .dots button').forEach(e => e.dispatchEvent(new MouseEvent('click', {bubbles: true})))`);
+    await openAll(page, 'details');
+    await page.js(`document.querySelectorAll('.map g[role], .dots button').forEach(e => e.dispatchEvent(new MouseEvent('click', {bubbles: true})))`);
     await page.js('new Promise(done => setTimeout(done, 1000))');
     await check(page, name);
   }
@@ -235,6 +244,10 @@ function moreLocks() {
       assert.ok(!(await shown(page) + await kept(page)).includes(TOKEN), hash);
       assert.deepEqual(own(page), []);
     }
+    // The form of a newer pulsar is not the fault of the characters, and none are asked for.
+    const newer = await open(t, {path: `/#s2=${sealed}`});
+    await newer.says('from a newer pulsar than this page');
+    assert.deepEqual([await newer.js('location.hash'), await newer.js(`document.querySelector('input[name=code]')`), await kept(newer)], ['', null, '']);
     const index = await readFile(join(WEB, 'index.html'), 'utf8');
     assert.equal(index.match(/<script[^>]*>/)[0], '<script src="js/fragment.js">', 'the file that takes the sign-in out runs first');
     assert.ok(index.indexOf('fragment.js') < index.indexOf('<link'));
@@ -383,6 +396,16 @@ function moreLocks() {
     assert.deepEqual([own(framed), await kept(framed)], [[], '']);
   });
 
+  it('a sign out right after a pause signs out, and the pause still goes out', async t => {
+    const page = await open(t, {path: `/sub/path/#s=${sealed}`});
+    await code(page);
+    await page.says('May we?');
+    await page.press('Pause');
+    await page.press('Sign out');
+    await page.says('nothing is kept');
+    assert.deepEqual(await sent(page), {do: 'pause'});
+  });
+
   it('the app of an iPhone gets a copy of the sign-in that is encrypted', async t => {
     const page = await open(t, {path: `/#s=${sealed}`});
     await page.says('Type the 12 characters');
@@ -478,9 +501,116 @@ function moreLocks() {
     github.change({results: [...others, {id: github.requests[0].id, ok: true, text: 'Resumed.', when, do: 'resume', by: 'me', sum: '0'.repeat(40)}]});
     await page.says('somebody put another one in its place');
     await tab(page, 'work');
-    await page.wait(`document.body.textContent.includes('Not this device: mallory')`);
+    await page.press('Last requests (3)');
+    await page.wait(`!!document.querySelector('.rest .row')`);
     const marks = await page.js(`[...document.querySelectorAll('.rest .row')].filter(r => r.textContent.includes('Resumed.')).map(r => r.lastChild.textContent)`);
     assert.ok(marks.includes('Not this device'), `the request from elsewhere is not marked: ${marks}`);
+  });
+
+  it('a merged change is taken back with two taps, and what stands on it is read before the second', async t => {
+    const item = (id, number, title) => ({id, title, text: 'x', state: 'merged', number, url: `https://github.com/me/app/pull/${number}`, media: null, say: []});
+    const merged = (number, back) => ({number, title: 'x', when: '2026-12-27T05:00:00Z', url: '', back});
+    const github = new GitHub(state({report: [{constellation: 'nightly', line: 'x', items: [item('pull-30', 30, 'The list'), item('pull-28', 28, 'In main')]}],
+      merged: [merged(30, {conflict: true, later: [{number: 31, title: 'Later one'}]}), merged(28, {shipped: true})]}));
+    const page = await signed(t, {github});
+    await tab(page, 'report');
+    await page.js(`document.querySelectorAll('.report details').forEach(d => { d.open = true; }); 1`);
+    // One that is in the default branch leads to GitHub, and has no button.
+    assert.equal(await page.js(`document.querySelectorAll('button[aria-label^="Take it back"]').length`), 1);
+    await page.says('Take it back on GitHub');
+    await page.press('Take it back: The list');
+    await page.says('Later work stands on this change');
+    await page.says('#31 Later one');
+    await page.type('#answer', 'It is too slow.');
+    assert.equal(page.github.requests.length, 0, 'the first tap sends nothing');
+    await page.press('Take it back');
+    assert.deepEqual(await sent(page), {do: 'take-back', number: 30, reason: 'It is too slow.'});
+  });
+
+  it('what the squads were told stands in one list, and one line is taken back with two taps', async t => {
+    const line = (id, kind, text, more) => ({id, kind, by: kind === 'order' ? 'you' : '', when: '2026-12-27T05:00:00Z', squad: 'nightly', task: 5, text, heard: false, merged: [], end: null, ...more});
+    const github = new GitHub(state({standing: [
+      line('t2', 'tell', 'Keep the old name', {heard: true, merged: [{number: 30, url: 'https://github.com/me/app/pull/30'}]}),
+      line('o5-4', 'order', '#5 waits for #4'),
+      line('t1', 'tell', 'Look at the log', {end: {when: '2026-12-27T06:00:00Z', how: 'back'}})]}));
+    const page = await signed(t, {github});
+    await tab(page, 'work');
+    await page.press('Told to the squads (2)');
+    for (const words of ['You told Nightly about #5', 'you set this order', 'A session has it already.', 'Merged since: #30', 'Taking it back undoes no code.', 'Taken back']) await page.says(words);
+    // One button for each line that holds, with its own name, and none for one that ended.
+    const names = () => page.js(`[...document.querySelectorAll('.told button')].map(b => b.getAttribute('aria-label'))`);
+    assert.deepEqual(await names(), ['Take it back: Keep the old name', 'Take it back: #5 waits for #4']);
+    await page.press('Take it back: #5 waits for #4');
+    assert.deepEqual(await names(), ['Take it back: Keep the old name', 'Yes, take it back: #5 waits for #4', 'Keep it: #5 waits for #4']);
+    assert.equal(page.github.requests.length, 0, 'the first tap sends nothing');
+    // The keyboard keeps its place: back to the button, or to the line whose buttons are gone.
+    const at = () => page.js(`(e => e.getAttribute('aria-label') ?? e.closest('.told')?.querySelector('b').textContent ?? e.tagName)(document.activeElement)`);
+    await page.press('Keep it: #5 waits for #4');
+    assert.equal(await at(), 'Take it back: #5 waits for #4');
+    await page.press('Take it back: #5 waits for #4');
+    assert.equal(await at(), 'Yes, take it back: #5 waits for #4');
+    await page.press('Yes, take it back: #5 waits for #4');
+    assert.deepEqual(await sent(page), {do: 'line-back', line: 'o5-4'});
+    assert.equal(await at(), '#5 waits for #4');
+  });
+
+  it('a line of the supervisor says who and why, and after its take-back what was merged since', async t => {
+    const line = (id, kind, text, more) => ({id, kind, by: 'supervisor', why: 'The two touch one file.', when: '2026-12-27T05:00:00Z', squad: 'nightly', task: 5, text, heard: false, merged: [], end: null, ...more});
+    const back = {end: {when: '2026-12-27T06:00:00Z', how: 'back'}};
+    const github = new GitHub(state({standing: [
+      line('s5-4', 'order', '#5 waits for #4'), line('f20', 'file', 'filed #20: The token ends too soon'), line('m1', 'send', 'sent builder to #5 for 2 hours'),
+      line('c1', 'call-back', 'called back builder from #5', {end: {when: '2026-12-27T06:00:00Z', how: 'called'}}),
+      line('t1', 'instruct', 'Look at the log', back)]}));
+    const page = await signed(t, {github});
+    await tab(page, 'work');
+    await page.press('Told to the squads (3)');
+    for (const words of ['The supervisor set this order', 'The supervisor told Nightly about #5', 'Why: The two touch one file.', 'Called back', 'Nothing of #5 was merged since.']) await page.says(words);
+    // A call-back has no button, and neither has what was taken back.
+    const names = await page.js(`[...document.querySelectorAll('.told button')].map(b => b.getAttribute('aria-label'))`);
+    assert.deepEqual(names, ['Take it back: #5 waits for #4', 'Take it back: filed #20: The token ends too soon', 'Take it back: sent builder to #5 for 2 hours']);
+    await page.press('Take it back: filed #20: The token ends too soon');
+    await page.press('Yes, take it back: filed #20: The token ends too soon');
+    assert.deepEqual(await sent(page), {do: 'line-back', line: 'f20'});
+  });
+
+  it('with nothing told one line says so, and an older computer has no such list', async t => {
+    for (const [more, wanted] of [[{standing: []}, true], [{}, false]]) {
+      const page = await signed(t, {github: new GitHub(state(more))});
+      await tab(page, 'work');
+      // A closed list makes no line: it is opened first, where there is one.
+      if (wanted) {
+        await page.press('Told to the squads');
+        await page.wait(`document.body.textContent.includes('Nothing is told to a squad, and no order holds.')`);
+      }
+      assert.equal((await page.js('document.body.textContent')).includes('Nothing is told to a squad, and no order holds.'), wanted);
+      assert.deepEqual(page.errors, []);
+    }
+  });
+
+  it('the list of what the squads were told reads at 320 and at 1440 pixels, by day and by night', async t => {
+    const long = 'longword'.repeat(40), url = 'https://github.com/me/app/pull/30';
+    const line = (id, more) => ({id, kind: 'tell', by: '', when: '2026-12-27T05:00:00Z', squad: 'nightly', task: 5, text: long, heard: true, merged: [{number: 30, url}], end: null, ...more});
+    const page = await signed(t, {github: new GitHub(state({standing: [line('t2'), line('t1', {end: {when: '2026-12-27T06:00:00Z', how: 'back'}})]}))});
+    await tab(page, 'work');
+    await page.press('Told to the squads (1)');
+    await page.press(`Take it back: ${long}`);  // the two buttons of the second tap are measured too
+    for (const width of [320, 1440]) {
+      await page.call('Emulation.setDeviceMetricsOverride', {width, height: 800, deviceScaleFactor: 1, mobile: width < 500});
+      for (const scheme of ['light', 'dark']) {
+        await page.call('Emulation.setEmulatedMedia', {features: [{name: 'prefers-color-scheme', value: scheme}]});
+        // On the screen, not cut, and with the contrast that WCAG asks for against the colour behind it.
+        const [count, wrong] = await page.js(`{const light = rgb => rgb.match(/[0-9.]+/g).slice(0, 3).map(v => v / 255).map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+          const ratio = (a, b) => (Math.max(light(a), light(b)) + 0.05) / (Math.min(light(a), light(b)) + 0.05);
+          const behind = e => { while (e && getComputedStyle(e).backgroundColor === 'rgba(0, 0, 0, 0)') e = e.parentElement; return getComputedStyle(e ?? document.body).backgroundColor; };
+          const all = [...document.querySelectorAll('.told b, .told small, .told a, .told button')];
+          [all.length, all.filter(e => { const r = e.getBoundingClientRect();
+            return !(r.width > 0 && r.height > 0 && r.left >= -0.5 && r.right <= ${width}.5 && e.scrollWidth <= e.clientWidth + 1 && ratio(getComputedStyle(e).color, behind(e)) >= 4.5); })
+            .map(e => e.textContent.trim().slice(0, 40))];}`);
+        assert.ok(count > 6, `the list is not there: ${count}`);
+        assert.deepEqual(wrong, [], `not to read at ${width} pixels, ${scheme}`);
+      }
+    }
+    assert.deepEqual(page.errors, []);
   });
 
   it('a picture that is not what its name says, or too large, is not shown', async t => {
@@ -505,6 +635,134 @@ function moreLocks() {
     for (const file of [...['svg', 'html', 'mp4', 'constructor'].map(x => `${good}.${x}`), `../${good}.png`, 'a.png', `${good}.png?x`, good, 5, null]) {
       assert.equal(await read({kind: 'image', file}), null, String(file));
     }
+  });
+
+  it('the report has the last week beside the 24 hours, and each goal says about when it is done', async t => {
+    const goal = more => ({...state().milestones[0], ...more});
+    const milestones = [goal({ends: {waits: 1, few: false, low: 1, high: 3}}), goal({number: 8, short: 'Young', ends: {waits: 0, few: true, low: null, high: null}}), goal({number: 9, short: 'Done', done: 2})];
+    const of = (number, more) => ({number, count: 0, merged: [], sent_back: 0, uncounted: 0, cost_usd: null, cost_partial: false, questions: 0, waited_hours: 0, ...more});
+    const week = {partial: false, other_usd: 7, other_partial: false, goals: [of(7, {count: 150, merged: [{number: 41, url: 'https://github.com/me/app/pull/41'}], sent_back: 3, cost_usd: 12.5, questions: 2, waited_hours: 5}), of(8)]};
+    const page = await signed(t, {github: new GitHub(state({milestones, week}))}), {github} = page;
+    await tab(page, 'report');
+    for (const said of ['Last 24 hours', 'Last week', '150 changes merged', 'Sent back 3 times', 'Cost $12.50', '2 questions waited 5 hours for you', '#41', 'and 149 more', 'Cost not known', 'Costs are of the sessions of this project’s computer only.', 'Other sessions, such as reviews and plans, cost $7.00.']) await page.says(said);
+    assert.ok(!(await page.text()).includes('$0'), 'a cost that is not known is told as 0');
+    await tab(page, 'work');
+    await page.says('Done in 1 to 3 days. 1 task waits for you');
+    await page.says('Too little to say when it is done');
+    assert.equal((await page.text()).match(/Done in|Too little/g).length, 2, 'a finished goal has a span');
+    // Each computer knows its own costs: those of two are added up, and one that knows none takes nothing away.
+    const two = [12.5, 2, null].map((cost, n) => ({at: `c${n}`, state: state({milestones, week: {partial: false, other_usd: cost, other_partial: cost === null, goals: [of(7, {cost_usd: cost})]}})}));
+    assert.equal(await inPage(page, 'logic', `return m.join(${JSON.stringify(two)}.map(p => ({at: p.at, state: m.read(p.state, 'me/app')}))).week.goals[0].cost;`), 14.5);
+    assert.deepEqual(await inPage(page, 'logic', `const w = m.join(${JSON.stringify(two)}.map(p => ({at: p.at, state: m.read(p.state, 'me/app')}))).week; return [w.other, w.other_partial, m.otherCost(w)];`),
+      [14.5, true, 'Other sessions, such as reviews and plans, cost at least $14.50, some told no cost.']);
+    // A state of an older pulsar has neither, and the page shows no fault.
+    github.change({week: undefined, milestones: [goal()]});
+    await later(page, 1);
+    await page.wait(`!document.body.textContent.includes('Done in')`);
+    await tab(page, 'report');
+    await page.says('Last 24 hours');
+    assert.ok(!(await page.text()).includes('Last week'));
+    assert.deepEqual(page.errors, []);
+  });
+
+  it('500 merged changes and 10 repositories stay cheap to draw on a slow phone', async t => {
+    const url = 'https://github.com/me/app/pull/5', title = 'A change with a title as long as most are, of one line';
+    const numbers = Array.from({length: 500}, (_, n) => ({number: n + 1, title, when: stamp(), url}));
+    const goals = Array.from({length: 10}, (_, n) => ({...state().milestones[0], number: n + 1, short: `Goal ${n + 1}`, ends: {waits: 1, few: false, low: 2, high: 9}}));
+    const week = {partial: false, goals: goals.map(g => ({number: g.number, count: 50, merged: numbers.slice(0, 30), sent_back: 4, uncounted: 0, cost_usd: 3, cost_partial: false, questions: 1, waited_hours: 2}))};
+    const large = state({milestones: goals, merged: numbers, week}), github = new GitHub(large);
+    for (let n = 1; n < 10; n++) github.others[`o${n}/app`] = {...large, repo: `o${n}/app`};
+    const page = await signed(t, {github});
+    await page.wait(`document.querySelector('.which select')?.querySelectorAll('option').length === 10`);
+    await page.call('Emulation.setCPUThrottlingRate', {rate: 4});
+    const read = await inPage(page, 'logic', `const start = performance.now(); m.join([{at: 'a', state: m.read(${JSON.stringify(large)}, 'me/app')}]); return performance.now() - start;`);
+    assert.ok(read <= 1000, `${Math.round(read)} ms to read`);
+    // A time on the wall measures the machine too (#584), so the draw is held by what it makes: each element and text. That is the same
+    // everywhere. The page's policy lets it make markup in no other way. The times are printed, beside that of a fixed piece of work.
+    const fixed = await page.js(`(start => { for (let i = 0, x = 0; i < 1e7; i++) x = (x + i) % 1009; return performance.now() - start; })(performance.now())`);
+    t.diagnostic(`${Math.round(read)} ms to read, ${Math.round(fixed)} ms for the fixed work, 4 times slower than here`);
+    await page.js(`for (const name of ['createElement', 'createElementNS', 'createTextNode']) { const make = document[name].bind(document); document[name] = (...a) => { window.made++; return make(...a); }; }`);
+    for (const [name, drawn, most] of [['report', '.week', 2100], ['work', '.mrow', 1000]]) {
+      const [draw, made] = await page.js(`new Promise((done, fail) => { window.made = 0; const start = performance.now(); location.hash = '${name}';
+        const look = () => { if (performance.now() - start > 10e3) return fail(new Error('never drawn')); if (!document.querySelector('${drawn}')) return setTimeout(look, 0); void document.body.offsetHeight; done([performance.now() - start, window.made]); }; look(); })`);
+      t.diagnostic(`${name}: ${made} elements and texts, ${Math.round(draw)} ms to draw`);
+      assert.ok(made > 0 && made <= most, `${name}: ${made} elements and texts made, ${most} at most`);
+    }
+    assert.deepEqual(page.errors, []);
+  });
+
+  it('a list on the work view makes its rows only while it is open, and then it shows those of now', async t => {
+    const url = 'https://github.com/me/app/pull/5', when = stamp();
+    const merged = n => Array.from({length: n}, (_, i) => ({number: n - i, title: `Change ${n - i}`, when, url}));
+    const task = {number: 1, title: 'A task', state: 'in-progress', url}, run = {constellation: 'nightly', started: when, ended: when, outcome: 'ok', line: 'It ran.', cost_usd: 1, sessions: [{agent: 'builder', line: 'It built.', cost_usd: 1}]};
+    const results = [{id: 'o1', ok: true, text: 'Resumed.', when, do: 'resume', by: 'me'}];
+    const page = await signed(t, {github: new GitHub(state({tasks: [task], merged: merged(500), runs: [run], results}))}), {github} = page;
+    await tab(page, 'work');
+    const LISTS = ['Tasks in progress', 'Merged', 'Last requests', 'Runs'];
+    const list = name => `[...document.querySelectorAll('.rest > details')].find(d => d.firstChild.textContent.startsWith('${name}'))`;
+    const rows = (name, n) => page.wait(`[...${list(name)}.children].filter(e => e.className === 'row').length === ${n}`);
+    const said = () => page.js(`[...document.querySelectorAll('.rest > details > summary')].map(s => s.textContent)`);
+    assert.deepEqual(await said(), ['Tasks in progress (1)', 'Merged (500)', 'Last requests (1)', 'Runs (1)']);
+    assert.equal(await page.js(`document.querySelectorAll('.rest .row').length`), 0, 'a closed list has rows');
+    await page.press('Merged (500)');
+    await rows('Merged', 500);
+    // The rows of a list move the lists below down: the next press waits for them.
+    for (const name of ['Tasks in progress', 'Last requests', 'Runs']) {
+      await page.press(`${name} (1)`);
+      await rows(name, 1);
+    }
+    // A new state while the list is open: it stays open, with the focus, and its first row is the new one. A state holds 500 at most.
+    const first = change => page.wait(`${list('Merged')}.querySelector('.row b')?.textContent === '${change}'`);
+    await page.js(`${list('Merged')}.firstChild.focus()`);
+    github.change({merged: merged(501)});
+    await later(page, 1);
+    await first('Change 501');
+    await rows('Merged', 500);
+    assert.deepEqual(await page.js(`[${list('Merged')}.open, document.activeElement === ${list('Merged')}.firstChild]`), [true, true]);
+    for (const name of LISTS) await page.js(`${list(name)}.firstChild.click()`);
+    await page.wait(`!document.querySelector('.rest .row')`);
+    github.change({merged: merged(502), tasks: [], runs: [], results: []});
+    await later(page, 1);
+    await page.wait(`${list('Runs')}.firstChild.textContent === 'Runs'`);
+    await page.press('Merged (500)');
+    await first('Change 502');
+    await page.press('Runs');
+    await page.says('No runs yet.');
+    // Another view and back: each list is closed again, and makes nothing.
+    await tab(page, 'report');
+    await tab(page, 'work');
+    assert.equal(await page.js(`document.querySelectorAll('.rest > details[open], .rest .row').length`), 0);
+    assert.deepEqual(page.errors, []);
+  });
+
+  it('a press waits until its button stands still, and names a button that never does', async t => {
+    const page = await signed(t);
+    // From the first look on, a button goes down one step at each frame. Its first step comes before a click can, so a click on the place of the first look misses.
+    const moving = (name, steps) => page.js(`{const b = document.createElement('button'), at = Element.prototype.getClientRects; let step = 0;
+      b.textContent = '${name}'; b.style.cssText = 'position: fixed; left: 0; top: 0; z-index: 9999';
+      const go = () => { b.style.top = 100 * (++step % 7) + 'px'; if (step < ${steps}) requestAnimationFrame(go); };
+      b.getClientRects = () => { const seen = at.call(b); if (!step) queueMicrotask(go); return seen; };
+      b.onclick = () => { window.pressed = '${name}'; }; document.body.append(b);}`);
+    await moving('Run away', 6);
+    await page.press('Run away');
+    await page.wait(`window.pressed === 'Run away'`);
+    await page.js(`document.querySelectorAll('body > button').forEach(b => b.remove())`);
+    await moving('Never still', Infinity);
+    page.patience = 1;
+    await assert.rejects(page.press('Never still'), /“Never still” never stood still/);
+    assert.equal(await page.js(`window.pressed`), 'Run away');
+    assert.deepEqual(page.errors, []);
+  });
+
+  it('the Enter key opens a list on the work view, which has its rows then', async t => {
+    const merged = [{number: 1, title: 'A change', when: stamp(), url: 'https://github.com/me/app/pull/1'}];
+    const page = await signed(t, {github: new GitHub(state({merged}))});
+    await tab(page, 'work');
+    await page.wait(`!!document.querySelector('.rest summary')`);
+    await page.js(`[...document.querySelectorAll('.rest summary')].find(s => s.textContent === 'Merged (1)').focus()`);
+    for (const type of ['keyDown', 'keyUp']) await page.call('Input.dispatchKeyEvent', {type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, ...(type === 'keyDown' && {text: '\r'})});
+    await page.wait(`document.querySelectorAll('.rest .row').length === 1`);
+    assert.deepEqual(page.errors, []);
   });
 
   it('what is read from the state has no hidden direction, no other version and no handler', async t => {
@@ -596,6 +854,52 @@ function cardCases() {
     assert.deepEqual(await sent(paused), set(false));
   });
 
+  it('a supervisor that is on says until when, and only its end can be asked here', async t => {
+    const supervisor = {on: true, started: '2026-12-28T06:00:00Z', until: later_on()};
+    const on = await cards(t, night(), {supervisor});
+    await on.says('On until');
+    await on.press('Turn off the supervisor');
+    assert.deepEqual(await sent(on), {do: 'supervisor-off', started: supervisor.started});
+    await on.says('It ends when that computer has your request.');
+    const off = await cards(t, night(), {supervisor: {...supervisor, on: false}});
+    await off.says('You switch it on at that computer');
+    assert.equal(await off.js(`[...document.querySelectorAll('button')].filter(b => /supervisor/i.test(b.getAttribute('aria-label') || b.textContent)).length`), 0);
+    const older = await cards(t, night());
+    assert.ok(!(await older.text()).includes('Supervisor'), 'a state of an older pulsar says nothing of one');
+  });
+
+  it('the row of a supervisor that is on reads at 320 and at 1440 pixels, by day and by night', async t => {
+    const supervisor = {on: true, started: '2026-12-28T06:00:00Z', until: later_on()};
+    const page = await cards(t, night(), {supervisor});
+    await page.says('On until');
+    for (const width of [320, 1440]) {
+      await page.call('Emulation.setDeviceMetricsOverride', {width, height: 800, deviceScaleFactor: 1, mobile: width < 500});
+      for (const scheme of ['light', 'dark']) {
+        await page.call('Emulation.setEmulatedMedia', {features: [{name: 'prefers-color-scheme', value: scheme}]});
+        // On the screen, not cut, and with the contrast that WCAG asks for against the colour behind it.
+        const faults = await page.js(`{const light = rgb => rgb.match(/[0-9.]+/g).slice(0, 3).map(v => v / 255).map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+          const row = [...document.querySelectorAll('.mrow')].find(e => e.textContent.includes('On until'));
+          [...row.querySelectorAll('b, small, button')].map(e => {
+            const r = e.getBoundingClientRect();
+            let under = e;
+            while (under && getComputedStyle(under).backgroundColor === 'rgba(0, 0, 0, 0)') under = under.parentElement;
+            const [one, other] = [getComputedStyle(e).color, getComputedStyle(under ?? document.body).backgroundColor].map(light);
+            return {text: e.textContent.slice(0, 40), inside: r.width > 0 && r.left >= -0.5 && r.right <= ${width}.5 && e.scrollWidth <= e.clientWidth + 1, ratio: (Math.max(one, other) + 0.05) / (Math.min(one, other) + 0.05)};
+          }).filter(x => !x.inside && x.text !== '' || !(x.ratio >= 4.5));}`);
+        assert.deepEqual(faults, [], `not to read at ${width} pixels, ${scheme}`);
+      }
+    }
+    assert.deepEqual(page.errors, []);
+  });
+
+  it('with two computers, "off" is shown on the one where the supervisor runs', async t => {
+    const page = await cards(t, night()), started = '2026-12-28T06:00:00Z';
+    const shown = await inPage(page, 'logic', `const view = m.join([{at: 'a', state: m.read({v: 1, written: new Date().toISOString(), repo: 'me/app', supervisor: {on: true, started: '${started}'}}, 'me/app')}, {at: 'b', state: m.read({v: 1, written: new Date().toISOString(), repo: 'me/app'}, 'me/app')}]);
+      const waits = phase => m.ahead(view, [{at: 'a', phase, body: m.request('supervisor-off', {started: '${started}'})}]).computers.map(c => c.supervisor && [c.supervisor.on, c.supervisor.asked === true]);
+      return [waits('sent'), waits('silent')];`);
+    assert.deepEqual(shown, [[[true, true], null], [[true, false], null]]);
+  });
+
   it('the switch of one that starts by hand starts a run, goes back when it ends, and ends it', async t => {
     const off = await cards(t, hand());
     assert.deepEqual(await switched(off, 'Nightly run'), ['false', 'false', false]);
@@ -673,6 +977,71 @@ function cardCases() {
     assert.equal(asked.do, 'restless');
   });
 
+  const open_tasks = [{number: 5, title: 'The list', state: 'ready-for-agent', url: ''}, {number: 6, title: 'The map', state: 'blocked', url: ''}];
+  const squad = [{id: 'builder', can: 'code', does: 'Build.'}, {id: 'reviewer', can: 'review', does: 'Decide.'}];
+  const form = async (page, label, value) => page.js(`{const e = [...document.querySelectorAll('.pan label')].find(l => l.textContent.startsWith(${JSON.stringify(label)})).querySelector('select, input');
+    if (e.type === 'checkbox') e.checked = ${JSON.stringify(value)}; else e.value = ${JSON.stringify(value)}; e.dispatchEvent(new Event('change', {bubbles: true}));}`);
+  const forms = page => page.js(`[...document.querySelectorAll('.pan')].map(p => p.textContent).join()`);
+
+  it('the form of restless sends a squad to one task, or lets it stay', async t => {
+    const one = await cards(t, night(), {teams: [], tasks: open_tasks});
+    await one.press('Nightly restless');
+    assert.ok((await forms(one)).includes('#5 The list') && !(await forms(one)).includes('The map'), 'only a task that can be taken');
+    await form(one, 'What it works on', '5');
+    assert.ok(!(await forms(one)).includes('What goes first'));
+    await one.press('Start restless run');
+    const {until, ...asked} = await sent(one);
+    assert.ok(Date.parse(until) > Date.now());
+    assert.deepEqual(asked, {do: 'restless-task', constellation: 'nightly', task: 5});
+    const stays = await cards(t, night(), {teams: [], tasks: open_tasks});
+    await stays.press('Nightly restless');
+    await form(stays, 'Stay until', true);
+    await stays.press('Start restless run');
+    const {until: end, ...stay} = await sent(stays);
+    assert.deepEqual(stay, {do: 'restless-stay', constellation: 'nightly', prefer: null});
+  });
+
+  it('a computer with an older pulsar is offered no new way to start, and the page says to update', async t => {
+    const page = await cards(t, night(), {tasks: open_tasks, crew: squad});
+    await page.press('Nightly restless');
+    assert.ok((await forms(page)).includes('Update Pulsar'));
+    assert.ok(!(await forms(page)).includes('What it works on'));
+    assert.ok(!(await page.text()).includes('Put a team together'));
+  });
+
+  it('a team is put together for one task, says when it has no reviewer, and has its own stop', async t => {
+    const page = await cards(t, night(), {teams: [], tasks: open_tasks, crew: squad});
+    await page.press('Put a team together');
+    await form(page, 'Builder', true);
+    assert.ok((await forms(page)).includes('no reviewer'));
+    await form(page, 'Task', '5');
+    await page.press('Start the team');
+    const {until, ...asked} = await sent(page);
+    assert.deepEqual(asked, {do: 'team', agents: ['builder'], task: 5});
+    const running = await cards(t, night(), {teams: [{id: 'team-b', agents: ['builder', 'reviewer'], running: busy({task: 5, restless_until: later_on()})}], crew: squad});
+    for (const words of ['Team-B', 'Builder, Reviewer', 'For task #5 alone']) await running.says(words);
+    await running.press('Stop Team-B');
+    assert.deepEqual(await sent(running), {do: 'copy-stop', constellation: 'team-b', started: '2026-12-27T05:00:00Z', undo: false});
+    await running.wait(`(c => c.textContent.includes('Stops after') && !c.querySelector('button.halt'))(document.querySelector('.team'))`);
+  });
+
+  it('one form is open at a time, so that the task of a team never becomes the task of a squad', async t => {
+    const page = await cards(t, night(), {teams: [], tasks: open_tasks, crew: squad});
+    await page.press('Nightly restless');
+    await page.press('Put a team together');
+    assert.ok(!(await forms(page)).includes('What it works on'), 'the form of restless is closed');
+    await page.press('Nightly restless');
+    assert.ok(!(await forms(page)).includes('Choose one task'), 'the form of a team is closed');
+    await page.press('Put a team together');
+    await form(page, 'Builder', true);
+    await form(page, 'Task', '5');
+    await page.press('Start the team');
+    await page.press('Nightly restless');
+    await page.press('Start restless run');
+    const [, second] = await sentAll(page, 2);
+    assert.equal(second.do, 'restless');
+  });
+
   it('a card says when it runs, and leaves out what an older state does not have', async t => {
     const task = {number: 1, title: 'x', state: 'ready-for-agent', url: ''}, crew = [{id: 'builder', can: 'code', does: 'Build.'}];
     const full = night({next: '2027-01-02T22:30:00Z', last: {ended: '2026-12-26T12:00:00Z', outcome: 'failed', line: 'The login had ended.'}, today: {sessions: 4, merged: 1}});
@@ -734,6 +1103,21 @@ function cardCases() {
     assert.deepEqual(await page.js(`[...document.querySelectorAll('.ways .more a')].map(a => a.textContent)`), ['Your tokens', 'GitHub']);
   });
 
+  // The line at the bottom goes by itself, after 5 seconds. A button that moves then is missed by a finger that is on its way.
+  it('the actions at the end of the page stay where they are when the line at the bottom goes', async t => {
+    const page = await signed(t, {speed: 1});
+    await page.says('May we?');
+    await page.press('Pause');
+    await page.wait(`!!document.querySelector('#toast>div')`);
+    await page.js(`scrollTo(0, document.body.scrollHeight)`);
+    const at = () => page.js(`{const line = document.querySelector('#toast>div'), button = [...document.querySelectorAll('.ways button')].find(e => e.textContent.trim() === 'Lock').getBoundingClientRect();
+      ({line: !!line, covered: !!line && button.bottom > line.getBoundingClientRect().top, top: Math.round(button.top)});}`);
+    const before = await at();
+    assert.deepEqual([before.line, before.covered], [true, false], 'the line is there, and does not cover the actions');
+    await page.wait(`!document.querySelector('#toast>div')`);
+    assert.equal((await at()).top, before.top, 'the actions moved when the line went');
+  });
+
   // The next two need a layout and colours, so only a real Chrome can run them.
   const SCREENS = ['now', 'stars', 'report', 'work', 'work/2', 'work/jobs', 'stars/edit', 'stars/new'];
   const demo = async (t, width, check) => {
@@ -742,7 +1126,8 @@ function cardCases() {
     await page.wait(`!!document.querySelector('nav')`);
     for (const name of SCREENS) {
       await tab(page, name);
-      await page.js(`document.querySelectorAll('main details:not(.more)').forEach(d => { d.open = true; }); new Promise(done => setTimeout(done, 1000))`);
+      await openAll(page, 'main details:not(.more)');
+      await page.js('new Promise(done => setTimeout(done, 1000))');
       await check(page, `${name} at ${width}`);
     }
     assert.deepEqual(page.errors, []);
@@ -805,12 +1190,69 @@ function cardCases() {
     await enter('.mile .more summary');
     await page.wait(`document.querySelector('.mile .more').open`);
   });
+  // What is wrong with an open form: a part that leaves the screen, has no name or is faint, and buttons on two lines.
+  const unread = (page, width) => page.js(`{const light = rgb => rgb.match(/[0-9.]+/g).slice(0, 3).map(v => v / 255).map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+    const ratio = (a, b) => (Math.max(light(a), light(b)) + 0.05) / (Math.min(light(a), light(b)) + 0.05);
+    const behind = e => { while (e && getComputedStyle(e).backgroundColor === 'rgba(0, 0, 0, 0)') e = e.parentElement; return getComputedStyle(e ?? document.body).backgroundColor; };
+    const name = e => (e.getAttribute('aria-label') || e.closest('label')?.textContent || e.textContent).trim();
+    const all = [...document.querySelectorAll('.pan, .pan *')].filter(e => e.getBoundingClientRect().width);
+    [...all.filter(e => e.getBoundingClientRect().left < -0.5 || e.getBoundingClientRect().right > ${width}.5).map(e => 'leaves the screen: ' + e.outerHTML.slice(0, 80)),
+     ...all.filter(e => e.matches('button, input, select') && !name(e)).map(e => 'no name: ' + e.outerHTML.slice(0, 80)),
+     ...all.filter(e => e.matches('button:not(:disabled), label, small, b, p') && !(ratio(getComputedStyle(e).color, behind(e)) >= 4.5)).map(e => 'too faint: ' + name(e).slice(0, 40)),
+     ...[...document.querySelectorAll('.pan .act')].filter(a => new Set([...a.children].map(e => Math.round(e.getBoundingClientRect().top))).size > 1).map(a => 'two lines: ' + a.textContent)];}`);
+  const key = async (page, name, code, text) => {
+    for (const type of ['keyDown', 'keyUp']) await page.call('Input.dispatchKeyEvent', {type, key: name, code: name === ' ' ? 'Space' : name, windowsVirtualKeyCode: code, ...(type === 'keyDown' && text && {text})});
+  };
+  // Go on with the Tab key to the control whose name starts like this.
+  const reach = async (page, words) => {
+    for (let i = 0; i < 80; i++) {
+      // The focus can be there already, as on the first box of a form that just opened.
+      if (await page.js(`(e => !!e && e !== document.body && (e.getAttribute('aria-label') || e.closest('label')?.textContent || e.textContent).trim().startsWith(${JSON.stringify(words)}))(document.activeElement)`)) return;
+      await key(page, 'Tab', 9);
+    }
+    assert.fail(`the Tab key never reaches “${words}”`);
+  };
+  it('the forms of restless and of a team read at 320 and at 1440 pixels, by day and by night, and start with the keyboard alone', async t => {
+    for (const width of [320, 1440]) for (const scheme of ['light', 'dark']) {
+      const page = await cards(t, night(), {teams: [], tasks: open_tasks, crew: squad}), where = `${scheme} at ${width}`;
+      await page.call('Emulation.setDeviceMetricsOverride', {width, height: 900, deviceScaleFactor: 1, mobile: width < 700});
+      await page.call('Emulation.setEmulatedMedia', {features: [{name: 'prefers-color-scheme', value: scheme}]});
+      await reach(page, 'Nightly restless');
+      await key(page, ' ', 32, ' ');
+      await page.wait(`!!document.querySelector('.pan')`);
+      assert.deepEqual(await unread(page, width), [], `the form of restless, ${where}`);
+      await reach(page, 'Put a team together');
+      await key(page, 'Enter', 13, '\r');
+      await page.wait(`document.body.innerText.includes('Choose one task')`);
+      assert.deepEqual(await unread(page, width), [], `the form of a team, ${where}`);
+      const onBox = `document.activeElement?.type === 'checkbox' && document.activeElement.closest('label').textContent === 'Builder'`;
+      assert.ok(await page.js(onBox), `the keyboard goes into the form of a team, ${where}`);
+      await reach(page, 'Cancel');
+      await key(page, 'Enter', 13, '\r');
+      await page.wait(`document.activeElement?.textContent === 'Put a team together'`);
+      await key(page, 'Enter', 13, '\r');
+      await page.wait(onBox);
+      await reach(page, 'Builder');
+      await key(page, ' ', 32, ' ');
+      await page.wait(`document.activeElement?.type === 'checkbox' ? document.activeElement.checked : !!document.querySelector('.pan input[type=checkbox]:checked')`);
+      // A closed list takes the option whose first letter is typed.
+      await reach(page, 'Task');
+      await key(page, '#', 51, '#');
+      await page.wait(`[...document.querySelectorAll('.pan select')].some(e => e.value === '5' && e.closest('label').textContent.startsWith('Task'))`);
+      await reach(page, 'Start the team');
+      await key(page, 'Enter', 13, '\r');
+      const {until, ...asked} = await sent(page);
+      assert.deepEqual(asked, {do: 'team', agents: ['builder'], task: 5}, where);
+    }
+  });
 }
 
-describe('the control page', {concurrency: 6, timeout: 120e3}, () => {
-  before(async () => { chrome = new Browser(); [site, sealed] = await Promise.all([serve(WEB), sealLink(`${TOKEN} 2099-01-01 ${SECRET}`)]); });
-  after(async () => { site?.close(); await chrome?.close(); });
+// Outside the suite: Node 18 skips the `after` of a suite that ran out of time, and then waits for its Chrome for ever.
+before(async () => { chrome = new Browser(); [site, sealed] = await Promise.all([serve(WEB), sealLink(`${TOKEN} 2099-01-01 ${SECRET}`)]); });
+after(async () => { site?.close(); await chrome?.close(); });
 
+// A busy computer needs minutes for all of it, so the time only ends a run that hangs.
+describe('the control page', {concurrency: 6, timeout: 300e3}, () => {
   // The longest one starts first: the others then run beside it.
   it('a wrong password opens nothing, and the tenth one erases the token', t => tenTries(t, site));
 
@@ -894,6 +1336,76 @@ describe('the control page', {concurrency: 6, timeout: 120e3}, () => {
     assert.deepEqual(page.errors, []);
   });
 
+  it('what a question is about reads at 320 and at 1440 pixels, by day and by night', async t => {
+    const page = await signed(t, {github: new GitHub(state({asks: [{...question, matter: 'protected'}]}))});
+    await page.says('Needs a file that only you change');
+    for (const width of [320, 1440]) {
+      await page.call('Emulation.setDeviceMetricsOverride', {width, height: 800, deviceScaleFactor: 1, mobile: width < 500});
+      for (const scheme of ['light', 'dark']) {
+        await page.call('Emulation.setEmulatedMedia', {features: [{name: 'prefers-color-scheme', value: scheme}]});
+        assert.ok(await page.js(`matchMedia('(prefers-color-scheme: ${scheme})').matches`));
+        // On the screen, not cut, and with the contrast that WCAG asks for against the colour behind it.
+        const [shown, inside, ratio] = await page.js(`{const light = rgb => rgb.match(/[0-9.]+/g).slice(0, 3).map(v => v / 255).map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+          const tag = document.querySelector('article.one .tag'), r = tag.getBoundingClientRect();
+          let under = tag;
+          while (under && getComputedStyle(under).backgroundColor === 'rgba(0, 0, 0, 0)') under = under.parentElement;
+          const [one, other] = [getComputedStyle(tag).color, getComputedStyle(under ?? document.body).backgroundColor].map(light);
+          [r.width > 0 && r.height > 0, r.left >= -0.5 && r.right <= ${width}.5 && tag.scrollWidth <= tag.clientWidth + 1, (Math.max(one, other) + 0.05) / (Math.min(one, other) + 0.05)];}`);
+        assert.ok(shown && inside, `not to read at ${width} pixels, ${scheme}`);
+        assert.ok(ratio >= 4.5, `too faint at ${width} pixels, ${scheme}: ${ratio}`);
+      }
+    }
+    assert.deepEqual(page.errors, []);
+  });
+
+  it('the advice of the supervisor and what is written to it read at 320 and 1440 pixels, by day and by night, with the keyboard alone', async t => {
+    const advice = {text: 'I found that the two tasks share one file.\n\n    I would choose Yes. I do not know <b>how long</b> the second one takes.', when: stamp()};
+    const supervisor = {on: true, messages: [{text: 'How is it going?', when: stamp(), reply: 'Two tasks wait for you.'}]};
+    const page = await signed(t, {github: new GitHub(state({asks: [{...question, advice}], supervisor}))});
+    await page.says('The supervisor advises');
+    await page.says('<b>how long</b>');  // the words as they were written, and no markup
+    const key = async name => {
+      for (const type of ['keyDown', 'keyUp']) await page.call('Input.dispatchKeyEvent', {type, key: name, code: name, windowsVirtualKeyCode: name === 'Tab' ? 9 : 13, ...(type === 'keyDown' && name === 'Enter' && {text: '\r'})});
+    };
+    const narrow = async () => {
+      for (const width of [320, 1440]) {
+        await page.call('Emulation.setDeviceMetricsOverride', {width, height: 800, deviceScaleFactor: 1, mobile: width < 500});
+        for (const scheme of ['light', 'dark']) {
+          await page.call('Emulation.setEmulatedMedia', {features: [{name: 'prefers-color-scheme', value: scheme}]});
+          const wide = await page.js(`[...document.querySelectorAll('.advice *, .said, .said *')]
+            .filter(e => { const r = e.getBoundingClientRect(); return r.width && (r.left < -0.5 || r.right > ${width}.5); }).map(e => e.outerHTML.slice(0, 120))`);
+          assert.deepEqual(wide, [], `wider than the screen at ${width} pixels, ${scheme}`);
+        }
+      }
+    };
+    await narrow();
+    await tab(page, 'stars');
+    await page.says('Two tasks wait for you.');
+    await narrow();
+    // Send by the keyboard: from the field one Tab reaches the button.
+    await page.type('.mrow textarea', 'Which goes first?');
+    await page.js(`document.querySelector('.mrow textarea').focus()`);
+    await key('Tab');
+    await key('Enter');
+    const file = await sent(page);
+    assert.deepEqual([file.do, file.text], ['write-to-watch', 'Which goes first?']);
+    assert.deepEqual(page.errors, []);
+  });
+
+  it('with no supervisor on the page takes no message for it, and advice is taken back with one tap', async t => {
+    const github = new GitHub(state({asks: [{...question, advice: {text: 'I would choose Yes.', when: stamp()}}], supervisor: {on: false, messages: []}}));
+    const page = await signed(t, {github});
+    await tab(page, 'stars');
+    await page.says('No supervisor is on');
+    assert.equal(await page.js(`!!document.querySelector('.mrow textarea')`), false);
+    await tab(page, 'now');
+    await page.press('Take it back');
+    await page.wait(`!document.body.innerText.includes('I would choose Yes.')`);
+    const file = await sent(page);
+    assert.deepEqual([file.do, file.number, file.head], ['advice-back', Number(question.id.slice('issue-'.length)), question.head]);
+    assert.deepEqual(page.errors, []);
+  });
+
   it('a goal with long branch names reads at 320 pixels, in the list and on its page with the form open', async t => {
     const long = `agents/pulsar/${'longbranch'.repeat(9)}`, url = 'https://github.com/me/app/pull/1';
     const way = {branch: long, next: 'agents/pulsar/main', main: 'main', usual: 'agents/pulsar/main', ask: 'goal done', set_branch: long, set_next: '', ahead: 2, changes: [{number: 1, title: 'x'.repeat(90), url}], fault: ''};
@@ -929,6 +1441,16 @@ describe('the control page', {concurrency: 6, timeout: 120e3}, () => {
     assert.deepEqual([read.branch, read.next], ['agents/pulsar/main', 'main']);
   });
 
+  it('each question says in words what it is about, and one of an older pulsar says nothing', async t => {
+    const words = {work: 'A choice about the work', protected: 'Needs a file that only you change', fact: 'Asks for what you know', danger: 'Only you can decide'};
+    const said = `document.querySelector('article.one .tag')?.textContent ?? ''`;
+    for (const [matter, expected] of [...Object.entries(words), [undefined, ''], ['constructor', ''], ['<b>work</b>', '']]) {
+      const page = await signed(t, {github: new GitHub(state({asks: [{...question, matter}]}))});
+      await page.says('May we?');
+      assert.equal(await page.js(said), expected, `${matter}`);
+    }
+  });
+
   it('an answer leaves as one request, with the id of its question', async t => {
     const second = {...question, id: 'issue-13', title: 'And this?', head: 'b'.repeat(40)}, page = await signed(t, {github: new GitHub(state({asks: [question, second]}))});
     await page.press('Question 2 of 2');
@@ -958,6 +1480,12 @@ describe('the control page', {concurrency: 6, timeout: 120e3}, () => {
     assert.deepEqual(await sent(page), {do: 'pause'});
     page.github.result(true, 'Paused.', {paused: true});
     await page.says('Nothing starts until you resume.');
+  });
+
+  it('a computer that takes the mark of the device gets it with each request', async t => {
+    const page = await signed(t, {github: new GitHub(state({marks: true}))});
+    await page.press('Pause');
+    assert.deepEqual(await sent(page), {do: 'pause'});  // `sent` compares the mark
   });
 
   it('a setting is one request with the constellation, the agent, the key and the value', async t => {

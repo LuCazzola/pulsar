@@ -1,16 +1,19 @@
 //! What a session decides about the work of others: a verdict, a merge, and the points against a result.
-use std::collections::BTreeSet;
+use std::time::{Duration, Instant};
 
-use base::text::pattern;
-use base::{Fault, Result, fail};
-use github::data::{Comment, Issue, Pull, Run, Status};
+use base::supervisor::Acted;
+use base::text::{cut, pattern, plain_line};
+use base::{Fault, Result, fail, files};
+use github::data::{Comment, Issue, Pull, Run};
 use github::labels::Labels;
+use github::order;
 use github::records::signed;
-use github::reviews::{Checks, REVIEW, approval, checks_of, is_approved};
+use github::reviews::{Checks, REVIEW, approval, checks_for, failed_by_the_ci, is_approved, rounds, sent_back_mark};
+use github::takeback;
 use github::trust::Whose;
 use github::way;
 use github::writing::calls_nobody;
-use github::{Asks, Policy, Session, reading};
+use github::{Asks, Session, reading};
 use guard::note::{Note, Role, beside};
 use guard::notebook::{self, Entry};
 use guard::session::runner as memory;
@@ -19,9 +22,10 @@ use guard::trust::Standing;
 use guard::writing::is_header;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::path::Path;
 
 use crate::after::close;
-use crate::commits::{Commits, is_whole, protected};
+use crate::commits::{Commits, protected};
 use crate::desk::no;
 use crate::project::{Now, issue_of, whole_task};
 use crate::request::Target;
@@ -29,14 +33,41 @@ use crate::{Desk, Name};
 
 /// A second try after a cut line comes soon.
 const AGAIN_SECONDS: i64 = 3600;
-/// In the comment of each verdict that sends back, in front of the commit. It counts only with that commit's failed status.
-const SENT_BACK: &str = "<!-- pulsar-sent-back ";
+/// What `--find` takes and gives: the signs of its words, the lines of an answer, the signs of a line and the jobs of a run.
+const FIND_SIGNS: usize = 200;
+const FOUND_LINES: usize = 50;
+const LINE_SIGNS: usize = 400;
+const SEARCHED_JOBS: usize = 20;
+/// After this time a search starts no further log. One call may take 30 seconds more, and a session waits 240 for its answer.
+const SEARCH_TIME: Duration = Duration::from_secs(120);
+/// Where `Api::log` stops to read. A text of this length is taken as cut.
+const LOG_READ: usize = 20_000_000;
 const HOW_TO_NAME_THE_FAILURE: &str = "security work is listed here, so a send-back names what fails, in a line of its own: \
     `Fails: <the number of a line under \"Attack cases\", or several, such as 1, 2>`, `Fails: check <the first words of an acceptance check>`, or \
     `Fails: the last release refused <what>`. A new form of attack that was open before is a ticket. Nothing was posted";
+/// The one pull request and commit that a session has decided, in the folder of its run, which the session cannot write.
+const DECIDED: &str = "decided.json";
 const RULE_HEADING: &str = "## General rule";
 const HOW_TO_NAME_THE_RULE: &str = "this pull request was sent back before, so name the general rule that it breaks: the next change \
     then covers each case of it, and not only your last example. Write it under a line `## General rule`. Nothing was posted";
+
+/// Why a send-back is no review round. The reviewer gives it, and GitHub has to say the same.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Spared {
+    Conflict,
+    Ci,
+}
+
+impl Spared {
+    fn named(word: Option<&str>) -> Result<Option<Spared>> {
+        match word {
+            None => Ok(None),
+            Some("conflict") => Ok(Some(Spared::Conflict)),
+            Some("ci") => Ok(Some(Spared::Ci)),
+            Some(_) => fail("the reason of a send-back is `conflict` or `ci`, or none. Nothing was posted"),
+        }
+    }
+}
 
 /// How the merge of one pull request went.
 #[derive(Debug, PartialEq, Eq)]
@@ -49,6 +80,17 @@ pub(crate) enum Merging {
 }
 
 impl Desk<'_> {
+    /// The pull request that this session decided, with its commit.
+    pub fn decided(&self) -> Option<(u64, String)> {
+        Desk::decided_in(self.beside())
+    }
+
+    /// The same for the session that had its working copy in this folder of a run.
+    pub fn decided_in(folder: &Path) -> Option<(u64, String)> {
+        let note = files::note(&folder.join(DECIDED));
+        Some((note.get("number")?.as_u64()?, note.get("sha")?.as_str()?.to_string()))
+    }
+
     /// The pull request that a reviewer names, when it is one that the reviewer decides.
     fn reviewed(&mut self, now: &Now, number: u64, doing: &str) -> Result<Pull> {
         let pull: Pull = now.hands.github().get(&format!("/pulls/{number}"))?;
@@ -62,12 +104,47 @@ impl Desk<'_> {
 
     /// The reviewer's decision, whole: the comment, the status on the commit that was read, and then the merge, or the issue back
     /// to its author.
-    pub(crate) fn verdict(&mut self, now: &Now, number: u64, named: Option<&str>, approve: bool, body: &str) -> Result<String> {
+    pub(crate) fn verdict(
+        &mut self,
+        now: &Now,
+        number: u64,
+        named: Option<&str>,
+        approve: bool,
+        reason: Option<&str>,
+        body: &str,
+    ) -> Result<String> {
         self.is_for(&[Role::Review])?;
+        let reason = Spared::named(reason)?;
+        if approve && reason.is_some() {
+            return fail("a reason is for a send-back, not for an approval. Nothing was posted");
+        }
         let read = memory::decided(self.work, "verdict", number, approve).map_err(no)?;
         let doing = "posting its status";
         let pull = self.reviewed(now, number, doing)?;
         let (sha, github) = (&pull.head.sha, now.hands.github());
+        if now.policy.whose(&pull) == Whose::Agent {
+            let supervised = Acted::of(self.project.computer, self.project.routine.repo())?;
+            let first = order::held_change(github, &now.policy, &pull, &supervised)?;
+            if !first.is_empty() {
+                return fail(format!(
+                    "#{number} waits: {} goes first by {}. Take another one. Nothing was posted",
+                    order::numbers(&first),
+                    order::whose(&supervised, order::tasks_of(&pull))
+                ));
+            }
+        }
+        // The tests of the first one ran in this working copy, so it takes no second look. The same commit again is an answer
+        // that the session did not hear. A note that cannot be read refuses: only no note at all means that nothing is decided.
+        let note = self.beside().join(DECIDED);
+        let this = json!({"number": number, "sha": sha});
+        if let Some(decided) = files::object(&note)?
+            && Value::Object(decided.clone()) != this
+        {
+            return fail(format!(
+                "this session has decided already, and it decides one pull request. The next session takes #{number}: write your report \
+                 and end. Nothing was posted"
+            ));
+        }
         // Nothing of the working copy counts here, because the code under review runs there too.
         if !read.contains(sha) || named.is_some_and(|named| !sha.starts_with(&named.to_lowercase())) {
             return fail(format!(
@@ -100,27 +177,51 @@ impl Desk<'_> {
                 }
             }
         }
-        // A conflict after the approval is no fault of the work, so it is no review round: no rule, and no marker.
-        let conflict = !approve && pull.mergeable == Some(false) && is_behind_its_approval(now, number, &pull)?;
+        match (reason, pull.mergeable) {
+            (Some(Spared::Conflict), None) => {
+                return fail(format!("GitHub has not said yet whether #{number} merges: try again in a minute. Nothing was posted"));
+            }
+            (Some(Spared::Conflict), Some(true)) => {
+                return fail(format!(
+                    "#{number} has no conflict, so this send-back is a review round: leave the reason out. Nothing was posted"
+                ));
+            }
+            (Some(Spared::Ci), _) if !failed_by_the_ci(now.hands.github(), &now.policy, sha, &pull.base.branch)? => {
+                return fail(format!(
+                    "no failed check of #{number} is the CI's own fault, or one still runs: this send-back is a review round, so leave the \
+                     reason out. Nothing was posted"
+                ));
+            }
+            _ => {}
+        }
+        // A conflict after the approval is no fault of the work either, also when the reviewer gives no reason.
+        let conflict = reason == Some(Spared::Conflict)
+            || !approve && reason.is_none() && pull.mergeable == Some(false) && is_behind_its_approval(now, number, &pull)?;
+        let spared = conflict || reason == Some(Spared::Ci);
         let body = if approve {
             body.to_string()
-        } else if conflict {
-            format!("{}\n\n{}", take_in(&pull.base.branch), body.trim())
+        } else if spared {
+            let said = if conflict { format!("{}\n\n{}", take_in(&pull.base.branch), body.trim()) } else { body.trim().to_string() };
+            format!("{said}\n\n{}", sent_back_mark(sha, false))
         } else {
             if of_an_agent && self.names_no_failure(now, &pull, body)? {
                 return fail(HOW_TO_NAME_THE_FAILURE);
             }
-            if rounds_before(now.hands.github(), &now.policy, number, sha)? > 0 && !names_a_rule(body) {
+            if rounds(now.hands.github(), &now.policy, number, sha)?.real > 0 && !names_a_rule(body) {
                 return fail(HOW_TO_NAME_THE_RULE);
             }
-            format!("{}\n\n{SENT_BACK}{sha} -->", body.trim())
+            format!("{}\n\n{}", body.trim(), sent_back_mark(sha, true))
         };
+        // Before anything is posted: after a fault in between, this session still takes no other one.
+        files::write_whole(&note, &this.to_string())?;
         self.say(now, number, &body)?;
         // Each send-back posts a failed status: it ends an approval, and marks the commit as decided.
         let (state, words) = if approve {
             ("success", approval(number, &pull.base.branch))
         } else if conflict {
             ("failure", "Take the target in".to_string())
+        } else if spared {
+            ("failure", "The CI failed, not the work".to_string())
         } else {
             ("failure", "The reviewer sent it back".to_string())
         };
@@ -136,11 +237,18 @@ impl Desk<'_> {
                 Err(fault) => self.fit(&format!("#{number} is approved, and did not merge now: {}", fault.first_line())),
             });
         }
+        // Nobody reworks a change that is taken back: it is closed, and the runner frees its task for a builder.
+        if of_an_agent && takeback::is_one(&pull.head.branch) {
+            github.patch(&format!("/pulls/{number}"), &json!({"state": "closed"}))?;
+            return Ok(format!("#{number} is closed. A builder undoes the change by hand"));
+        }
         if let Some(issue) = issue_of(&pull.head.branch)?.filter(|_| of_an_agent) {
             self.move_issue(now, issue, "changes-requested")?;
         }
         Ok(if conflict {
             format!("#{number} goes back to take `{}` in. This is no review round", pull.base.branch)
+        } else if spared {
+            format!("#{number} is sent back for the CI. This is no review round")
         } else {
             format!("#{number} is sent back")
         })
@@ -151,7 +259,7 @@ impl Desk<'_> {
         let Some(number) = issue_of(&pull.head.branch)? else { return Ok(false) };
         let issue: Issue = now.hands.github().get(&format!("/issues/{number}"))?;
         let body = issue.body.as_deref().unwrap_or("").replace("\r\n", "\n");
-        if !strict::has_attacks(&body) || matches!(checks_of(now.hands.github(), &pull.head.sha)?, Checks::Failure) {
+        if !strict::has_attacks(&body) || matches!(checks_for(now.hands.github(), &now.policy, &pull.head.sha)?, Checks::Failure) {
             return Ok(false);
         }
         let of_milestone = issue.milestone.as_ref().map(|one| {
@@ -195,6 +303,7 @@ impl Desk<'_> {
             return fail(format!("each point needs a number or a run, or it is an opinion: {}", weak.join("; ")));
         }
         calls_nobody(points)?;
+        self.in_run(Some(number))?;
         let github = now.hands.github();
         memory::trusted_issue(self.work, github, number, false).map_err(no)?;
         let (note, issue) = (Note::of(self.work).map_err(no)?, github.get::<Issue>(&format!("/issues/{number}"))?);
@@ -222,39 +331,51 @@ impl Desk<'_> {
         calls_nobody(body)?;
         let github = now.hands.github();
         now.is_no_strangers(&github.get(&format!("/pulls/{number}"))?, "a comment")?;
+        self.pull_in_run(now, number)?;
         if !self.said(now, number, body.split_once('\n').map_or("", |(_, text)| text))? {
             github.post(&format!("/issues/{number}/comments"), &json!({"body": body}))?;
         }
         Ok(format!("commented on #{number}"))
     }
 
-    /// The end of the log of each job that failed in a run. The log lies on another host, which no session reaches.
-    pub(crate) fn log(&mut self, now: &Now, run: u64) -> Result<String> {
-        #[derive(Deserialize)]
-        struct Job {
-            id: u64,
-            name: String,
-            conclusion: Option<String>,
-        }
+    /// The end of the log of each job that failed in a run, or each line of its log that holds the words `find`. The log
+    /// lies on another host, which no session reaches.
+    pub(crate) fn log(&mut self, now: &Now, run: u64, find: Option<&str>) -> Result<String> {
         let github = now.hands.github();
         let about: Run = github.get(&format!("/actions/runs/{run}"))?;
         if !reading::is_own(&about, &now.policy) {
             return fail("this run is of a fork or another repository, so its log is anybody's text: leave it");
         }
+        if let Some(words) = find {
+            if words.trim().is_empty() {
+                return fail("`--find` needs some words");
+            }
+            if words.contains(['\n', '\r', '\u{2028}', '\u{2029}']) {
+                return fail("`--find` takes words on one line");
+            }
+            if words.chars().count() > FIND_SIGNS {
+                return fail(format!("`--find` takes {FIND_SIGNS} signs at most"));
+            }
+        }
         let mut jobs: Vec<Job> = github.all_under(&format!("/actions/runs/{run}/jobs"), "jobs")?;
+        if let Some(words) = find {
+            let finished = about.status.as_deref() == Some("completed");
+            return Ok(search(|job| github.log(job), jobs, finished, words, SEARCH_TIME));
+        }
         jobs.retain(|job| matches!(job.conclusion.as_deref(), Some("failure" | "timed_out")));
         let mut out = Vec::new();
         for job in jobs.iter().take(5) {
-            let text = github.log(job.id)?;
-            let text = pattern(r"\x1b\[[0-9;]*[A-Za-z]").replace_all(&text, "");
-            let time = pattern(r"^\S+Z ");
-            let lines: Vec<String> = text.lines().map(|line| time.replace(line, "").chars().take(400).collect()).collect();
+            let lines: Vec<String> = log_lines(&github.log(job.id)?).map(|line| line.chars().take(LINE_SIGNS).collect()).collect();
             out.push(format!("=== {}: {}", job.name, job.conclusion.as_deref().unwrap_or("")));
             out.extend(lines[lines.len().saturating_sub(150)..].iter().cloned());
         }
         if out.is_empty() {
             let state = about.conclusion.or(about.status).unwrap_or_else(|| "not known".into());
-            return Ok(format!("no job of this run failed: it is {state}"));
+            let how = match state.as_str() {
+                "success" => format!(". `pulsar runs --log {run} --find \"<words>\"` gives the lines of its log that hold these words"),
+                _ => String::new(),
+            };
+            return Ok(format!("no job of this run failed: it is {state}{how}"));
         }
         Ok(out.join("\n"))
     }
@@ -298,26 +419,8 @@ fn take_in(target: &str) -> String {
 fn is_behind_its_approval(now: &Now, number: u64, pull: &Pull) -> Result<bool> {
     let sha = &pull.head.sha;
     let needed = base::tables::says(base::tables::table(now.project.settings, "ci").get("runs_checks"));
-    let unchecked = needed && matches!(checks_of(now.hands.github(), sha)?, Checks::None);
+    let unchecked = needed && matches!(checks_for(now.hands.github(), &now.policy, sha)?, Checks::None);
     Ok(unchecked || is_approved(now.hands.github(), &now.policy, sha, number, &pull.base.branch)?)
-}
-
-/// How often a verdict sent this pull request back, before the commit that is read now. The comments of the agents name the
-/// commits, also those that a later push dropped, and GitHub says which of them a verdict failed.
-pub(crate) fn rounds_before(github: &impl Asks, policy: &Policy, number: u64, head: &str) -> Result<usize> {
-    let comments: Vec<Comment> = github.all(&format!("/issues/{number}/comments"))?;
-    let ours = comments.iter().filter(|one| policy.standing(one.user.as_ref()) == Some(Standing::Agents));
-    let named: BTreeSet<&str> = ours
-        .flat_map(|one| one.text().split(SENT_BACK).skip(1))
-        .filter_map(|rest| rest.split_once(" -->").map(|(sha, _)| sha))
-        .filter(|sha| *sha != head && is_whole(sha))
-        .collect();
-    let mut rounds = 0;
-    for sha in named {
-        let posted: Vec<Status> = github.all(&format!("/commits/{sha}/statuses"))?;
-        rounds += usize::from(posted.iter().any(|status| status.context == REVIEW && status.state == "failure"));
-    }
-    Ok(rounds)
 }
 
 /// Whether the text has the fixed heading, with words under it.
@@ -330,7 +433,7 @@ fn names_a_rule(body: &str) -> bool {
 fn why_unchecked(now: &Now, sha: &str) -> Result<Option<&'static str>> {
     // Any word there counts as yes, as the page and Python read it: `"true"` in quotes may not end the wait for a check.
     let needed = base::tables::says(base::tables::table(now.project.settings, "ci").get("runs_checks"));
-    Ok(match checks_of(now.hands.github(), sha)? {
+    Ok(match checks_for(now.hands.github(), &now.policy, sha)? {
         Checks::Failure => Some("a check failed"),
         Checks::Pending => Some("a check still runs"),
         Checks::None if needed => Some("no check ran, and `[ci] runs_checks` is true, for the last commit"),
@@ -370,6 +473,12 @@ pub(crate) fn merge_one(now: &Now, number: u64) -> Result<Merging> {
     }
     if !is_approved(github, &now.policy, sha, number, target.branch())? {
         return Ok(Merging::Left);
+    }
+    let supervised = Acted::of(now.project.computer, now.project.routine.repo())?;
+    let first = order::held_change(github, &now.policy, &pull, &supervised)?;
+    if !first.is_empty() {
+        let (first, whose) = (order::numbers(&first), order::whose(&supervised, order::tasks_of(&pull)));
+        return Ok(Merging::Waits(format!("#{number} is approved and waits: {first} goes first by {whose}")));
     }
     if let Some(why) = why_unchecked(now, sha)? {
         return Ok(Merging::Waits(format!("#{number} is approved and waits: {why}")));
@@ -415,4 +524,144 @@ fn weak_points(text: &str) -> Vec<String> {
         .map(|found| found[1].to_string())
         .filter(|point| !point.contains(|sign: char| sign == '`' || sign.is_ascii_digit()));
     weak.map(|point| point.chars().take(80).collect()).take(3).collect()
+}
+
+#[derive(Deserialize)]
+struct Job {
+    id: u64,
+    name: String,
+    status: Option<String>,
+    conclusion: Option<String>,
+}
+
+/// The lines of a job's log, without the colours and the time at the start.
+fn log_lines(text: &str) -> impl Iterator<Item = String> {
+    let text = pattern(r"\x1b\[[0-9;]*[A-Za-z]").replace_all(text.trim_start_matches('\u{feff}'), "").into_owned();
+    let time = pattern(r"^\S+Z ");
+    let lines: Vec<String> = text.lines().map(|line| time.replace(line, "").into_owned()).collect();
+    lines.into_iter()
+}
+
+/// Each line that holds these words, under the name of its job, and what was not read. The words are plain text.
+fn search(log: impl Fn(u64) -> Result<String>, jobs: Vec<Job>, finished: bool, words: &str, most: Duration) -> String {
+    let words = plain_line(words).to_lowercase(); // as each line
+    let begun = Instant::now();
+    let [mut read, mut waits, mut long, mut lost, mut over, mut late] = [const { Vec::new() }; 6];
+    let (mut out, mut found) = (Vec::new(), 0);
+    for job in jobs {
+        if job.conclusion.as_deref() == Some("skipped") {
+            continue; // it ran nothing
+        }
+        let name = cut(&plain_line(&job.name), 100);
+        if job.status.as_deref() != Some("completed") {
+            waits.push(name);
+        } else if read.len() + lost.len() == SEARCHED_JOBS {
+            over.push(name);
+        } else if begun.elapsed() >= most {
+            late.push(name);
+        } else if let Ok(text) = log(job.id) {
+            if text.len() >= LOG_READ {
+                long.push(name.clone());
+            }
+            let mut head = Some(format!("=== {name}"));
+            for line in log_lines(&text).map(|line| plain_line(&line)).filter(|line| line.to_lowercase().contains(&words)) {
+                if found < FOUND_LINES {
+                    out.extend(head.take());
+                    out.push(line.chars().take(LINE_SIGNS).collect());
+                }
+                found += 1;
+            }
+            read.push(name);
+        } else {
+            lost.push(name);
+        }
+    }
+    let whole = finished && [&waits, &long, &lost, &over, &late].iter().all(|part| part.is_empty());
+    if found == 0 {
+        let of = if whole { "" } else { " of what was read" };
+        let names = if read.is_empty() { "nothing".into() } else { read.join(", ") };
+        out.push(format!("no line{of} holds these words. Read: {names}"));
+    }
+    if found > FOUND_LINES {
+        out.push(format!("{} more lines hold these words and are left out: more words narrow them", found - FOUND_LINES));
+    }
+    if !finished {
+        out.push("this run is not finished".into());
+    }
+    let notes = [
+        (waits, "not finished, so with no log yet"),
+        (long, "too long, so the rest was not read"),
+        (lost, "no log could be read"),
+        (over, "not read, after the first 20 jobs"),
+        (late, "not read, for the search took too long"),
+    ];
+    out.extend(notes.into_iter().filter(|(names, _)| !names.is_empty()).map(|(names, what)| format!("{what}: {}", names.join(", "))));
+    out.join("\n")
+}
+
+#[cfg(test)]
+mod search_tests {
+    use super::*;
+
+    fn job(id: u64, name: &str, conclusion: &str) -> Job {
+        Job { id, name: name.into(), status: Some("completed".into()), conclusion: Some(conclusion.into()) }
+    }
+
+    fn two() -> Vec<Job> {
+        vec![job(1, "gate", "success"), job(2, "page", "failure"), job(3, "nightly", "skipped")]
+    }
+
+    #[test]
+    fn each_line_comes_as_plain_text_under_its_job() {
+        let log = |id| match id {
+            1 => Ok("\u{feff}2026-12-28T10:00:00.1Z \u{1b}[32mThe page draws in 0.4 s\u{1b}[0m\r\nnothing else".into()),
+            2 => Ok("2026-12-28T10:00:00.2Z THE PAGE DRAWS\u{7}\u{200b} [a.b]".into()),
+            _ => fail("a skipped job has no log"),
+        };
+        assert_eq!(
+            search(log, two(), true, "page draws", SEARCH_TIME),
+            "=== gate\nThe page draws in 0.4 s\n=== page\nTHE PAGE DRAWS?? [a.b]"
+        );
+        assert_eq!(search(log, two(), true, "[A.B]", SEARCH_TIME), "=== page\nTHE PAGE DRAWS?? [a.b]");
+    }
+
+    #[test]
+    fn fifty_lines_of_400_signs_come_at_most_and_the_rest_is_counted() {
+        let many: String = (0..60).map(|line| format!("hit {line} {}\n", "x".repeat(500))).collect();
+        let said = search(|id| Ok(if id == 1 { many.clone() } else { "hit".into() }), two(), true, "hit", SEARCH_TIME);
+        let lines: Vec<&str> = said.lines().filter(|line| line.starts_with("hit ")).collect();
+        assert!(lines.len() == 50 && lines.iter().all(|line| line.chars().count() == 400), "{said}");
+        assert!(said.contains("11 more lines") && !said.contains("=== page"), "{said}");
+    }
+
+    #[test]
+    fn what_was_not_read_is_named_and_the_words_are_not_said_to_be_absent() {
+        let said = search(|id| if id == 1 { Ok("x".repeat(LOG_READ)) } else { fail("gone") }, two(), true, "hit", SEARCH_TIME);
+        assert_eq!(
+            said,
+            "no line of what was read holds these words. Read: gate\ntoo long, so the rest was not read: gate\nno log could be read: page"
+        );
+        let jobs: Vec<Job> = (1..=22).map(|id| job(id, &format!("job {id}"), "success")).collect();
+        let said = search(|_| Ok("x".into()), jobs, true, "hit", SEARCH_TIME);
+        assert!(said.contains("of what was read") && said.ends_with("not read, after the first 20 jobs: job 21, job 22"), "{said}");
+    }
+
+    #[test]
+    fn words_with_a_sign_that_cannot_be_seen_find_the_line_that_holds_them() {
+        let said = search(|_| Ok("time: 0.4\u{a0}s".into()), vec![job(1, "a", "success")], true, "0.4\u{a0}s", SEARCH_TIME);
+        assert_eq!(said, "=== a\ntime: 0.4?s");
+    }
+
+    #[test]
+    fn a_slow_search_starts_no_further_log_and_names_what_it_did_not_read() {
+        let slow = |_| {
+            std::thread::sleep(Duration::from_millis(60));
+            fail("GitHub could not be reached")
+        };
+        let said = search(slow, two(), true, "hit", Duration::from_millis(30));
+        assert_eq!(
+            said,
+            "no line of what was read holds these words. Read: nothing\nno log could be read: gate\nnot read, for the search took too long: page"
+        );
+    }
 }

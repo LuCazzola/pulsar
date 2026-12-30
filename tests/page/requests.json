@@ -6,10 +6,19 @@
   "milestone-close": ["number"],
   "milestone-due": ["due", "number"],
   "milestone-way": ["ask", "branch", "next", "number"],
+  "messages": ["on", "quiet"],
   "news-close": ["news", "since"],
+  "take-back": ["number", "reason"],
+  "line-back": ["line"],
+  "write-to-watch": ["text"],
+  "advice-back": ["head", "number"],
   "pause": [],
   "restless": ["constellation", "prefer", "until"],
+  "restless-stay": ["constellation", "prefer", "until"],
+  "restless-task": ["constellation", "task", "until"],
   "run-once": ["constellation"],
   "set": ["agent", "constellation", "key", "value"],
-  "stop": ["constellation"]
+  "stop": ["constellation"],
+  "supervisor-off": ["started"],
+  "team": ["agents", "task", "until"]
 }

@@ -92,10 +92,17 @@ const again = setInterval.bind(window); window.setInterval = (f, ms, ...a) => ag
 window.fetch = (...a) => { window.asking++; return ask(...a).finally(() => { window.asking--; }); };
 Object.defineProperty(document, 'hidden', {get: () => !!window.away});}`;
 const FIND = `words => [...document.querySelectorAll('button, a, summary, [role=button]')].find(e => (e.getAttribute('aria-label') || (e.querySelector('strong') || e).textContent).trim() === words)`;
-// Where a click on the element goes, and what lies over it there, if anything.
-const POINT = `e => {
+// Where a click on the element goes, and what lies over it there, if anything. Null while the element moves: it has to be in one place in two
+// looks, with a drawn frame between them. The first frame call comes before a frame is drawn, and the second one after it.
+const POINT = `async e => {
+  if (!e) return null;
   e.scrollIntoView({block: 'center', behavior: 'instant'});
-  const r = e.getClientRects()[0], x = r.left + r.width / 2, y = r.top + r.height / 2, hit = document.elementFromPoint(x, y);
+  const look = () => { const r = e.getClientRects()[0]; return r && [r.left, r.top, r.width, r.height]; }, frame = () => new Promise(requestAnimationFrame);
+  const first = look();
+  await frame(); await frame();
+  const now = look();
+  if (!first || !now || first.join() !== now.join()) return null;
+  const [left, top, width, height] = now, x = left + width / 2, y = top + height / 2, hit = document.elementFromPoint(x, y);
   return [x, y, e.disabled || hit && e.contains(hit) ? '' : hit?.outerHTML.slice(0, 120) ?? 'nothing'];
 }`;
 
@@ -136,7 +143,7 @@ export class Page {
 
   async go(address) {
     await this.call('Page.navigate', {url: address});
-    await this.wait(`document.readyState === 'complete' && !!document.querySelector('h1')`);
+    await this.wait(`document.readyState === 'complete' && !!document.querySelector('h1, nav.menu')`, 30);  // a busy computer loads a page slowly
   }
 
   async js(expression) {
@@ -156,11 +163,15 @@ export class Page {
   text() { return this.js('document.body.innerText'); }
   says(words) { return this.wait(`document.body.innerText.includes(${JSON.stringify(words)})`); }
 
-  // A click with the mouse on the button or link with this text or name. It fails when something lies over it.
+  // A click with the mouse on the button or link with this text or name, once it stands still. It fails when something lies over it.
   async press(words) {
     const it = `(${FIND})(${JSON.stringify(words)})`;
     await this.wait(`!!${it}`);
-    const [x, y, over] = await this.js(`(${POINT})(${it})`);
+    let point;
+    for (const end = Date.now() + (this.patience ?? 10) * 1e3; !(point = await this.js(`(${POINT})(${it})`));) {  // each look finds it anew: the page may have drawn it again
+      if (Date.now() >= end) throw new Error(`“${words}” never stood still`);
+    }
+    const [x, y, over] = point;
     if (over) throw new Error(`a click on “${words}” lands on ${over}`);
     for (const type of ['mousePressed', 'mouseReleased']) await this.call('Input.dispatchMouseEvent', {type, x, y, button: 'left', clickCount: 1});
   }

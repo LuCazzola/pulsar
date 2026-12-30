@@ -7,7 +7,8 @@ use crate::note::{Label, Role, WORK_STATES};
 use crate::running::{GIT_VALUES, is_assignment, is_time, subcommand};
 use crate::shell::{base, names};
 use crate::strict::{self, Chosen};
-use crate::{Result, pattern, refuse, writing};
+use crate::trust::Policy;
+use crate::{Refused, Result, pattern, refuse, writing};
 
 pub const HOW_TO_ASK: &str = "a person is asked with `pulsar ask <issue> --text \"<one short question>\" --context <file>` and one of `--yes-no \
     \"<effect of yes>\" \"<effect of no>\"`, or `--choice \"<option>\" \"<its effect>\"` two to four times, or neither for a free answer. \
@@ -40,6 +41,13 @@ const HOW_TO_WRITE_OUT: &str = "on an issue that there is, write out each word o
      quotes, and each label as `-f 'labels[]=<label>'`: the command can change what `gh` gets. A text goes in with `-F body=@<file>`, \
      not with `--input`";
 const HUMAN: &str = "ready-for-human";
+/// The label of the task that the runner makes of small ones. Its text is put together by software, so it proves no line.
+pub const CHORES: &str = "chores";
+/// How the runner begins the text of that task. Each part follows as `## #<n>: <title>` and the text of that chore.
+pub const CHORES_BEGIN: &str =
+    "Small tasks of this milestone, in one pull request. Each part has its own acceptance checks, and all of them count.";
+/// What to do with a small task that is not a part of the chores task.
+pub const HOW_TO_ADD_A_CHORE: &str = "a new small task is an issue of its own with the label `chore`";
 const HOW_TO_SEND: &str = "the guard reads what a call sends to an issue, and this input cannot be read or is no JSON object. Write it to \
     a file in a command before this one and name it with `--input <file>` and no field beside it, or send fields only, such as \
     `-F milestone=<n>`";
@@ -969,13 +977,20 @@ impl Session<'_> {
             old = found["body"].as_str().unwrap_or("").into();
         }
         let found = self.milestone(milestone)?;
-        let title = found["title"].as_str().unwrap_or("");
-        if title.eq_ignore_ascii_case("Issueless") || strict::FINISH.holds(&Self::set_by(&found)?, &self.note.strict).0 == "open" {
-            return Ok(());
-        }
-        let text = found["description"].as_str().unwrap_or("").replace("\r\n", "\n");
-        if strict::proves(&body.unwrap_or(old).replace("\r\n", "\n"), &text) {
-            return Ok(());
+        self.proves(&found, &body.unwrap_or(old))
+    }
+
+    /// Refuse a text that this milestone does not take.
+    fn proves(&self, milestone: &Value, body: &str) -> Result {
+        let word = |value: &Value| value.as_str().unwrap_or("").to_string();
+        let by = &milestone["creator"];
+        let (title, kind, login) = (word(&milestone["title"]), word(&by["type"]), word(&by["login"]));
+        let description = word(&milestone["description"]);
+        let goal = Goal { title: &title, kind: &kind, login: &login, description: &description };
+        match goal.takes(body, &self.note.strict) {
+            Ok(true) => return Ok(()),
+            Ok(false) => {}
+            Err(fault) => return refuse(format!("the milestone's text has a line that cannot be read: {fault}")),
         }
         let title: String = title.chars().take(60).collect();
         refuse(format!(
@@ -1039,6 +1054,40 @@ impl Session<'_> {
         let found = self.get(&format!("/issues/{number}"))?;
         let milestone = self.issue_milestone(&found);
         self.lists_its_attacks(&format!("#{number}"), found["body"].as_str().unwrap_or(""), milestone.as_deref())
+    }
+
+    /// What a claim asks more of a task of the agents: a text, and a line that it proves of a closed finish line. The runner
+    /// asks the same of its queue. A person says what they like.
+    fn claimed_text_holds(&mut self, number: &str) -> Result {
+        let number = number.trim_matches(['\'', '"', '#']);
+        if !is_number(number) {
+            return Ok(());
+        }
+        let found = self.get(&format!("/issues/{number}"))?;
+        if self.policy()?.standing(&crate::trust::Account::of(&found["user"])) != Some(crate::trust::Standing::Agents) {
+            return Ok(());
+        }
+        let body = found["body"].as_str().unwrap_or("");
+        if body.trim().is_empty() {
+            return refuse(format!("#{number} has no text: whoever takes it knows nothing. Write it, then queue it"));
+        }
+        // No label is an exception: a session can give one to its own task.
+        let Some(named) = self.issue_milestone(&found) else { return Ok(()) };
+        let milestone = self.milestone(&named)?;
+        let policy = self.policy()?;
+        let chores = found["labels"].as_array().into_iter().flatten().any(|one| one["name"].as_str() == Some(CHORES));
+        let part = |part: u64| self.given.github.get(&format!("repos/{{owner}}/{{repo}}/issues/{part}"));
+        let word = |value: &Value| value.as_str().unwrap_or("").to_string();
+        let by = &milestone["creator"];
+        let (title, kind, login) = (word(&milestone["title"]), word(&by["type"]), word(&by["login"]));
+        let description = word(&milestone["description"]);
+        let goal = Goal { title: &title, kind: &kind, login: &login, description: &description };
+        match goal.lacks(body, chores, &self.note.strict, &policy, part).map_err(Refused::unchecked)? {
+            None => Ok(()),
+            Some(Lack::Unread(fault)) => refuse(format!("the milestone's text has a line that cannot be read: {fault}")),
+            Some(Lack::Unproven) => self.proves(&milestone, body),
+            Some(Lack::Part(why)) => refuse(format!("#{number} is not taken: {why}. Take that out of its text: {HOW_TO_ADD_A_CHORE}")),
+        }
     }
 
     /// With listed security work, a task with attack cases says in a numbered list what it must refuse.
@@ -1115,6 +1164,12 @@ impl Session<'_> {
         if readies {
             self.ready(number)?;
         }
+        // A claim. A task can be in the queue with a text that no call showed the guard: the runner takes it out after a pass,
+        // and until then no session takes it.
+        if queues && takes {
+            self.queued_lists_its_attacks(number)?;
+            self.claimed_text_holds(number)?;
+        }
         if takes {
             self.has_opened(number.trim_matches(['\'', '"', '#']))?;
             self.task(number)?;
@@ -1123,6 +1178,125 @@ impl Session<'_> {
             self.ready_for_review(number)?;
         }
         Ok(())
+    }
+}
+
+/// A milestone, as the rules of a task read it. `kind` and `login`: of its creator, "" when GitHub did not say.
+pub struct Goal<'a> {
+    pub title: &'a str,
+    pub kind: &'a str,
+    pub login: &'a str,
+    pub description: &'a str,
+}
+
+/// Why a milestone does not take a task of the agents.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Lack {
+    /// A line of the milestone's own text cannot be read.
+    Unread(String),
+    /// The text proves no "Done when" line.
+    Unproven,
+    /// A chores task whose parts do not prove it, and which one fails.
+    Part(String),
+}
+
+impl Goal<'_> {
+    /// What the milestone sets.
+    pub fn chosen(&self) -> std::result::Result<Chosen, String> {
+        strict::set_by(self.kind, self.login, self.description)
+    }
+
+    /// Whether a task of the agents with this text can be part of it: with a closed finish line, the text proves a line of
+    /// it. `Issueless` takes each.
+    pub fn takes(&self, body: &str, constellation: &Chosen) -> std::result::Result<bool, String> {
+        if self.title.eq_ignore_ascii_case("Issueless") || strict::FINISH.holds(&self.chosen()?, constellation).0 == "open" {
+            return Ok(true);
+        }
+        Ok(strict::proves(&body.replace("\r\n", "\n"), &self.description.replace("\r\n", "\n")))
+    }
+
+    /// The one rule of the claim and of the runner's look at the queue. It is [`Goal::takes`], and more for a chores task,
+    /// which is asked as one text: with a closed finish line, each part is a chore that proves a line by itself.
+    /// `chores`: the task has that label. `issue`: an issue of this repository as GitHub has it now. Err: it did not answer.
+    pub fn lacks(
+        &self,
+        body: &str,
+        chores: bool,
+        constellation: &Chosen,
+        policy: &Policy,
+        issue: impl FnMut(u64) -> std::result::Result<Value, String>,
+    ) -> std::result::Result<Option<Lack>, String> {
+        let open = match self.chosen() {
+            _ if self.title.eq_ignore_ascii_case("Issueless") => true,
+            Ok(chosen) => strict::FINISH.holds(&chosen, constellation).0 == "open",
+            Err(fault) => return Ok(Some(Lack::Unread(fault))),
+        };
+        if open {
+            return Ok(None);
+        }
+        let body = body.replace("\r\n", "\n");
+        // A session can take the label off, so the runner's own sentence counts too.
+        if chores || body.trim_start().starts_with(CHORES_BEGIN) {
+            return self.parts(&body, policy, issue);
+        }
+        Ok((!strict::proves(&body, &self.description.replace("\r\n", "\n"))).then_some(Lack::Unproven))
+    }
+
+    /// Read a chores task part by part. A part ends where the text of its own issue ends, so no heading is needed to find
+    /// the end, and none can hide a word.
+    fn parts(
+        &self,
+        body: &str,
+        policy: &Policy,
+        mut issue: impl FnMut(u64) -> std::result::Result<Value, String>,
+    ) -> std::result::Result<Option<Lack>, String> {
+        let not = |why: String| {
+            Ok(Some(Lack::Part(format!("it is a chores task whose text proves no \"Done when\" line part by part, as {why}"))))
+        };
+        let Some(mut rest) = body.trim().strip_prefix(CHORES_BEGIN) else {
+            return not("it does not begin with the sentence of the runner".into());
+        };
+        let done = self.description.replace("\r\n", "\n");
+        let mut seen: Vec<u64> = Vec::new();
+        loop {
+            rest = rest.trim_start();
+            if rest.is_empty() {
+                return if seen.is_empty() { not("it has no part".into()) } else { Ok(None) };
+            }
+            let heading = rest.strip_prefix("## #").and_then(|at| at.split_once(':')?.0.parse::<u64>().ok());
+            let Some(number) = heading else {
+                return not(match seen.last() {
+                    Some(last) => format!("words below the part #{last} are not in the issue #{last}"),
+                    None => "words above its first part are of no chore".into(),
+                });
+            };
+            if seen.contains(&number) {
+                return not(format!("it names #{number} twice"));
+            }
+            let found = match issue(number) {
+                Ok(found) => found,
+                // `gh` and the runner word the same answer differently.
+                Err(why) if ["HTTP 404", "HTTP 410", "answered 404", "answered 410"].iter().any(|gone| why.contains(gone)) => {
+                    return not(format!("there is no issue #{number}"));
+                }
+                Err(why) => return Err(why),
+            };
+            let chore = found["labels"].as_array().into_iter().flatten().any(|one| one["name"].as_str() == Some("chore"));
+            if !chore || policy.standing(&crate::trust::Account::of(&found["user"])).is_none() {
+                return not(format!("#{number} is no chore of the agents or of a trusted person"));
+            }
+            let title = found["title"].as_str().unwrap_or("");
+            let text = found["body"].as_str().unwrap_or("").replace("\r\n", "\n");
+            let after = rest.strip_prefix(&format!("## #{number}: {title}")).filter(|after| after.starts_with('\n'));
+            let Some(after) = after.and_then(|after| after.trim_start().strip_prefix(text.trim())) else {
+                return not(format!("its part #{number} is not what the issue #{number} says"));
+            };
+            if !strict::proves(&text, &done) {
+                return not(format!("its part #{number} proves no \"Done when\" line"));
+            }
+            seen.push(number);
+            rest = after;
+        }
     }
 }
 

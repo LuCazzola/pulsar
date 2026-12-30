@@ -1,0 +1,34 @@
+[package]
+name = "client"
+description = "The Pulsar client: a small window of its own, and an icon beside the clock."
+version.workspace = true
+edition = "2024"
+license = "MIT"
+publish = false
+
+# The window needs the GTK and the web view of the system. Without this, the rest builds and is tested on any computer.
+[features]
+window = ["dep:ksni", "dep:tao", "dep:webkit2gtk", "dep:wry"]
+
+[dependencies]
+ksni = { version = "0.4", default-features = false, features = ["blocking", "zruntime"], optional = true }
+rustix = { version = "1", features = ["fs", "process"] }
+serde_json = "1"
+tao = { version = "0.38", default-features = false, features = ["x11"], optional = true }
+webkit2gtk = { version = "3.1", optional = true }
+wry = { version = "0.58", default-features = false, features = ["os-webview", "x11"], optional = true }
+
+[dev-dependencies]
+generate = { workspace = true }
+tempfile = "3"
+
+[lib]
+doctest = false
+
+[[bin]]
+name = "pulsar-client"
+path = "src/main.rs"
+required-features = ["window"]
+
+[lints]
+workspace = true

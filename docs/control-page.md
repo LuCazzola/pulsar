@@ -36,7 +36,7 @@ Any other static host works too: put the folder `web/` there, then run `pulsar p
 
 ## Sign in
 
-1. On your computer, run `pulsar page` in the repository. After your yes, it makes the private repository `pulsar-state`.
+1. On your computer, run `pulsar page` in the repository, or use the screen Phones of [the local app](app.md#phones). After your yes, pulsar makes the private repository `pulsar-state`.
 2. Give the device a nickname, such as `phone`. The token is then named `pulsar-page-phone`, so you know later which one to delete.
 3. It opens GitHub's form for a token. At "Repository access", choose "Only select repositories", then `pulsar-state`. The rest is filled in.
 4. Generate the token, and paste it in the terminal. It does not show.
@@ -50,6 +50,11 @@ Any other static host works too: put the folder `web/` there, then run `pulsar p
 - The QR code and the link hold the token and the secret encrypted, because a browser keeps each address in its history. They open nothing without the 12 characters, so do not keep the two together.
 - A token lives 90 days. The page warns you 10 days before. Then run `pulsar page` again, and scan the new code.
 - When you lose the phone, or to end a sign-in everywhere, delete the token on [GitHub](https://github.com/settings/personal-access-tokens).
+- `pulsar page --devices` lists the devices that signed in from this computer: the nickname, the day of the sign-in, the last day of the token and the time of its last request. A device that sent nothing shows "no request yet". One that signed in before pulsar noted requests shows "not known". Only a request counts, such as an answer or a pause: a device that only reads leaves no sign. It also lists the computers on the page, with their last sign of life. A device that signed in from another computer is not in this list.
+- Each request names its device by a mark: 16 signs of a hash of the device's token. It travels inside the seal. The computer takes GitHub's time of the push as the time of the request. A page sends the mark only to a computer whose state says that it takes it, so an older pulsar still gets its requests.
+- A nickname of a device that is signed in is refused, with a free one as the offer. A device that must sign in again, or has ended, takes its own name once more. GitHub takes each token name once, so delete the old token first.
+- `pulsar page --lock-out <nickname>` shuts a lost device out. It says what follows, and after your yes it makes a new secret. You delete the token `pulsar-page-<nickname>` on GitHub: pulsar cannot.
+- [The local app](app.md#phones) does the same three things on its screen Phones: add a phone, see the devices, and lock one out.
 - The page takes no bare token. Paste a token in the terminal only: there, the computer checks it first.
 
 **As an app.** On Android: the browser's menu, then "Add to Home screen". On an iPhone, the app has a storage of its own. Scan the code, add the page to the home screen, tap "Copy the sign-in", and paste it in the app. The copy is encrypted too.
@@ -60,7 +65,7 @@ A computer encrypts `state.json` and each picture before it pushes them: AES-256
 
 - Each file is bound to its folder and its kind. A device with the secret shows nothing of a file that was changed, moved, or is not sealed, and says so. Of a state that is not sealed, it takes only the computer's name.
 - A picture has a name there that says nothing about it: an HMAC of its name here.
-- All repositories and computers of yours have one secret. A second computer asks for it once, at `pulsar page` in a terminal. `pulsar page --code` shows it on a computer that has it.
+- All repositories and computers of yours have one secret. A second computer asks for it once, at `pulsar page` in a terminal or on the screen Phones of the local app. `pulsar page --code` shows it on a computer that has it.
 - Each request is sealed too, for one computer and one id, with a key of its own. A computer opens the seal before it reads anything of the request. A plain, changed or moved one is refused.
 - Without the secret, or with a damaged file of it, a computer writes nothing and does no request of the page. `pulsar status` and `pulsar doctor` say why.
 - After a lost device, `pulsar page --new-secret` in a terminal makes a new secret and shows the code that signs a device in. It leaves a note, sealed with the old secret, in `changed/`. Each other computer that reads it gives its old secret up and does nothing until you type the new code at `pulsar page`. The computer that made the new secret runs `pulsar page` as before. A new sign-in takes no request along that still waited on the device: the page says how many were not sent.
@@ -109,9 +114,28 @@ A goal under "Work" says on which branch its work is collected, and how many cha
 
 In a terminal, `pulsar status` prints the same for each goal, and `pulsar milestone way <number> --branch agents/pulsar/<name> --next usual --ask "each change"` changes them. What you leave out stays.
 
+## The supervisor
+
+- Under a question, "The supervisor advises" says what [the supervisor](supervisor.md) found and what it would choose. The choices stay yours. "Take it back" removes the advice from the page and deletes its comment on GitHub.
+- While a supervisor is on, you can write to it under "Constellations". It reads a message within 2 minutes, and its reply shows there. With none on, the page says so and takes no message.
+- Under "Constellations", each computer has a row for its [supervisor](supervisor.md). While it is on, the row says until when, and "Turn off" ends it. The page cannot switch it on: you do that at that computer, in the [local app](app.md#repositories) or with `pulsar supervisor on`.
+- "Turn off" goes to the one computer of its row. It names the time that you saw, so a late or doubled request never ends one that you switched on since. A computer with an older pulsar sends no row.
+
 ## A card of a constellation
 
 A card says when it runs: the next start, how the last run ended, how many tasks are ready for it, and the sessions and merged changes of the last 24 hours. A row with nothing to say is left out. With a computer on an older pulsar, "Last" and "Today" are left out.
+
+## When a goal is done, and the last week
+
+A milestone with open tasks says about when they end, as a span such as "Done in 1 to 3 days". The pace is that of the tasks of this goal that merged in the last 7 days, counted from the first of them, and at least over 2 days. The span is that pace, more or less by the square root of the count of tasks. With fewer than 3 merged tasks, one more or less moves the end too much, and the page says that it is too little to say. A task that waits for you is not counted as work of the squads: the line says that it waits.
+
+Under the report of the last 24 hours, "Last week" says for each open goal what was merged, how often it was sent back, what it cost and how long questions waited for you. No model writes it.
+
+- Only merged pull requests of the agents count. A question about a merge is not counted as waiting.
+- A goal has the cost of the sessions that noted one of its tasks. Reviews and plans note no task. Their cost and that of the other sessions of no open goal stand on a line of their own.
+- A cost that is not known is named so, and is never 0. A session that was stopped from outside has none. Each computer knows the cost of its own sessions only.
+- One look at GitHub asks 20 merged changes how often they were sent back. Until each was asked, the line says how many are not counted.
+- A list of GitHub is read up to 1000 entries. A week that has more says that its numbers are too low.
 
 ## A merge
 
@@ -129,12 +153,17 @@ The page never merges. "OK" opens the pull request on GitHub, in a new tab, and 
 | You change a setting | The request waits 5 seconds for "Undo". If you leave the page, it goes out at once. |
 | You tap the switch of a constellation | With a timer, on means that it runs at its times. By hand, on starts a run now, and the switch goes off when the run has ended. Off ends the run after its present session, and also stops a timer. |
 | A switch is in the middle | Your computer does not have the request yet. A ring turns, and the card says "Turning on" or "Turning off". After a minute it says when your computer was last seen. A tap takes the request back. The Restless switch does the same. |
+| You start "Restless" with one task | "What it works on" has the open tasks that a squad can take. The squad takes that task alone, and ends with it (`pulsar restless --task`). |
+| You tick "Stay until the time is over" | The squad waits where it would end for lack of work, and the card says for what (`--stay`). |
+| You tap "Put a team together" | You tick agents of this project, choose one task and an end. The page says when the team has no reviewer. The team has its own card with its task, end and stop, and goes away with its run. Its last line with the cost is under "Runs" (`--team`). |
+| Your computer refuses one of these | The page says why, and nothing starts: a task that is closed, a stranger's, held by another squad or waiting for you, an agent that is not there, a pause, a spent budget or a usage limit. With an older Pulsar on the computer the page offers none of the three, and says to update. |
 | You tap plus or minus at "Copies at work" | Plus starts one more copy, with the end and the priority of the first. A run with no end gives it tomorrow at 08:00. Minus stops the newest copy after its session. At the limit the card says why plus is off, and the page cannot change the limit (`copies` in `~/.config/pulsar/<repo>.toml`). With an older Pulsar on the computer it names the update. |
 | A constellation has copies | They share its card, each with its letter, end, priority, task and stop. A stop names the run by its start, so a late one never stops a later copy with the same letter. A copy that ended leaves the card, and its runs stay in the report under its letter. |
 | You make, change or remove a constellation | It holds for one computer, in `~/.config/pulsar/<repo>.toml`. No file of the repository changes. One that runs must stop first. |
 | A constellation has lines | Its map shows the agent that chooses, and one way for each line with the tasks that wait there. The line at work is bright. A line without a task runs no session, and says "Nothing to do". |
 | You tap a line | It shows its tasks. "To Research" gives a task another label on GitHub, so the other line takes it. A task that an agent works on stays. |
 | A task has a label that nobody takes | The page says how many wait. They stay in the queue until a constellation with that line is on. |
+| A time of the supervisor is over | Its run says how long it was on, what it cost, and the cost for each hour. `pulsar status` says the same. A cost that no session told is named as not told, and never shown as 0. With "Phone messages" on, your phone gets one message with its report and these numbers. |
 | A session reached the usage limit | When the message names the end, the top says until when the agents wait. After that moment it says nothing. The page reads it from `waits_until` in `state.json`, which is there only while the account waits. |
 | The first goal with open work is held back, or moves | The first screen says it in one sentence, with the time since when it holds, and `pulsar status` prints the same. A cause that waits for you has a link. When GitHub does not answer, the last sentence stays and is marked as old. The page reads it from `goal` in `state.json`, which is null where no goal has open work. |
 | You switch Restless off | The agents of this round finish, then no new round starts. The run ends. |
@@ -145,6 +174,12 @@ The page never merges. "OK" opens the pull request on GitHub, in a new tab, and 
 | You stop a job | The page asks once, then the request goes out. No agent takes part, and it works in a pause too. |
 | You ask about a job | An agent reads its record and the end of its log, and answers in a few sentences. This uses your plan, so it does not work in a pause or over the budget. When your message clearly tells it to stop the job, Pulsar stops it. |
 | You connected a place | "Jobs" shows its nickname, and whether it is free, busy or needs a login. Without a place and a job, the page shows nothing of this. |
+| You tap "Take it back" at a merged change of the report | The page says what follows and asks for your reason. The second tap sends it. The task opens again with your reason, and waits. At the next pass the runner opens a pull request that undoes that one change, for the usual review. |
+| Later work stands on the change | The page lists it before the second tap. No pull request opens: a builder undoes the change by hand. So it is too when the reviewer sends the undoing one back. |
+| The change is in your main branch | Pulsar never changes it there. A link leads to GitHub. The computer refuses a request for it, whatever the page showed. |
+| You open "Told to the squads" under "Work" | One list of your `pulsar tell` lines and your `pulsar order` orders that hold: who gave each, when, for which squad or task, and its text. A line that a session has already says so, and names the changes of that task that were merged since. What ended in the last 7 days stands below, with its end. Older lines are gone. |
+| A computer cannot read its file of `pulsar tell` lines | It sends no list, and never an empty one. A note on top names the file and the error. The rest of the page works as before. |
+| You tap "Take it back" there | A second tap sends it. Your computer does what `pulsar told --back` or `pulsar order --undo` does, with the same words. A line of the supervisor says why. For its filed task it closes the issue, if nobody claimed it. For its team or started squad it stops the run at the next safe point. A line that ended meanwhile is not taken back, and the page says why. No code is undone: "Take it back" at a merged change does that. |
 | You ask about a result | The next planner session answers, on GitHub and in the report. For a video, the question keeps the moment. |
 | A result has a picture or a video | It loads when it comes into view. Videos have no sound, and do not start alone if your device asks for less motion. |
 | The computer is off | The request waits on GitHub for 24 hours, and runs when the computer is back. After 3 minutes the page says that nobody answered. |

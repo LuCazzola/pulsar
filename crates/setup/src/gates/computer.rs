@@ -13,8 +13,6 @@ use super::{Gate, Person, Setup, Stop};
 use crate::facts;
 use crate::protection::Found;
 
-/// The program that runs, also after its file was replaced.
-const MYSELF: &str = "/proc/self/exe";
 /// What Ubuntu needs, so that bubblewrap alone may make a sandbox.
 const APPARMOR: &str = "sudo tee /etc/apparmor.d/bwrap > /dev/null <<'END'
 abi <abi/4.0>,
@@ -66,7 +64,7 @@ pub fn tools(setup: &mut Setup) -> Gate {
     }
     let tools = needed(agent.as_ref());
     if !here(agent.program()) {
-        return Err(Stop::yours(format!("{} is not installed", agent.name())).run(agent.install_command()));
+        return Err(Stop::yours(format!("{} is not installed", agent.name())).run_here(agent.install_command()));
     }
     if !setup.installed()? {
         let computer = setup.computer;
@@ -123,7 +121,7 @@ pub fn runner(setup: &mut Setup) -> Gate {
     if !installed.is_file() {
         return Err(Stop::missing("the runner is not installed"));
     }
-    installs::is_the_plugins(setup.computer, Path::new(MYSELF)).map_err(|fault| Stop::missing(fault.to_string()))?;
+    installs::is_the_plugins(setup.computer, &setup.project.myself).map_err(|fault| Stop::missing(fault.to_string()))?;
     Ok(format!("{}, {}", Version::mine(), installed.display()))
 }
 
@@ -145,7 +143,10 @@ pub fn install(setup: &mut Setup, _: &dyn Person) -> Result<(), Stop> {
              plugin in a terminal",
             installed.display()
         ))),
-        _ => Ok(setup.computer.hushed(|| installs::install(setup.computer))?),
+        _ => {
+            setup.computer.hushed(|| installs::install(setup.computer))?;
+            Ok(())
+        }
     }
 }
 

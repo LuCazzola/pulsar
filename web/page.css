@@ -4,7 +4,7 @@
 @font-face{font-family:"Red Hat Text";font-weight:400 600;font-display:swap;src:url(fonts/red-hat-text-latin-ext.woff2) format("woff2");unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF}
 @font-face{font-family:"Red Hat Text";font-weight:400 600;font-display:swap;src:url(fonts/red-hat-text-latin.woff2) format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
 
-:root{color-scheme:light;--col:620px;--ask:520px;--soft:#eef1fc;--ink:#11163a;--dim:#4c537c;--line:#d9def2;--blue:#1d5fc4;--amber:#ffb84d;--brown:#8a5200;--bg:#fff;
+:root{color-scheme:light;--col:620px;--ask:520px;--soft:#eef1fc;--ink:#11163a;--dim:#4c537c;--line:#d9def2;--blue:#1d5fc4;--amber:#ffb84d;--brown:#8a5200;--bg:#fff;--good:#1d6b3a;--bad:#a3231c;
 --text:"Red Hat Text",system-ui,sans-serif;--big:"Red Hat Display",system-ui,sans-serif}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;min-height:100vh;background:var(--bg);color:var(--ink);font:16px/1.5 var(--text);overflow-x:clip;overflow-wrap:anywhere;-webkit-text-size-adjust:100%}
@@ -114,7 +114,7 @@ section.proc,.proc summary{padding:14px 18px}
 .links a{padding:10px 0}
 
 /* Lists of things: a tinted ground, and one white card for each thing. */
-body:has(.stars,.report,.work>.hd){background:#dbe2f7;--dim:#444b73}
+body:has(.stars,.report,.work>.hd,.board){background:#dbe2f7;--dim:#444b73}
 .map,.mrow,.rest>details{background:#fff;border:0;border-radius:20px;overflow:hidden;margin:0 auto 16px}
 
 /* A constellation has its own piece of the night sky on top. */
@@ -171,7 +171,7 @@ body:has(.stars,.report,.work>.hd){background:#dbe2f7;--dim:#444b73}
 @keyframes endless{to{stroke-dashoffset:-24}}
 .pan{border-top:1px solid var(--line);margin-top:12px;padding-top:12px;display:grid;gap:12px}
 .pan label{font-size:14px;color:var(--dim);display:grid;gap:4px}
-.pan select,.pan input{width:100%}
+.pan select,.pan input{width:100%}.pan label.tick{display:flex;align-items:center;gap:10px;min-height:44px}.pan .tick input{width:22px;height:22px;flex:none}.mrow>.pan{border:0;margin:0;padding:0;width:100%}.team h3{margin:0}
 .two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;align-items:end}
 .pulse{transform-box:fill-box;transform-origin:center;animation:pulse 1.8s ease-out infinite}
 .task button{flex:none;padding-inline:12px}.stars>.run{margin-bottom:16px}
@@ -267,10 +267,14 @@ body:has(.space){background:#0b0e24 linear-gradient(170deg,#1b2250,#0b0e24) fixe
 .bad{color:#a3231c;font-weight:600}
 .card>.bad{background:#fdeeec;border-radius:14px;padding:12px 16px}
 
-/* While the bar with "Undo" shows, the page keeps room under its end: the bar never covers an action there. */
-#page:has(#toast>div) .foot{padding-bottom:84px}
+/* The page keeps room under its end for the bar with "Undo": the bar never covers an action there. The room stays when
+   the bar goes, or the actions would move under a finger that is on its way to one. */
+.foot{padding-bottom:84px}
 #toast{position:fixed;left:50%;bottom:max(20px,env(safe-area-inset-bottom));transform:translateX(-50%);width:min(92vw,460px);z-index:3}
 #toast div{background:#f4f6ff;color:#11163a;border-radius:14px;padding:8px 8px 8px 16px;min-height:60px;display:flex;align-items:center;gap:10px;box-shadow:0 8px 30px #0006}
 #toast span{flex:1;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 #toast button{background:transparent;color:var(--blue);border:0;flex:none}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}.pulse{opacity:.3}.comet{display:none}}
+
+/* What the supervisor wrote and was written to it: the lines as they were typed. */
+.advice .said,.mrow .said{white-space:pre-wrap;overflow-wrap:anywhere}

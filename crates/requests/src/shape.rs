@@ -10,6 +10,7 @@ use github::milestones;
 use github::way::{Ask, Collection};
 use jiff::civil::Date;
 use jiff::{SignedDuration, Timestamp};
+use page::seal::Mark;
 use regex::Regex;
 use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Value};
@@ -121,6 +122,8 @@ pub struct Request {
     /// Its word in the page's list, for the log and the results.
     pub kind: &'static str,
     pub act: Act,
+    /// The device that says it sent this. A request with none is done the same way.
+    pub device: Option<Mark>,
 }
 
 /// Declares [`Act`], the list of requests and their reading. Each request stands here once: its word in the page's list, what it
@@ -174,6 +177,16 @@ requests! {
     "set" => Set { constellation: Name = name, setting[agent key value]: Setting = setting };
     "run-once" => RunOnce { constellation: Name = name };
     "restless" => Restless { constellation: Name = name, until: Timestamp = moment, prefer: Prefer = prefer };
+    /// As `restless`, and it waits where another run ends for lack of work.
+    "restless-stay" => RestlessStay { constellation: Name = name, until: Timestamp = moment, prefer: Prefer = prefer };
+    /// One squad for one task alone.
+    "restless-task" => RestlessTask { constellation: Name = name, task: Number = number, until: Timestamp = moment };
+    /// A team of single agents of this repository, in this order, for one task.
+    "team" => Team {
+        agents: Vec<Name> = |value| agents(value).filter(|agents| !agents.is_empty()),
+        task: Number = number,
+        until: Timestamp = moment,
+    };
     "stop" => Stop { constellation: Name = name };
     "stop-round" => StopRound { constellation: Name = name };
     "stop-undo" => StopUndo { constellation: Name = name };
@@ -207,8 +220,25 @@ requests! {
     "ask-about" => AskAbout { item: Item = item, text: Words = words(1, 4000), at: Option<f64> = second };
     "job-stop" => JobStop { job: String = matching(&JOB) };
     "job-ask" => JobAsk { job: String = matching(&JOB), text: Words = words(1, 2000) };
+    /// The switch for pulsar's own message to the phone, and its quiet hours, "" for none.
+    "messages" => Messages { on: bool = Value::as_bool, quiet: String = quiet };
     /// `since` is the time of the news as the person saw it, so that newer news under that name stays.
     "news-close" => NewsClose { news: Name = name, since: String = matching(&SINCE) };
+    /// Undo one merged change of the agents, and open its task again with the reason.
+    "take-back" => TakeBack { number: Number = number, reason: Words = words(1, 2000) };
+    /// Take back one line of the list: a text of `pulsar tell`, or an order of two tasks.
+    "line-back" => LineBack { line: String = matching(&LINE_ID) };
+    /// A message to the supervisor, while one is on. It switches nothing.
+    "write-to-watch" => WriteToWatch { text: Words = words(1, 1000) };
+    /// `started` is that of the time which the person saw. There is no request that switches a supervisor on.
+    "supervisor-off" => SupervisorOff { started: String = matching(&SINCE) };
+    /// Take the supervisor's advice on a question away. `head` is the question that the person saw it under.
+    "advice-back" => AdviceBack { number: Number = number, head: String = matching(&HEAD) };
+}
+
+/// The word of each request that there is.
+pub fn kinds() -> impl Iterator<Item = &'static str> {
+    KINDS.iter().map(|(kind, _)| *kind)
 }
 
 impl Request {
@@ -232,7 +262,8 @@ impl Request {
         };
         let wanted: Vec<&str> = ["v", "id", "made", "do"].into_iter().chain(own.concat()).collect();
         let missing = || wanted.iter().copied().filter(|key| !given.contains_key(*key));
-        match given.keys().map(String::as_str).filter(|key| !wanted.contains(key)).min() {
+        // `device` is the one key that a request may have or not: an older page sends none.
+        match given.keys().map(String::as_str).filter(|key| !wanted.contains(key) && *key != "device").min() {
             Some(odd) => {
                 let first = missing().chain([odd]).min().unwrap_or(odd);
                 return No::because(format!("The request has the wrong keys: {}.", first.chars().take(40).collect::<String>()));
@@ -252,6 +283,10 @@ impl Request {
             };
             No(format!("The request's {key} is not valid.{why}"))
         })?;
+        let device = given.get("device").map(|value| value.as_str().and_then(Mark::read));
+        if device == Some(None) {
+            return No::because("The request's device is not valid.");
+        }
         let Some(made) = made(&given) else { return No::because("The request has no valid time.") };
         if now.duration_since(made.min(pushed)) > VALID {
             return No::because("The request is older than 24 hours, so it was dropped. Send it again.");
@@ -259,7 +294,7 @@ impl Request {
         if made.duration_since(now) > AHEAD {
             return No::because("The request comes from the future: check the clock of the phone or of the computer.");
         }
-        Ok(Request { kind, act })
+        Ok(Request { kind, act, device: device.flatten() })
     }
 }
 
@@ -356,6 +391,10 @@ fn about(value: &Value) -> Option<talk::About> {
     }
 }
 
+fn quiet(value: &Value) -> Option<String> {
+    value.as_str().filter(|text| text.is_empty() || base::messages::Quiet::read(text).is_some()).map(str::to_string)
+}
+
 /// None: no place in a clip.
 fn second(value: &Value) -> Option<Option<f64>> {
     match value {
@@ -365,6 +404,7 @@ fn second(value: &Value) -> Option<Option<f64>> {
 }
 
 // `$` of a pattern is the end of the text here, and not also the place before a last new line.
+static LINE_ID: LazyLock<Regex> = LazyLock::new(|| pattern("^([tfma][1-9][0-9]{0,8}|[os][1-9][0-9]{0,8}-[1-9][0-9]{0,8})$"));
 static JOB: LazyLock<Regex> = LazyLock::new(|| pattern("^j[0-9a-f]{8}$"));
 static SINCE: LazyLock<Regex> = LazyLock::new(|| pattern("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"));
 static HEAD: LazyLock<Regex> = LazyLock::new(|| pattern("^[0-9a-f]{40,64}$"));
@@ -517,6 +557,72 @@ mod tests {
         for (kind, keys) in &file {
             let listed = KINDS.iter().find(|(one, _)| one == kind).map(|(_, own)| own.concat().iter().map(ToString::to_string).collect());
             assert_eq!(listed.as_ref(), Some(keys), "tests/page/requests.json: {kind}");
+        }
+    }
+
+    /// The local app links, takes off and accepts. The phone page does not: each such request is refused.
+    #[test]
+    fn the_phone_page_has_no_request_for_an_act_of_the_local_app() {
+        let now = Timestamp::UNIX_EPOCH;
+        let id = Id::of("00000000-0000-0000-0000-000000000000").expect("an id");
+        for kind in ["link", "link-start", "link-answer", "remove", "setup-remove", "take-off", "accept", "settings-accept"] {
+            let data = format!(r#"{{"v":1,"id":"00000000-0000-0000-0000-000000000000","made":"1970-01-01T00:00:00Z","do":"{kind}"}}"#);
+            let refused = Request::read(data.as_bytes(), &id, now, now).err().map(|no| no.0);
+            assert_eq!(refused.as_deref(), Some("Pulsar does not know this request."), "{kind}");
+        }
+    }
+
+    /// The account of a repository and the end of a wait are the person's to change at this computer alone: the page of a
+    /// phone has no request for them.
+    #[test]
+    fn the_page_has_no_request_that_changes_an_account_or_ends_a_wait() {
+        let of_accounts: Vec<&str> =
+            KINDS.iter().map(|(kind, _)| *kind).filter(|kind| kind.contains("account") || kind.contains("wait")).collect();
+        assert_eq!(of_accounts, Vec::<&str>::new());
+        let id = Id::of("01234567-89ab-cdef-0123-456789abcdef").expect("an id");
+        let now = Timestamp::now();
+        for kind in ["account", "wait", "resume-account", "lift"] {
+            let asked = serde_json::json!({"v": 1, "id": "01234567-89ab-cdef-0123-456789abcdef", "made": now.to_string(), "do": kind, "repo": "demo"});
+            assert!(Request::read(asked.to_string().as_bytes(), &id, now, now).is_err(), "{kind}");
+        }
+    }
+
+    #[test]
+    fn the_phone_cannot_switch_it_on() {
+        let of_supervisor: Vec<&str> = kinds().filter(|kind| kind.contains("supervis")).collect();
+        assert_eq!(of_supervisor, ["supervisor-off"]);
+        let id = Id::of("01234567-89ab-cdef-0123-456789abcdef").expect("an id");
+        let now = Timestamp::UNIX_EPOCH;
+        let read = |kind: &str, keys: serde_json::Value| {
+            let mut asked = serde_json::json!({"v": 1, "id": "01234567-89ab-cdef-0123-456789abcdef", "made": now.to_string(), "do": kind});
+            asked.as_object_mut().expect("an object").extend(keys.as_object().expect("an object").clone());
+            Request::read(asked.to_string().as_bytes(), &id, now, now)
+        };
+        let started = serde_json::json!({"started": "2026-12-28T06:00:00Z"});
+        assert!(read("supervisor-off", started.clone()).is_ok());
+        for kind in ["supervisor", "supervisor-on", "supervise"] {
+            assert!(read(kind, started.clone()).is_err(), "{kind}");
+        }
+        for keys in [
+            serde_json::json!({}),
+            serde_json::json!({"started": "2026-12-28T06:00:00Z", "hours": 4}),
+            serde_json::json!({"started": "2026-12-28T06:00:00Z", "on": true}),
+            serde_json::json!({"started": "now"}),
+        ] {
+            assert!(read("supervisor-off", keys.clone()).is_err(), "{keys}");
+        }
+    }
+
+    /// A place is the person's to change at this computer alone: the page of a phone has no request for it. It can stop a job.
+    #[test]
+    fn the_page_has_no_request_that_changes_a_place() {
+        let of_places: Vec<&str> = KINDS.iter().map(|(kind, _)| *kind).filter(|kind| kind.contains("place")).collect();
+        assert_eq!(of_places, Vec::<&str>::new());
+        let id = Id::of("01234567-89ab-cdef-0123-456789abcdef").expect("an id");
+        let now = Timestamp::now();
+        for kind in ["add", "test", "limit", "share", "remove"] {
+            let asked = serde_json::json!({"v": 1, "id": "01234567-89ab-cdef-0123-456789abcdef", "made": now.to_string(), "do": kind, "name": "far"});
+            assert!(Request::read(asked.to_string().as_bytes(), &id, now, now).is_err(), "{kind}");
         }
     }
 }

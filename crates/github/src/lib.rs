@@ -5,6 +5,7 @@
 //! - [`login`] is what a session gets of that token.
 //! - Each command of a session or a person asks through [`gh`], with the login of whoever typed it.
 //! - What a session may not do itself is a request to the runner: [`asking`].
+//! - [`board`] is the whole repository at a look: who works on what, and which open changes touch the same files.
 //! - [`branches`] is what a person is shown of the branches of each goal.
 //! - [`loops`] runs the tries of a loop on one number, and keeps the better ones.
 //! - Each answer is read into a type of [`data`]. One in another form is a fault, and never a yes.
@@ -25,7 +26,9 @@ pub mod app_checks;
 pub mod ask;
 pub mod asking;
 pub mod blocks;
+pub mod board;
 pub mod branches;
+pub mod checks;
 pub mod chores;
 pub mod collection;
 pub mod data;
@@ -41,6 +44,7 @@ pub mod loops;
 pub mod milestones;
 pub mod newapp;
 pub mod notebook;
+pub mod order;
 pub mod pushing;
 pub mod reading;
 pub mod records;
@@ -49,6 +53,8 @@ pub mod reviews;
 pub mod rights;
 pub mod runner;
 pub mod session;
+pub mod struggles;
+pub mod takeback;
 pub mod trust;
 pub mod unblock;
 pub mod waiting;

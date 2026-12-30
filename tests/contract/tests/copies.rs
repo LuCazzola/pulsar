@@ -430,6 +430,24 @@ fn the_budget_holds_for_all_copies_together() {
     assert!(summaries(&world, "demo-squad").contains("this run reached its budget"));
 }
 
+/// Covers: `restless`
+#[test]
+fn a_copy_counts_from_the_start_of_the_oldest_run_and_not_from_its_present_pass() {
+    let world = team_in(world!(&format!("{}[budget]\nrun_usd = 1\n", contract::world::CONFIG)));
+    let session = |usd: f64| json!({"report": "Did it.", "cost": usd, "sleep": 1.1});
+    let mut second = held(&world, "go-zoe");
+    second["cost"] = 0.1.into();
+    // The first pass of the original spends $0.40. Its second goes on while the copy works, and counts as the dearest known one.
+    world.plays("zoe", json!([session(0.4), second, idle()]));
+    world.plays("zoe-b", json!([session(0.3), session(0.3), session(0.3), idle()]));
+    let mut first = started(&world, &[], "zoe");
+    first.until("the second pass", || (sessions_of(&world, "zoe").len() == 2).then_some(()));
+    let copy = world.pulsar(&["restless", "squad", "--hours", "1", "--another"]);
+    ends_well(&world, first, "zoe");
+    assert_eq!(sessions_of(&world, "zoe-b").len(), 1, "{copy:?}");
+    assert!(summaries(&world, "demo-squad-b").contains("this run reached its budget ($1.10 of $1)"), "{copy:?}");
+}
+
 // In a world of its own: the budget is asked first, and counts each session of the same second.
 #[test]
 fn a_pause_holds_for_a_copy_too() {
@@ -585,14 +603,145 @@ echo $n > task-$n.txt && git add task-$n.txt && git commit -q -m task && pulsar 
         })
         .collect();
     stage.pulls(&pulls.iter().collect::<Vec<_>>());
-    let mut steps = vec![stage.file(".pulsar-run/say.md", "I ran the checks: all pass.")];
-    for pull in &pulls {
-        steps.push(stage.reads(&pull.sha));
-        steps.push(does(format!("pulsar verdict {} --approve --text .pulsar-run/say.md", pull.number)));
-    }
-    stage.session("reviewer", steps);
+    // One session for each, in one run.
+    one_scene_for_each(&stage, &pulls);
+    with_a_timer(&stage);
+    let ran = stage.world.pulsar(&["run", "demo-reviewer"]);
+    assert_eq!(ran.code, Some(0), "{ran:?}");
     for pull in &pulls {
         assert_eq!(stage.sent("PUT", &format!("/pulls/{}/merge", pull.number)).len(), 1, "#{} was not merged", pull.number);
+    }
+}
+
+/// The person gives their reviewer a timer of its own: its start then reviews all that waits.
+fn with_a_timer(stage: &Stage) {
+    let agent = "---\nname: reviewer\ncan: review\nmax_minutes: 60\nschedule: *-*-* 02:00:00\n---\nDecide one pull request.\n";
+    stage.world.write("config/demo/agents/reviewer.md", agent);
+    stage.world.sync();
+}
+
+/// Five pull requests wait, and the reviewer runs once: a session for each, one after the other, in one round.
+fn five_wait(budget: &str) -> (Stage, Vec<contract::stage::Pull>) {
+    let stage = Stage::new(world!(&format!("{}{budget}", config())));
+    let pulls: Vec<_> = (9..14).map(|number| stage.work(number)).collect();
+    stage.pulls(&pulls.iter().collect::<Vec<_>>());
+    one_scene_for_each(&stage, &pulls);
+    (stage, pulls)
+}
+
+/// The sessions of the reviewer: each reads and approves the next pull request.
+fn one_scene_for_each(stage: &Stage, pulls: &[contract::stage::Pull]) {
+    let scenes: Vec<Value> = pulls
+        .iter()
+        .map(|pull| {
+            let says = "mkdir -p .pulsar-run && echo 'I ran the checks: all pass.' > .pulsar-run/say.md";
+            let reads = format!("git fetch -q origin && git checkout -q --detach {}", pull.sha);
+            let approves = format!("pulsar verdict {} --approve --text .pulsar-run/say.md", pull.number);
+            let calls: Vec<Value> =
+                [says, &reads, &approves].iter().map(|command| json!({"tool": "Bash", "input": {"command": command}})).collect();
+            json!({"calls": calls, "report": "Decided one.\nLeft: the others."})
+        })
+        .collect();
+    stage.world.plays("reviewer", json!(scenes));
+}
+
+fn approvals(stage: &Stage, pulls: &[contract::stage::Pull]) -> usize {
+    pulls.iter().filter(|pull| !stage.sent("POST", &format!("/statuses/{}", pull.sha)).is_empty()).count()
+}
+
+#[test]
+fn one_run_of_the_reviewer_reviews_all_that_waits_each_in_a_session_of_its_own() {
+    let (stage, pulls) = five_wait("");
+    with_a_timer(&stage);
+    let ran = stage.world.pulsar(&["run", "demo-reviewer"]);
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    assert_eq!(stage.world.worked(), ["reviewer"; 5], "{ran:?}");
+    assert_eq!(approvals(&stage, &pulls), 5, "{ran:?}");
+}
+
+/// The round of a constellation is one, and it holds all five. The budget holds for each session, as for any other.
+#[test]
+fn the_reviews_of_one_round_go_on_until_the_budget_is_spent() {
+    for (budget, sessions) in [("", 5), ("[budget]\nrun_usd = 1\n", 2)] {
+        let (stage, pulls) = five_wait(budget);
+        stage.world.constellation("check", "agents = [\"reviewer\"]\nmax_rounds = 1\n");
+        stage.world.sync();
+        let ran = stage.world.pulsar(&["run", "demo-check"]);
+        assert_eq!(stage.world.worked().len(), sessions, "{budget:?}: {ran:?}");
+        assert_eq!(approvals(&stage, &pulls), sessions, "{budget:?}: {ran:?}");
+    }
+}
+
+/// The budget ends the chain of a reviewer with a timer of its own too.
+#[test]
+fn the_reviews_of_a_timer_go_on_until_the_budget_of_the_day_is_spent() {
+    let (stage, pulls) = five_wait("[budget]\ndaily_usd = 1\n");
+    with_a_timer(&stage);
+    let ran = stage.world.pulsar(&["run", "demo-reviewer"]);
+    assert_eq!(stage.world.worked().len(), 2, "{ran:?}");
+    assert_eq!(approvals(&stage, &pulls), 2, "{ran:?}");
+}
+
+/// The tests of the first pull request leave a file and a setting of git behind. The look at the second one sees neither.
+#[test]
+fn what_one_review_leaves_in_its_copy_is_not_there_for_the_next_one() {
+    let stage = Stage::new(world!(&config()));
+    let pulls: Vec<_> = (9..11).map(|number| stage.work(number)).collect();
+    stage.pulls(&pulls.iter().collect::<Vec<_>>());
+    let leaves = "echo x > left.txt && git config probe.left yes";
+    let clean = "test ! -e left.txt && ! git config --get probe.left";
+    let scenes: Vec<Value> = pulls
+        .iter()
+        .zip([leaves, clean])
+        .map(|(pull, first)| {
+            let says = "mkdir -p .pulsar-run && echo 'I ran the checks: all pass.' > .pulsar-run/say.md";
+            let reads = format!("git fetch -q origin && git checkout -q --detach {}", pull.sha);
+            // No verdict without the words, and no words when the copy is not as expected.
+            let says = format!("{first} && {says}");
+            let approves = format!("pulsar verdict {} --approve --text .pulsar-run/say.md", pull.number);
+            let calls: Vec<Value> =
+                [reads, says, approves].iter().map(|command| json!({"tool": "Bash", "input": {"command": command}})).collect();
+            json!({"calls": calls, "report": "Decided one."})
+        })
+        .collect();
+    stage.world.plays("reviewer", json!(scenes));
+    with_a_timer(&stage);
+    let ran = stage.world.pulsar(&["run", "demo-reviewer"]);
+    assert_eq!(approvals(&stage, &pulls), 2, "{ran:?} {:#?}", stage.world.sessions());
+    let copies: Vec<Value> = stage.world.sessions().iter().map(|one| one["work"].clone()).collect();
+    assert_ne!(copies[0], copies[1]);
+}
+
+/// Pull requests whose checks still run get no decision. They hold up none of the others, and the chain still ends.
+#[test]
+fn a_review_that_decides_nothing_holds_up_no_other_one() {
+    for (waiting, sessions, approved, checks_out) in [(1, 2, 1, true), (2, 2, 0, true), (1, 2, 1, false), (2, 2, 0, false)] {
+        let stage = Stage::new(world!(&config()));
+        let mut pulls: Vec<_> = (9..11).map(|number| stage.work(number)).collect();
+        pulls.iter_mut().take(waiting).for_each(|pull| pull.check = "pending");
+        stage.pulls(&pulls.iter().collect::<Vec<_>>());
+        let scenes: Vec<Value> = pulls
+            .iter()
+            .enumerate()
+            .map(|(at, pull)| {
+                let reads = format!("git fetch -q origin && git checkout -q --detach {}", pull.sha);
+                let mut calls = vec![if at >= waiting || checks_out { reads } else { "pulsar pulls".into() }];
+                if at >= waiting {
+                    calls.push("mkdir -p .pulsar-run && echo 'I ran the checks: all pass.' > .pulsar-run/say.md".into());
+                    calls.push(format!("pulsar verdict {} --approve --text .pulsar-run/say.md", pull.number));
+                }
+                let calls: Vec<Value> = calls.iter().map(|command| json!({"tool": "Bash", "input": {"command": command}})).collect();
+                json!({"calls": calls, "report": "Read one."})
+            })
+            .collect();
+        stage.world.plays("reviewer", json!(scenes));
+        stage.world.constellation("check", "agents = [\"reviewer\"]\nmax_rounds = 1\n");
+        stage.world.sync();
+        let ran = stage.world.pulsar(&["run", "demo-check"]);
+        let had = stage.world.sessions();
+        assert_eq!((had.len(), approvals(&stage, &pulls)), (sessions, approved), "{waiting} {checks_out}: {ran:?}");
+        let second = had[1]["prompt"].as_str().expect("a prompt");
+        assert!(second.contains("could not decide #9"), "{second}");
     }
 }
 
@@ -1033,12 +1182,13 @@ fn a_waiting_copy_starts_no_session_for_what_is_not_its_own() {
     assert_eq!(of_the_copy(world), 0, "a stranger woke it");
 
     // A pull request from a fork, and one that another computer has.
+    // Its lock is there some looks before it: one look reads the locks first and the pull requests after.
+    world.lock_elsewhere("pull-10");
     world.github.answer("GET /repos/acme/demo/issues", 200, json!(held()));
     let mut fork = stage.work(9);
     fork.from = 11;
     stage.pulls(&[&fork]);
     looks(world, 2);
-    world.lock_elsewhere("pull-10");
     let mut taken = stage.work(10);
     taken.check = "pending";
     stage.pulls(&[&taken]);
@@ -1457,4 +1607,32 @@ until [ -e '{}' ]; do sleep 0.05; done
         let ran = run.end();
         assert_eq!(ran.code, Some(0), "{ran:?}");
     }
+}
+
+/// The letter of a copy is free after its run. What the earlier one was told ends with it, and the original hears nothing.
+#[test]
+fn what_a_copy_was_told_ends_with_it_and_the_next_with_its_letter_does_not_hear_it() {
+    let world = team();
+    let open = json!({"number": 5, "node_id": "I_5", "title": "x", "user": bot(), "state": "open", "labels": [], "body": "the body",
+                      "milestone": null, "assignees": [], "updated_at": "2026-01-01T00:00:00Z"});
+    world.github.answer("GET /repos/acme/demo/issues/5", 200, open);
+    world.plays("zoe", json!([held(&world, "go-zoe"), idle()]));
+    world.plays("zoe-b", json!([held(&world, "go-zoe-b"), idle(), held(&world, "go-again"), idle()]));
+    let first = started(&world, &[], "zoe");
+    let second = started(&world, &["--another"], "zoe-b");
+    let told = world.pulsar(&["tell", "squad-b", "5", "zz-first-copy-zz"]);
+    assert_eq!(told.code, Some(0), "{told:?}");
+    assert!(world.pulsar(&["told"]).out.contains("zz-first-copy-zz"));
+    ends_well(&world, second, "zoe-b");
+    let listed = world.pulsar(&["told"]);
+    assert!(listed.out.contains("no text holds"), "{listed:?}");
+    let before = sessions_of(&world, "zoe-b").len();
+    let next = started(&world, &["--another"], "zoe-b");
+    world.write("go-again", "");
+    assert_eq!(next.end().code, Some(0));
+    let next_copy = sessions_of(&world, "zoe-b").split_off(before);
+    let hears = |one: &Value| one["prompt"].as_str().is_some_and(|said| said.contains("zz-first-copy-zz"));
+    assert!(!next_copy.is_empty() && !next_copy.iter().any(&hears), "{next_copy:#?}");
+    assert!(!sessions_of(&world, "zoe").iter().any(&hears), "the original hears nothing");
+    ends_well(&world, first, "zoe");
 }

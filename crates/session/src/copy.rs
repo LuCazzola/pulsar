@@ -41,7 +41,18 @@ impl WorkingCopy {
         must(end_of(clone, Some(CLONE)), &format!("git clone {}", checkout.display()))?;
         let copy = WorkingCopy::at(to)?;
         for args in [
-            &["diff", "--name-only", "--no-renames", "--no-ext-diff", "--ignore-submodules=all", "-z", "HEAD"][..],
+            // Git would note in the person's index what it saw, with the rights of a file of pulsar.
+            &[
+                "-c",
+                "diff.autoRefreshIndex=false",
+                "diff",
+                "--name-only",
+                "--no-renames",
+                "--no-ext-diff",
+                "--ignore-submodules=all",
+                "-z",
+                "HEAD",
+            ][..],
             &["ls-files", "--others", "--exclude-standard", "-z"],
         ] {
             let said = git(checkout, args);
@@ -350,6 +361,23 @@ mod tests {
         }
         copy.without_report().expect("no report");
         assert_eq!(names_in(&copy, SCRATCH), ["notes.md"]);
+    }
+
+    /// Under pulsar's umask a new index would be for one user alone, and git would fail for each other one.
+    #[test]
+    fn a_copy_leaves_the_persons_index_as_it_was() {
+        let (folder, checkout) = made();
+        let at = checkout.folder();
+        fs::write(at.join("file"), "x").expect("a file");
+        for args in [&["add", "file"][..], &["commit", "-q", "-m", "y"]] {
+            let who = ["-c", "user.name=x", "-c", "user.email=x@example.com"];
+            assert!(end_of(command("git", &[&who, args].concat(), Some(at)), None).ok, "{args:?}");
+        }
+        let file = fs::File::options().write(true).open(at.join("file")).expect("the file");
+        file.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(3600)).expect("a new time");
+        let before = fs::read(at.join(".git/index")).expect("the index");
+        WorkingCopy::of_checkout(at, &folder.path().join("copy")).expect("a copy");
+        assert_eq!(fs::read(at.join(".git/index")).expect("the index"), before);
     }
 
     /// The person's checkout, and the copy that is made of it.

@@ -1,7 +1,7 @@
 // The page's life: signing in, the password, reading the state, holding and sending requests, and drawing.
 import {h, show} from './dom.js';
 import {connect, counts, release} from './github.js';
-import {ahead, cap, copiesOf, cut, date, HOLD, IDLE, join, MERGE, moment, morning, named, opposite, pendingSwitch, preferred, proper, pull, read, reply, request, schedule, settle, slot, sum, switchKey, timer} from './logic.js';
+import {ahead, cap, copiesOf, cut, date, HOLD, IDLE, join, MERGE, moment, morning, named, opposite, pendingSwitch, preferred, proper, pull, read, reply, request, schedule, settle, slot, sum, switchKey, takable, timer} from './logic.js';
 import {tend} from './media.js';
 import {space} from './sky.js';
 import * as vault from './vault.js';
@@ -16,7 +16,7 @@ const params = new URLSearchParams(location.search), root = document.getElementB
 const nobody = () => ({client: null, sealed: '', fresh: null, key: null, ends: '', state: null, parts: [], answered: [], mine: {}, refused: [], newcomers: [], repo: '', wanted: '', places: {}, repos: [], waiting: [], merging: [], sent: [],
   looked: 0, unread: [], release: '', trouble: '', busy: false, sure: false, copied: false, lost: 0});
 // What is open on the screen of one project.
-const closed = () => ({cur: 0, write: null, pick: null, agent: null, rest: null, closing: null, date: null, order: null, sure: false, made: null, draft: [], until: '', prefer: '', about: null, job: null});
+const closed = () => ({cur: 0, write: null, pick: null, agent: null, rest: null, closing: null, date: null, order: null, sure: false, made: null, draft: [], until: '', prefer: '', task: '', stay: false, team: null, about: null, undoing: null, job: null, folds: []});
 const app = {
   ...nobody(), phase: 'load', said: '', demo: params.has('demo'), width: 320, route: {tab: 'now', rest: []}, ui: {...closed(), text: {}},
   // Pages of one origin share the browser's storage. These addresses often hold other pages too, so nothing is kept there.
@@ -29,6 +29,8 @@ const left = p => p.unread || ['held', 'sending', 'unsent'].includes(p.phase);
 const save = () => app.key && vault.tally(app.waiting.filter(left).length) && vault.keep(app.key, {repo: app.repo, waiting: app.waiting.map(({timer, back, filing, ...p}) => p), merging: app.merging, sent: app.sent, mine: app.mine, refused: app.refused, text: app.ui.text});
 
 // --- Drawing.
+// The line of the list of what the squads were told, for the focus.
+const row = line => `[data-line=${JSON.stringify(line.key)}]`;
 let focus = '', queued = false;
 function draw(to) {
   if (typeof to === 'string') focus = to;
@@ -136,7 +138,8 @@ function check() {
 // The sealed file of a request, made once, and its hash, for the comparison with its result.
 function sealed(p) {
   const {client} = app;
-  return p.file ? Promise.resolve(p.file) : p.filing ??= client.seal(p.at, p.body).then(async file => {
+  // A computer from before the marks refuses a request with that key, so only one that says it takes it gets it.
+  return p.file ? Promise.resolve(p.file) : p.filing ??= client.seal(p.at, p.body, app.parts.some(x => x.at === p.at && x.state.marks)).then(async file => {
     p.sum = await sum(file); p.file = file;
     const sent = app.sent.find(x => x.id === p.body.id);
     if (sent) sent.sum = p.sum;
@@ -163,7 +166,8 @@ function ask(what, keys, label, {quiet, now, back, hide, at = app.state.at, move
   const p = {body, label, quiet: !!quiet, repo: app.repo, at, hide, back, phase: 'held', since: Date.now(), ...(moves && {keys: moves, to, group, asked: Date.now()})};
   app.waiting.push(p); app.sent = [...app.sent, {id: body.id}].slice(-SENT);
   sums().then(save);
-  if (quiet || now) send(p); else p.timer = setTimeout(() => send(p), HOLD);
+  // At this computer a pause or a resume acts at once: it is undone with the same switch.
+  if (quiet || now || app.client?.local && (what === 'pause' || what === 'resume')) send(p); else p.timer = setTimeout(() => send(p), HOLD);
   save(); draw();
 }
 
@@ -174,24 +178,25 @@ function send(p, last) {
   if (p.phase === 'sending' || !app.client) return;
   p.phase = 'sending'; delete p.back;
   const {client} = app, go = async () => {
-    try { await client.send(p.at, p.body.id, p.file ?? await sealed(p), last); p.phase = 'sent'; p.since = Date.now(); next(1500); } catch (e) {
+    try { await client.send(p.at, p.body.id, p.file ?? await sealed(p), last); p.phase = 'sent'; p.since = Date.now(); next(client.local ? 0 : 1500); } catch (e) {
       if (e.kind === 'token' && client === app.client) return forget(OVER);
       p.phase = 'unsent'; p.text = e.kind ?? 'github';
     }
     save(); draw();
   };
   save(); draw();
-  return last ? go() : (line = line.then(go));
+  return last || client.local ? go() : (line = line.then(go));
 }
 const flush = () => Promise.all(app.waiting.filter(p => p.phase === 'held').map(p => send(p, true)));
 
 // --- Signing in and out. The token is in memory while the page is open and unlocked, and nowhere else in the clear.
 const UNDONE = 'Your request was not done: the page cannot read that computer any more. Sign in again with “pulsar page”, then send it once more.';
 const OVER = 'The sign-in is wrong, or it has ended. Run “pulsar page” on your computer, and scan the new code.';
+const NEWER = 'This code is from a newer pulsar than this page, so your characters cannot open it. Load the page again. When that does not help, run “pulsar page” on your computer once more in an hour.';
 let retry = null;
 
 // From the QR code: the characters on the computer open it.
-function scanned(sealed) { dropped(); Object.assign(app, {phase: 'code', sealed, said: ''}); draw('input[name=code]'); }
+function scanned(sealed) { if (sealed === '?') return refuse(NEWER); dropped(); Object.assign(app, {phase: 'code', sealed, said: ''}); draw('input[name=code]'); }
 // A sign-in that is new here: whose it is comes first, then a password. What this device had stays until the new password is set.
 async function arrive(fresh) {
   dropped();
@@ -225,7 +230,7 @@ function begin({client, ends}) {
   Object.assign(app, {client, ends, fresh: null, phase: 'load', said: ''}); used = Date.now();
   app.waiting.filter(p => p.phase === 'held' || p.phase === 'sending').forEach(p => { p.phase = 'held'; send(p); });
   draw(); poll();
-  if (!app.demo) release().then(v => { app.release = v; draw(); });
+  if (!app.demo && !client.local) release().then(v => { app.release = v; draw(); });
 }
 async function unlocked({key, secret}) {
   const mine = ++turn;
@@ -246,14 +251,14 @@ async function unlocked({key, secret}) {
   }
 }
 function lock() {
-  if (app.demo || !(app.client || app.key || app.fresh || retry)) return;
+  if (app.demo || app.client?.local || !(app.client || app.key || app.fresh || retry)) return;
   save(); flush(); refuse();
 }
 function forget(said = '') { vault.clear(); refuse(said); history.replaceState(null, '', location.pathname + location.search); }
 
 // Nobody touched the page for 15 minutes: it locks. A device that slept locks when it wakes up, before it shows anything.
 let used = Date.now();
-const idle = () => Date.now() - used > IDLE && !!(app.client || app.key || app.fresh || retry) && !app.demo && (lock(), true);
+const idle = () => Date.now() - used > IDLE && !!(app.client || app.key || app.fresh || retry) && !app.demo && !app.client?.local && (lock(), true);
 const touch = () => { if (!idle()) used = Date.now(); };
 ['pointerdown', 'keydown', 'scroll', 'touchmove'].forEach(name => addEventListener(name, touch, {capture: true, passive: true}));
 setInterval(idle, 5e3);
@@ -261,6 +266,8 @@ setInterval(idle, 5e3);
 // --- What the person can do.
 const act = app.act = {
   redo: to => draw(to),
+  fold(name, open) { app.ui.folds = app.ui.folds.filter(x => x !== name).concat(open ? name : []); draw(); },
+  start() { app.client.start(); },
   go(to) { location.hash = to; },
   retry() { app.looked = 0; app.phase = 'load'; draw(); if (app.client) poll(); else retry?.(); },
   // By hand: the address that `pulsar page` gives, or that the page copied for the app on the home screen. Never a bare token.
@@ -268,6 +275,7 @@ const act = app.act = {
     text = text.trim();
     const sealed = /^https?:\/\/\S+#s=([\w-]{60,600})$/.exec(text);
     if (sealed) return scanned(sealed[1]);
+    if (/^https?:\/\/\S+#s\d+=/.test(text)) return refuse(NEWER);
     app.said = !text ? 'Paste the address first.' : /gh[a-z]_|github_pat_/.test(text) ? 'That is a token. Give it to “pulsar page” on your computer only, never to a web page.' : 'That is not a complete sign-in address.';
     draw('input[name=address]');
   },
@@ -327,6 +335,16 @@ const act = app.act = {
     one.back?.(); save(); draw('h2');
   },
   again(p) { p.phase = 'held'; send(p); },
+  supervisorOff(m) { ask('supervisor-off', {started: m.supervisor.started}, 'Supervisor off', {at: m.at}); },
+  unadvise(a) { ask('advice-back', {number: Number(a.id.slice('issue-'.length)), head: a.head}, 'Advice taken back', {at: a.advice.at}); draw('h2'); },
+  write(m, text, id) { delete app.ui.text[id]; ask('write-to-watch', {text}, `To the supervisor: ${cut(text, 60)}`, {at: m.at, back: () => { app.ui.text[id] = text; }}); draw(); },
+  messages(m, on, quiet) { ask('messages', {on, quiet}, `Phone messages ${on ? 'on' : 'off'}`, {at: m.at}); },
+  // One hour alone is no span yet: it waits on the screen for the other one.
+  quiet(m, [from, to]) {
+    const whole = from && to && from !== to, none = !from && !to;
+    app.ui.quiet = {...app.ui.quiet, [m.at]: whole || none ? undefined : [from, to]};
+    if (whole || none) act.messages(m, true, whole ? `${from}-${to}` : ''); else draw();
+  },
   closeNews(t) { ask('news-close', {news: t.news, since: t.since}, 'News closed', {at: t.at, hide: newsId(t)}); draw('h2'); },
   drop(p) { app.waiting = app.waiting.filter(x => x !== p); save(); draw('h2'); },
   seen() { app.lost = 0; draw('h2'); },
@@ -369,8 +387,16 @@ const act = app.act = {
   },
   restless(c) {
     const until = new Date(app.ui.until).toISOString(); app.ui.rest = null;
-    ask('restless', {constellation: c.id, until, prefer: Number(app.ui.prefer) || app.ui.prefer || null}, `${proper(c.id)} is restless until ${moment(until)}`, {at: c.at, moves: [switchKey('restless', c), switchKey('top', c)], to: true});
+    const can = app.state.computers.find(m => m.at === c.at)?.can, task = can && takable(app.state.tasks).some(t => String(t.number) === app.ui.task) ? Number(app.ui.task) : 0;
+    const how = {at: c.at, moves: [switchKey('restless', c), switchKey('top', c)], to: true}, prefer = Number(app.ui.prefer) || app.ui.prefer || null;
+    if (task) ask('restless-task', {constellation: c.id, task, until}, `${proper(c.id)} starts on #${task}`, how);
+    else ask(can && app.ui.stay ? 'restless-stay' : 'restless', {constellation: c.id, until, prefer}, `${proper(c.id)} is restless until ${moment(until)}`, how);
   },
+  team(m, agents, task) {
+    const until = new Date(app.ui.until).toISOString(); app.ui.team = null;
+    ask('team', {agents, task, until}, `A team starts on #${task}`, {at: m.at});
+  },
+  stopTeam: t => ask('copy-stop', {constellation: t.id, started: t.running.run, undo: false}, `${proper(t.id)} stops after this session`, {at: t.at}),
   // One more like the first: its end and what goes first. A run with no end gets the one that the form proposes.
   another(c) {
     const all = copiesOf(c), end = Date.parse(all[0].running.restless_until), until = new Date(end > Date.now() ? end : morning()).toISOString();
@@ -427,11 +453,24 @@ const act = app.act = {
   wonder(item, from) {
     const video = from.closest('article').querySelector('video'), at = video && video.currentTime > .05 ? Math.round(video.currentTime * 10) / 10 : null;
     video?.pause();
-    app.ui.about = {id: item.id, at}; draw('#answer');
+    app.ui.undoing = null; app.ui.about = {id: item.id, at}; draw('#answer');
   },
   about(item, text, id) {
     const about = app.ui.about; app.ui.about = null; delete app.ui.text[id];
     ask('ask-about', {item: item.id, text, at: about.at}, `Your question: ${cut(text, 60)}`, {at: item.at, back: () => { app.ui.about = about; app.ui.text[id] = text; }});
+  },
+  undoing(item) { app.ui.about = null; app.ui.undoing = item.id; draw('#answer'); },
+  undoChange(item, reason, id) {
+    app.ui.undoing = null; delete app.ui.text[id];
+    ask('take-back', {number: item.number, reason}, `Take back #${item.number}`, {at: item.at, back: () => { app.ui.undoing = item.id; app.ui.text[id] = reason; }});
+    draw('h2');
+  },
+  lifting(line) { app.ui.lifting = line.key; draw(); },
+  keepLine(line) { app.ui.lifting = null; draw(`${row(line)} button`); },
+  takeLine(line) {
+    app.ui.lifting = null;
+    ask('line-back', {line: line.id}, `Take back: ${cut(line.text, 60)}`, {at: line.at, back: () => { app.ui.lifting = line.key; }});
+    draw(row(line));  // its buttons are gone
   },
   stopJob(j) { app.ui.job = null; ask('job-stop', {job: j.id}, `Stop ${cut(j.name, 60)}`, {at: j.at, now: true}); draw('h2'); },
   askJob(j, text, id) { app.ui.job = null; delete app.ui.text[id]; ask('job-ask', {job: j.id, text}, `Your question: ${cut(text, 60)}`, {at: j.at, quiet: true}); draw('h2'); },
@@ -451,7 +490,8 @@ const act = app.act = {
 addEventListener('hashchange', () => {
   const came = pulsarSignIn();  // the code was scanned while the page was open
   if (came && !app.demo && window.top === window.self) { if (app.client) { save(); flush(); } return scanned(came); }
-  app.ui.write = app.ui.pick = app.ui.closing = app.ui.date = null; if (location.hash.includes('/')) scrollTo(0, 0); draw(location.hash.includes('/') ? 'h2' : '');
+  app.ui.write = app.ui.pick = app.ui.closing = app.ui.date = null; app.ui.folds = [];  // a list is closed when the person comes back, so it makes no rows
+  if (location.hash.includes('/')) scrollTo(0, 0); draw(location.hash.includes('/') ? 'h2' : '');
 });
 addEventListener('resize', () => draw());
 addEventListener('online', () => { if (app.client) poll(); });
@@ -468,4 +508,5 @@ addEventListener('pageshow', idle);
 
 const came = pulsarSignIn();
 if (window.top !== window.self) { app.phase = 'framed'; draw(); } else if (app.demo) import('./demo.js').then(d => d.connect(params.get('demo'))).then(client => begin({client}));
+else if (window.pulsarLocal) { app.wanted = window.pulsarLocal.wanted; begin({client: window.pulsarLocal}); }
 else if (came) scanned(came); else { refuse(); counts().then(n => { app.counts = n; draw(); }); }

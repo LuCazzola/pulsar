@@ -2,12 +2,52 @@
 
 What changed in each release, newest first. `/pulsar:init` reads this file when it updates a repository where pulsar is already installed.
 
-## 0.4.2
+## 0.5.0
 
-- The code that signs a phone in fits the window of the terminal: larger where there is room, with the words beside it where the window is low. When you change the window or its letters, it is drawn again at once. Before, it could say that a window was too small which was not.
-- `pulsar page` shows no code while the page is of an older version that cannot open it, and says so. Before, the page refused the right characters.
+**New: the Pulsar client**
+
+- `pulsar open` and the icon in the app menu open a small window of its own for the setup of this computer. It links a repository, takes one off, signs a phone in, and shows accounts, places for jobs, health and updates. It hides beside the clock and opens no port. The same install and the same update bring it. It needs WebKitGTK 4.1 (`libwebkit2gtk-4.1-0`).
+- Without WebKitGTK, or with `pulsar open --browser`, the local app opens in your browser. It also shows what needs you and a board of the work, and it runs your squads.
+
+**New: you direct the squads**
+
+- `pulsar tell` tells a squad one thing about a task, and it hears it before its next step. `pulsar order` says which of two tasks goes first. `pulsar told` lists both and takes them back. The page has them too.
+- `pulsar handover` gives a stuck task to another squad, with its branch and its review rounds.
+- `pulsar restless` has `--task` for one task alone, `--team` for single agents together, and `--stay` for a squad that stays until its time is over.
+- `pulsar board` shows who works on what, which open changes touch the same files, who struggles and what repeats.
+- A merged change can be taken back from the page with two taps. Its task opens again.
+
+**New: the supervisor**
+
+- `pulsar supervisor on --hours <4, 8, 12 or 24>` starts one session that watches a repository while you are away. It is off until you start it. It can advise you under a question, tell a squad something, order two tasks, send a team, start a stopped squad again and file the cause of a trouble. It writes no code, merges nothing and answers no question for you. You can take back what it told and ordered. [docs/supervisor.md](docs/supervisor.md) says what is built, and what is still a plan.
+
+**New: smaller things**
+
+- `pulsar set messages on` sends one message to your phone for what waits, with quiet hours.
+- `pulsar status --all` shows what needs you in all repositories. `pulsar account` shows what the sessions cost, and until when a usage limit holds.
+- `pulsar page --devices` lists the signed-in devices, and `--lock-out` shuts a lost one out.
+- `pulsar setup remove` takes one repository off this computer. `pulsar doctor --repair` does the repairs that need no decision. `pulsar place limit` changes the limits of a place.
+- `pulsar update` says what is new. `pulsar accept` says in plain words what each changed setting does.
+- The page shows the week of each goal, and about when it is done.
+
+**Changed**
+
+- What you do at this computer is done at once, with no wait for GitHub.
+- A review session decides one pull request, and the next one starts at once. A conflict, or a failure of the CI alone, uses up no review round.
+- A `gh` or `git` that is silent for 30 seconds is ended, and `pulsar status` says so. It also says what a full disk or a clock that went back stopped.
+- With a closed finish line, each part of a chores task proves its own "Done when" line.
+
+**Fixed**
+
+- The code that signs a phone in fits the window of the terminal: larger where there is room, with the words beside it where the window is low. Before, it could say that a window was too small which was not.
+- `pulsar page` shows no code that the page cannot open yet. The page says when a code is from a newer pulsar than itself. Before, it said that the right characters were wrong.
 - A sign-in counts as soon as the token is good, also when you close the terminal at the code.
-- `pulsar update --back` in a terminal returns to 0.4.1.
+- Two squads that start for one goal in the same second both start their planner.
+- A session whose runner was killed gets a record that says so. A restless run keeps its length when the clock of the computer jumps.
+- `run_usd` counts a run from its start, over all its passes.
+- The files that the setup adds get the rights of your shell, and git's index keeps its own.
+
+`pulsar update --back` in a terminal returns to 0.4.1.
 
 ## 0.4.1
 

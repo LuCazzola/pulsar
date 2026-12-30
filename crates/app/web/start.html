@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Local page</title>
+<link rel="icon" href="data:,">
+<main id="app">Open this page again with its icon.</main>
+<script nonce="NONCE">
+"use strict";
+(async () => {
+  const nonce = document.currentScript.nonce;
+  const code = location.hash.slice(1);
+  // The code leaves the address bar and the history before anything else.
+  history.replaceState(null, "", "/");
+  if (code) {
+    const opened = await fetch("/session", {method: "POST", headers: {"X-Code": code}});
+    if (opened.ok) sessionStorage.setItem("session", (await opened.json()).session);
+  }
+  const session = sessionStorage.getItem("session");
+  if (!session) return;
+  // Each thing that goes wrong says what to do next. The app stops by itself, and its tab stays open.
+  const fault = (text) => Object.assign(new Error(text), {kind: "app"});
+  const call = async (address, how = {}) => {
+    const got = await fetch(address, {...how, headers: {...how.headers, "X-Session": session}})
+      .catch(() => { throw fault("The app does not answer. Open it again with its icon."); });
+    if (!got.ok) throw fault("The app does not know this tab. Open it again with its icon.");
+    return got;
+  };
+  const get = async (address, headers) => (await call(address, {headers})).text();
+  window.call = call;
+  // An act of the screen Places changes something. It goes in a header.
+  const send = async (act) => {
+    const got = await fetch("/act", {method: "POST", headers: {"X-Session": session, "X-Act": encodeURIComponent(JSON.stringify(act))}});
+    if (!got.ok) return {ok: false, lines: ["The app did not take this. Open it again with its icon."]};
+    return got.json();
+  };
+  try {
+    const [style, script] = await Promise.all([get("/app.css"), get("/app.js")]);
+    for (const [tag, text] of [["style", style], ["script", script]]) {
+      const made = document.createElement(tag);
+      made.nonce = nonce;
+      made.textContent = text;
+      window.get = get;
+      window.post = async (address, headers) => (await call(address, {method: "POST", headers})).text();
+      window.send = send;
+      document.head.append(made);
+    }
+  } catch {
+    sessionStorage.removeItem("session");
+  }
+})();
+</script>

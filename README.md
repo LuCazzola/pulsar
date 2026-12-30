@@ -34,7 +34,19 @@ Pulsar is one program in one file. It needs Linux with systemd, Claude Code on a
 says how to connect another agent or system.
 
 You need a GitHub account and a Claude plan: no server, no hosting. A private repo on GitHub's free
-plan works too. Your part:
+plan works too.
+
+**With the app**, after that command:
+
+1. Open **Pulsar** from your app menu.
+2. Press "Repositories", then "Link a repository".
+3. Press "Link it" beside your project. A project that is only on GitHub is under "From GitHub": pulsar
+   clones it into your home folder first.
+
+The app asks what the terminal asks. A command that needs a password or a login is shown, and you run it
+in a terminal ([the local app](docs/app.md#repositories)).
+
+**With the terminal**, run `pulsar setup` in your project. Your part:
 
 1. Say yes to the plan. It shows each change before it is made. When a tool or a login is missing,
    the program shows the command, and runs it after your yes.
@@ -90,6 +102,10 @@ the agents' app: `pulsar app` says how.
 In a hurry? `/pulsar:restless dev-squad 8 "prefer the login milestone"` runs the team `dev-squad`
 for 8 hours without pause. One more squad beside it, with tasks and priorities of its own:
 `pulsar restless dev-squad --another --hours 8`.
+One squad for one task alone, which ends with it: `pulsar restless dev-squad --another --hours 4 --task 42`.
+One squad for one goal alone, which takes no other work: `pulsar restless dev-squad --hours 4 --only-goal "Local app"`.
+A squad that stays for the night, and goes on when you answer: `pulsar restless dev-squad --hours 8 --stay`.
+A task that needs another mix of roles gets a team of single agents, which is gone afterwards: `pulsar restless --team scientist,builder --hours 4 --task 42`.
 
 ## Why the page is safe
 
@@ -126,21 +142,31 @@ In a terminal, in the repo's folder. `pulsar --help` lists the rest.
 
 | Command | Does |
 |---|---|
+| `pulsar open` | Opens pulsar's window for this computer. Where it cannot, or with `--browser`, the [local app](docs/app.md) opens in your browser |
 | `pulsar status`, `pulsar list` | The settings in use; every constellation with its next start |
+| `pulsar status --all` | What needs you now, in all repositories of this computer: questions, stops and settings that wait |
+| `pulsar board` | This repository at a look: who works on what, what waits for what, and which open changes touch the same files, with an order. Then who struggles, what repeats, and whether more hands help. For you, also the red checks on GitHub. `--json` too |
+| `pulsar handover <task> --to <squad>` | Gives a stuck task to another squad, with its branch, its pull request and its review rounds. `--why` says why on the task |
 | `pulsar milestone way <number>` | Changes the branch of a goal, where it goes next, and when you are asked to merge |
+| `pulsar set messages on`, `set messages.quiet 22:00-07:00` | Sends one message to your phone when something waits for you, and none in these hours. "Phone messages" on the page does the same |
 | `pulsar set <name>.<key> <value>` | Changes a setting on this computer only, such as `builder.model opus` or `dev-squad.enabled off` |
 | `pulsar constellation add <name> <agent>…` | Makes a constellation on this computer only. `agents`, `remove` and `back` too. The page does the same |
 | `pulsar team save <file>`, `take <file>` | Puts your own agents, teams and methods in one file for a colleague; takes theirs, after you read it |
+| `pulsar account` | The account of the sessions; what they cost today and in 7 days, and until when a usage limit holds |
 | `pulsar run <id>`, `pulsar logs <id>` | Starts a constellation now; shows its last sessions |
+| `pulsar order <task> <first>`, `--undo` | Says which of two tasks goes first. The other one waits, with its open change |
+| `pulsar tell <squad> <task> <text>` | Tells a squad that works one thing about a task. It hears it before its next step |
+| `pulsar told`, `told --back <id>` | What you told the squads and still holds; takes one back |
 | `pulsar pause`, `pulsar resume` | Stops and restarts every agent of the repo |
+| `pulsar supervisor on --hours <4, 8, 12 or 24>`, `pulsar supervisor off` | Starts one session that watches the repository, keeps notes and reports to you. It can file the cause of a repeating trouble as a task. It can send a team to a stuck task and start a stopped squad again, within your limits. `pulsar status` and the page show its report and its teams |
 | `pulsar review <pr>` | Reviews one pull request now, also in your own pause. It then merges nothing |
 | `pulsar approve <pr>` | Your own approval, with no review |
 | `pulsar accept` | Shows settings that somebody else changed in the repo, and lets this computer use them |
 | `pulsar page` | Connects this computer with the [control page](docs/control-page.md) |
 | `pulsar place add <nickname>` | Lets agents run [long jobs](docs/jobs.md) here, on another computer or on a Slurm cluster |
 | `pulsar job list`, `pulsar job stop <id>` | The jobs of this computer; ends one |
-| `pulsar doctor` | Checks the install, and says how to repair it |
-| `pulsar update` | Brings this computer to the newest pulsar |
+| `pulsar doctor` | Checks the install, and says how to repair it. `--repair` does what needs no decision: missing labels and milestone, the page's state and timer |
+| `pulsar update` | Brings this computer to the newest pulsar, and says what is new in it |
 
 ## The files you own
 
@@ -215,6 +241,9 @@ Did you find a hole? [SECURITY.md](SECURITY.md) says how to report it in private
 Run `pulsar update` in a terminal on each computer. That is all: your squads go on, and no repository needs a change for a new version. It takes the newest
 plugin, then the program of its release, which must have the owner's seal. A run that works meanwhile is not stopped. The page names the computers that are behind.
 
+After an install it says what is new since the version that was there: the first sentence of each entry of the
+changelog, newest first. After 20 lines it says how many more there are, and names the file with the whole text.
+
 - Where the workflow `pulsar-owner.yml` of a linked repository is an older one that nobody changed, it opens one pull request there. A changed one stays, and
   is named.
 - A setting that `config.toml` leaves out opens nothing more than the template does.
@@ -231,18 +260,27 @@ From a version before 0.3.19, update to 0.3.22 first. Only that version moves yo
 
 ## How to uninstall
 
-Do this on each computer. Nothing goes by itself: the timers and the app's key stay until you remove them.
+**One repository**, on each computer where it is linked:
+
+```sh
+pulsar setup remove          # in its checkout, or with its name: pulsar setup remove demo
+```
+
+It shows what goes and what stays, and asks for your yes. Its timers, its place on the control page and the settings that
+you accepted go. The project keeps each branch, file and app on GitHub. Only this computer's entry in the control page's own
+repository goes. `pulsar setup` links it again. A run, a talk or a job that goes on stops the command, which says how to end it.
+
+**All of pulsar.** Do this on each computer. Nothing goes by itself: the timers and the app's key stay until you remove them.
 
 1. `pulsar page --off`, then delete the page's token on [GitHub](https://github.com/settings/personal-access-tokens).
 2. The timers: `cd ~/.config/systemd/user && systemctl --user disable --now pulsar-*.timer`, then delete the files `pulsar-*` there.
 3. The agents' GitHub App: on GitHub, "Settings", "Developer settings", "GitHub Apps". Delete it there. Its key then opens nothing.
 4. `~/.config/pulsar` holds the key and this computer's settings. `~/.local/share/pulsar` holds the program, the run records,
    the accepted settings, its own clones and the old texts of your milestones. Delete both, and `~/.local/bin/pulsar`.
+   The app menu's icon is `~/.local/share/applications/pulsar.desktop` and `~/.local/share/icons/hicolor/scalable/apps/pulsar.svg`.
 5. The plugin: `claude plugin uninstall pulsar@lucazzola`.
 6. In the repository: `.skills/pulsar/`, `.github/workflows/pulsar-owner.yml`, and pulsar's lines in `CLAUDE.md`, also in
    `.claude/settings.json` when an older version wrote them. Take the status `pulsar/review` out of the branch protection, else no pull request merges.
-
-For one repository of several, delete only the files and timers with its name, and take it out of the app.
 
 ## Status
 

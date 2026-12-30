@@ -15,7 +15,7 @@ use repository::templates::SECTION;
 use super::{Gate, Person, Setup, Stop};
 use crate::answers::Answers;
 use crate::files as own_files;
-use crate::project::BRANCH;
+use crate::project::{BRANCH, SELF};
 
 /// Every file of the repository that the setup writes.
 fn managed() -> impl Iterator<Item = &'static str> {
@@ -63,11 +63,8 @@ pub fn branch(setup: &mut Setup) -> Gate {
 }
 
 /// Write in the person's checkout, with the rights that their own programs give a file there.
-fn as_the_person<T>(setup: &mut Setup, write: impl FnOnce(&mut Setup) -> T) -> T {
-    let before = rustix::process::umask(setup.umask);
-    let done = write(setup);
-    rustix::process::umask(before);
-    done
+pub(super) fn as_the_person<T>(setup: &mut Setup, write: impl FnOnce(&mut Setup) -> T) -> T {
+    setup.umask.lend(|| write(setup))
 }
 
 pub fn go_to_branch(setup: &mut Setup, _: &dyn Person) -> Result<(), Stop> {
@@ -120,7 +117,8 @@ fn changes(setup: &Setup) -> Result<Vec<own_files::Change>> {
 
 /// The guard's own test: it must refuse an agent's edit of the rules, exit 2.
 fn guard_works(setup: &Setup) -> Result<bool> {
-    let program = setup.computer.program()?;
+    let myself = &setup.project.myself;
+    let program = if myself == std::path::Path::new(SELF) { setup.computer.program()? } else { myself.clone() };
     let event = r#"{"tool_name": "Edit", "tool_input": {"file_path": ".skills/pulsar/RULES.md"}}"#;
     let root = setup.project.root();
     let mut guard = command(&program.display().to_string(), &["role-guard"], Some(root));
@@ -188,7 +186,10 @@ pub fn commit(setup: &mut Setup) -> Result<(), Stop> {
     if base::files::text(&setup.project.root().join(shared))?.unwrap_or_default() != own_files::shared(&before) {
         return Err(Stop::yours(format!("{shared} has a change that is not pulsar's. Commit that change on your own branch first")));
     }
-    must(setup.git(&[&["add", "-A", "--"][..], &paths].concat()), "git add")?;
-    let done = setup.git(&[&["commit", "-q", "-m", "Set up pulsar", "--"][..], &paths].concat());
+    // Git's objects of this commit are files of the person's checkout too.
+    let done = as_the_person(setup, |setup| {
+        must(setup.git(&[&["add", "-A", "--"][..], &paths].concat()), "git add")?;
+        Ok::<_, Fault>(setup.git(&[&["commit", "-q", "-m", "Set up pulsar", "--"][..], &paths].concat()))
+    })?;
     if done.ok { Ok(()) } else { Err(Stop::missing(format!("git could not commit: {}", last_line(&done.err)))) }
 }

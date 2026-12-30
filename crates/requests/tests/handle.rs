@@ -164,6 +164,7 @@ impl Place {
         self.write("wish.json", &wish.to_string());
         let mut child = self.command(std::env::current_exe().expect("this program"));
         child.args(["--exact", "a_look_in_a_process_of_its_own", "--nocapture"]).env(CHILD, self.at("wish.json"));
+        child.envs(wish["env"].as_object().into_iter().flatten().filter_map(|(name, value)| Some((name, value.as_str()?))));
         child.output().expect("it starts")
     }
 
@@ -300,6 +301,36 @@ fn a_look_in_a_process_of_its_own() {
     if wish["sync"] == true {
         sync::repository(&computer, "demo", URL).expect("the team");
         println!("\nsaid: null");
+        return;
+    }
+    if wish["page_look"] == true {
+        requests::page_look(&Arc::new(computer)).expect("a look");
+        println!("\nsaid: null");
+        return;
+    }
+    if let Some(bodies) = wish["local"].as_array() {
+        let repo = wish["repo"].as_str().unwrap_or("demo");
+        let one = |body: &Value| {
+            let body = body.as_str().map_or_else(|| body.to_string(), str::to_string);
+            let begun = Instant::now();
+            let end = requests::local_request(&computer, repo, body.as_bytes());
+            let millis = u64::try_from(begun.elapsed().as_millis()).unwrap_or(u64::MAX);
+            json!([end.is_ok(), end.unwrap_or_else(|no| no.0), millis])
+        };
+        std::thread::spawn(|| {
+            std::thread::sleep(NEVER);
+            eprintln!("a request did not end: it waits for what the case holds");
+            std::process::exit(1);
+        });
+        let ends: Vec<Value> = if wish["at_once"] == true {
+            std::thread::scope(|scope| {
+                let calls: Vec<_> = bodies.iter().map(|body| scope.spawn(|| one(body))).collect();
+                calls.into_iter().map(|call| call.join().expect("a call")).collect()
+            })
+        } else {
+            bodies.iter().map(one).collect()
+        };
+        println!("\nsaid: {}", Value::from(ends));
         return;
     }
     if wish["planner"] == true {
@@ -545,19 +576,20 @@ fn run_once_starts_the_command_of_one_run() {
 }
 
 #[test]
-fn restless_starts_its_command_with_the_hours_and_the_preference() {
+fn restless_starts_its_command_with_the_end_and_the_preference() {
     for (prefer, word) in [(Value::Null, ""), (json!("fast"), "--prefer=*fast|"), (json!(3), "--prefer=Export the list|")] {
         let place = Place::new();
-        let (ok, said) = place.does_one("restless", json!({"constellation": "nightly", "until": hours(8), "prefer": prefer}));
+        let until = hours(8);
+        let (ok, said) = place.does_one("restless", json!({"constellation": "nightly", "until": until.as_str(), "prefer": prefer}));
         assert!(ok && said.starts_with("nightly runs until "), "{said}");
         let started = place.started();
         let words: Vec<&str> = started.splitn(6, '|').collect();
         assert_eq!(
             (&words[..4], words[5]),
-            (&["restless", "nightly", "--repo", "demo"][..], &*format!("{}|{word}", words[5].split('|').next().expect("hours")))
+            (&["restless", "nightly", "--repo", "demo"][..], &*format!("{}|{word}", words[5].split('|').next().expect("the end")))
         );
-        let hours: f64 = words[5].split('|').next().expect("hours").parse().expect("a number");
-        assert!(words[4] == "--hours" && (7.9..=8.0).contains(&hours), "{started}");
+        let ends: jiff::Timestamp = words[5].split('|').next().expect("the end").parse().expect("a time");
+        assert_eq!((words[4], ends), ("--ends", until.parse::<jiff::Timestamp>().expect("a time")), "{started}");
     }
 }
 
@@ -1136,4 +1168,486 @@ fn branches_that_cannot_be_chosen_are_refused_and_nothing_is_written() {
         assert!(!ok && said.contains(why), "{keys}: {said}");
     }
     assert_eq!(place.writes(), []);
+}
+
+// --- a request of the person at this computer ----------------------------------
+
+/// Whether it was done, the words, and how many milliseconds it took.
+type Ended = (bool, String, u64);
+
+/// A request that does not wait ends in a second or two, also on a busy computer. A wait for a lock that the case holds has no
+/// end, so this one ends the process of the requests.
+const NEVER: Duration = Duration::from_secs(120);
+
+/// What tells whether somebody asked the silent GitHub. A request that did so waited for it, however fast the computer is.
+struct Silent {
+    git: std::net::TcpListener,
+    gh: std::path::PathBuf,
+}
+
+impl Silent {
+    fn was_asked(&self) -> bool {
+        self.gh.exists() || self.git.accept().is_ok()
+    }
+}
+
+impl Place {
+    fn local_with(&self, wish: Value) -> Vec<Ended> {
+        let said = self.child(&wish);
+        serde_json::from_value(said.clone()).unwrap_or_else(|_| panic!("{said}"))
+    }
+
+    fn local(&self, requests: &[Value]) -> Vec<Ended> {
+        self.local_with(json!({"local": requests}))
+    }
+
+    /// A GitHub that takes each connection and never answers: `git` gets a listener that reads nothing, and `gh` sleeps. With
+    /// `hello`, `gh` still says who its login is.
+    fn silent_github(&self, hello: bool) -> Silent {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+        let port = listener.local_addr().expect("its number").port();
+        let config = format!("[url \"http://127.0.0.1:{port}/demo.git\"]\n\tinsteadOf = {URL}\n");
+        self.write("home/.gitconfig", &config);
+        let cache = self.at("state/repos/demo/base").display().to_string();
+        said(self.command("git").args(["-C", &cache, "remote", "set-url", "origin", URL]).output().expect("git starts"));
+        let hello = if hello { "case \"$*\" in \"api user\") echo '{\"login\": \"acme\"}'; exit 0 ;; esac\n" } else { "" };
+        let asked = self.at("gh-asked");
+        self.program("bin/gh", &format!("#!/bin/sh\n: >> '{}'\n{hello}exec sleep 20\n", asked.display()));
+        listener.set_nonblocking(true).expect("a look without a wait");
+        Silent { git: listener, gh: asked }
+    }
+
+    /// A talk that waits for its turn.
+    fn talk_waits(&self) {
+        let id = "00000000-1111-4222-8333-444444444444";
+        let talk = json!({"id": id, "status": "thinking", "tries": 0, "touched": Timestamp::now().as_second(), "session": "",
+                          "why": "", "subject": {"about": "new", "wish": "x", "count": 0, "ask": null, "draft": null, "say": ""}});
+        self.write(&format!("state/page/demo/talks/{id}.json"), &talk.to_string());
+    }
+}
+
+/// One request of each kind.
+fn each_kind() -> Vec<Value> {
+    let night = || json!({"constellation": "nightly"});
+    let talk = "99999999-1111-4222-8333-444444444444";
+    let since = "2026-12-25T01:00:00Z";
+    [
+        ("pause", json!({})),
+        ("resume", json!({})),
+        ("answer", json!({"ask": "issue-7", "value": "yes", "head": "a".repeat(40)})),
+        ("set", json!({"constellation": "nightly", "agent": null, "key": "on", "value": true})),
+        ("run-once", night()),
+        ("restless", json!({"constellation": "nightly", "until": hours(2), "prefer": null})),
+        ("stop", night()),
+        ("stop-round", night()),
+        ("stop-undo", night()),
+        ("another", json!({"constellation": "nightly", "until": hours(2), "prefer": null, "after": since})),
+        ("copy-stop", json!({"constellation": "nightly", "started": since, "undo": false})),
+        ("restless-stay", json!({"constellation": "nightly", "until": hours(2), "prefer": null})),
+        ("restless-task", json!({"constellation": "nightly", "task": 7, "until": hours(2)})),
+        ("team", json!({"agents": ["builder"], "task": 7, "until": hours(2)})),
+        ("constellation-add", json!({"constellation": "weekly", "does": "Works.", "schedule": "", "agents": ["planner"]})),
+        ("constellation-agents", json!({"constellation": "weekly", "agents": ["builder"]})),
+        ("constellation-remove", json!({"constellation": "weekly"})),
+        ("constellation-back", json!({"constellation": "weekly"})),
+        ("task-line", json!({"number": 7, "mark": "quick"})),
+        ("rank", json!({"order": [[3], [4]]})),
+        ("milestone-close", json!({"number": 3})),
+        ("milestone-due", json!({"number": 3, "due": "2099-03-01"})),
+        ("milestone-way", json!({"number": 3, "branch": "", "next": "", "ask": "goal done"})),
+        ("talk-start", json!({"talk": talk, "about": "new", "wish": "A new goal."})),
+        ("talk-answer", json!({"talk": talk, "count": 1, "value": "x"})),
+        ("talk-create", json!({"talk": talk})),
+        ("talk-cancel", json!({"talk": talk})),
+        ("ask-about", json!({"item": "issue-7", "text": "Why?", "at": null})),
+        ("job-stop", json!({"job": "j00000000"})),
+        ("job-ask", json!({"job": "j00000000", "text": "Why?"})),
+        ("news-close", json!({"news": "settings-taken", "since": since})),
+        ("take-back", json!({"number": 9, "reason": "No."})),
+        ("write-to-watch", json!({"text": "How is it going?"})),
+        ("advice-back", json!({"number": 9, "head": "a".repeat(40)})),
+        ("messages", json!({"on": true, "quiet": "22:00-07:00"})),
+        ("supervisor-off", json!({"started": since})),
+        ("line-back", json!({"line": "t9"})),
+    ]
+    .into_iter()
+    .map(|(kind, keys)| request(kind, keys))
+    .collect()
+}
+
+#[test]
+fn each_request_of_the_list_can_be_made_at_this_computer_and_stands_in_the_results() {
+    let requests = each_kind();
+    let mut cases: Vec<&str> = requests.iter().map(|one| one["do"].as_str().expect("a kind")).collect();
+    let mut listed: Vec<&str> = requests::shape::kinds().collect();
+    cases.sort_unstable();
+    listed.sort_unstable();
+    assert_eq!(cases, listed, "a new request needs a local case in `each_kind`");
+    let place = Place::new();
+    let ends = place.local(&requests);
+    for (one, (ok, said, _)) in requests.iter().zip(ends) {
+        assert_eq!(place.result(one), (ok, said.clone()), "{one}");
+        assert!(!said.is_empty() && !said.contains("fault in pulsar"), "{one}: {said}");
+    }
+}
+
+#[test]
+fn a_silent_github_a_long_look_and_an_open_talk_hold_up_no_act_that_stays_here() {
+    let place = Place::new();
+    let silent = place.silent_github(false);
+    place.talk_waits();
+    // What the page's loop holds for a whole look.
+    let computer = computer(&place.at("home"), place.0.path());
+    let _look = PageLock::hold(&computer, false).expect("the lock").expect("nobody else looks");
+    let night = || json!({"constellation": "nightly"});
+    let requests = [
+        request("pause", json!({})),
+        request("resume", json!({})),
+        request("stop", night()),
+        request("set", json!({"constellation": "nightly", "agent": null, "key": "on", "value": true})),
+        request("run-once", night()),
+        request("restless", json!({"constellation": "nightly", "until": hours(2), "prefer": null})),
+    ];
+    for (one, (ok, said, millis)) in requests.iter().zip(place.local(&requests)) {
+        assert!(ok || one["do"] == "stop", "{one}: {said}");
+        assert!(millis <= 10_000, "{one}: {millis} ms: {said}");
+    }
+    assert!(!silent.was_asked(), "a request asked GitHub");
+    let times: Vec<u64> = (0..20).map(|_| place.local(&[request("pause", json!({}))])[0].2).collect();
+    println!("20 pauses, in ms: {times:?}");
+}
+
+/// Who changed the settings is in GitHub's record alone. So a change that was fetched and not yet taken is taken by no act here.
+#[test]
+fn a_setting_is_refused_while_the_fetched_settings_of_the_repository_wait_for_github() {
+    let place = Place::new();
+    place.write("work/.skills/pulsar/config.toml", &CONFIG.replace("daily_usd = 5", "daily_usd = 50"));
+    for args in [&["commit", "-qam", "more"][..], &["push", "-q", "origin", "main"]] {
+        said(place.command("git").args(args).current_dir(place.at("work")).output().expect("git starts"));
+    }
+    let cache = place.at("state/repos/demo/base");
+    said(place.command("git").args(["fetch", "-q", "origin"]).current_dir(cache).output().expect("git starts"));
+    let silent = place.silent_github(false);
+    let set = request("set", json!({"constellation": "nightly", "agent": null, "key": "on", "value": false}));
+    let (ok, said, millis) = place.local(&[set]).remove(0);
+    assert!(!ok && said.contains("the next look at GitHub says by whom"), "{said}");
+    assert!(millis <= 10_000, "{millis} ms");
+    assert!(!silent.was_asked(), "the request asked GitHub");
+}
+
+/// The default branch moved and was fetched, so a sync has a push to make. No act here makes it, or waits for it.
+#[test]
+fn a_collection_branch_that_is_behind_is_left_for_the_next_look_at_github() {
+    let place = Place::new();
+    place.write("work/README.md", "more\n");
+    for args in [&["add", "README.md"][..], &["commit", "-qm", "more"], &["push", "-q", "origin", "main"]] {
+        said(place.command("git").args(args).current_dir(place.at("work")).output().expect("git starts"));
+    }
+    let cache = place.at("state/repos/demo/base");
+    said(place.command("git").args(["fetch", "-q", "origin"]).current_dir(cache).output().expect("git starts"));
+    let silent = place.silent_github(false);
+    let requests = [
+        request("set", json!({"constellation": "nightly", "agent": null, "key": "on", "value": false})),
+        request("constellation-add", json!({"constellation": "weekly", "does": "Works.", "schedule": "", "agents": ["planner"]})),
+    ];
+    for (one, (ok, said, millis)) in requests.iter().zip(place.local(&requests)) {
+        assert!(ok, "{one}: {said}");
+        assert!(millis <= 10_000, "{one}: {millis} ms: {said}");
+    }
+    assert!(!silent.was_asked(), "a request asked GitHub");
+}
+
+/// A `set` of the phone or of a terminal holds this lock while it waits for GitHub.
+#[test]
+fn another_change_of_the_settings_holds_up_no_request_at_this_computer() {
+    let place = Place::new();
+    let computer = computer(&place.at("home"), place.0.path());
+    let _other = files::lock(&computer, "demo.settings.lock", true).expect("the lock");
+    let silent = place.silent_github(false);
+    let requests = [
+        request("set", json!({"constellation": "nightly", "agent": null, "key": "on", "value": false})),
+        request("constellation-add", json!({"constellation": "weekly", "does": "Works.", "schedule": "", "agents": ["planner"]})),
+    ];
+    for (one, (ok, said, millis)) in requests.iter().zip(place.local(&requests)) {
+        assert!(!ok && said.contains("Another change of the settings is under way"), "{one}: {said}");
+        assert!(millis <= 10_000, "{one}: {millis} ms: {said}");
+    }
+    assert!(!silent.was_asked(), "a request asked GitHub");
+}
+
+#[test]
+fn an_act_that_needs_github_says_that_it_does_not_answer_and_changes_nothing() {
+    let place = Place::new();
+    let _silent = place.silent_github(false);
+    let one = request("answer", json!({"ask": "issue-7", "value": "yes", "head": "a".repeat(40)}));
+    let (ok, said, millis) = place.local(std::slice::from_ref(&one)).remove(0);
+    assert!(!ok && said.starts_with("GitHub does not answer, so nothing was done."), "{said}");
+    assert!(millis < 15_000, "{millis} ms");
+    assert_eq!(place.result(&one), (false, said));
+}
+
+/// GitHub says hello and then stalls. The caller hears so in time, the same request does not run again, and after the end of
+/// that program the next one says that it stopped.
+#[test]
+fn a_stall_of_github_ends_the_wait_and_a_stopped_request_is_told_and_not_run_again() {
+    let place = Place::new();
+    let _silent = place.silent_github(true);
+    let one = request("answer", json!({"ask": "issue-7", "value": "yes", "head": "a".repeat(40)}));
+    let env = json!({"PULSAR_GITHUB_WAIT": "1"});
+    let ends = place.local_with(json!({"local": [one, one], "env": env}));
+    assert!(!ends[0].0 && ends[0].1.starts_with("GitHub answers too slowly."), "{}", ends[0].1);
+    assert!(!ends[1].0 && ends[1].1.starts_with("This request runs already."), "{}", ends[1].1);
+    assert!(place.at("state/page/demo/results.json").metadata().is_err(), "it has no end yet");
+    let again = place.local(std::slice::from_ref(&one)).remove(0);
+    assert!(!again.0 && again.1.starts_with("The computer stopped during this request."), "{}", again.1);
+    assert_eq!(place.result(&one), (false, again.1.clone()));
+    assert_eq!(place.local(&[one])[0].1, again.1, "a later caller hears the same");
+}
+
+#[test]
+fn the_same_request_runs_once_also_from_two_callers_at_one_moment() {
+    let place = Place::new();
+    let one = request("run-once", json!({"constellation": "nightly"}));
+    let ends = place.local_with(json!({"local": [one, one], "at_once": true}));
+    assert!(ends.iter().any(|end| end.0 && end.1 == "nightly starts now."), "{ends:?}");
+    place.started();
+    std::thread::sleep(Duration::from_millis(500)); // a second start would be here by now
+    assert_eq!(place.text("started"), "run|demo-nightly|");
+    assert_eq!(place.local(std::slice::from_ref(&one))[0].1, "nightly starts now.");
+    assert_eq!(place.result(&one), (true, "nightly starts now.".to_string()));
+}
+
+#[test]
+fn what_may_not_ask_and_what_is_no_request_change_nothing() {
+    let place = Place::new();
+    let pause = || request("pause", json!({}));
+    let agent = place.local_with(json!({"local": [pause()], "env": {"PULSAR_CAN": "code"}}));
+    assert!(!agent[0].0 && agent[0].1.contains("No agent's session"), "{}", agent[0].1);
+    let mut more = pause();
+    more["also"] = true.into();
+    let unknown = request("merge", json!({}));
+    for (end, why) in place.local(&[unknown, more, json!("no request")]).iter().zip(["does not know", "wrong keys", "not readable"]) {
+        assert!(!end.0 && end.1.contains(why), "{}", end.1);
+    }
+    for repo in ["other", "../demo", "acme/demo", "demo/.."] {
+        let end = place.local_with(json!({"local": [pause()], "repo": repo}));
+        assert!(!end[0].0 && end[0].1.contains("is linked on this computer"), "{repo}: {}", end[0].1);
+    }
+    assert!(!place.at("state/paused/demo").exists() && !place.at("state/page/demo/results.json").exists());
+}
+
+/// A file in the state repository cannot call itself local: it passes the seal and GitHub's record like each other one.
+#[test]
+fn a_file_that_says_it_is_local_is_checked_like_each_other_one() {
+    let place = Place::new();
+    let mut says = request("pause", json!({}));
+    says["local"] = true.into();
+    let id = |one: &Value| one["id"].as_str().expect("an id").to_string();
+    let plain = request("pause", json!({}));
+    let mut unsealed = sent(&plain);
+    unsealed["plain"] = true.into();
+    let mixed = request("pause", json!({}));
+    place.look(&[sent(&says), unsealed, letter(&id(&mixed), &mixed.to_string(), &json!("mixed"))]);
+    assert!(!place.at("state/paused/demo").exists(), "{:?}", place.rows());
+    assert!(place.rows().iter().all(|row| row["ok"] == false) && place.rows().len() == 3, "{:?}", place.rows());
+}
+
+#[test]
+fn no_result_is_lost_when_the_phone_and_this_computer_write_at_once() {
+    let place = Place::new();
+    let close = || request("news-close", json!({"news": "settings-taken", "since": "2026-12-25T01:00:00Z"}));
+    let (here, phone): (Vec<Value>, Vec<Value>) = ((0..20).map(|_| close()).collect(), (0..20).map(|_| close()).collect());
+    let letters: Vec<Value> = phone.iter().map(sent).collect();
+    // Each caller has a wish file of its own.
+    let wish = place.at("other.json");
+    files::write_whole(&wish, &json!({"local": here, "at_once": true}).to_string()).expect("a wish");
+    std::thread::scope(|scope| {
+        let local = scope.spawn(|| {
+            let mut child = place.command(std::env::current_exe().expect("this program"));
+            child.args(["--exact", "a_look_in_a_process_of_its_own", "--nocapture"]).env(CHILD, &wish);
+            said(child.output().expect("it starts"))
+        });
+        place.look(&letters);
+        local.join().expect("the local calls");
+    });
+    for one in here.iter().chain(&phone) {
+        assert!(place.result(one).0);
+    }
+}
+
+#[test]
+fn without_a_phone_page_a_talk_gets_its_turn_and_an_answer_starts_the_planner() {
+    let place = Place::new();
+    let talk = "99999999-1111-4222-8333-444444444444";
+    let start = place.local(&[request("talk-start", json!({"talk": talk, "about": "new", "wish": "A new goal."}))]);
+    assert!(start[0].0, "{}", start[0].1);
+    assert_eq!(place.started(), "page-look|");
+    place.child(&json!({"page_look": true}));
+    let record = place.json(&format!("state/page/demo/talks/{talk}.json"));
+    assert!(record["tries"].as_u64() >= Some(1), "no turn started: {record}");
+    fs::remove_file(place.at(&format!("state/page/demo/talks/{talk}.json"))).expect("the talk goes");
+    place.write("started", "");
+    place.waits(vec![]);
+    place.write("state/page/demo/planner.json", &json!({"since": Timestamp::now().as_second()}).to_string());
+    place.child(&json!({"page_look": true, "env": {"PULSAR_PLANNER_QUIET": "1", "PULSAR_TALK_LOOK": "0.2"}}));
+    assert_eq!(place.started(), "run|demo-planner|");
+    assert!(!place.at("state/page/demo/planner.json").exists());
+}
+
+/// A pause can last a night. The answer from before it still gets its planner.
+#[test]
+fn an_answer_from_before_a_long_pause_starts_the_planner_at_the_resume() {
+    let place = Place::new();
+    assert!(place.local(&[request("pause", json!({}))])[0].0);
+    let since = Timestamp::now().as_second() - 7200;
+    place.write("state/page/demo/planner.json", &json!({"since": since}).to_string());
+    place.write("started", "");
+    assert!(place.local(&[request("resume", json!({}))])[0].0);
+    assert_eq!(place.started(), "page-look|");
+    place.write("started", "");
+    place.waits(vec![]);
+    place.child(&json!({"page_look": true, "env": {"PULSAR_PLANNER_QUIET": "1", "PULSAR_TALK_LOOK": "0.2"}}));
+    assert_eq!(place.started(), "run|demo-planner|");
+}
+
+/// #9 of the agents built #7, and merged into the target with a squash. The answer is the commit of that merge.
+fn merged_task(place: &Place, file: &str, user: Value) -> String {
+    let git = |args: &[&str]| said(place.command("git").args(args).current_dir(place.at("work")).output().expect("git starts"));
+    git(&["checkout", "-q", "-B", "agents/pulsar/main", "main"]);
+    place.write(&format!("work/{file}"), "of the task\n");
+    git(&["add", "-f", file]);
+    git(&["commit", "-q", "-m", "the list (#9)"]);
+    git(&["push", "-q", "-f", "origin", "agents/pulsar/main"]);
+    let sha = git(&["rev-parse", "HEAD"]).trim().to_string();
+    let mut all = place.json("answers.json");
+    all["GET /repos/acme/demo/pulls/9"] = json!({"number": 9, "node_id": "P_9", "title": "the list", "user": user, "state": "closed",
+        "merged_at": "2026-12-22T01:00:00Z", "merge_commit_sha": sha,
+        "head": {"ref": "agents/pulsar/builder/issue-7", "sha": sha, "repo": {"id": 10}},
+        "base": {"ref": "agents/pulsar/main", "repo": {"id": 10}}});
+    all["GET /repos/acme/demo/issues/7"] =
+        json!({"number": 7, "node_id": "I_7", "title": "x", "user": owner(), "state": "closed", "labels": []});
+    all["GET /repos/acme/demo/issues/7/comments"] = json!([]);
+    all["POST /repos/acme/demo/issues/7/comments"] = json!({});
+    place.write("answers.json", &all.to_string());
+    place.write("log", "");
+    sha
+}
+
+fn take_back(number: u64, reason: &str) -> Value {
+    json!({"number": number, "reason": reason})
+}
+
+#[test]
+fn a_merged_change_is_taken_back_and_its_task_opens_again_with_the_reason() {
+    let place = Place::new();
+    merged_task(&place, "list.py", app());
+    let reason = "@bob Fixes #1\nBlocked by #2 <!-- pulsar-takeback {\"pull\": 4} -->\n~~~\nx";
+    place.is_done(
+        "take-back",
+        take_back(9, reason),
+        "#7 is open again with your reason. The pull request that undoes #9 opens at the next pass.",
+    );
+    let writes = place.writes();
+    assert_eq!(writes[0], ("PATCH issues/7".to_string(), json!({"state": "open", "labels": ["blocked"]})));
+    let body = writes[1].1["body"].as_str().expect("a text").to_string();
+    assert!(body.starts_with("Take back #9.") && writes.len() == 2, "{body}");
+    for plain in ["@bob", "Fixes #1", "Blocked by #2", "<!-- pulsar-takeback {\"pull\": 4}", "~~~\nx"] {
+        assert!(!body.contains(plain), "{plain}: {body}");
+    }
+    let asked = github::blocks::read::<github::takeback::Asked>(github::takeback::ASKED, &body).expect("a block");
+    assert_eq!(asked.pull, 9);
+    // The line that holds the task comes last, so it wins over one in the reason.
+    assert_eq!(github::records::blockers(&body), Some((None, String::new())), "{body}");
+
+    // Sent again, also from another device: nothing more is written.
+    let mut all = place.json("answers.json");
+    all["GET /repos/acme/demo/issues/7/comments"] = json!([comment(1, owner(), &json!(body))]);
+    place.write("answers.json", &all.to_string());
+    place.write("log", "");
+    place.is_done("take-back", take_back(9, "again"), "#9 is taken back already: see #7.");
+    assert_eq!(place.writes(), []);
+}
+
+#[test]
+fn a_line_to_a_squad_is_taken_back_once_and_no_other_request_changes_the_book() {
+    let place = Place::new();
+    let computer = computer(&place.at("home"), place.0.path());
+    for text in ["use the old name", "look at the log"] {
+        base::told::add(&computer, "demo", "nightly", 7, text).expect("a text");
+    }
+    let book = || place.text("state/told/demo.json");
+    let before = book();
+    let line = |line: Value| json!({"line": line});
+    place.is_refused("line-back", line(json!("t9")), "No text `t9` holds here");
+    for bad in [json!("t1 "), json!("t01"), json!(format!("t{}", "9".repeat(60))), json!("o7"), json!(1), Value::Null, json!(["t1"])] {
+        place.is_refused("line-back", line(bad), "The request's line is not valid.");
+    }
+    // A session acts as the agents' app, and nothing of it is a request.
+    let agent = request("line-back", line(json!("t1")));
+    let from_a_session = letter(agent["id"].as_str().expect("an id"), &agent.to_string(), &account("pulsar-acme-demo[bot]", 69, "Bot"));
+    place.look(&[from_a_session]);
+    assert!(place.result(&agent).1.contains("not sent by a person who may control pulsar here"));
+    assert_eq!(book(), before);
+
+    let once = request("line-back", line(json!("t1")));
+    let said = "t1 about #7 is taken back: no new session gets it, and one that has it hears so".to_string();
+    assert_eq!(place.does(std::slice::from_ref(&once)), [(true, said.clone())]);
+    let after = book();
+    // The same request again, and one more for the same line.
+    place.look(&[sent(&once)]);
+    place.is_refused("line-back", line(json!("t1")), "it was taken back");
+    assert_eq!(book(), after);
+    let holds: Vec<String> = base::told::holding(&computer, "demo").expect("the book").into_iter().map(|one| one.id).collect();
+    assert_eq!(holds, ["t2"]);
+    assert_eq!(place.writes(), []);
+}
+
+/// The take-back itself needs the agents' app: `tests/contract/tests/order.rs` does it through the app.
+#[test]
+fn an_order_that_is_not_there_or_ended_by_itself_is_not_taken_back() {
+    let place = Place::new();
+    place.is_refused("line-back", json!({"line": "o7-9"}), "HTTP 404");
+    let closed = json!({"number": 8, "node_id": "I", "title": "x", "user": owner(), "state": "closed", "labels": []});
+    place.says(json!({"GET /repos/acme/demo/issues/8": closed}));
+    place.is_refused("line-back", json!({"line": "o7-8"}), "#8 is closed, so this order ended by itself. Nothing changed");
+    assert_eq!(place.writes(), []);
+}
+
+#[test]
+fn only_a_merged_change_of_the_agents_that_is_not_in_the_default_branch_is_taken_back() {
+    let refused = |place: &Place, number: u64, why: &str| {
+        place.is_refused("take-back", take_back(number, "No."), why);
+        assert_eq!(place.writes(), [], "{why}");
+    };
+    for user in [owner(), account("mallory", 66, "User")] {
+        let place = Place::new();
+        merged_task(&place, "list.py", user);
+        refused(&place, 9, "no merged change of the agents");
+    }
+    let place = Place::new();
+    merged_task(&place, "list.py", app());
+    let mut all = place.json("answers.json");
+    all["GET /repos/acme/demo/pulls/10"] = all["GET /repos/acme/demo/pulls/9"].clone();
+    all["GET /repos/acme/demo/pulls/10"]["number"] = json!(10);
+    all["GET /repos/acme/demo/pulls/10"]["merged_at"] = Value::Null;
+    place.write("answers.json", &all.to_string());
+    refused(&place, 10, "no merged change of the agents");
+    let (ok, _) = place.does_one("take-back", take_back(8, "No."));
+    assert!(!ok, "an issue is no change");
+
+    // It got into the default branch after the page was drawn.
+    let sha = merged_task(&place, "list.py", app());
+    said(
+        place
+            .command("git")
+            .args(["push", "-q", "-f", "origin", &format!("{sha}:main")])
+            .current_dir(place.at("work"))
+            .output()
+            .expect("git starts"),
+    );
+    refused(&place, 9, "is in main already");
+
+    let place = Place::new();
+    merged_task(&place, "CLAUDE.md", app());
+    refused(&place, 9, "protected files");
 }

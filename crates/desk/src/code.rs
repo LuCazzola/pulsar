@@ -1,6 +1,7 @@
 //! What a session asks about its own work: the lock of a task, a push, a pull request, and the end of a branch.
 use std::collections::BTreeMap;
 
+use base::supervisor::Acted;
 use base::tables::Table;
 use base::text::{one_spaced, pattern};
 use base::{Fault, Result, fail, files};
@@ -10,13 +11,16 @@ use guard::role::touches;
 use guard::session::{FILES, runner as memory, settle};
 use serde_json::{Value, json};
 
+use github::order::closed_by;
+
 use crate::commits::{Commits, is_whole, protected};
 use crate::hands::NotPushed;
 use crate::project::{Now, PREFIX, issue_of, not_pushed, whole_task};
 use crate::request::Request;
 use crate::{Desk, Name};
 
-const WORKFLOWS: &str = ".github/workflows/";
+/// What the CI is made of: a workflow runs both.
+const CI: [&str; 2] = [".github/workflows/", ".github/actions/"];
 
 /// What a session pushed, `{branch: commit}`, in the folder of its run.
 const SENT: &str = "sent.json";
@@ -30,12 +34,14 @@ impl Desk<'_> {
         if self.can != Role::Review {
             let (files, what) = what.strip_prefix(FILES).map_or((false, what), |rest| (true, rest));
             let Some(issue) = number(what) else { return Ok(String::new()) };
+            self.in_run(Some(issue))?; // first, so that the refusal says which task the run is for
             // Its branch holds nobody's work any more: no lock, and no task of this session.
             if files && now.is_over(&self.mine, issue)? {
                 return Ok(String::new());
             }
             if self.can.writes() {
                 now.not_begun(&self.mine, issue)?;
+                now.not_ordered_behind(issue)?;
             }
             self.lock(now, Name::Issue(issue))?;
             // A rework reads what the last session left, before its first push.
@@ -71,6 +77,10 @@ impl Desk<'_> {
             found.extend(begun.filter_map(|(issue, work)| Some((Name::Issue(issue).to_string(), work.into_iter().next()?.0))));
         }
         found.extend(self.locks.held(&now.hands)?.into_iter().filter_map(|held| Some((held.name?.to_string(), held.said))));
+        // The supervisor's orders are in the runner's record alone, so a session hears them here: `pulsar pulls` needs them.
+        let supervised = Acted::of(self.project.computer, self.project.routine.repo())?;
+        let orders = supervised.orders.iter().filter(|one| one.holds());
+        found.extend(orders.map(|one| (format!("after-{}-{}", one.task, one.first), "the supervisor's order".to_string())));
         Ok(json!(found).to_string())
     }
 
@@ -78,6 +88,9 @@ impl Desk<'_> {
         let Request::Push { branch, sha, was, new, force, dry } = request else { return fail("this is no push") };
         self.is_for(&[Role::Code, Role::Research])?;
         self.own_branch(now, branch)?;
+        if !*dry {
+            self.in_run(issue_of(branch)?)?;
+        }
         let commits = Commits::with(now.hands.tray()?, &now.clone)?;
         let sha = if sha.is_empty() && *dry { commits.tip(&now.clone.default) } else { sha.clone() };
         if !is_whole(&sha) || !was.is_empty() && !is_whole(was) {
@@ -165,6 +178,7 @@ impl Desk<'_> {
     pub(crate) fn pull(&mut self, now: &Now, branch: &str, title: &str, body: &str) -> Result<String> {
         self.is_for(&[Role::Code])?;
         self.own_branch(now, branch)?;
+        self.in_run(issue_of(branch)?)?;
         let (title, body) = (one_spaced(title), body.trim());
         let target = now.target_of(issue_of(branch)?)?;
         let sha = now.tip(branch);
@@ -197,7 +211,8 @@ impl Desk<'_> {
         if changed.is_empty() {
             return fail("this branch changes nothing yet");
         }
-        let of_the_ci: Vec<&str> = changed.iter().map(String::as_str).filter(|name| touches(name, WORKFLOWS)).collect();
+        let of_the_ci: Vec<&str> =
+            changed.iter().map(String::as_str).filter(|name| CI.iter().any(|folder| touches(name, folder))).collect();
         if !of_the_ci.is_empty() && of_the_ci.len() < changed.len() {
             return fail(format!("a change of the CI goes alone in its own pull request. Take {} out of this one", shown(&of_the_ci, 5)));
         }
@@ -228,6 +243,7 @@ impl Desk<'_> {
         if !pattern(&format!("^{PREFIX}{word}/{word}$")).is_match(branch) || branch.ends_with('\n') || now.is_shut(branch) {
             return fail(format!("only a work branch, `{PREFIX}<agent>/<name>`, can be deleted"));
         }
+        self.in_run(issue_of(branch)?)?;
         let sha = now.tip(branch);
         if sha.is_empty() {
             return Ok(format!("{branch} is not on GitHub"));
@@ -242,13 +258,6 @@ impl Desk<'_> {
 
 fn shown(names: &[&str], most: usize) -> String {
     names.iter().take(most).copied().collect::<Vec<_>>().join(", ")
-}
-
-/// The issues that a text closes on GitHub, in each form that GitHub reads.
-fn closed_by(body: &str) -> Vec<String> {
-    let word = r"\b(?:fix(?:es|ed)?|close[sd]?|resolve[sd]?):?\s+";
-    let named = format!(r"(?i){word}(?:(?:[\w.-]+/[\w.-]+)?#|https?://github\.com/[\w.-]+/[\w.-]+/(?:issues|pull)/)([0-9]+)");
-    pattern(&named).captures_iter(body).map(|found| found[1].to_string()).collect()
 }
 
 /// A pull request shows what it changed, and says it in one plain sentence for the person.

@@ -544,6 +544,12 @@ impl Running {
         self.child.try_wait().expect("the program can be waited for").is_none()
     }
 
+    /// Send it this signal, such as `STOP`.
+    pub fn signal(&self, name: &str) {
+        let sent = Command::new("kill").args([format!("-{name}"), self.child.id().to_string()]).status();
+        assert!(sent.expect("kill starts").success(), "{name} did not reach `pulsar {}`", self.said);
+    }
+
     /// Wait for its end.
     pub fn end(mut self) -> Ran {
         let end = Instant::now() + LIMIT;

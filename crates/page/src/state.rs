@@ -4,8 +4,10 @@ use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
 use base::computer::seconds_now;
+use base::messages::Messages;
 use base::repository::COLLECT;
 use base::routines::{agent_in, in_constellation, members};
+use base::supervisor::{self, Said, Sent, Watch};
 use base::text::{cut, json, line_of, pattern, plain_text, slug};
 use base::version::Version;
 use base::{Computer, Result, Routine, Table, claude_code, copies, files, limit, local, pause, routines, runs, tables, trouble};
@@ -20,13 +22,16 @@ use crate::goal;
 use crate::jobs_view;
 use jobs::names::Leaving;
 
-use crate::known::{Known, Task};
+use crate::known::{self, Known, Task};
 use crate::plain::{LINE, capital};
 use crate::report::{self, run_line};
+use crate::standing;
 use crate::store::{Kept, Store};
 use crate::times::{is_recent, iso, iso_or_empty};
+use crate::week;
 
 const RUNS_SHOWN: usize = 20;
+const MESSAGES_SHOWN: usize = 10;
 const TROUBLE: usize = 400;
 /// What this computer offers is measured again after this time: it starts programs.
 const OFFERS_SECONDS: f64 = 300.0;
@@ -49,6 +54,13 @@ pub fn build(computer: &Computer, repo: &str, full: &str, known: &Known, depth: 
     };
     // Free texts that pulsar or an agent wrote here: a fault or a line of a run can name a folder or a machine.
     let leaving = Leaving::here(computer, full);
+    // What the supervisor said is shown from the runner's own note alone, never from a comment: a squad writes comments
+    // under the same login. A damaged note shows none and takes no question away, and a note on top says why.
+    let (said, damaged) = match Said::of(computer, repo) {
+        Ok(said) => (said, String::new()),
+        Err(fault) => (Said::default(), format!("The supervisor's advice and your messages to it are not shown. {fault}")),
+    };
+    trouble::note(computer, repo, "said", &damaged, None)?;
     let ask = |ask: &Table| {
         // The words of a question are on GitHub already. Those of its picture come from this computer.
         let found = media.iter().find(|(id, _)| id == tables::text(ask, "media"));
@@ -59,6 +71,13 @@ pub fn build(computer: &Computer, repo: &str, full: &str, known: &Known, depth: 
         });
         let mut ask = ask.clone();
         ask.insert("media".into(), json!(shown));
+        let number = tables::text(&ask, "id").strip_prefix("issue-").and_then(|number| number.parse().ok());
+        let advice = number.and_then(|number| said.advice_on(number, tables::text(&ask, "head"))).filter(|one| !one.back);
+        if let Some(advice) = advice {
+            let mut told = json!({"text": advice.text, "when": advice.when});
+            cleaned(&leaving, &mut told["text"]);
+            ask.insert("advice".into(), told);
+        }
         ask
     };
     // A copy stands in the card of its original, and the runs of one that is gone stay in the lists under its letter.
@@ -79,8 +98,18 @@ pub fn build(computer: &Computer, repo: &str, full: &str, known: &Known, depth: 
         one["most"] = copies::most(computer, repo)?.into();
         constellations.push(one);
     }
+    // A team stands by itself: no constellation is its original.
+    let mut teams = Vec::new();
+    for team in routines.iter().filter(|routine| copies::is_team(routine) && routine.constellation().is_some()) {
+        let steps: Vec<Routine> = members(computer, team)?;
+        if let Some(running) = running(computer, team, &steps, &known.tasks, &here.name)? {
+            let agents: Vec<String> = steps.iter().map(|step| slug(step.text("of"))).collect();
+            teams.push(json!({"id": slug(team.constellation().unwrap_or_default()), "agents": agents, "running": running}));
+        }
+    }
     let mut history = routines.clone();
     history.extend(wholes().flat_map(|routine| copies::ended(computer, routine)));
+    history.extend(copies::ended_teams(computer, repo));
     let removed: Vec<String> = match depth {
         Depth::Whole => {
             local::read(computer, repo)?.constellations.into_iter().filter(|(_, one)| one.removed()).map(|(name, _)| name).collect()
@@ -88,8 +117,20 @@ pub fn build(computer: &Computer, repo: &str, full: &str, known: &Known, depth: 
         Depth::Bare => Vec::new(),
     };
     let report = report::build(computer, &history, &known.work, &media)?;
+    // A book of texts that cannot be read holds back only the list: the page has none then, and never an empty one.
+    let standing = match depth {
+        Depth::Whole => {
+            let (lines, why) = match standing::shown(computer, repo, &known.standing) {
+                Ok(lines) => (Some(lines), String::new()),
+                Err(fault) => (None, format!("Pulsar cannot show what the squads were told. {}", fault.first_line())),
+            };
+            trouble::note(computer, repo, "told", &why, Some(1))?;
+            lines
+        }
+        Depth::Bare => Some(Vec::new()),
+    };
     let results = files::text(&page.join("results.json"))?.and_then(|text| serde_json::from_str::<Vec<Value>>(&text).ok());
-    let said = |job: &str| about_jobs.get(job).cloned().unwrap_or_default();
+    let said_of = |job: &str| about_jobs.get(job).cloned().unwrap_or_default();
     let fit = |mut value: Value| {
         cleaned(&leaving, &mut value);
         value
@@ -101,32 +142,57 @@ pub fn build(computer: &Computer, repo: &str, full: &str, known: &Known, depth: 
         one["today"] = today;
     }
     // The job's own words were cleaned with its place. What was said about it was not.
-    let mut jobs = jobs_view::jobs(computer, repo, said)?;
+    let mut jobs = jobs_view::jobs(computer, repo, said_of)?;
     for job in &mut jobs {
         for key in ["say", "why"] {
             cleaned(&leaving, &mut job[key]);
         }
     }
     let mut state = json!({
-        "v": 1, "written": "", "repo": full, "runner": Version::mine().to_string(), "paused": pause::on(computer, repo),
+        "v": 1, "written": "", "repo": full, "runner": Version::mine().to_string(), "marks": true, "paused": pause::on(computer, repo),
         "computers": [{"id": here.id, "name": here.name, "serves": true}],
         "troubles": troubles(computer, repo, full, &routines)?,
         "available": available(computer, repo)?,
         "asks": known.asks.iter().map(ask).collect::<Vec<_>>(),
         "constellations": constellations,
+        "teams": teams,
         "crew": routines.iter().filter(|routine| routine.copy().is_none()).filter_map(crew).collect::<Vec<_>>(),
         "removed": removed,
         "milestones": known.milestones, "tasks": known.tasks, "merged": known.merged,
         "runs": fit(json!(runs_of(computer, &history)?)),
         "report": fit(json!(report)),
+        "standing": fit(json!(standing)),
         "talks": fit(json!(talks)),
         "results": fit(json!(results.unwrap_or_default())),
         "jobs": jobs, "places": jobs_view::places(computer, full)?,
     });
+    state["supervisor"] = json!({"on": supervisor::is_on(computer, repo), "messages": messages_of(&said, &leaving)});
+    // No times where it never was on.
+    if let Ok(Some(watch)) = Watch::of(computer, repo) {
+        let time = |second: i64| Timestamp::from_second(second).map(|moment| moment.to_string()).unwrap_or_default();
+        state["supervisor"]["started"] = json!(time(watch.started));
+        state["supervisor"]["until"] = json!(time(watch.ends));
+    }
     state["goal"] = json!(goal::here(computer, repo, known.goal.clone()));
+    state["week"] = json!(known.week.as_ref().map(|week| week::told(computer, &history, week)));
+    let messages = Messages::of(computer, repo)?;
+    state["messages"] = json!({"on": messages.on, "quiet": messages.quiet.map(|quiet| quiet.text()).unwrap_or_default()});
     // Only while it waits: the page hides it once the moment passed. A note that cannot be read is told by the run.
     if let Ok(Some(until)) = agent::named("").and_then(|agent| limit::until(computer, &agent.account(computer, repo)?)) {
         state["waits_until"] = until.to_string().into();
+    }
+    Ok(state)
+}
+
+/// The state of one repository for the person at this computer, from what GitHub said last. It asks GitHub nothing, and it
+/// needs no page for phones.
+pub fn here(computer: &Computer, repo: &str) -> Result<Value> {
+    let full = routines::full_name(&routines::address_of(computer, repo)?);
+    let mut state = build(computer, repo, &full, &known::last(computer, repo).0, Depth::Whole)?;
+    let now = trouble::time(Timestamp::now());
+    state["written"] = json!(now);
+    for one in state["computers"].as_array_mut().into_iter().flatten() {
+        one["seen"] = json!(now);
     }
     Ok(state)
 }
@@ -141,32 +207,38 @@ pub fn small(computer: &Computer, repo: &str, full: &str, said: &str) -> Result<
         found.push((said.into(), String::new()));
     }
     Ok(json!({
-        "v": 1, "written": "", "repo": full, "runner": Version::mine().to_string(), "paused": pause::on(computer, repo),
+        "v": 1, "written": "", "repo": full, "runner": Version::mine().to_string(), "marks": true, "paused": pause::on(computer, repo),
         "computers": [{"id": here.id, "name": here.name, "serves": true}],
         "troubles": timed(computer, repo, full, found),
         "available": {"agents": [], "accounts": []},
-        "asks": [], "constellations": [], "crew": [], "removed": [], "milestones": [], "tasks": [], "merged": [], "runs": [],
-        "report": [], "talks": [], "results": [], "jobs": [], "places": [], "goal": null,
+        "asks": [], "constellations": [], "teams": [], "crew": [], "removed": [], "milestones": [], "tasks": [], "merged": [], "runs": [],
+        "report": [], "standing": [], "talks": [], "results": [], "jobs": [], "places": [], "goal": null, "week": null,
     }))
+}
+
+/// How the last run of a constellation stopped, and since when. None when it worked, or while a run is at work.
+pub(crate) fn stopped(computer: &Computer, routine: &Routine) -> Result<Option<(String, String)>> {
+    let Some(name) = routine.constellation() else { return Ok(None) };
+    let Ok(Some(last)) = runs::last(computer, routine.id()) else { return Ok(None) };
+    let what = match last.text("outcome") {
+        "success" | "paused" => return Ok(None),
+        "preflight-failed" => "did not start",
+        "budget" => "stopped at the budget",
+        "blocked" => "is blocked",
+        _ => "stopped",
+    };
+    if runs::active(computer, routine)?.is_some() {
+        return Ok(None);
+    }
+    let name = name.split('-').map(capital).collect::<Vec<_>>().join("-");
+    Ok(Some((format!("{name} {what}: {}", run_line(last.table(), TROUBLE)), last.text("started").into())))
 }
 
 /// What does not run, and why. That of a run goes away when the next run works.
 fn troubles(computer: &Computer, repo: &str, full: &str, routines: &[Routine]) -> Result<Vec<Value>> {
     let mut found = trouble::noted(computer, repo);
     for routine in routines.iter().filter(|routine| routine.enabled()) {
-        let Some(name) = routine.constellation() else { continue };
-        let Ok(Some(last)) = runs::last(computer, routine.id()) else { continue };
-        let what = match last.text("outcome") {
-            "success" | "paused" => continue,
-            "preflight-failed" => "did not start",
-            "budget" => "stopped at the budget",
-            "blocked" => "is blocked",
-            _ => "stopped",
-        };
-        if runs::active(computer, routine)?.is_none() {
-            let name = name.split('-').map(capital).collect::<Vec<_>>().join("-");
-            found.push((format!("{name} {what}: {}", run_line(last.table(), TROUBLE)), last.text("started").into()));
-        }
+        found.extend(stopped(computer, routine)?);
     }
     Ok(timed(computer, repo, full, found))
 }
@@ -265,6 +337,17 @@ pub fn available(computer: &Computer, repo: &str) -> Result<Value> {
     Ok(found)
 }
 
+/// The last messages of the person to the supervisor, each with its reply.
+fn messages_of(said: &Said, leaving: &Leaving) -> Vec<Value> {
+    let from = said.messages.len().saturating_sub(MESSAGES_SHOWN);
+    let shown = |message: &supervisor::Message| {
+        let mut told = json!({"text": message.text, "when": message.when, "reply": message.reply});
+        cleaned(leaving, &mut told["reply"]);
+        told
+    };
+    said.messages[from..].iter().map(shown).collect()
+}
+
 fn number(of: &Table, key: &str) -> Option<u64> {
     of.get(key).and_then(Value::as_u64)
 }
@@ -338,6 +421,8 @@ fn running(computer: &Computer, routine: &Routine, steps: &[Routine], tasks: &[T
         "agent": agent, "since": iso_or_empty(since), "does": does, "url": url, "restless_until": until, "branch": branch,
         "stopping": stops.is_some(), "stops": stops.unwrap_or(""), // a page from before 0.3.18 reads the first one
         "run": runs::began(&active), "prefer": prefer,
+        // The one task of the run, or null for a run that takes what comes.
+        "task": files::note(&computer.state.join("prefers").join(format!("{}.json", routine.id()))).get("task").and_then(Value::as_u64),
     })))
 }
 
@@ -391,8 +476,34 @@ fn runs_of(computer: &Computer, routines: &[Routine]) -> Result<Vec<Value>> {
             found.push((false, started, one));
         }
     }
+    found.extend(supervised(computer, routines).unwrap_or_default()); // a damaged note does not take the others away
     found.sort_by(|one, other| (other.0, &other.1).cmp(&(one.0, &one.1)));
     Ok(found.into_iter().take(RUNS_SHOWN).map(|(_, _, one)| one).collect())
+}
+
+/// The last time of the supervisor, as a run of the page: its report has a line for each part.
+fn supervised(computer: &Computer, routines: &[Routine]) -> Result<Option<(bool, String, Value)>> {
+    let Some(repo) = routines.first().map(Routine::repo) else { return Ok(None) };
+    let (on, watch) = supervisor::seen(computer, repo, || Watch::of(computer, repo));
+    let Some(watch) = watch? else { return Ok(None) };
+    let time = |second: i64| Timestamp::from_second(second).map(|moment| moment.to_string()).unwrap_or_default();
+    let ended = watch.ended.filter(|_| !on);
+    let spent = watch.spent(computer, repo, None, on.then(|| Timestamp::now().as_second()));
+    let parts = watch.report.map(|report| report.parts());
+    let said = |line: &String| json!({"agent": "supervisor", "line": line_of(line, LINE), "cost_usd": null});
+    let teams = Sent::of(computer, repo)?.teams.into_iter().filter(|team| team.watch == watch.started);
+    let teams = teams.map(|team| team.line(computer)).collect::<Result<Vec<_>>>()?;
+    let sessions: Vec<Value> = parts.iter().flatten().cloned().chain(teams).map(|line| said(&line)).collect();
+    let reported = if parts.is_some() { "It reported." } else { "No report yet." };
+    let line = format!("{reported} {}", spent.sentence());
+    let started = time(watch.started);
+    let one = json!({
+        "constellation": "supervisor", "started": started, "ended": ended.map(time),
+        // One that was killed noted no end, and nobody knows when it stopped.
+        "outcome": if on { "running" } else if ended.is_some() { "ok" } else { "failed" }, "line": line,
+        "cost_usd": spent.whole().map(runs::cents), "sessions": sessions,
+    });
+    Ok(Some((on, started, one)))
 }
 
 /// How a run ended, in the three words of the page.

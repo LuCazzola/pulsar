@@ -36,7 +36,8 @@ function media(m) {
 const asking = (a, at) => {
   const options = rows(a.options, o => ({text: str(o.text), effect: str(o.effect)})).filter(o => o.text || o.effect), kind = ['yes-no', 'choice', 'text', 'merge'].includes(a.kind) ? a.kind : 'text';
   return {id: str(a.id), kind: kind === 'choice' && !options.length ? 'text' : kind, title: str(a.title), why: str(a.why), context: strs(a.context), media: media(a.media), options,
-    best: Number.isInteger(a.best) ? a.best : null, url: at(a.url), asked: str(a.asked), head: str(a.head)};
+    best: Number.isInteger(a.best) ? a.best : null, url: at(a.url), asked: str(a.asked), head: str(a.head), matter: str(a.matter, 20),
+    advice: some(a.advice) && str(a.advice.text) ? {text: str(a.advice.text, 2000), when: str(a.advice.when, 40)} : null};
 };
 
 // An address in the data may only lead to an issue, a pull request or a milestone of this project.
@@ -55,7 +56,13 @@ const wayOf = (w, at) => some(w) ? {branch: str(w.branch, LONGEST_BRANCH), next:
 
 // What a run does now, or null.
 const work = (r, at) => some(r) ? {agent: str(r.agent), since: str(r.since), does: str(r.does), url: at(r.url), restless_until: str(r.restless_until),
-  stops: typeof r.stops === 'string' ? r.stops : r.stopping === true ? 'session' : '', undo: typeof r.stops === 'string', branch: str(r.branch, LONGEST_BRANCH), run: str(r.run, 40), prefer: str(r.prefer, 300)} : null;
+  stops: typeof r.stops === 'string' ? r.stops : r.stopping === true ? 'session' : '', undo: typeof r.stops === 'string', branch: str(r.branch, LONGEST_BRANCH), run: str(r.run, 40), prefer: str(r.prefer, 300), task: num(r.task)} : null;
+
+// About when the open tasks of a goal end. Nothing for a finished one, or from an older pulsar.
+const endsOf = e => some(e) ? {waits: num(e.waits), few: e.few === true, low: num(e.low), high: num(e.high)} : null;
+// The last week of each goal. A cost that is not known is null, and never 0.
+const weekOf = (w, at) => some(w) ? {partial: w.partial === true, other: num(w.other_usd, null), other_partial: w.other_partial === true, goals: rows(w.goals, g => ({number: num(g.number), count: num(g.count), merged: rows(g.merged, p => ({number: num(p.number), url: at(p.url)})),
+  sent_back: num(g.sent_back), uncounted: num(g.uncounted), cost: num(g.cost_usd, null), cost_partial: g.cost_partial === true, questions: num(g.questions), waited: num(g.waited_hours)}))} : null;
 
 // `repo`: the project that the file stands under.
 export function read(raw, repo) {
@@ -64,12 +71,17 @@ export function read(raw, repo) {
   if (raw.v !== VERSION) throw Object.assign(new Error('version'), {kind: 'version'});
   const ready = obj(raw.available);
   return {
-    written: str(raw.written), repo: str(raw.repo), runner: str(raw.runner), paused: raw.paused === true, waits_until: str(raw.waits_until, 40),
+    written: str(raw.written), repo: str(raw.repo), runner: str(raw.runner), marks: raw.marks === true, paused: raw.paused === true, waits_until: str(raw.waits_until, 40),
     goal: some(raw.goal) && str(raw.goal.text) ? {cause: str(raw.goal.cause, 10), text: str(raw.goal.text, 300), since: str(raw.goal.since, 40),
       url: at(raw.goal.url), old: raw.goal.old === true} : null,
     agents: rows(ready.agents, a => ({id: str(a.id), name: str(a.name) || str(a.id), ready: a.ready === true, why_not: str(a.why_not),
       models: rows(a.models, m => ({id: str(m.id), name: str(m.name) || str(m.id)})), efforts: strs(a.efforts)})),
     computer: str(list(raw.computers, obj).find(c => c.serves === true)?.name, 60),
+    // A computer from before 0.4.1 has no switch for messages.
+    messages: some(raw.messages) ? {on: raw.messages.on === true, quiet: str(raw.messages.quiet, 11)} : null,
+    // Absent from a computer before the supervisor. One that was never on has no times.
+    supervisor: some(raw.supervisor) ? {on: raw.supervisor.on === true, started: str(raw.supervisor.started, 40), until: str(raw.supervisor.until, 40),
+      messages: rows(raw.supervisor.messages, m => ({text: str(m.text, 1000), when: str(m.when, 40), reply: str(m.reply, 600)})).filter(m => m.text)} : null,
     troubles: rows(raw.troubles, t => ({text: str(t.text), since: str(t.since), news: str(t.news, 90)})).filter(t => t.text),
     asks: rows(raw.asks, ask).filter(a => a.id),
     constellations: rows(raw.constellations, c => {
@@ -84,11 +96,15 @@ export function read(raw, repo) {
         // A computer that knows no copies says no `most`.
         most: num(c.most), copies: rows(c.copies, x => ({id: str(x.id, 90), letter: str(x.letter, 1), running: work(x.running, at)})).filter(x => x.id && x.letter && x.running)};
     }).filter(c => c.id),
+    // None from a computer that cannot start one task, a team or a squad that stays: it writes no `teams`.
+    teams: Array.isArray(raw.teams) ? rows(raw.teams, t => ({id: str(t.id, 90), agents: strs(t.agents), running: work(t.running, at)})).filter(t => t.id && t.running) : null,
     crew: rows(raw.crew, a => ({id: str(a.id), can: str(a.can), does: str(a.does)})).filter(a => a.id), removed: strs(raw.removed),
     milestones: rows(raw.milestones, m => ({number: num(m.number), short: str(m.short) || str(m.title), title: str(m.title), plain: str(m.plain),
-      done_when: strs(m.done_when), done: num(m.done), total: num(m.total), due: str(m.due, 10), rank: num(m.rank), url: at(m.url), way: wayOf(m.way, at)})),
+      done_when: strs(m.done_when), done: num(m.done), total: num(m.total), due: str(m.due, 10), rank: num(m.rank), url: at(m.url), way: wayOf(m.way, at), ends: endsOf(m.ends)})),
+    week: weekOf(raw.week, at),
     tasks: rows(raw.tasks, t => ({number: num(t.number), title: str(t.title), state: str(t.state), url: at(t.url), by: str(t.by, 90), mark: str(t.mark, 40), branch: str(t.branch, LONGEST_BRANCH)})),
-    merged: rows(raw.merged, t => ({number: num(t.number), title: str(t.title), when: str(t.when), url: at(t.url)})),
+    merged: rows(raw.merged, t => ({number: num(t.number), title: str(t.title), when: str(t.when), url: at(t.url),
+      back: t.back && {shipped: t.back.shipped === true, conflict: t.back.conflict === true, later: rows(t.back.later, l => ({number: num(l.number), title: str(l.title)}))}})),
     runs: rows(raw.runs, r => ({constellation: str(r.constellation), started: str(r.started), ended: str(r.ended), outcome: str(r.outcome), line: str(r.line),
       cost: num(r.cost_usd), sessions: rows(r.sessions, s => ({agent: str(s.agent), line: str(s.line), cost: num(s.cost_usd)}))})),
     talks: rows(raw.talks, t => {
@@ -104,8 +120,22 @@ export function read(raw, repo) {
       hours: num(j.hours), most: num(j.most), files: num(j.files), progress: Array.isArray(j.progress) && num(j.progress[1]) > 0 ? [num(j.progress[0]), j.progress[1]] : null, stopping: j.stopping === true,
       say: said(j.say), thinking: j.thinking === true, why: str(j.why, 400)})).filter(j => j.id),
     places: rows(raw.places, p => ({id: str(p.name, 40), name: str(p.name, 40), about: str(p.about, 300), jobs: num(p.jobs), most: num(p.jobs_most), gpus: rows(p.gpus, g => g.taken === true), ready: p.ready === true, away: str(p.away), login: p.needs_login === true})).filter(p => p.id),
+    // A computer from before 0.4.1 has no list of what the squads were told. A line with no `end` holds.
+    stands: Array.isArray(raw.standing),
+    standing: rows(raw.standing, x => ({id: str(x.id, 40), kind: str(x.kind, 10), by: str(x.by, 60), when: str(x.when, 40), squad: str(x.squad, 90), task: num(x.task), text: str(x.text, 600),
+      why: str(x.why, 300), heard: x.heard === true, merged: rows(x.merged, p => ({number: num(p.number), url: at(p.url)})), end: some(x.end) ? {when: str(x.end.when, 40), how: str(x.end.how, 10)} : null})).filter(x => x.id && x.text),
     results: rows(raw.results, r => ({id: str(r.id), ok: r.ok === true, text: str(r.text), when: str(r.when), what: str(r.do), by: str(r.by, 60), sum: str(r.sum, 64)})),
   };
+}
+
+// What GitHub knows of the week, with the costs of each computer added up: each one knows its own sessions only.
+function weeks(week, others) {
+  if (!week) return week;
+  const rest = others.filter(w => w), told = rest.filter(w => w.other !== null);
+  return {...week, other: told.length ? told.reduce((sum, w) => sum + w.other, 0) : null, other_partial: rest.some(w => w.other_partial), goals: week.goals.map(g => {
+    const all = others.map(w => w?.goals.find(x => x.number === g.number)).filter(x => x), known = all.filter(x => x.cost !== null);
+    return {...g, cost: known.length ? known.reduce((sum, x) => sum + x.cost, 0) : null, cost_partial: known.length > 0 && all.some(x => x.cost_partial)};
+  })};
 }
 
 // One view of the project from each of the person's computers. What GitHub knows comes from the newest one; what a computer does is its own, with its place `at`.
@@ -116,13 +146,21 @@ export function join(parts, now = Date.now()) {
   const all = newest.filter((p, i) => !i || now - Date.parse(p.state.written) < GONE).sort((a, b) => a.at < b.at ? -1 : 1), top = newest[0].state;
   const many = f => all.flatMap(p => p.state[f].map(x => ({...x, at: p.at, key: `${p.at} ${x.id}`, computer: p.state.computer}))), seen = new Set(), put = new Set();
   // A question counts from each computer that is on: none of them can take one away that another one asks.
-  const asks = newest.filter((p, i) => !i || !isOld(p.state.written, now)).flatMap(p => p.state.asks.map(a => ({...a, at: p.at, computer: p.state.computer})))
-    .filter(a => { const id = JSON.stringify([a.id, a.head, a.title, a.why, a.context, a.options.map(o => o.text)]); return !put.has(id) && put.add(id); });
+  const each = newest.filter((p, i) => !i || !isOld(p.state.written, now)).flatMap(p => p.state.asks.map(a => ({...a, at: p.at, computer: p.state.computer,
+    advice: a.advice && {...a.advice, at: p.at}})));
+  // Advice is one computer's own: the question keeps it from whichever has it, and "Take it back" goes there.
+  const same = a => JSON.stringify([a.id, a.head, a.title, a.why, a.context, a.options.map(o => o.text)]);
+  const asks = each.filter(a => !put.has(same(a)) && put.add(same(a)))
+    .map(a => ({...a, advice: each.find(b => b.advice && same(b) === same(a))?.advice ?? null}));
   // A pause or a limit is one computer's own: another one that goes on tells more.
   const mine = g => g && ['paused', 'limit'].includes(g.cause);
   const goal = mine(top.goal) ? newest.find(p => all.includes(p) && p.state.goal && !mine(p.state.goal))?.state.goal ?? top.goal : top.goal;
-  return {...top, goal, asks, at: newest[0].at, computers: all.map(p => ({at: p.at, name: p.state.computer || 'A computer', written: p.state.written, runner: p.state.runner, paused: p.state.paused, waits_until: p.state.waits_until, agents: p.state.agents, crew: p.state.crew, removed: p.state.removed})),
-    paused: all.every(p => p.state.paused), constellations: many('constellations'), troubles: many('troubles'), talks: many('talks'), results: many('results'), jobs: many('jobs'), places: many('places'),
+  // An order is on GitHub, so each computer tells the same one: it counts once, from the newest state. A text of `tell` is each computer's own.
+  const orders = new Set(), standing = newest.filter(p => all.includes(p)).flatMap(p => p.state.standing.map(x => ({...x, at: p.at, key: `${p.at} ${x.id}`, computer: p.state.computer})))
+    .filter(x => x.kind !== 'order' || !orders.has(x.id) && orders.add(x.id))
+    .sort((a, b) => !!a.end - !!b.end || (b.end?.when ?? b.when).localeCompare(a.end?.when ?? a.when));
+  return {...top, goal, standing, stands: all.some(p => p.state.stands), week: weeks(top.week, all.map(p => p.state.week)), asks, at: newest[0].at, computers: all.map(p => ({at: p.at, name: p.state.computer || 'A computer', written: p.state.written, runner: p.state.runner, paused: p.state.paused, waits_until: p.state.waits_until, messages: p.state.messages, supervisor: p.state.supervisor, can: !!p.state.teams, agents: p.state.agents, crew: p.state.crew, removed: p.state.removed})),
+    paused: all.every(p => p.state.paused), teams: all.flatMap(p => (p.state.teams ?? []).map(t => ({...t, at: p.at, key: `${p.at} ${t.id}`}))), constellations: many('constellations'), troubles: many('troubles'), talks: many('talks'), results: many('results'), jobs: many('jobs'), places: many('places'),
     runs: many('runs').sort((a, b) => a.started < b.started ? 1 : -1),
     report: many('report').map(r => ({...r, items: r.items.filter(i => !seen.has(i.id) && seen.add(i.id)).map(i => ({...i, at: r.at}))}))};
 }
@@ -161,7 +199,7 @@ export const reply = (a, value, runner) => ({ask: a.id, value, ...(since(runner,
 
 // Two requests about the same thing have one slot: the later one takes the place of one that still waits.
 const ABOUT = {resume: 'pause', 'stop-round': 'stop', 'stop-undo': 'stop'};
-export const slot = b => [word(ABOUT, b.do) ?? b.do, b.do === 'ask-about' ? b.id : '', b.constellation, b.agent, b.key, b.ask, b.number, b.talk, b.job, b.news].join(' ');
+export const slot = b => [word(ABOUT, b.do) ?? b.do, b.do === 'ask-about' || b.do === 'write-to-watch' ? b.id : '', b.constellation, b.agent, b.key, b.ask, b.number, b.task, b.talk, b.job, b.news, b.line].join(' ');
 
 const answered = (state, p) => {
   const b = p.body, t = state.talks.find(x => x.id === b.talk);
@@ -204,7 +242,12 @@ export function ahead(state, waiting) {
     const b = p.body, c = s.constellations.find(x => x.id === b.constellation && x.at === p.at), here = s.computers.find(x => x.at === p.at), t = s.talks.find(x => x.id === b.talk), j = s.jobs.find(x => x.id === b.job && x.at === p.at);
     if (p.phase === 'failed') continue;
     if ((b.do === 'pause' || b.do === 'resume') && here && !['unsent', 'silent'].includes(p.phase)) here.asked = b.do;  // `paused` stays what the computer says
+    if (b.do === 'messages' && here) here.messages = {on: b.on, quiet: b.quiet};
+    // Still on: the computer says when it has ended.
+    if (b.do === 'supervisor-off' && here?.supervisor?.started === b.started && !['unsent', 'silent'].includes(p.phase)) here.supervisor.asked = true;
     if (b.do === 'answer') s.asks = s.asks.filter(a => a.id !== b.ask);
+    if (b.do === 'advice-back') s.asks = s.asks.map(a => a.id === `issue-${b.number}` && a.head === b.head ? {...a, advice: null} : a);
+    if (b.do === 'write-to-watch' && here?.supervisor) here.supervisor = {...here.supervisor, messages: [...here.supervisor.messages, {text: b.text, when: b.made, reply: ''}]};
     if (b.do === 'rank') s.milestones = b.order.flatMap((group, i) => group.map(n => s.milestones.find(m => m.number === n)).filter(Boolean).map(m => ({...m, rank: i + 1})))
       .concat(s.milestones.filter(m => !b.order.flat().includes(m.number)));
     if (b.do === 'milestone-close') s.milestones = s.milestones.filter(m => m.number !== b.number);
@@ -225,9 +268,10 @@ export function ahead(state, waiting) {
       }
     }
     if (b.do === 'run-once' && c) c.soon = 'Starts soon';
-    if (b.do === 'restless' && c) { c.soon = `Restless until ${moment(b.until)}`; c.rest = true; }
+    if ((b.do === 'restless' || b.do === 'restless-stay') && c) { c.soon = `Restless until ${moment(b.until)}`; c.rest = true; }
+    if (b.do === 'restless-task' && c) { c.soon = `Starts on #${b.task}, until ${moment(b.until)}`; c.rest = true; }
     if (b.do === 'another' && c) c.starting = true;
-    if (b.do === 'copy-stop') s.constellations.filter(x => x.at === p.at).flatMap(x => [{id: x.id, running: x.running}, ...x.copies])
+    if (b.do === 'copy-stop') [...s.teams.filter(x => x.at === p.at), ...s.constellations.filter(x => x.at === p.at).flatMap(x => [{id: x.id, running: x.running}, ...x.copies])]
       .filter(x => x.id === b.constellation && x.running?.run === b.started && x.running.stops !== 'now').forEach(x => Object.assign(x.running, {stops: b.undo ? '' : 'session', asked: true}));
     if (Object.hasOwn(STOPS, b.do) && c?.running && c.running.stops !== 'now') Object.assign(c.running, {stops: STOPS[b.do], asked: true});
     if (b.do === 'constellation-add' && !c) s.constellations.push({id: b.constellation, at: p.at, key: `${p.at} ${b.constellation}`, computer: here?.name, own: true, does: b.does, on: true, by_hand: !b.schedule, schedule: b.schedule,
@@ -271,6 +315,10 @@ export function moved(ranked, m, by) {
 // What ends a run by the person's wish, in the words of the runner (`Plan` in crates/base/src/runs.rs). `asked`: the computer did not answer yet.
 export const plan = r => word({session: `Stops after ${r.agent ? `the ${r.agent}’s` : 'this'} session`, round: 'Ends after this round', now: 'Ends now'}, r.stops) ?? '';
 
+// The open tasks that a squad or a team can take: none that waits for the person or for another task.
+const TAKEN_UP = ['ready-for-agent', 'changes-requested', 'in-progress', 'in-review'];
+export const takable = tasks => tasks.filter(t => TAKEN_UP.includes(t.state));
+
 // The runs of a constellation that go on: the original as A, then its copies. `id` is the name that a request takes.
 export const copiesOf = c => [c.running && {id: c.id, letter: 'A', running: c.running}, ...c.copies].filter(Boolean).map(x => ({...x, letter: x.letter.toUpperCase()}));
 
@@ -288,7 +336,7 @@ export function pendingSwitch(waiting, key) {
 export function opposite(b) {
   const stop = {do: 'stop', constellation: b.constellation};
   if (b.do === 'set') return {do: 'set', constellation: b.constellation, agent: null, key: b.key, value: !b.value};
-  if (b.do === 'run-once' || b.do === 'restless' || b.do === 'stop-undo') return stop;
+  if (['run-once', 'restless', 'restless-stay', 'restless-task', 'stop-undo'].includes(b.do)) return stop;
   if (b.do === 'copy-stop') return {do: 'copy-stop', constellation: b.constellation, started: b.started, undo: !b.undo};
   return {do: 'stop-undo', constellation: b.constellation};
 }
@@ -297,6 +345,29 @@ export function preferred(prefer, milestones) {
   if (!prefer) return null;
   if (prefer.startsWith('*')) return prefer.slice(1);
   return milestones.find(m => m.title === prefer)?.number ?? null;
+}
+
+// --- About when a goal is done, and its last week, in words.
+const plural = (n, one, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
+export function doneBy(e) {
+  if (!e) return '';
+  const waits = e.waits ? `${plural(e.waits, 'task')} ${e.waits === 1 ? 'waits' : 'wait'} for you` : '';
+  const span = e.few ? 'Too little to say when it is done' : !e.low ? ''
+    : e.high <= 1 ? 'Done in about a day' : e.low === e.high ? `Done in about ${e.low} days` : `Done in ${e.low} to ${e.high} days`;
+  return [span, waits].filter(Boolean).join('. ');
+}
+// What the sessions cost that no open goal has, such as reviews and plans. Nothing when there was none.
+export function otherCost({other, other_partial: partial}) {
+  if (other === null) return partial ? 'The cost of other sessions, such as reviews and plans, is not known.' : '';
+  return `Other sessions, such as reviews and plans, cost ${partial ? 'at least ' : ''}$${other.toFixed(2)}${partial ? ', some told no cost' : ''}.`;
+}
+// One line each: what was merged, how often it was sent back, what it cost, and how long questions waited.
+export function weekly(g) {
+  const back = g.uncounted ? `Sent back ${plural(g.sent_back, 'time')}, with ${plural(g.uncounted, 'change')} not counted yet` : `Sent back ${plural(g.sent_back, 'time')}`;
+  const cost = g.cost === null ? 'Cost not known' : `${g.cost_partial ? 'At least' : 'Cost'} $${g.cost.toFixed(2)}${g.cost_partial ? ', some sessions told no cost' : ''}`;
+  const hours = g.waited < 1 ? 'under an hour' : g.waited < 48 ? plural(Math.round(g.waited), 'hour') : plural(Math.round(g.waited / 24), 'day');
+  return [g.count ? `${plural(g.count, 'change')} merged` : 'Nothing was merged', g.count > 0 && back, cost,
+    g.questions ? `${plural(g.questions, 'question')} waited ${hours} for you` : 'No question waited for you'].filter(Boolean);
 }
 
 // --- Times.

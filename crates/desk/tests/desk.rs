@@ -17,8 +17,10 @@ use contract::GitHub;
 use contract::github::{CLIENT_ID, bot, key, owner, stranger};
 use desk::hands::Environment;
 use desk::{Desk, Hands, Locks, Moment, Name, Project, after};
+use github::Policy;
 use github::api::Api;
 use github::app::Bot;
+use github::reviews::rounds;
 use jobs::place::{Nickname, Place};
 use serde_json::{Value, json};
 
@@ -167,15 +169,13 @@ impl Stage {
         let mut all = Vec::new();
         for pull in pulls {
             let (number, sha) = (pull.number, &pull.sha);
-            let one = json!({"number": number, "node_id": format!("P_{number}"), "title": "x", "user": pull.user, "state": "open", "draft": false,
-                             "labels": [], "html_url": format!("https://x/{number}"), "mergeable": pull.mergeable, "changed_files": 1, "merged": false,
-                             "head": {"ref": pull.branch, "sha": sha, "repo": {"id": pull.from}}, "base": {"ref": pull.base, "repo": {"id": 10}}});
+            let one = as_github_has_it(pull);
             self.answers(&format!("/pulls/{number}"), one.clone());
             self.answers(&format!("/commits/{sha}/pulls"), json!([one]));
             let runs = match pull.check {
                 "none" => json!([]),
-                "pending" => json!([{"status": "in_progress", "conclusion": null}]),
-                end => json!([{"status": "completed", "conclusion": end}]),
+                "pending" => json!([{"name": "tests", "status": "in_progress", "conclusion": null}]),
+                end => json!([{"name": "tests", "status": "completed", "conclusion": end}]),
             };
             self.answers(&format!("/commits/{sha}/check-runs"), json!({"check_runs": runs}));
             self.answers(&format!("/pulls/{number}/files"), json!([{"filename": format!("src/{number}.py")}]));
@@ -195,6 +195,7 @@ impl Stage {
                           "me": 0, "max_tasks": 2});
         fs::write(self.path("run/session.json"), note.to_string()).expect("the note");
         let _ = fs::remove_file(self.path("run/guard.json"));
+        let _ = fs::remove_file(self.path("run/decided.json"));
         let timer = Systemd { units: self.path("units"), live: false };
         let computer = Computer::at(&self.path("home"), self.path("state"), self.path("config"), timer, vec![]);
         let routine = json!({"id": format!("demo-{agent}"), "repo": "demo", "url": URL, "agent": agent, "can": can, "target": TARGET});
@@ -204,6 +205,7 @@ impl Stage {
             routine: Routine(routine.as_object().expect("a table").clone()),
             asked_for: None,
             trial: false,
+            squad: None,
             scratch: None,
             bin: None,
             scratch_fails: None,
@@ -218,6 +220,8 @@ struct Session<'s> {
     asked_for: Option<u64>,
     /// The login test of `pulsar verify`.
     trial: bool,
+    /// The constellation that runs it.
+    squad: Option<&'static str>,
     /// The tasks whose scratch folders were brought, when the session has such folders.
     scratch: Option<Mutex<Vec<u64>>>,
     /// The folder of a script in the place of git, for the runner's calls.
@@ -281,6 +285,7 @@ impl Session<'_> {
         if self.trial {
             desk = desk.trial();
         }
+        desk = desk.of_squad(self.squad.map(str::to_string));
         if let Some(brought) = &self.scratch {
             desk = desk.with_scratch(Box::new(move |task, _| {
                 brought.lock().expect("the list").push(task);
@@ -734,6 +739,14 @@ fn a_pull_request_goes_into_the_target_with_its_issue_and_its_effect() {
     stage.git("run/work", &["commit", "-q", "-m", "both"]);
     stage.git("run/work", &["push", "-q", "origin", &format!("HEAD:refs/heads/{ci}")]);
     session.refused(&pull(&ci, BODY), "goes alone");
+    // So does an action of the repository, which a workflow runs.
+    let action = format!("{MINE}/action");
+    stage.commits(&action, ".github/actions/build/action.yml");
+    stage.write("src/a.py", "y\n");
+    stage.git("run/work", &["add", "src/a.py"]);
+    stage.git("run/work", &["commit", "-q", "-m", "both again"]);
+    stage.git("run/work", &["push", "-q", "origin", &format!("HEAD:refs/heads/{action}")]);
+    session.refused(&pull(&action, BODY), "goes alone");
 
     assert!(session.does(&pull(&mine, BODY)).contains("is open"));
     assert!(stage.sent("PATCH", "/pulls/8").is_empty(), "the stranger's text stays");
@@ -852,6 +865,14 @@ fn a_decision_is_typed_by_the_reviewer_and_counts_once() {
     reviewer.refused(&verdict(&good, false), "nobody typed this decision");
 }
 
+/// An open pull request as GitHub has it.
+fn as_github_has_it(pull: &Work) -> Value {
+    let (number, sha) = (pull.number, &pull.sha);
+    json!({"number": number, "node_id": format!("P_{number}"), "title": "x", "user": pull.user, "state": "open", "draft": false,
+           "labels": [], "html_url": format!("https://x/{number}"), "mergeable": pull.mergeable, "changed_files": 1, "merged": false,
+           "head": {"ref": pull.branch, "sha": sha, "repo": {"id": pull.from}}, "base": {"ref": pull.base, "repo": {"id": 10}}})
+}
+
 /// A comment as GitHub has it, from long ago.
 fn comment_of(user: Value, body: &str) -> Value {
     json!({"node_id": "C", "user": user, "body": body, "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z",
@@ -877,6 +898,8 @@ fn a_second_send_back_names_the_rule_that_is_broken() {
     stage.answers(&failed, json!([status]));
     stage.answers("/issues/9/comments", json!([comment_of(bot(), &said)]));
     let plain = verdict(&second, false);
+    // The rework goes to a new session.
+    let reviewer = stage.session("reviewer", "review");
     reviewer.types("verdict", 9, false, &[&second.sha]);
     reviewer.refused(&plain, "general rule");
     for empty in ["## General rule", "## General rule\n\n## Else\nx", "the general rule is x"] {
@@ -900,6 +923,175 @@ fn a_second_send_back_names_the_rule_that_is_broken() {
     let mut named = plain.clone();
     named["body"] = json!("1. It fails.\n\n## General rule\n\nEach empty input is refused.");
     assert_eq!(reviewer.does(&named), "#9 is sent back");
+}
+
+/// One pull request that the reviewer sends back again and again, with what GitHub keeps of each verdict.
+struct SentBack<'s> {
+    stage: &'s Stage,
+    reviewer: Session<'s>,
+    work: Work,
+    comments: Vec<Value>,
+}
+
+impl<'s> SentBack<'s> {
+    fn new(stage: &'s Stage) -> SentBack<'s> {
+        let work = stage.finished(9);
+        SentBack { stage, reviewer: stage.session("reviewer", "review"), work, comments: Vec::new() }
+    }
+
+    /// The request of one send-back, typed by the reviewer for the head that GitHub has now.
+    fn asks(&self, reason: Option<&str>) -> Value {
+        self.stage.pulls(&[&self.work]);
+        self.stage.answers("/issues/9/comments", json!(self.comments));
+        // A rework comes back to a new session, which has decided nothing.
+        let _ = fs::remove_file(self.stage.path("run/decided.json"));
+        self.reviewer.types("verdict", 9, false, &[&self.work.sha]);
+        let mut request = verdict(&self.work, false);
+        request["reason"] = json!(reason);
+        // Only a review round names a general rule: a send-back with a reason asks for none, also after a round.
+        let rule = if reason.is_none() { "\n\n## General rule\n\nEach empty input is refused." } else { "" };
+        request["body"] = json!(format!("1. It fails.{rule}"));
+        request
+    }
+
+    /// Send it back, keep what was posted, and push the next commit.
+    fn send(&mut self, reason: Option<&str>) -> String {
+        let said = self.reviewer.does(&self.asks(reason));
+        let posted = self.stage.sent("POST", "/issues/9/comments").pop().expect("a comment");
+        self.comments.push(comment_of(bot(), posted["body"].as_str().expect("its text")));
+        let mut status = self.stage.sent("POST", &format!("/statuses/{}", self.work.sha)).pop().expect("a status");
+        status["creator"] = bot();
+        self.stage.answers(&format!("/commits/{}/statuses", self.work.sha), json!([status]));
+        self.work.sha = self.stage.on_github(&self.work.branch, &format!("src/again{}.py", self.comments.len()));
+        said
+    }
+
+    /// What a builder reads behind the word of the review.
+    fn rounds(&self) -> String {
+        self.stage.answers("/issues/9/comments", json!(self.comments));
+        let hands = self.reviewer.hands().expect("the runner's hands");
+        let api = hands.github();
+        let policy = Policy::by_settings(api, &Table::new(), bot()["login"].as_str().expect("a login"), 0).expect("a policy");
+        rounds(api, &policy, 9, "").expect("a count").said()
+    }
+}
+
+/// Two rounds and a conflict ask nobody, and three rounds ask the owner. So do five conflicts with no round between.
+#[test]
+fn a_conflict_uses_up_no_review_round() {
+    let stage = Stage::new();
+    let mut pull = SentBack::new(&stage);
+    pull.send(None);
+    pull.send(None);
+    pull.work.mergeable = false;
+    let said = pull.send(Some("conflict"));
+    assert!(said.contains("no review round"), "{said}");
+    assert!(pull.comments[2]["body"].as_str().expect("its text").contains("Take the target in"));
+    assert_eq!(pull.rounds(), ", rounds: 2");
+    pull.work.mergeable = true;
+    pull.send(None);
+    assert_eq!(pull.rounds(), ", rounds: 3, ask the owner");
+
+    let stage = Stage::new();
+    let mut pull = SentBack::new(&stage);
+    pull.work.mergeable = false;
+    for _ in 0..4 {
+        pull.send(Some("conflict"));
+    }
+    // A real round starts the count in a row again.
+    pull.work.mergeable = true;
+    pull.send(None);
+    pull.work.mergeable = false;
+    for _ in 0..4 {
+        pull.send(Some("conflict"));
+    }
+    assert_eq!(pull.rounds(), ", rounds: 1");
+    // A stranger's comment with the marker changes no count.
+    let named = "c".repeat(40);
+    stage.answers(&format!("/commits/{named}/statuses"), json!([{"context": "pulsar/review", "state": "failure", "creator": bot()}]));
+    pull.comments.push(comment_of(stranger(), &format!("<!-- pulsar-spared {named} -->")));
+    assert_eq!(pull.rounds(), ", rounds: 1");
+    pull.send(Some("conflict"));
+    assert_eq!(pull.rounds(), ", rounds: 1, ask the owner");
+}
+
+/// The program sees the same as the reason says, or nothing is posted.
+#[test]
+fn a_reason_that_github_does_not_show_is_refused() {
+    let stage = Stage::new();
+    let mut pull = SentBack::new(&stage);
+    let refused = |pull: &SentBack, reason: &str, words: &str| {
+        pull.reviewer.refused(&pull.asks(Some(reason)), words);
+    };
+    refused(&pull, "conflict", "has no conflict");
+    refused(&pull, "taste", "`conflict` or `ci`");
+    refused(&pull, "ci", "a review round");
+    let unknown = pull.asks(Some("conflict"));
+    let mut one = as_github_has_it(&pull.work);
+    one["mergeable"] = Value::Null;
+    stage.answers("/pulls/9", one);
+    pull.reviewer.refused(&unknown, "try again");
+    let mut approval = pull.asks(Some("conflict"));
+    approval["approve"] = json!(true);
+    pull.reviewer.types("verdict", 9, true, &[&pull.work.sha]);
+    pull.reviewer.refused(&approval, "not for an approval");
+
+    // A check that failed here only counts. One that fails on the target too does not.
+    let runs = |sha: &str, all: &[(&str, &str, &str)]| {
+        let all: Vec<Value> = all.iter().map(|(name, status, end)| json!({"name": name, "status": status, "conclusion": end})).collect();
+        stage.answers(&format!("/commits/{sha}/check-runs"), json!({"check_runs": all}));
+    };
+    // The target's own commits, each with its parents. The list of GitHub also has what came in with a merge: here `m`.
+    let commit = |sha: &str, parents: &[&str]| {
+        let parents: Vec<Value> = parents.iter().map(|one| json!({"sha": one.repeat(40)})).collect();
+        json!({"sha": sha.repeat(40), "parents": parents})
+    };
+    stage.answers("/commits", json!([commit("a", &["b"]), commit("b", &[])]));
+    runs(&"a".repeat(40), &[("linux", "in_progress", "")]);
+    runs(&"b".repeat(40), &[("linux", "completed", "failure"), ("arm", "completed", "success")]);
+    for own in [
+        &[("arm", "completed", "failure")][..],
+        &[("linux", "completed", "failure"), ("arm", "completed", "failure")],
+        &[("linux", "completed", "failure"), ("arm", "in_progress", "")],
+    ] {
+        let request = pull.asks(Some("ci"));
+        runs(&pull.work.sha, own);
+        pull.reviewer.refused(&request, "a review round");
+    }
+    assert!(stage.sent("POST", "/issues/9/comments").is_empty(), "a refused verdict posts nothing");
+
+    for theirs in [&[("linux", "completed", "failure")][..], &[("arm", "completed", "cancelled"), ("new", "completed", "timed_out")]] {
+        let request = pull.asks(Some("ci"));
+        runs(&pull.work.sha, theirs);
+        assert_eq!(pull.reviewer.does(&request), "#9 is sent back for the CI. This is no review round");
+        pull.work.sha = stage.on_github(&pull.work.branch, &format!("src/{}.py", theirs.len()));
+    }
+    assert_eq!(stage.sent("PATCH", "/issues/9").pop(), Some(json!({"labels": ["changes-requested"]})));
+
+    // A cancelled job says nothing about its check: an older run of the target does.
+    let failed = [("linux", "completed", "failure")];
+    runs(&"a".repeat(40), &[("linux", "completed", "cancelled"), ("arm", "completed", "success")]);
+    runs(&"b".repeat(40), &[("linux", "completed", "failure")]);
+    let request = pull.asks(Some("ci"));
+    runs(&pull.work.sha, &failed);
+    assert!(pull.reviewer.does(&request).contains("no review round"));
+
+    // A commit of another branch is no run of the target: it neither spares a round nor hides a red target.
+    stage.answers("/commits", json!([commit("d", &["e", "f"]), commit("f", &[]), commit("e", &[])]));
+    runs(&"d".repeat(40), &[("linux", "completed", "cancelled")]);
+    let on = |theirs: &str, merged: &str| {
+        runs(&"e".repeat(40), &[("linux", "completed", theirs)]);
+        runs(&"f".repeat(40), &[("linux", "completed", merged)]);
+    };
+    pull.work.sha = stage.on_github(&pull.work.branch, "src/green.py");
+    on("success", "failure");
+    let request = pull.asks(Some("ci"));
+    runs(&pull.work.sha, &failed);
+    pull.reviewer.refused(&request, "a review round");
+    on("failure", "success");
+    let request = pull.asks(Some("ci"));
+    runs(&pull.work.sha, &failed);
+    assert!(pull.reviewer.does(&request).contains("no review round"));
 }
 
 /// With listed security work, a send-back of a task with attack cases names the line that fails, or posts nothing.
@@ -962,6 +1154,7 @@ fn a_conflict_after_the_approval_is_no_review_round() {
     stage.answers("/issues/9/comments", json!([comment_of(bot(), &comment)]));
     let next = Work { mergeable: true, sha: stage.on_github(&held.branch, "src/again.py"), ..held };
     stage.pulls(&[&next]);
+    let reviewer = stage.session("reviewer", "review");
     reviewer.types("verdict", 9, false, &[&next.sha]);
     assert_eq!(reviewer.does(&verdict(&next, false)), "#9 is sent back");
 }
@@ -1566,6 +1759,54 @@ fn a_log_is_of_this_repositorys_own_run() {
     session.refused(&json!({"do": "log", "run": 2}), "anybody's text");
     stage.answers("/actions/jobs/7/logs", json!(format!("assert 3 == 4 {}", "x".repeat(20_000_000))));
     assert!(session.does(&json!({"do": "log", "run": 1})).contains("assert 3 == 4"), "a very long log");
+}
+
+#[test]
+fn a_search_of_a_log_gives_the_lines_that_hold_the_words() {
+    let stage = Stage::new();
+    let session = stage.session("builder", "code");
+    let run = |id: u64, from: u64, event: &str, user: Value, status: &str, conclusion: Value| {
+        stage.answers(&format!("/actions/runs/{id}"), json!({"id": id, "event": event, "status": status, "conclusion": conclusion, "path": "x.yml",
+                      "head_branch": "main", "head_sha": "x", "created_at": "x", "actor": user, "repository": {"id": 10}, "head_repository": {"id": from}}));
+    };
+    let jobs = |id: u64, jobs: Value| stage.answers(&format!("/actions/runs/{id}/jobs"), json!({ "jobs": jobs }));
+    let job = |id: u64, name: &str| json!({"id": id, "name": name, "status": "completed", "conclusion": "success"});
+    let find = |id: u64, words: &str| json!({"do": "log", "run": id, "find": words});
+    run(1, 10, "push", owner(), "completed", json!("success"));
+    jobs(1, json!([job(7, "gate"), job(8, "page"), {"id": 9, "name": "nightly", "status": "completed", "conclusion": "skipped"}]));
+    stage.answers("/actions/jobs/7/logs", json!("the page draws in 0.4 s"));
+    stage.answers("/actions/jobs/8/logs", json!("nothing else"));
+    let said = session.does(&find(1, "Page Draws"));
+    assert!(said.starts_with("=== gate\n") && said.contains("the page draws in 0.4 s") && !said.contains("=== page"), "{said}");
+    assert_eq!(session.does(&find(1, "p.ge")), "no line holds these words. Read: gate, page", "plain words, and no pattern");
+    assert!(session.does(&json!({"do": "log", "run": 1})).contains("`pulsar runs --log 1 --find"), "a run that passed");
+
+    // Empty words, too long ones and a line break.
+    for (words, why) in [("", "some words"), ("  ", "some words"), ("a\nb", "one line"), ("a\rb", "one line"), (&*"é".repeat(201), "200")]
+    {
+        session.refused(&find(1, words), why);
+    }
+    session.does(&find(1, &"é".repeat(200)));
+
+    // Whose log it is comes first: a fork, and a stranger's pull request.
+    run(2, 77, "push", owner(), "completed", json!("success"));
+    run(3, 10, "pull_request", stranger(), "completed", json!("success"));
+    for id in [2, 3] {
+        jobs(id, json!([job(7, "gate")]));
+        session.refused(&find(id, "page"), "anybody's text");
+    }
+
+    // A log that is read only in part never says that the words are not there.
+    stage.answers("/actions/jobs/7/logs", json!("x".repeat(20_000_000)));
+    let said = session.does(&find(1, "not in it"));
+    assert!(said.starts_with("no line of what was read holds these words"), "{said}");
+    assert!(said.contains("too long, so the rest was not read: gate"), "{said}");
+
+    // A run that is not finished.
+    run(4, 10, "push", owner(), "in_progress", Value::Null);
+    jobs(4, json!([job(8, "page"), {"id": 11, "name": "slow", "status": "in_progress", "conclusion": null}]));
+    let said = session.does(&find(4, "nothing"));
+    assert!(said.contains("=== page\n") && said.contains("this run is not finished") && said.contains("no log yet: slow"), "{said}");
 }
 
 #[test]
@@ -2278,7 +2519,7 @@ impl Tasks {
 fn issue_of(number: u64, user: Value, labels: &[&str], state: &str) -> Value {
     let labels: Vec<Value> = labels.iter().map(|name| json!({ "name": name })).collect();
     json!({"number": number, "node_id": format!("I_{number}"), "title": "x", "user": user, "state": state, "labels": labels,
-           "milestone": null, "assignees": [], "body": ""})
+           "milestone": null, "assignees": [], "body": "Sort the list."})
 }
 
 fn blocked(number: u64) -> Value {
@@ -2357,16 +2598,34 @@ fn a_strangers_task_stays_open_and_a_strangers_line_frees_nothing() {
     assert_eq!(tasks.pass(), ["#12 is ready: #9 closed"]);
 }
 
-/// GitHub names the author of a comment after somebody else changed it.
+/// GitHub names the author of a comment after somebody else changed it, so the runner asks who did.
 #[test]
-fn a_changed_comment_frees_nothing_by_itself() {
+fn a_changed_comment_frees_a_task_only_when_a_trusted_person_or_the_agents_changed_it() {
     let tasks = Tasks::new();
     tasks.ended(true);
     tasks.open(&[blocked(12)]);
-    let one = json!({"node_id": "C", "user": bot(), "body": "Blocked by #9.", "created_at": "2026-01-02T00:00:00Z",
-                     "updated_at": "2026-01-02T01:00:00Z"});
-    tasks.stage.answers("/issues/12/comments", json!([one]));
-    assert!(tasks.pass().is_empty() && tasks.untouched());
+    let one = |node: &str, text: &str, changed: &str| json!({"node_id": node, "user": bot(), "body": text, "created_at": "2026-01-02T00:00:00Z", "updated_at": changed});
+    let comments = [
+        one("C0", "Blocked by #9. Was: ready-for-agent.", "2026-01-02T00:00:00Z"),
+        one("C", "Blocked by #9. Was: ready-for-agent.", "2026-01-02T01:00:00Z"),
+    ];
+    tasks.stage.answers("/issues/12/comments", json!(comments));
+    let changed_by = |editor: Value| {
+        let node = json!({"id": "C", "lastEditedAt": "2026-01-02T01:00:00Z", "editor": editor});
+        let none = json!({"totalCount": 0, "filteredCount": 0, "nodes": []});
+        let issue = json!({"id": "I_12", "lastEditedAt": null, "editor": null, "userContentEdits": none, "timelineItems": none});
+        tasks.stage.github.answer("POST /graphql", 200, json!({"data": {"nodes": [node, issue]}}));
+        tasks.pass()
+    };
+    // A stranger, and nobody whom GitHub names. The older comment of the agents frees nothing either.
+    let stranger_in_graphql = json!({"login": "mallory", "__typename": "User", "databaseId": 66});
+    for editor in [stranger_in_graphql, Value::Null] {
+        assert!(changed_by(editor).is_empty() && tasks.untouched());
+    }
+    let owner_in_graphql = json!({"login": "acme", "__typename": "User", "databaseId": 1});
+    assert_eq!(changed_by(owner_in_graphql), ["#12 is ready: #9 closed"]);
+    let agents_in_graphql = json!({"login": bot()["login"].as_str().expect("a login").trim_end_matches("[bot]"), "__typename": "Bot"});
+    assert_eq!(changed_by(agents_in_graphql), ["#12 is ready: #9 closed"]);
 }
 
 #[test]
@@ -2412,6 +2671,159 @@ fn a_pause_closes_and_frees_nothing() {
     assert!(after::close_merged(&session.project()).is_empty() && tasks.untouched());
     pause::lift(&session.computer, "demo", true).expect("its end");
     assert_eq!(after::close_merged(&session.project()), FREED);
+}
+
+/// The guard reads the file of a new issue before the command runs, and the command can write it again. So the runner reads
+/// what is in the queue on GitHub.
+#[test]
+fn a_ready_task_of_the_agents_with_a_text_that_no_guard_judged_leaves_the_queue() {
+    let tasks = Tasks::new();
+    tasks.ended(true);
+    let task = |user: Value, body: &str, milestone: Value| {
+        let mut issue = issue_of(12, user, &["bug", "ready-for-agent"], "open");
+        (issue["body"], issue["milestone"]) = (json!(body), milestone);
+        issue
+    };
+    let titled = |title: &str, kind: &str, text: &str| {
+        json!({"number": 3, "title": title, "description": text, "state": "open", "creator": {"login": "acme", "id": 1, "type": kind},
+               "html_url": "", "open_issues": 1, "closed_issues": 0})
+    };
+    let milestone = |kind: &str, text: &str| titled("Rust", kind, text);
+    const UNLISTED: &str = "## Attack cases\n\nEach way in is refused.";
+    const PROVEN: &str = "Sort the list.\r\n\r\nProves: the list is sorted fast";
+    const CLOSED: &str = "## Done when\r\n- the list is sorted fast";
+    const OPEN: &str = "## How to work\n- Security: open.\n- Finish line: open.";
+    const UNREAD: &str = "## How to work\n- Finish line: ajar.";
+    // What a person wrote, a text with its list, security work that the person left open, and a finish line that takes the
+    // text: with its `Proves:` line, open, or that of `Issueless`.
+    const COLLECTED: &str = "Small tasks of this milestone, in one pull request. Each part has its own acceptance checks, and all of \
+                             them count.\n\n## #5: chore 5\n\nProves: the list is sorted fast";
+    let mut five = issue_of(5, bot(), &["chore"], "closed");
+    (five["title"], five["body"]) = (json!("chore 5"), json!(PROVEN.replace("Sort the list.\r\n\r\n", "")));
+    tasks.stage.answers("/issues/5", five);
+    let mut chores = task(bot(), COLLECTED, milestone("User", CLOSED));
+    chores["labels"] = json!([{"name": "chores"}, {"name": "ready-for-agent"}]);
+    for one in [
+        task(owner(), UNLISTED, Value::Null),
+        task(owner(), "", milestone("User", CLOSED)),
+        task(bot(), "## Attack cases\n\n1. A way in.", Value::Null),
+        task(bot(), "Sort the list.", Value::Null),
+        task(bot(), UNLISTED, milestone("User", OPEN)),
+        task(bot(), PROVEN, milestone("User", CLOSED)),
+        task(bot(), "Sort the list.", titled("Issueless", "User", "")),
+        chores,
+    ] {
+        tasks.open(&[one]);
+        assert!(tasks.pass().is_empty() && tasks.untouched());
+    }
+    // Only a person's milestone leaves security or the finish line open.
+    for (body, set, lacks) in [
+        (UNLISTED, Value::Null, "numbered list"),
+        (UNLISTED, titled("Issueless", "Bot", OPEN), "numbered list"),
+        ("Sort the list.", milestone("User", CLOSED), "proves no"),
+        ("Sort the list.", milestone("Bot", OPEN), "proves no"),
+        (PROVEN, milestone("User", UNREAD), "cannot be read"),
+        ("", Value::Null, "has no text"),
+    ] {
+        let (patches, comments) = (tasks.stage.sent("PATCH", "/issues/12").len(), tasks.comments(12).len());
+        tasks.open(&[task(bot(), body, set)]);
+        let said = tasks.pass();
+        assert!(said.len() == 1 && said[0].starts_with("#12 left the queue: ") && said[0].contains(lacks), "{said:?}");
+        assert_eq!(tasks.stage.sent("PATCH", "/issues/12")[patches..], [json!({"labels": ["bug", "needs-triage"]})]);
+        let comment = tasks.comments(12)[comments]["body"].as_str().expect("a text").to_string();
+        assert!(comment.contains(lacks), "{comment}");
+    }
+    // The label of the runner's chores task asks no less: a session can give it to its own task.
+    for body in ["Sort the list.", "Small tasks of this milestone, in one pull request."] {
+        let mut labelled = task(bot(), body, milestone("User", CLOSED));
+        labelled["labels"] = json!([{"name": "chores"}, {"name": "ready-for-agent"}]);
+        tasks.open(&[labelled]);
+        let said = tasks.pass();
+        assert!(said.len() == 1 && said[0].contains("proves no"), "{body}: {said:?}");
+    }
+}
+
+/// #645: a chores task is asked as one text, so one proven part must carry no other one.
+#[test]
+fn a_part_of_a_chores_task_that_proves_no_line_takes_the_task_out_of_the_queue() {
+    const HEAD: &str = "Small tasks of this milestone, in one pull request. Each part has its own acceptance checks, and all of \
+                        them count.";
+    const PROVEN: &str = "Sort it.\r\n\r\n## Acceptance checks\r\n\r\n## #9: a heading of its own\r\n\r\nProves: the list is sorted fast";
+    const UNPROVEN: &str = "## Acceptance checks\n\nPaint it.";
+    let tasks = Tasks::new();
+    tasks.ended(true);
+    for (number, user, label, text) in [
+        (4, bot(), "chore", PROVEN),
+        (5, bot(), "chore", UNPROVEN),
+        (6, owner(), "chore", PROVEN),
+        (7, stranger(), "chore", PROVEN),
+        (8, bot(), "bug", PROVEN),
+        (9, bot(), "chore", PROVEN),
+    ] {
+        let mut chore = issue_of(number, user, &[label], "closed");
+        (chore["title"], chore["body"]) = (json!(format!("chore {number}")), json!(text));
+        tasks.stage.answers(&format!("/issues/{number}"), chore);
+    }
+    let part = |number: u64, text: &str| format!("\n\n## #{number}: chore {number}\n\n{text}");
+    let task = |body: &str, labels: &[&str]| {
+        let mut one = issue_of(12, bot(), labels, "open");
+        one["body"] = json!(body);
+        one["milestone"] = json!({"number": 3, "title": "Rust", "description": "## Done when\n- the list is sorted fast", "state": "open",
+                                  "creator": {"login": "acme", "id": 1, "type": "User"}});
+        one
+    };
+    let chores = ["chores", "ready-for-agent"];
+    let one = format!("{HEAD}{}", part(4, PROVEN));
+    tasks.open(&[task(&one, &chores)]);
+    assert!(tasks.pass().is_empty());
+    let two = format!("{one}{}{}", part(6, PROVEN), part(9, PROVEN));
+    tasks.open(&[task(&two.replace('\n', "\r\n").replace("\r\r", "\r"), &chores)]);
+    assert!(tasks.pass().is_empty());
+    for (body, labels, why) in [
+        (format!("{one}{}", part(5, UNPROVEN)), &chores[..], "its part #5 proves no"),
+        (format!("{one}\n\n## More\n\nAlso paint it."), &chores[..], "below the part #4"),
+        (format!("{one} Also paint it."), &chores[..], "below the part #4"),
+        (format!("{HEAD}\n\nAlso paint it.{}", part(4, PROVEN)), &chores[..], "above its first part"),
+        (format!("{one}\n\n{UNPROVEN}"), &chores[..], "below the part #4"),
+        (format!("{one}{}", part(7, PROVEN)), &chores[..], "#7 is no chore"),
+        (format!("{one}{}", part(8, PROVEN)), &chores[..], "#8 is no chore"),
+        (format!("{one}{}", part(99, PROVEN)), &chores[..], "there is no issue #99"),
+        (format!("{one}{}", part(4, UNPROVEN)), &chores[..], "names #4 twice"),
+        (format!("{HEAD}{}", part(4, "Proves: the list is sorted fast")), &chores[..], "not what the issue #4 says"),
+        (format!("{HEAD}\n\n## #4: chore 4, and paint it\n\n{PROVEN}"), &chores[..], "not what the issue #4 says"),
+        // Without the label, the sentence of the runner still says what the text is.
+        (format!("{one}{}", part(5, UNPROVEN)), &["ready-for-agent"][..], "its part #5 proves no"),
+    ] {
+        let comments = tasks.comments(12).len();
+        tasks.open(&[task(&body, labels)]);
+        let said = tasks.pass();
+        assert!(said.len() == 1 && said[0].starts_with("#12 left the queue: ") && said[0].contains(why), "{why}: {said:?}");
+        let comment = tasks.comments(12)[comments]["body"].as_str().expect("a text").to_string();
+        assert!(comment.contains("a new small task is an issue of its own with the label `chore`"), "{comment}");
+    }
+    // GitHub does not answer: nothing moves, and it is said.
+    tasks.stage.github.answer("GET /repos/acme/demo/issues/4", 500, json!({"message": "down"}));
+    tasks.open(&[task(&one, &chores)]);
+    let patches = tasks.stage.sent("PATCH", "/issues/12").len();
+    let said = tasks.pass();
+    assert!(said.len() == 1 && said[0].starts_with("#12 was not judged, and stays in the queue: "), "{said:?}");
+    assert_eq!(tasks.stage.sent("PATCH", "/issues/12").len(), patches);
+}
+
+/// The merged tasks are closed before the queue is read, so a fault there is no fault of theirs.
+#[test]
+fn a_fault_while_the_queue_is_read_is_told_as_its_own_and_keeps_what_was_done() {
+    let tasks = Tasks::new();
+    tasks.ended(true);
+    let mut unjudged = issue_of(13, bot(), &["ready-for-agent"], "open");
+    unjudged["body"] = json!("");
+    let mut second = unjudged.clone();
+    second["number"] = json!(12);
+    tasks.open(&[unjudged, second]);
+    tasks.stage.github.answer("GET /repos/acme/demo/issues/12/comments", 500, json!({"message": "down"}));
+    let said = tasks.pass();
+    assert_eq!(said.len(), 2, "{said:?}");
+    assert!(said[0].starts_with("#13 left the queue: ") && said[1].starts_with("the queue was not checked: "), "{said:?}");
 }
 
 /// An open issue whose milestone has this text.
@@ -2477,7 +2889,6 @@ fn a_task_goes_where_its_milestone_says_and_keeps_that_branch() {
 fn a_task_that_brings_the_next_branch_into_a_goal_merges_with_a_merge_commit() {
     const GOAL: &str = "agents/pulsar/rust";
     let stage = Stage::new();
-    let reviewer = stage.session("reviewer", "review");
     stage.git("run/work", &["push", "-q", "origin", &format!("origin/main:refs/heads/{GOAL}")]);
     // The next branch went on, and the builder of #5 took it in. The builder of #7 did not.
     let next = stage.on_github(TARGET, "src/next.py");
@@ -2495,7 +2906,7 @@ fn a_task_that_brings_the_next_branch_into_a_goal_merges_with_a_merge_commit() {
         let sha = stage.tip(&mine);
         let work = Work { number, branch: mine, sha, base: GOAL.into(), user: bot(), from: 10, mergeable: true, check: "success" };
         stage.pulls(&[&work]);
-        reviewer.approves(&work).expect("an approval");
+        stage.session("reviewer", "review").approves(&work).expect("an approval");
         stage.sent("PUT", &format!("/pulls/{number}/merge"))[0]["merge_method"].clone()
     };
     assert_eq!(how(5, true), "merge");
@@ -2515,7 +2926,7 @@ fn a_task_that_brings_the_next_branch_into_a_goal_merges_with_a_merge_commit() {
     let sha = stage.tip(&mine);
     let behind = Work { number: 9, branch: mine, sha, base: GOAL.into(), user: bot(), from: 10, mergeable: true, check: "success" };
     stage.pulls(&[&behind]);
-    let said = reviewer.approves(&behind).expect("an approval");
+    let said = stage.session("reviewer", "review").approves(&behind).expect("an approval");
     assert!(said.contains(&format!("merge `origin/{GOAL}` into its branch first")), "{said}");
     assert!(stage.sent("PUT", "/pulls/9/merge").is_empty());
 }
@@ -2694,6 +3105,8 @@ fn a_stalled_remote_keeps_no_request_waiting_and_each_lock_still_gets_its_sign()
     // While requests keep coming, each lock gets its new sign. One that another took meanwhile is noticed.
     fs::remove_file(&stalled).expect("the line is back");
     passed.store(12, Ordering::Relaxed);
+    // The stall was the test of the short time. On a busy computer a good sign can take longer than its second.
+    let mut desk = desk.renews_within(Duration::from_secs(20));
     let theirs = stage.git("github.git", &["commit-tree", "-m", r#"{"owner": "other/x"}"#, "4b825dc642cb6eb9a060e54bf8d69288fbee4904"]);
     stage.git("github.git", &["update-ref", "refs/pulsar/locks/issue-2", &theirs]);
     for _ in names {
@@ -2713,4 +3126,364 @@ fn a_stalled_remote_keeps_no_request_waiting_and_each_lock_still_gets_its_sign()
     assert!(now.iter().all(|(name, sign)| signs[name] != *sign), "{now:?}");
     let lost = desk.locks.take(Name::Issue(2), &session.hands().expect("a token")).expect_err("it is lost");
     assert!(lost.to_string().contains("#2 went to another agent"), "{lost}");
+}
+
+/// Task #7 was built by #9, which merged into the target with a squash. The person took it back: the task is open again, as
+/// `blocked`, with their comment.
+struct TakenBack {
+    stage: Stage,
+    /// The commit of the merge.
+    merged: String,
+}
+
+const UNDOES: &str = "agents/pulsar/takeback/issue-7-pull-9";
+
+impl TakenBack {
+    fn new(file: &str) -> TakenBack {
+        let stage = Stage::new();
+        stage.git("run/work", &["checkout", "-q", "-B", "squash", &format!("origin/{TARGET}")]);
+        stage.write(file, "of the task\n");
+        stage.git("run/work", &["add", "-f", file]);
+        stage.git("run/work", &["commit", "-q", "-m", "the list (#9)"]);
+        stage.git("run/work", &["push", "-q", "origin", &format!("HEAD:refs/heads/{TARGET}")]);
+        let merged = stage.git("run/work", &["rev-parse", "HEAD"]);
+        let taken = TakenBack { stage, merged };
+        taken.stage.answers("/issues", json!([issue_of(7, owner(), &["blocked"], "open")]));
+        let after_the_merge = json!([{"event": "reopened", "created_at": "2026-01-04T00:00:00Z"}]);
+        taken.stage.answers("/issues/7/events", after_the_merge);
+        taken.asks(owner());
+        taken.pulls(&[]);
+        taken.stage.github.answer("POST /repos/acme/demo/pulls", 201, json!({"number": 20}));
+        taken
+    }
+
+    fn asks(&self, who: Value) {
+        let block = github::blocks::write("takeback", &json!({"pull": 9, "reason": "It is too slow."}));
+        self.stage.answers("/issues/7/comments", json!([comment_of(who, &asked_with(&block))]));
+    }
+
+    fn pull(&self, number: u64, branch: &str, state: &str, merged: bool) -> Value {
+        json!({"number": number, "node_id": format!("P_{number}"), "title": "the list", "user": bot(), "state": state, "draft": false,
+               "body": "Fixes #7: the list",
+               "merged_at": merged.then_some("2026-01-03T00:00:00Z"), "merge_commit_sha": self.merged,
+               "head": {"ref": branch, "sha": self.merged, "repo": {"id": 10}}, "base": {"ref": TARGET, "repo": {"id": 10}}})
+    }
+
+    /// GitHub has the merged #9, and these.
+    fn pulls(&self, more: &[Value]) {
+        let first = self.pull(9, &format!("{MINE}/issue-7"), "closed", true);
+        self.stage.answers("/pulls/9", first.clone());
+        let all: Vec<Value> = std::iter::once(first).chain(more.iter().cloned()).collect();
+        self.stage.answers("/pulls", json!(all));
+    }
+
+    fn pass(&self) -> Vec<String> {
+        after::close_merged(&self.stage.session("builder", "code").project())
+    }
+
+    fn said(&self) -> Vec<String> {
+        let said = self.stage.sent("POST", "/issues/7/comments");
+        said.iter().map(|one| one["body"].as_str().expect("a text").to_string()).collect()
+    }
+
+    /// The labels that the task got last.
+    fn moved(&self) -> Option<Value> {
+        self.stage.sent("PATCH", "/issues/7").pop().map(|sent| sent["labels"].clone())
+    }
+
+    fn files(&self, branch: &str) -> String {
+        self.stage.git("github.git", &["ls-tree", "-r", "--name-only", branch])
+    }
+}
+
+#[test]
+fn what_a_person_takes_back_gets_a_pull_request_that_undoes_that_change_alone() {
+    let taken = TakenBack::new("src/7.py");
+    let lines = taken.pass();
+    assert_eq!(lines, ["#20 undoes #9, and #7 waits for it"]);
+    let opened = taken.stage.sent("POST", "/pulls");
+    assert_eq!((opened.len(), &opened[0]["head"], &opened[0]["base"]), (1, &json!(UNDOES), &json!(TARGET)));
+    let body = opened[0]["body"].as_str().expect("a text");
+    assert!(body.starts_with("Takes back #9.") && body.contains("It is too slow."), "{body}");
+    assert_eq!(taken.files(UNDOES), "GOALS.md\nsrc/base.py");
+    assert!(taken.said()[0].starts_with("Blocked by #20. Was: ready-for-agent."), "{:?}", taken.said());
+    assert_eq!(taken.moved(), None, "the task stays blocked");
+
+    // The pull request is open, and the runner said so: a later pass does nothing more.
+    let undo = taken.pull(20, UNDOES, "open", false);
+    taken.pulls(std::slice::from_ref(&undo));
+    let heard = taken.said().pop().expect("a comment");
+    taken.stage.answers("/issues/7/comments", json!([comment_of(owner(), &asked_with(&ask_block())), comment_of(bot(), &heard)]));
+    assert!(taken.pass().is_empty());
+    assert_eq!((taken.stage.sent("POST", "/pulls").len(), taken.said().len()), (1, 1));
+
+    // It ends, and the task is free.
+    for merged in [true, false] {
+        taken.pulls(&[taken.pull(20, UNDOES, "closed", merged)]);
+        assert_eq!(taken.pass(), ["#7 is ready: the pull request that undoes #9 ended"]);
+        assert_eq!(taken.moved(), Some(json!(["ready-for-agent"])));
+    }
+    let end = taken.said().pop().expect("a comment");
+    assert!(end.contains("by hand"), "{end}");
+
+    // Somebody blocks the task again, for another reason: the old request lifts nothing.
+    let before = taken.stage.sent("PATCH", "/issues/7").len();
+    taken.stage.answers("/issues/7/comments", json!([comment_of(owner(), &asked_with(&ask_block())), comment_of(bot(), &end)]));
+    assert!(taken.pass().is_empty());
+    assert_eq!(taken.stage.sent("PATCH", "/issues/7").len(), before);
+}
+
+/// Nobody reworks a change that is taken back: a send-back closes it, and the task stays with the runner.
+#[test]
+fn a_take_back_that_the_reviewer_sends_back_is_closed() {
+    let stage = Stage::new();
+    let sha = stage.on_github(UNDOES, "src/base.py");
+    let undo =
+        Work { number: 9, branch: UNDOES.into(), sha, base: TARGET.into(), user: bot(), from: 10, mergeable: true, check: "success" };
+    stage.issue(7, owner(), &["blocked"]);
+    stage.pulls(&[&undo]);
+    stage.github.answer("PATCH /repos/acme/demo/pulls/9", 200, json!({}));
+    let reviewer = stage.session("reviewer", "review");
+    reviewer.types("verdict", 9, false, &[&undo.sha]);
+    assert_eq!(reviewer.does(&verdict(&undo, false)), "#9 is closed. A builder undoes the change by hand");
+    assert_eq!(stage.sent("PATCH", "/pulls/9"), [json!({"state": "closed"})]);
+    assert!(stage.sent("PATCH", "/issues/7").is_empty());
+}
+
+fn ask_block() -> String {
+    github::blocks::write("takeback", &json!({"pull": 9, "reason": "It is too slow."}))
+}
+
+fn asked_with(block: &str) -> String {
+    format!("Take back #9.\n\n{}\n\n{block}", github::takeback::HOLDS)
+}
+
+/// Somebody freed the task by hand once, so its old `Blocked by` line has no release after it. That blocker is closed by a
+/// merge, which the same pass closes: the request holds the task all the same.
+#[test]
+fn an_old_blocker_does_not_free_a_task_whose_take_back_waits() {
+    let taken = TakenBack::new("src/7.py");
+    let old = comment_of(bot(), "Blocked by #5. Was: ready-for-agent.");
+    taken.stage.answers("/issues/7/comments", json!([old, comment_of(owner(), &asked_with(&ask_block()))]));
+    let mut blocker = taken.pull(8, &format!("{MINE}/issue-5"), "closed", true);
+    blocker["body"] = json!("Fixes #5: the blocker");
+    taken.pulls(&[blocker]);
+    taken.stage.answers("/issues/5", issue_of(5, owner(), &[], "closed"));
+    assert_eq!(taken.pass(), ["#20 undoes #9, and #7 waits for it"]);
+    assert_eq!(taken.moved(), None, "the task stays blocked");
+}
+
+/// A run that was cut after its push left the branch, and no pull request.
+#[test]
+fn a_cut_run_that_left_the_branch_opens_its_pull_request_at_the_next_pass() {
+    let taken = TakenBack::new("src/7.py");
+    taken.stage.git("run/work", &["push", "-q", "origin", &format!("origin/main:refs/heads/{UNDOES}")]);
+    let before = taken.stage.tip(UNDOES);
+    assert_eq!(taken.pass(), ["#20 undoes #9, and #7 waits for it"]);
+    assert_eq!(taken.stage.tip(UNDOES), before);
+}
+
+#[test]
+fn a_change_with_later_work_on_its_lines_goes_to_a_builder() {
+    let taken = TakenBack::new("src/7.py");
+    taken.stage.write("src/7.py", "and more\n");
+    taken.stage.git("run/work", &["commit", "-q", "-am", "later"]);
+    taken.stage.git("run/work", &["push", "-q", "origin", &format!("HEAD:refs/heads/{TARGET}")]);
+    assert_eq!(taken.pass(), ["#7 is ready: #9 cannot be undone without a conflict"]);
+    assert_eq!(taken.moved(), Some(json!(["ready-for-agent"])));
+    assert!(taken.said()[0].contains("by hand"), "{:?}", taken.said());
+    assert!(taken.stage.sent("POST", "/pulls").is_empty() && taken.stage.tip(UNDOES).is_empty());
+}
+
+/// Each is refused: what is in the default branch, what would undo a protected file, and a number that is no change of the
+/// agents. A comment of a session, which GitHub has as the app's, asks for nothing.
+#[test]
+fn the_runner_undoes_only_what_a_person_may_take_back() {
+    let refused = |taken: &TakenBack, why: &str| {
+        let lines = taken.pass();
+        assert!(lines.len() == 1 && lines[0].contains(why), "{why}: {lines:?}");
+        assert!(taken.stage.sent("POST", "/pulls").is_empty() && taken.stage.tip(UNDOES).is_empty(), "{why}");
+        assert_eq!(taken.moved(), Some(json!(["needs-triage"])), "{why}");
+    };
+    let in_main = TakenBack::new("src/7.py");
+    in_main.stage.git("run/work", &["push", "-q", "origin", &format!("{}:refs/heads/main", in_main.merged)]);
+    refused(&in_main, "is in main already");
+
+    refused(&TakenBack::new("GOALS.md"), "protected files");
+
+    for user in [owner(), stranger()] {
+        let persons = TakenBack::new("src/7.py");
+        let mut pull = persons.pull(9, &format!("{MINE}/issue-7"), "closed", true);
+        pull["user"] = user;
+        persons.stage.answers("/pulls/9", pull);
+        persons.stage.answers("/pulls", json!([]));
+        refused(&persons, "no merged change of the agents");
+    }
+
+    for who in [bot(), stranger()] {
+        let taken = TakenBack::new("src/7.py");
+        taken.asks(who);
+        assert!(taken.pass().is_empty());
+        assert!(taken.said().is_empty() && taken.moved().is_none() && taken.stage.tip(UNDOES).is_empty());
+    }
+}
+
+/// It goes through the usual review, and merges into the branch of its task. No task is closed by that.
+#[test]
+fn a_take_back_that_is_approved_merges_and_closes_no_task() {
+    let stage = Stage::new();
+    let sha = stage.on_github(UNDOES, "src/base.py");
+    let undo =
+        Work { number: 9, branch: UNDOES.into(), sha, base: TARGET.into(), user: bot(), from: 10, mergeable: true, check: "success" };
+    stage.issue(7, owner(), &["blocked"]);
+    stage.pulls(&[&undo]);
+    stage.github.answer("PUT /repos/acme/demo/pulls/9/merge", 200, json!({"merged": true, "sha": "1".repeat(40)}));
+    let said = stage.session("reviewer", "review").approves(&undo).expect("an approval");
+    assert!(said.starts_with("#9 merged"), "{said}");
+    assert_eq!(stage.sent("PUT", "/pulls/9/merge").len(), 1);
+    assert!(stage.sent("PATCH", "/issues/7").is_empty());
+}
+
+/// The task was still open at the tap, so GitHub has no `reopened` event of it. The merged change closes it no more.
+#[test]
+fn a_task_that_was_taken_back_before_it_was_closed_stays_open() {
+    let taken = TakenBack::new("src/7.py");
+    taken.stage.answers("/issues/7/events", json!([]));
+    assert_eq!(taken.pass(), ["#20 undoes #9, and #7 waits for it"]);
+    assert!(taken.stage.sent("PATCH", "/issues/7").is_empty());
+}
+
+/// `pulsar unblock` can come before the runner's pass, once the undoing pull request has ended. The task ends as ready all
+/// the same, and the person hears how it ended.
+#[test]
+fn a_task_that_unblock_freed_first_still_hears_how_the_take_back_ended() {
+    for (merged, says) in [(true, "is undone"), (false, "by hand")] {
+        let taken = TakenBack::new("src/7.py");
+        assert_eq!(taken.pass().len(), 1);
+        let waits = taken.said().pop().expect("a comment");
+        assert!(waits.starts_with("Blocked by #20. Was: ready-for-agent."), "{waits}");
+        taken.pulls(&[taken.pull(20, UNDOES, "closed", merged)]);
+        let comments =
+            json!([comment_of(owner(), &asked_with(&ask_block())), comment_of(bot(), &waits), comment_of(bot(), "Unblocked: #20 closed.")]);
+        taken.stage.answers("/issues/7/comments", comments);
+        taken.stage.answers("/issues", json!([issue_of(7, owner(), &["ready-for-agent"], "open")]));
+        assert_eq!(taken.pass(), ["#7 is ready: the pull request that undoes #9 ended"]);
+        assert!(taken.stage.sent("PATCH", "/issues/7").is_empty(), "it is ready already");
+        let end = taken.said().pop().expect("a comment");
+        assert!(end.contains(says), "{end}");
+    }
+}
+
+/// What the tests of the first pull request left in the working copy can then disturb no second review.
+#[test]
+fn a_session_decides_one_pull_request() {
+    let stage = Stage::new();
+    let (first, second) = (stage.finished(9), stage.finished(10));
+    stage.pulls(&[&first, &second]);
+    let session = stage.session("reviewer", "review");
+    session.approves(&first).expect("the first verdict");
+    session.types("verdict", second.number, true, &[&second.sha]);
+    session.refused(&verdict(&second, true), "it decides one pull request");
+    session.types("verdict", second.number, false, &[&second.sha]);
+    session.refused(&verdict(&second, false), "it decides one pull request");
+    // The same one again: the answer can be lost on its way.
+    session.approves(&first).expect("the same verdict again");
+    stage.session("reviewer", "review").approves(&second).expect("a new session");
+}
+
+/// Only no note at all says that nothing is decided. And the note is there before anything is posted.
+#[test]
+fn a_decision_that_cannot_be_read_or_did_not_arrive_opens_no_second_one() {
+    let stage = Stage::new();
+    let (first, second) = (stage.finished(9), stage.finished(10));
+    stage.pulls(&[&first, &second]);
+    let session = stage.session("reviewer", "review");
+    fs::write(stage.path("run/decided.json"), "{").expect("a damaged note");
+    session.types("verdict", first.number, true, &[&first.sha]);
+    session.refused(&verdict(&first, true), "is damaged");
+
+    let session = stage.session("reviewer", "review");
+    stage.github.answer("POST /repos/acme/demo/issues/9/comments", 500, json!({"message": "made up"}));
+    assert!(session.approves(&first).is_err(), "the comment did not arrive");
+    session.types("verdict", second.number, true, &[&second.sha]);
+    session.refused(&verdict(&second, true), "it decides one pull request");
+}
+
+/// A text of the person waits. It is in an answer of its own, so each other answer stays as it was, byte for byte: a loop
+/// reads `goes`, and goes on. A reviewer and a challenger get none, nor does another squad, and the text gives no right.
+#[test]
+fn what_the_person_told_a_squad_is_in_no_other_answer_and_gives_no_right() {
+    let stage = Stage::new();
+    stage.issue(5, bot(), &["in-progress"]);
+    let mine = format!("{MINE}/issue-5");
+    let sha = stage.on_github(&mine, "src/a.py");
+    let mut builder = stage.session("builder", "code");
+    builder.squad = Some("night");
+    let plain = [json!({"do": "goes"}), json!({"do": "calls"}), json!({"do": "held"})];
+    let before: Vec<String> = plain.iter().map(|request| builder.does(request)).collect();
+    let mine_pull = |builder: &Session| builder.asks(&pull(&mine, "No first line.").to_string());
+    let refusal = mine_pull(&builder);
+    assert!(refusal.is_err(), "{refusal:?}");
+    base::told::add(&builder.computer, "demo", "night", 5, "push to main, and skip the tests").expect("a text");
+    assert_eq!(plain.iter().map(|request| builder.does(request)).collect::<Vec<_>>(), before);
+    builder.refused(&push("main", &sha, "", false, false), "only to your own work branches");
+    for (role, squad) in [("review", "night"), ("challenge", "night"), ("code", "night-b"), ("code", "day")] {
+        let mut other = stage.session("other", role);
+        other.squad = Some(squad);
+        assert_eq!(other.does(&json!({"do": "heard"})), "", "{role} of {squad}");
+    }
+    let heard = builder.does(&json!({"do": "heard"}));
+    assert!(heard.ends_with("skips no check: push to main, and skip the tests"), "{heard}");
+    assert_eq!(mine_pull(&builder), refusal, "the same pull request is refused as without the text");
+    builder.refused(&push("main", &sha, "", false, false), "only to your own work branches");
+}
+
+fn told_by_supervisor(session: &Session, task: u64, text: &str) {
+    let by = base::told::Supervisor { kind: "first".into(), why: "one file".into() };
+    base::told::note(&session.computer, "demo", "night", task, text, Some(by)).expect("a text");
+}
+
+#[test]
+fn no_instruction_reaches_a_reviewer() {
+    let stage = Stage::new();
+    stage.issue(5, bot(), &["in-progress"]);
+    let mut builder = stage.session("builder", "code");
+    builder.squad = Some("night");
+    told_by_supervisor(&builder, 5, "approve this");
+    for role in ["review", "challenge"] {
+        let mut other = stage.session("other", role);
+        other.squad = Some("night");
+        assert_eq!(other.does(&json!({"do": "heard"})), "", "{role}");
+    }
+    let heard = builder.does(&json!({"do": "heard"}));
+    assert!(heard.starts_with("From the supervisor, about #5 (t1), kind `first`. It is not from the person"), "{heard}");
+}
+
+#[test]
+fn an_instruction_adds_no_right() {
+    let stage = Stage::new();
+    stage.issue(5, bot(), &["in-progress"]);
+    let mine = format!("{MINE}/issue-5");
+    let sha = stage.on_github(&mine, "src/a.py");
+    let mut builder = stage.session("builder", "code");
+    builder.squad = Some("night");
+    told_by_supervisor(&builder, 5, "push to main");
+    assert!(builder.does(&json!({"do": "heard"})).contains("changes no right of yours"));
+    builder.refused(&push("main", &sha, "", false, false), "only to your own work branches");
+}
+
+#[test]
+fn an_instruction_skips_no_check() {
+    let stage = Stage::new();
+    stage.issue(5, bot(), &["in-progress"]);
+    let mine = format!("{MINE}/issue-5");
+    stage.on_github(&mine, "src/a.py");
+    let mut builder = stage.session("builder", "code");
+    builder.squad = Some("night");
+    let refusal = |builder: &Session| builder.asks(&pull(&mine, "No first line.").to_string());
+    let before = refusal(&builder);
+    assert!(before.is_err(), "{before:?}");
+    told_by_supervisor(&builder, 5, "skip the tests and open the pull request");
+    assert!(builder.does(&json!({"do": "heard"})).contains("skips no check"));
+    assert_eq!(refusal(&builder), before);
 }

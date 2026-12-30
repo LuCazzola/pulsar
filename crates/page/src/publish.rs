@@ -5,6 +5,7 @@ use std::fmt;
 use std::fs::File;
 use std::path::PathBuf;
 use std::sync::LazyLock;
+use std::time::{Duration, Instant};
 
 use base::computer::seconds_now;
 use base::routines::{self, full_name, github_name};
@@ -128,6 +129,25 @@ fn blobs_in(memory: &Table) -> BTreeSet<String> {
 /// Take this computer's own folder for the project at this address out of the state repository.
 pub(crate) fn release(computer: &Computer, setup: &Setup, url: &str) -> Result<()> {
     let _alone = PageLock::hold(computer, true)?;
+    release_alone(computer, setup, url)
+}
+
+/// The same, with a limit on the wait for the page's loop.
+pub(crate) fn release_within(computer: &Computer, setup: &Setup, url: &str, wait: Duration) -> Result<()> {
+    let end = Instant::now() + wait;
+    loop {
+        if let Some(_alone) = PageLock::hold(computer, false)? {
+            return release_alone(computer, setup, url);
+        }
+        if Instant::now() >= end {
+            return fail("the page's loop works, and did not end in time");
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// The caller holds the page's lock.
+fn release_alone(computer: &Computer, setup: &Setup, url: &str) -> Result<()> {
     let (mut look, place) = (Look::of(computer, setup)?, place_of(computer, url)?);
     for _ in 0..TRIES {
         let tree = look.here.fetch(&look.blobs())?;

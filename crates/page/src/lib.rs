@@ -21,6 +21,7 @@
 //!   missing. GitHub's limit, a fault of its server and each other answer leave a doubt, and no token passes with one.
 pub mod chart;
 pub mod connect;
+pub mod devices;
 mod github_api;
 mod goal;
 pub mod item;
@@ -29,6 +30,9 @@ pub mod keep;
 mod known;
 pub mod medium;
 mod merge_ask;
+pub mod messages;
+mod order;
+pub mod overview;
 mod plain;
 pub mod publish;
 pub mod qr;
@@ -39,19 +43,22 @@ pub mod secret;
 pub mod setup;
 pub mod show;
 pub mod site;
+mod standing;
 mod state;
 pub mod statebox;
 pub mod store;
 mod times;
 pub mod token;
+mod week;
 mod words;
 
 pub use goal::{Cause, Goal};
 pub use jobs_view::facts_of as job_facts;
 pub use jobs_view::without_private as job_text;
-pub use known::{first_goal, note_question, open_questions};
+pub use known::{Age, first_goal, note_question, open_questions};
+pub use order::{acted_back, order};
 pub use publish::{PageLock, PageLoop, Work};
-pub use state::{available, shown_talks};
+pub use state::{available, here as state_here, shown_talks};
 
 /// The folder in a working copy that is the session's own, and the one in it with what the session shows.
 const SCRATCH: &str = ".pulsar-run";

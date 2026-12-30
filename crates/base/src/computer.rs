@@ -3,14 +3,48 @@ use std::fs;
 use std::io::{IsTerminal, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rustix::fs::Mode;
 
 use crate::systemd::Systemd;
 use crate::{Fault, Result};
+
+/// The umask that this program started with: that of the person's shell. Only [`Computer::keep_private`] notes it, the first
+/// time, so no later look can take the closed one for it.
+static PERSONS: OnceLock<Mode> = OnceLock::new();
+
+/// The rights that the person's shell gives a new file. Their own files get them, such as those of a checkout. No setting
+/// and no text makes one.
+#[derive(Clone, Copy)]
+pub struct PersonsUmask(Mode);
+
+impl PersonsUmask {
+    pub fn of_this_start() -> PersonsUmask {
+        // With no note, nothing closed the umask yet: a look is a set and a set back.
+        PersonsUmask(*PERSONS.get_or_init(|| {
+            let now = rustix::process::umask(Mode::from_raw_mode(0o077));
+            rustix::process::umask(now);
+            now
+        }))
+    }
+
+    /// The mask as a number, for a program that sets it for itself.
+    pub fn bits(self) -> u32 {
+        self.0.as_raw_mode()
+    }
+
+    /// Do one thing with the person's umask, such as to write in their checkout or to start a program that needs it. It
+    /// holds for each thread of this program meanwhile: the state and the settings stay closed by their folders.
+    pub fn lend<T>(self, act: impl FnOnce() -> T) -> T {
+        let before = rustix::process::umask(self.0);
+        let done = act();
+        rustix::process::umask(before);
+        done
+    }
+}
 
 pub struct Computer {
     pub home: PathBuf,
@@ -25,9 +59,26 @@ pub struct Computer {
     aside: AtomicBool,
     /// Whether nobody hears them.
     hushed: AtomicBool,
+    /// Who gets each line as soon as it is told, in place of a terminal.
+    hear: Option<Hear>,
     /// How a line looks at a terminal. Without it, and everywhere else, a line goes out as it is.
     look: OnceLock<fn(&str) -> String>,
+    /// The lines that a listener has not taken yet. None: nobody listens, and they go out.
+    heard: Mutex<Option<Vec<Said>>>,
+    /// Nothing may wait for GitHub: what reads the default branch takes it as the last fetch left it.
+    pub as_fetched: bool,
 }
+
+/// A line for the person, as a listener gets it.
+#[derive(Debug)]
+pub struct Said {
+    pub line: String,
+    /// It tells of a fault.
+    pub fault: bool,
+}
+
+/// Who gets the lines of a [`Computer`], from any of its threads.
+pub type Hear = std::sync::Arc<dyn Fn(&str) + Send + Sync>;
 
 /// A variable of the environment that is set and not empty.
 pub fn variable(name: &str) -> Option<String> {
@@ -57,12 +108,32 @@ impl Computer {
 
     pub fn at(home: &Path, state: PathBuf, config: PathBuf, timer: Systemd, fetch_retries: Vec<u64>) -> Computer {
         let (aside, hushed) = (AtomicBool::new(false), AtomicBool::new(false));
-        Computer { home: home.into(), state, config, timer, fetch_retries, aside, hushed, look: OnceLock::new() }
+        let (home, look, heard) = (home.into(), OnceLock::new(), Mutex::new(None));
+        Computer { home, state, config, timer, fetch_retries, aside, hushed, hear: None, look, heard, as_fetched: false }
+    }
+
+    /// The same computer for one act that must not wait for GitHub, with words of its own that another thread does not hush.
+    pub fn without_github(&self) -> Computer {
+        let mut copy = self.apart();
+        copy.as_fetched = true;
+        copy
+    }
+
+    /// The same computer with words of its own, for an act beside others: its listener gets its lines alone.
+    pub fn apart(&self) -> Computer {
+        let timer = Systemd { units: self.timer.units.clone(), live: self.timer.live };
+        Computer::at(&self.home, self.state.clone(), self.config.clone(), timer, self.fetch_retries.clone())
+    }
+
+    /// From now on each line goes to `hear` as soon as it is told, and to no terminal: for an act that a screen follows.
+    pub fn tell_to(&mut self, hear: Hear) {
+        self.hear = Some(hear);
     }
 
     /// The state and the keys are this person's alone, whatever umask the shell or the timer has.
     pub fn keep_private(&self) {
-        rustix::process::umask(Mode::from_raw_mode(0o077));
+        let before = rustix::process::umask(Mode::from_raw_mode(0o077));
+        PERSONS.get_or_init(|| before);
         for folder in [&self.state, &self.config] {
             if let Ok(about) = fs::symlink_metadata(folder)
                 && about.is_dir()
@@ -127,9 +198,43 @@ impl Computer {
         done
     }
 
+    /// Do something whose lines go to nobody's terminal: they wait for [`Computer::heard`].
+    pub fn listening<T>(&self, work: impl FnOnce() -> T) -> T {
+        let before = self.lines().replace(Vec::new());
+        let done = work();
+        *self.lines() = before;
+        done
+    }
+
+    /// The lines since the last call of this, while [`Computer::listening`].
+    pub fn heard(&self) -> Vec<Said> {
+        self.lines().as_mut().map(std::mem::take).unwrap_or_default()
+    }
+
+    /// Do something whose lines go out again, as the listener does with what it heard.
+    pub fn aloud<T>(&self, work: impl FnOnce() -> T) -> T {
+        let before = self.lines().take();
+        let done = work();
+        *self.lines() = before;
+        done
+    }
+
+    fn lines(&self) -> MutexGuard<'_, Option<Vec<Said>>> {
+        self.heard.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whether a listener took the line.
+    fn kept(&self, line: &str, fault: bool) -> bool {
+        if let Some(hear) = &self.hear {
+            hear(line);
+            return true;
+        }
+        self.lines().as_mut().map(|lines| lines.push(Said { line: line.to_string(), fault })).is_some()
+    }
+
     /// A line for the person.
     pub fn tell(&self, line: impl AsRef<str>) {
-        if self.hushed.load(Ordering::Relaxed) {
+        if self.hushed.load(Ordering::Relaxed) || self.kept(line.as_ref(), false) {
             return;
         }
         if self.aside.load(Ordering::Relaxed) {
@@ -141,7 +246,9 @@ impl Computer {
 
     /// A line that tells of a fault, and goes to standard error.
     pub fn warn(&self, line: impl AsRef<str>) {
-        self.say(std::io::stderr(), line.as_ref());
+        if !self.kept(line.as_ref(), true) {
+            self.say(std::io::stderr(), line.as_ref());
+        }
     }
 }
 

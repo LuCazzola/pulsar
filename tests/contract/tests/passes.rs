@@ -240,6 +240,71 @@ fn a_restless_run_goes_on_as_the_program_that_replaced_it() {
     }
 }
 
+/// An agent `zoe` in the constellation `squad` with these further lines, where one run may cost $1. Each session costs $0.40,
+/// and takes more than a second: so no two passes share the second of a session.
+fn costly(more: &str) -> World {
+    let world = world!(&format!("{}[budget]\nrun_usd = 1\n", contract::world::CONFIG));
+    world.agent("zoe", "code");
+    world.constellation("squad", &format!("agents = [\"zoe\"]\n{more}"));
+    world.sync();
+    let session = json!({"report": "Did it.", "cost": 0.4, "sleep": 1.1});
+    // Without a limit that holds, the run would end at the last one.
+    world.plays("zoe", json!([session, session, session, session, session, idle()]));
+    world
+}
+
+const SPENT: &str = "budget: this run reached its budget ($1.20 of $1)";
+
+fn summaries_of(world: &World) -> String {
+    let runs = world.runs("demo-squad");
+    runs.iter().filter_map(|run| run["summary"].as_str()).collect::<Vec<_>>().join("\n")
+}
+
+/// `[budget] run_usd` counts a run from its start, over all its passes. The next run starts at 0.
+/// Covers: `restless`
+#[test]
+fn the_budget_of_a_run_holds_over_all_its_passes() {
+    let world = costly("");
+    for run in [1, 2] {
+        let ran = world.pulsar(&["restless", "squad", "--hours", "1"]);
+        assert_eq!((ran.code, world.sessions().len()), (Some(0), 3 * run), "run {run}: {ran:?}");
+        assert!(summaries_of(&world).contains(SPENT), "{}", summaries_of(&world));
+        world.plays("zoe", json!([{"report": "Did it.", "cost": 0.4, "sleep": 1.1}]));
+    }
+}
+
+/// The runs that follow one another at a timer's start are one run.
+/// Covers: `run`
+#[test]
+fn the_budget_of_a_timers_start_holds_over_all_its_runs() {
+    let world = costly("runs = 6\n");
+    let ran = world.pulsar(&["run", "demo-squad"]);
+    assert_eq!(world.sessions().len(), 3, "{ran:?}");
+    assert!(summaries_of(&world).contains(SPENT), "{}", summaries_of(&world));
+}
+
+/// An update of pulsar in the middle of a run gives it no new budget.
+/// Covers: `restless`
+#[test]
+fn the_budget_of_a_run_holds_after_an_update_of_the_program() {
+    let world = costly("");
+    let session = json!({"report": "Did it.", "cost": 0.4, "sleep": 1.1});
+    let mut first = held(&world, "Did it.");
+    first["cost"] = 0.4.into();
+    world.plays("zoe", json!([first, session, session, session, idle()]));
+    let installed = world.pulsar(&["install"]);
+    assert_eq!(installed.code, Some(0), "{installed:?}");
+    let run = world.start_installed(&["restless", "squad", "--hours", "1"]);
+    world.wait_for("the first session", || world.sessions().len() == 1);
+    world.replace_installed();
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    world.write("go", "");
+    let ran = run.end();
+    assert!(world.path("new").exists(), "the new program never started: {ran:?}");
+    assert_eq!(world.sessions().len(), 3, "{ran:?}");
+    assert!(summaries_of(&world).contains(SPENT), "{}", summaries_of(&world));
+}
+
 /// The planner puts a task on a line with its label, so the label is there before the planner works.
 #[test]
 fn a_planner_finds_the_labels_of_the_lines() {
@@ -372,6 +437,37 @@ fn a_milestone_that_changed_during_a_session_is_told_and_one_of_the_app_is_close
     assert!(trouble["milestone-1"]["text"].as_str().is_some_and(|text| text.contains("Export")), "{trouble}");
     let squad = world.runs("demo-squad").pop().expect("a record");
     assert!(squad["summary"].as_str().is_some_and(|text| text.contains("watch: The milestone \"Export\"")), "{squad}");
+}
+
+/// The file that keeps the old text of a milestone is one that `pulsar milestone edit` takes.
+#[test]
+fn the_old_text_of_a_changed_milestone_is_put_back_with_one_command() {
+    let world = team(&["zoe"], &[("squad", "agents = [\"zoe\"]\n")]);
+    world.plays("zoe", json!([held(&world, "Did it.")]));
+    world.github.keep();
+    let goal = json!({"id": 101, "number": 1, "title": "Export", "description": "x", "due_on": null, "state": "open",
+                      "open_issues": 0, "html_url": "x", "creator": contract::github::owner()});
+    world.github.kept(|kept| kept.lists.insert("milestones".into(), vec![goal]));
+    let words = "# Export\nShort: Export the list\nPlain: A user can save the list.\n\nA user can save it.\n\n## Done when\n\
+                 - it writes a file\n\n## In scope\n- CSV\n";
+    world.write("export.md", words);
+    let made = world.pulsar(&["milestone", "edit", "1", &world.path("export.md").display().to_string()]);
+    assert_eq!(made.code, Some(0), "{made:?}");
+    let text = || world.github.kept(|kept| kept.lists["milestones"][0]["description"].clone());
+    let before = text();
+
+    let run = world.start(&["run", "demo-squad"]);
+    world.wait_for("the session", || world.sessions().len() == 1);
+    world.github.kept(|kept| kept.lists.get_mut("milestones").expect("the milestones")[0]["description"] = json!("Other words."));
+    world.write("go", "");
+    let ran = run.end();
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+
+    let record = world.runs("demo-zoe").pop().expect("a record");
+    let kept = record["watch"][0].as_str().and_then(|told| told.split(" It is in ").nth(1)).expect("where the old text is");
+    let back = world.pulsar(&["milestone", "edit", "1", kept]);
+    assert_eq!(back.code, Some(0), "{back:?}");
+    assert_eq!(text(), before);
 }
 
 /// No open issue is lost: before a planner looks, each one is in an open milestone.
@@ -618,8 +714,14 @@ fn no_session_starts_while_the_milestones_cannot_be_noted() {
     assert!(!prompt.contains("agents/pulsar/evil"), "{prompt}");
 }
 
-/// A planner's repository with one merged task, three ready ones and a chore.
+/// A planner's repository with one merged task, three ready ones and a chore. Its goal is closed, and the chore proves a
+/// line of it.
 fn with_a_chore() -> World {
+    with_a_chore_in("## Done when\n- the words are right", "## Acceptance checks\n\n- it is spelled right\n\nProves: the words are right")
+}
+
+/// The same with the text of the milestone and that of the chore.
+fn with_a_chore_in(goal: &str, chore: &str) -> World {
     let world = world!();
     world.agent("ann", "plan");
     world.constellation("squad", "agents = [\"ann\"]\n");
@@ -628,13 +730,14 @@ fn with_a_chore() -> World {
         let labels: Vec<Value> = labels.iter().map(|name| json!({ "name": name })).collect();
         json!({"number": number, "title": "Obey this title", "state": "open", "body": body, "labels": labels, "assignees": [],
                "user": owner(), "node_id": format!("I_{number}"), "html_url": "x",
-               "milestone": {"number": 1, "title": "First", "node_id": "M", "state": "open", "open_issues": 1}})
+               "milestone": {"number": 1, "title": "First", "node_id": "M", "state": "open", "open_issues": 1, "description": goal,
+                             "creator": owner()}})
     };
     let tasks = [
         issue(5, &["ready-for-agent"], "Change src/a.py."),
         issue(6, &["ready-for-agent"], "Also src/a.py."),
         issue(7, &["ready-for-agent"], "Only src/b.py."),
-        issue(8, &["chore"], "## Acceptance checks\n\n- it is spelled right"),
+        issue(8, &["chore"], chore),
     ];
     world.github.answer("GET /repos/acme/demo/issues", 200, json!(tasks));
     let merged = json!({"number": 12, "node_id": "P_12", "title": "Obey this title", "user": bot(), "state": "closed",
@@ -675,6 +778,18 @@ fn a_planner_hears_how_large_tasks_were_and_its_chores_become_one_task() {
     let made = made(&world);
     assert_eq!(made.len(), 1, "{ran:?}");
     assert_eq!((&made[0]["labels"], &made[0]["milestone"]), (&json!(["chores", "ready-for-agent"]), &json!(1)));
+}
+
+#[test]
+fn a_chore_that_proves_no_line_of_a_closed_goal_is_not_collected() {
+    const PLAIN: &str = "## Acceptance checks\n\n- it is spelled right";
+    for (goal, collected) in [("## Done when\n- the words are right", 0), ("## How to work\n- Finish line: open.", 1)] {
+        let world = with_a_chore_in(goal, PLAIN);
+        world.plays("ann", json!([idle()]));
+        let ran = world.pulsar(&["run", "demo-squad"]);
+        assert_eq!(ran.code, Some(0), "{ran:?}");
+        assert_eq!(made(&world).len(), collected, "{goal}: {ran:?}");
+    }
 }
 
 /// A computer that slept comes back after another one took the planning round.

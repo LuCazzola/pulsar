@@ -1,25 +1,32 @@
 //! The part of the state that GitHub knows: the questions, the milestones, the tasks, and what came of them. It costs calls, so
 //! the last answer is kept in `github.json`, and the page shows it while GitHub does not answer.
+//!
+//! The page's loop, a refresh of the app and `pulsar status --all` all ask. One lock for each repository lets one of them at
+//! a time ask and write `github.json` and `github.note`.
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::fs::File;
+use std::path::{Path, PathBuf};
 
 use base::computer::seconds_now;
 use base::repository::Clone;
 use base::text::{cut, json};
 use base::version::Version;
-use base::{Computer, Fault, Result, Routine, Table, files, lines, routines, runs, tables, team, trouble};
+use base::{Computer, Fault, Result, Routine, Table, consent, files, lines, routines, runs, tables, team, trouble};
 use desk::hands::Hands;
 use desk::locks::{Locks, Name};
+use github::ask::{Matter, matter};
 use github::blocks::{a_question_waits, said};
 use github::branches::{self, Look};
 use github::collection::Collected;
 use github::data::{Issue, Milestone, Pull};
 use github::labels::Labels;
 use github::milestones::{is_bucket, rank_of};
+use github::takeback;
 use github::trust::Whose;
 use github::waiting::{self, Waiting};
 use github::writers::{Writers, comments_of};
 use github::{Gh, Policy};
+use guard::role::PROTECTED;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -27,7 +34,9 @@ use crate::goal::{self, Blocks, Goal, Seen};
 use crate::merge_ask::Asker;
 use crate::plain::{LINE, words_of};
 use crate::report::{Item, Moved, by_whom, items};
+use crate::standing::{self, Standing};
 use crate::times::{iso, iso_or_empty};
+use crate::week::{self, Week};
 
 const MERGED_SHOWN: usize = 20;
 const TASKS_SHOWN: usize = 100;
@@ -38,6 +47,8 @@ const ASKED_SECONDS: f64 = 7.0 * 86400.0;
 const OLD_SECONDS: f64 = 8.0 * 60.0;
 /// After a repository could not be read, the time to the next try.
 const AGAIN_SECONDS: f64 = 5.0 * 60.0;
+/// Refreshes that are asked within this time make one look at GitHub.
+const TOGETHER_SECONDS: f64 = 1.0;
 
 /// Both programs keep it in this form.
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
@@ -53,9 +64,15 @@ pub struct Known {
     /// What holds the first goal back, as GitHub says it.
     #[serde(default)]
     pub goal: Option<Goal>,
+    /// The last week of each goal. None where GitHub did not give it, or an older pulsar wrote.
+    #[serde(default)]
+    pub(crate) week: Option<Week>,
     /// The `Blocked by` lines that were read, so that the next look asks for the changed ones only.
     #[serde(default)]
     pub(crate) blocks: Blocks,
+    /// The orders of the person, and what stands beside their texts.
+    #[serde(default)]
+    pub(crate) standing: Standing,
 }
 
 /// An open issue in one of the states of the work.
@@ -80,20 +97,55 @@ pub struct Task {
 }
 
 /// What GitHub says now. When it does not answer, what it said last, and the page tells the person.
+///
+/// While another process asks about this repository, this one does not wait, because a GitHub that hangs must hold up no
+/// loop. It gives what GitHub said last, and notes that the loop asks again: the other one may have asked too early.
 pub fn now(computer: &Computer, repo: &str, url: &str) -> Result<Known> {
     let folder = computer.state.join("page").join(repo);
+    let Some(_alone) = hold(&folder, false)? else {
+        files::write_whole(&folder.join("github.again"), "")?;
+        return Ok(last_said(&folder.join("github.json")));
+    };
+    asked_now(computer, repo, url)
+}
+
+/// Bring the kept answer of GitHub up to date, for a refresh. It waits while another process asks, and asks nothing more
+/// when that look began no earlier than this refresh was asked.
+pub(crate) fn renew(computer: &Computer, repo: &str, url: &str) -> Result<()> {
+    let asked = seconds_now();
+    let folder = computer.state.join("page").join(repo);
+    let _alone = hold(&folder, true)?;
+    let began = files::note(&folder.join("github.note")).get("began").and_then(Value::as_f64);
+    // A time in the future is of a clock that went back since.
+    if began.is_some_and(|began| (asked - TOGETHER_SECONDS..=seconds_now()).contains(&began)) {
+        return Ok(());
+    }
+    asked_now(computer, repo, url).map(drop)
+}
+
+/// The right to ask about one repository. None when another process has it and `wait` is off.
+fn hold(folder: &Path, wait: bool) -> Result<Option<File>> {
+    files::lock_at(&folder.join("github.lock"), wait)
+}
+
+/// Ask and keep the answer. The caller holds the repository's lock.
+fn asked_now(computer: &Computer, repo: &str, url: &str) -> Result<Known> {
+    let folder = computer.state.join("page").join(repo);
     let (file, note) = (folder.join("github.json"), folder.join("github.note"));
+    let began = seconds_now();
+    files::remove(&folder.join("github.again"))?;
     match read(computer, repo, url) {
         Ok(known) => {
             files::write_whole(&file, &json(&known))?;
             // Python makes another mark of the runs, so its loop reads GitHub once more.
-            files::write_whole(&note, &json(&json!({"at": seconds_now(), "runs": runs_mark(computer, repo)})))?;
+            files::write_whole(&note, &json(&json!({"at": seconds_now(), "began": began, "runs": runs_mark(computer, repo)})))?;
             trouble::note(computer, repo, "github", "", None)?;
             Ok(known)
         }
         Err(fault) => {
             let mut before = files::note(&note);
             before.insert("failed".into(), seconds_now().into());
+            before.insert("began".into(), began.into());
             files::write_whole(&note, &json(&before))?;
             let (full, why) = (routines::full_name(url), fault.first_line());
             let said = format!("This computer cannot read {full}, so the tasks and questions here can be old. {why}");
@@ -115,12 +167,38 @@ fn last_said(file: &std::path::Path) -> Known {
     known
 }
 
+/// How old the questions of the last answer are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Age {
+    /// GitHub gave them a few minutes ago.
+    Current,
+    /// GitHub did not answer since, or nobody asked for a while.
+    Old,
+    /// There is no answer that can be read.
+    Never,
+}
+
+/// What GitHub said last, and how old that is. It asks nothing.
+pub(crate) fn last(computer: &Computer, repo: &str) -> (Known, Age) {
+    let folder = computer.state.join("page").join(repo);
+    let (file, note) = (folder.join("github.json"), files::note(&folder.join("github.note")));
+    let number = |key: &str| note.get(key).and_then(Value::as_f64).unwrap_or(0.0);
+    let read = serde_json::from_value::<Known>(Value::Object(files::note(&file)));
+    let age = match read {
+        Err(_) => Age::Never,
+        Ok(_) if seconds_now() - number("at") <= OLD_SECONDS && number("failed") <= number("at") => Age::Current,
+        Ok(_) => Age::Old,
+    };
+    (last_said(&file), age)
+}
+
 /// What GitHub said last, for the page's loop, which looks each minute: it asks again only when something changed or the
 /// answer is old, and `again` says that something did.
 pub(crate) fn kept(computer: &Computer, repo: &str, url: &str, again: bool) -> Result<Known> {
     let folder = computer.state.join("page").join(repo);
     let (file, note) = (folder.join("github.json"), files::note(&folder.join("github.note")));
     let number = |key: &str| note.get(key).and_then(Value::as_f64).unwrap_or(0.0);
+    let again = again || folder.join("github.again").exists();
     let due = again
         || !file.exists()
         || tables::text(&note, "runs") != runs_mark(computer, repo)
@@ -170,31 +248,36 @@ fn read(computer: &Computer, repo: &str, url: &str) -> Result<Known> {
         for number in collected {
             // A question that cannot be made holds back only itself: the rest of the state is told.
             match asker.ask(number) {
-                Ok(ask) => open.asks.extend(ask.and_then(|ask| ask.as_object().cloned())),
+                // A merge is the person's own act, so its question is never the work's.
+                Ok(ask) => open.asks.extend(ask.and_then(|ask| ask.as_object().cloned()).map(|mut ask| {
+                    ask.insert("matter".into(), json!(Matter::Danger));
+                    ask
+                })),
                 Err(fault) => unsaid.push(format!("Pulsar cannot say whether to ask about #{number}: {}", fault.first_line())),
             }
         }
     }
     trouble::note(computer, repo, "merge-question", &unsaid.join(" "), Some(1))?;
     open.asks.sort_by(|one, other| tables::text(one, "asked").cmp(tables::text(other, "asked")));
-    let closed: Vec<Pull> = gh.get("/pulls?state=closed&sort=updated&direction=desc&per_page=100")?;
-    let merged = merged(&closed);
+    let (closed, cut_short) = week::closed(&gh)?;
+    let merged = merged(computer, &clone, &gh, &policy, &closed)?;
     let open_pulls = pulls.len();
     pulls.extend(closed);
-    let mut asked = Asked::of(computer, repo);
+    let asked = Asked::of(computer, repo);
     let numbers = asked.numbers();
+    let mut answered = Vec::new();
     let mut work = items(&open.moved, &pulls, &policy, &numbers);
     for number in numbers {
         let Ok(comments) = comments_of(&gh, number) else { continue }; // one that is gone does not hold the state up
         let said = said(&comments, &policy);
         if !said.is_empty() && !a_question_waits(&comments, &policy) {
-            asked.close(number);
+            answered.push(number);
         }
         for item in work.iter_mut().filter(|item| item.number == number || item.issue == Some(number)) {
             item.hears(&said[said.len().saturating_sub(SAID_SHOWN)..]);
         }
     }
-    asked.write()?;
+    asked.answered(computer, repo, &answered)?;
     open.tasks.truncate(TASKS_SHOWN);
     let config = clone.config()?.unwrap_or_default();
     let all_milestones: Vec<Milestone> = gh.all("/milestones?state=open")?;
@@ -209,13 +292,28 @@ fn read(computer: &Computer, repo: &str, url: &str) -> Result<Known> {
             one["way"] = json!(way);
         }
     }
+    let before = last_said(&computer.state.join("page").join(repo).join("github.json"));
+    let seen = week::Seen {
+        policy: &policy,
+        closed: &pulls[open_pulls..],
+        cut_short,
+        open: &open.issues,
+        asks: &open.asks,
+        milestones: &mut milestones,
+    };
+    // A week that cannot be counted holds back only itself, and what was counted before stays.
+    let (week, why) = match week::read(&gh, seen, before.week.as_ref()) {
+        Ok(week) => (Some(week), String::new()),
+        Err(fault) => (before.week.clone(), format!("Pulsar cannot count the last week. {}", fault.first_line())),
+    };
+    trouble::note(computer, repo, "week", &why, Some(1))?;
     let claims = claims(&clone);
     for task in &mut open.tasks {
         let goal = open.issues.iter().find(|issue| issue.number == task.number).and_then(|issue| issue.milestone.as_ref());
         task.branch = look.of_task(task.number, goal.map(|goal| goal.number), &ways);
         task.agents = claims.get(&task.number).cloned().unwrap_or_default();
     }
-    let mut blocks = last_said(&computer.state.join("page").join(repo).join("github.json")).blocks;
+    let mut blocks = before.blocks;
     let seen = Seen {
         computer,
         clone: &clone,
@@ -233,8 +331,11 @@ fn read(computer: &Computer, repo: &str, url: &str) -> Result<Known> {
         Ok(ask.map(|ask| (tables::text(ask, "asked").into(), tables::text(ask, "url").into())))
     };
     let goal = seen.goal(&mut blocks, asked_of)?;
+    let standing = standing::read(computer, repo, &gh, &policy, &open.issues, &pulls[open_pulls..], before.standing)?;
     Ok(Known {
+        standing,
         goal,
+        week,
         blocks,
         asks: open.asks,
         milestones,
@@ -285,6 +386,7 @@ impl Open {
         // Who works on what. The page does without it where GitHub takes no locks.
         let held = || Locks::of(computer, &clone.repo, "page")?.workers(&Hands::open(computer, &clone.repo, url)?);
         let workers: BTreeMap<Name, String> = held().unwrap_or_default();
+        let protected = protected(computer, clone)?;
         let mut open = Open { issues: issues.clone(), ..Open::default() };
         for mut issue in issues {
             let names = issue.label_names();
@@ -316,7 +418,11 @@ impl Open {
                 let comments = if issue.comments == Some(0) { Vec::new() } else { comments_of(gh, issue.number)? };
                 by = by_whom(&comments, policy);
                 match waiting::question(&issue, &comments, policy) {
-                    Some(waiting) => open.asks.push(question(issue.number, &waiting)?),
+                    Some(waiting) => {
+                        let comment = waiting.comment.and_then(|at| comments.get(at));
+                        let about = matter(gh, policy, issue.number, comment, &waiting.question, &protected);
+                        open.asks.push(question(issue.number, &waiting, about)?);
+                    }
                     None => now = "",
                 }
             }
@@ -378,7 +484,7 @@ fn marks(routines: &[Routine]) -> Vec<String> {
 }
 
 /// A question of an issue in the form of the page. `head` names what the person saw: an answer to another one does not count.
-fn question(number: u64, waiting: &Waiting) -> Result<Table> {
+fn question(number: u64, waiting: &Waiting, about: Matter) -> Result<Table> {
     let Ok(Value::Object(mut ask)) = serde_json::to_value(&waiting.question) else {
         return Err(Fault::new(format!("the question of #{number} has no form")));
     };
@@ -390,6 +496,7 @@ fn question(number: u64, waiting: &Waiting) -> Result<Table> {
         ("head", waiting.question.sum()),
     ];
     ask.extend(more.map(|(key, value)| (key.to_string(), value.into())));
+    ask.insert("matter".into(), json!(about));
     Ok(ask)
 }
 
@@ -411,11 +518,49 @@ fn milestones(all: Vec<Milestone>) -> Vec<Value> {
     all.iter().map(shown).collect()
 }
 
-fn merged(closed: &[Pull]) -> Vec<Value> {
+/// The paths that only the person changes: pulsar's own, and those that this computer accepted.
+fn protected(computer: &Computer, clone: &Clone) -> Result<Vec<String>> {
+    let theirs = tables::protect_paths(&consent::accepted_config(computer, clone)?)?;
+    Ok(PROTECTED.iter().map(ToString::to_string).chain(theirs).collect())
+}
+
+fn merged(computer: &Computer, clone: &Clone, gh: &Gh, policy: &Policy, closed: &[Pull]) -> Result<Vec<Value>> {
     let mut merged: Vec<(String, &Pull)> = closed.iter().filter_map(|pull| Some((iso(pull.merged_at.as_deref()?)?, pull))).collect();
     merged.sort_by(|(one, _), (other, _)| other.cmp(one));
-    let shown = |(when, pull): &(String, &Pull)| json!({"number": pull.number, "title": cut(&pull.title, LINE), "when": when, "url": pull.html_url});
-    merged.iter().take(MERGED_SHOWN).map(shown).collect()
+    merged.truncate(MERGED_SHOWN);
+    // The page never shows the words of somebody who is not trusted. A fork's author can change a title after the merge.
+    let trusted = |pull: &Pull| policy.trusts(pull.user.as_ref()) || pull.user.as_ref().is_some_and(|user| policy.trust.is_me(user));
+    let writers = Writers::of_pulls(gh, policy, merged.iter().map(|(_, pull)| *pull).filter(|pull| trusted(pull)))?;
+    let protected = protected(computer, clone)?;
+    let title_of = |pull: &Pull| {
+        let strange = match (trusted(pull), writers.stranger(pull.number)) {
+            (false, _) => Some("opened"),
+            (true, Some(_)) => Some("changed"),
+            (true, None) => None,
+        };
+        strange.map_or_else(|| cut(&pull.title, LINE), |what| format!("({what} by somebody who is not trusted)"))
+    };
+    // What the person reads before they take a change back: whether git can undo it, and if not, what stands on it.
+    let back = |pull: &Pull| -> Value {
+        if policy.whose(pull) != Whose::Agent {
+            return Value::Null;
+        }
+        if takeback::is_shipped(pull, clone) {
+            return json!({"shipped": true});
+        }
+        let Ok((sha, _)) = takeback::of(pull, policy, clone, &protected) else { return Value::Null };
+        let git = |args: &[&str]| clone.git(args);
+        let tip = format!("origin/{}", pull.base.branch);
+        if takeback::undone(git, &sha, &tip).is_some() {
+            return json!({"conflict": false, "later": []});
+        }
+        let commits = takeback::later(git, &sha, &tip);
+        let made = |one: &&Pull| one.merge_commit_sha.as_ref().is_some_and(|sha| commits.contains(sha));
+        let later: Vec<Value> = closed.iter().filter(made).map(|one| json!({"number": one.number, "title": title_of(one)})).collect();
+        json!({"conflict": true, "later": later})
+    };
+    let shown = |(when, pull): &(String, &Pull)| json!({"number": pull.number, "title": title_of(pull), "when": when, "url": pull.html_url, "back": back(pull)});
+    Ok(merged.iter().map(shown).collect())
 }
 
 /// The issues and pull requests where a question of the person has no reply yet, the lowest number first.
@@ -426,6 +571,7 @@ pub fn open_questions(computer: &Computer, repo: &str) -> Vec<u64> {
 
 /// Note that the person asked about an issue or a pull request, and that the question waits for a reply.
 pub fn note_question(computer: &Computer, repo: &str, number: u64) -> Result<()> {
+    let _alone = Asked::hold(computer, repo)?;
     let mut asked = Asked::of(computer, repo);
     asked.notes.insert(number, json!({"at": seconds_now(), "open": true}));
     asked.write()
@@ -452,15 +598,50 @@ impl Asked {
         self.notes.keys().copied().collect()
     }
 
-    fn close(&mut self, number: u64) {
-        if let Some(note) = self.notes.get_mut(&number) {
-            note["open"] = false.into();
+    /// Held around each change of the file, never around a call to GitHub.
+    fn hold(computer: &Computer, repo: &str) -> Result<Option<File>> {
+        files::lock_at(&computer.state.join("page").join(repo).join("questions.lock"), true)
+    }
+
+    /// Close the questions that have a reply. It reads the file again: since `self` was read, the person may have asked
+    /// about one of them again, and that question still waits.
+    fn answered(&self, computer: &Computer, repo: &str, numbers: &[u64]) -> Result<()> {
+        let _alone = Asked::hold(computer, repo)?;
+        let mut kept = Asked::of(computer, repo);
+        for number in numbers {
+            if let Some(note) = kept.notes.get_mut(number)
+                && self.notes.get(number).is_some_and(|seen| seen["at"] == note["at"])
+            {
+                note["open"] = false.into();
+            }
         }
+        kept.write()
     }
 
     fn write(&self) -> Result<()> {
         let notes: Table = self.notes.iter().map(|(number, note)| (number.to_string(), note.clone())).collect();
         if notes == files::note(&self.file) { Ok(()) } else { files::write_whole(&self.file, &json(&notes)) }
+    }
+}
+
+#[cfg(test)]
+mod asked_tests {
+    use base::systemd::Systemd;
+
+    use super::*;
+
+    #[test]
+    fn a_reply_closes_no_question_that_was_asked_after_the_look_began() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let at = folder.path();
+        let computer = Computer::at(at, at.join("state"), at.join("config"), Systemd { units: at.join("units"), live: false }, vec![]);
+        note_question(&computer, "demo", 4).expect("noted");
+        note_question(&computer, "demo", 5).expect("noted");
+        let seen = Asked::of(&computer, "demo");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        note_question(&computer, "demo", 5).expect("noted again");
+        seen.answered(&computer, "demo", &[4, 5]).expect("written");
+        assert_eq!(open_questions(&computer, "demo"), [5]);
     }
 }
 

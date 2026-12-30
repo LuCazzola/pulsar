@@ -3,10 +3,11 @@ use std::cell::RefCell;
 
 use base::{Result, Table};
 use github::chores::collect;
-use github::data::Comment;
+use github::data::{Comment, Issue};
 use github::labels::Labels;
 use github::unblock::{Frees, Unread, Waiting, release};
 use github::{Asks, Policy};
+use guard::session::Goal;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
@@ -51,9 +52,14 @@ impl Hub {
     }
 
     fn run(&self, red: bool) -> Vec<(u64, u64)> {
+        self.run_taking(red, |_| true)
+    }
+
+    fn run_taking(&self, red: bool, takes: impl Fn(&Issue) -> bool) -> Vec<(u64, u64)> {
         let policy = Policy::by_settings(self, &Table::new(), APP, 0).expect("a policy");
         let mut moved = Vec::new();
-        collect(self, &policy, &Labels::noted(&Default::default()), red, |chore, into| moved.push((chore, into))).expect("it looked");
+        let labels = Labels::noted(&Default::default());
+        collect(self, &policy, &labels, red, takes, |chore, into| moved.push((chore, into))).expect("it looked");
         moved
     }
 }
@@ -121,6 +127,32 @@ impl Frees for Hub {
     }
 }
 
+/// #645: what `collect` writes is what the claim and the look at the queue take, with a closed finish line.
+#[test]
+fn what_collect_writes_is_taken_part_by_part() {
+    let text = |number: u64| {
+        let proves = "Proves: the list is sorted fast";
+        format!("## Acceptance checks\r\n\r\n## #{number}: a heading of its own\r\n\r\n{proves}\r\n")
+    };
+    let chores: Vec<Value> = [5, 6, 7]
+        .map(|number| {
+            let mut one = issue(number, APP, &["chore"]);
+            one["body"] = json!(text(number));
+            one
+        })
+        .into();
+    for count in [1, 3] {
+        let hub = Hub::of(chores[..count].to_vec());
+        assert_eq!(hub.run(false).len(), count);
+        let task = hub.open("chores").remove(0);
+        let goal = Goal { title: "First", kind: "User", login: "acme", description: "## Done when\n- the list is sorted fast" };
+        let policy = Policy::by_settings(&hub, &Table::new(), APP, 0).expect("a policy");
+        let part = |number: u64| Ok(hub.find(number));
+        let body = task["body"].as_str().expect("a text");
+        assert_eq!(goal.lacks(body, true, &Default::default(), &policy.trust, part), Ok(None), "{count} parts");
+    }
+}
+
 #[test]
 fn the_first_chore_makes_the_chores_task_and_the_second_joins_it() {
     let hub = Hub::of(vec![issue(5, APP, &["chore"])]);
@@ -154,6 +186,19 @@ fn what_stays_alone() {
 }
 
 #[test]
+fn a_chore_that_its_milestone_does_not_take_stays_a_task_of_its_own() {
+    let hub = Hub::of(vec![issue(5, APP, &["chore"]), issue(7, "acme", &["chore", "ready-for-agent"])]);
+    let left = [hub.find(5), hub.find(7)];
+    assert_eq!(hub.run_taking(false, |_| false), []);
+    assert_eq!([hub.find(5), hub.find(7)], left);
+    assert!(hub.open("chores").is_empty());
+    // One that it takes moves, and the other one stays beside it.
+    assert_eq!(hub.run_taking(false, |chore| chore.number == 7), [(7, 102)]);
+    assert_eq!(hub.find(5), left[0]);
+    assert!(!hub.find(102)["body"].as_str().expect("a text").contains("## #5"));
+}
+
+#[test]
 fn a_stranger_brings_nothing_into_the_queue() {
     let hub = Hub::of(vec![issue(5, "mallory", &["chore"])]);
     assert_eq!(hub.run(false), []);
@@ -181,6 +226,46 @@ fn a_task_that_was_blocked_before_this_change_is_freed_as_ever() {
     release(&hub, &policy, &Labels::noted(&Default::default()), &Waiting::All, |number, back, _| freed.push((number, back.to_string())))
         .expect("it looked");
     assert_eq!(freed, [(7, "ready-for-agent".to_string())]);
+}
+
+/// `pulsar unblock` leaves a task whose take-back waits, also with an older blocker that is closed.
+#[test]
+fn an_old_blocker_does_not_free_a_task_whose_take_back_waits() {
+    let mut closed = issue(3, APP, &[]);
+    closed["state"] = json!("closed");
+    let mut hub = Hub::of(vec![closed, issue(7, APP, &["blocked"])]);
+    let said = |by: &str, body: &str| (7, json!({"node_id": "C", "body": body, "user": user(by)}));
+    hub.comments =
+        vec![said(APP, "Blocked by #3. Was: ready-for-agent."), said("acme", &format!("Take back #9.\n\n{}", github::takeback::HOLDS))];
+    let policy = Policy::by_settings(&hub, &Table::new(), APP, 0).expect("a policy");
+    let mut freed = Vec::new();
+    let labels = Labels::noted(&Default::default());
+    let unread = release(&hub, &policy, &labels, &Waiting::All, |number, _, _| freed.push(number)).expect("it looked");
+    assert_eq!((freed, unread), (vec![], vec![]));
+}
+
+/// A stranger closes their own issue whenever they like.
+#[test]
+fn a_task_is_not_freed_by_a_stranger_who_closes_their_issue() {
+    for (opened, closed_by, freed_is) in [
+        ("mallory", Some("mallory"), false),
+        ("mallory", None, false),
+        ("mallory", Some("acme"), true),
+        ("mallory", Some(APP), true),
+        ("acme", None, true),
+    ] {
+        let mut blocker = issue(3, opened, &[]);
+        blocker["state"] = json!("closed");
+        blocker["closed_by"] = closed_by.map_or(Value::Null, user);
+        let mut hub = Hub::of(vec![blocker, issue(7, APP, &["blocked"])]);
+        hub.comments.push((7, json!({"node_id": "C", "body": "Blocked by #3. Was: ready-for-agent.", "user": user(APP)})));
+        let policy = Policy::by_settings(&hub, &Table::new(), APP, 0).expect("a policy");
+        let mut freed = Vec::new();
+        let labels = Labels::noted(&Default::default());
+        let unread = release(&hub, &policy, &labels, &Waiting::All, |number, _, _| freed.push(number)).expect("it looked");
+        assert_eq!(freed == [7], freed_is, "{opened} {closed_by:?}");
+        assert_eq!(unread == [(7, Unread::Stranger)], !freed_is, "{opened} {closed_by:?}");
+    }
 }
 
 #[test]

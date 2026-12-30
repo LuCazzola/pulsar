@@ -34,7 +34,7 @@ Move it with `python3 .skills/azimuth/tools/set_state.py <n> <state>`; without a
 
 **Claim** before other work: create `agents/pulsar/<agent>/issue-<n>` from the target branch, `pulsar push` it, and move the issue to `in-progress`. When another session has the task, take the next.
 
-The runner writes to GitHub for you: `pulsar push` (your checked-out branch; `--force` after a rebase), `pulsar pull --title "..." --body <file>` (opens or renews its pull request), `pulsar verdict` (the reviewer's decision), `pulsar runs --branch <name>` (CI runs; `--log <id>` shows a failure) and `pulsar drop <branch>` (when you close an issue without a merge).
+The runner writes to GitHub for you: `pulsar push` (your checked-out branch; `--force` after a rebase), `pulsar pull --title "..." --body <file>` (opens or renews its pull request), `pulsar verdict` (the reviewer's decision), `pulsar runs --branch <name>` (CI runs; `--log <id>` shows a failure, `--find "<words>"` with it the lines that hold them) and `pulsar drop <branch>` (when you close an issue without a merge).
 
 **Protected files are held** by a mount (`unable to unlink old`). Then `pulsar take-in <branch>` merges a branch (`--abort` undoes a conflicted one), and `pulsar switch <branch>` checks one out. A held file stays old: when the checks need the new one, run them in a clone in `.pulsar-run/`.
 

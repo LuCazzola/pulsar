@@ -9,18 +9,65 @@ use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 use crate::routines::{self, Routine};
-use crate::{Computer, Result, fail, files};
+use crate::{Computer, Result, fail, files, runs};
 
 /// The locks of each run and talk, none of which works now. No new one of them starts while the caller keeps these.
 /// A fault names each that works, and how to end it.
 pub(crate) fn hold_off(computer: &Computer) -> Result<Vec<File>> {
-    let (mut held, mut working, mut busy) = (Vec::new(), Vec::new(), Vec::new());
     let routines = routines::all(computer);
     // A `sync` of 0.3 renames the file of a removed routine, also while it runs, and a file can be damaged. So the
     // files of the locks say which runs there can be, beside the routines.
     let locks = files::with_ending(&computer.state.join("locks"), "lock");
     let mut ids: BTreeSet<String> = locks.iter().filter_map(|file| run_of(file)).collect();
     ids.extend(routines.iter().map(|one| one.id().to_string()));
+    let (mut held, mut working) = hold(computer, &routines, ids)?;
+    // A talk of the control page is a thread of the page's loop, which holds `page.lock`.
+    match files::lock(computer, "page.lock", false)? {
+        Some(lock) => held.push(lock),
+        None if talks(computer) => working.push(
+            "a talk on the control page works: wait for its next question, or end it with `systemctl --user stop pulsar-page.service 'pulsar-look-*'`"
+                .into(),
+        ),
+        None => {}
+    }
+    if working.is_empty() {
+        return Ok(held);
+    }
+    fail(format!(
+        "the installed pulsar is the one in Python, and it works now. Its later sessions could do nothing with this one in its \
+         place. End what is below, or wait for its end, and run this again:\n  {}",
+        working.join("\n  ")
+    ))
+}
+
+/// The locks of each run of one repository, and what of it works, each with how to end it. While the caller keeps the
+/// locks, no run of it starts, and no new copy.
+pub fn hold_off_repo(computer: &Computer, repo: &str) -> Result<(Vec<File>, Vec<String>)> {
+    let copies = files::lock(computer, &format!("copies-{repo}.lock"), true)?;
+    let routines = routines::of(computer, repo);
+    let mut ids: BTreeSet<String> = routines.iter().map(|one| one.id().to_string()).collect();
+    // A routine that a `sync` took away while it ran has no other trace than its kept file.
+    let removed = files::with_ending(&computer.state.join("routines"), "removed");
+    ids.extend(removed.iter().map(|file| files::note(file)).filter_map(|table| {
+        let its = Routine(table);
+        (its.repo() == repo && !its.id().is_empty() && !its.id().contains('/')).then(|| its.id().to_string())
+    }));
+    // A restless run gives its lock back for a moment while it takes up a new program: its note says that it lives.
+    let mut between = Vec::new();
+    for routine in routines.iter().filter(|one| one.constellation().is_some()) {
+        if runs::active(computer, routine)?.is_some() {
+            between.push(routine.id().to_string());
+        }
+    }
+    let (mut held, mut working) = hold(computer, &routines, ids.into_iter().filter(|id| !between.contains(id)).collect())?;
+    working.extend(routines.iter().filter(|one| between.iter().any(|id| id == one.id())).map(|one| of_constellation(computer, one)));
+    held.extend(copies);
+    Ok((held, working))
+}
+
+/// The locks of these runs that are free, and for each other run a line that names it and how to end it.
+fn hold(computer: &Computer, routines: &[Routine], ids: BTreeSet<String>) -> Result<(Vec<File>, Vec<String>)> {
+    let (mut held, mut working, mut busy) = (Vec::new(), Vec::new(), Vec::new());
     for id in ids {
         match files::lock(computer, &format!("{id}.lock"), false)? {
             Some(lock) => held.push(lock),
@@ -54,23 +101,7 @@ pub(crate) fn hold_off(computer: &Computer) -> Result<Vec<File>> {
             None => format!("{ids} runs, and this computer does not say in which process: wait for its end"),
         }
     }));
-    // A talk of the control page is a thread of the page's loop, which holds `page.lock`.
-    match files::lock(computer, "page.lock", false)? {
-        Some(lock) => held.push(lock),
-        None if talks(computer) => working.push(
-            "a talk on the control page works: wait for its next question, or end it with `systemctl --user stop pulsar-page.service`"
-                .into(),
-        ),
-        None => {}
-    }
-    if working.is_empty() {
-        return Ok(held);
-    }
-    fail(format!(
-        "the installed pulsar is the one in Python, and it works now. Its later sessions could do nothing with this one in its \
-         place. End what is below, or wait for its end, and run this again:\n  {}",
-        working.join("\n  ")
-    ))
+    Ok((held, working))
 }
 
 /// The id of the run that this lock file is for, when it is for one. The other locks of 0.3 and of this program guard one

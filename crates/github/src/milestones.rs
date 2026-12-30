@@ -252,6 +252,57 @@ pub struct Preference {
     pub order: Option<&'static str>,
     /// The preferred milestones, by title. `pulsar issues` lists their tasks first.
     pub names: Vec<String>,
+    /// What a run is for alone. The runner refuses each other task to its sessions.
+    pub only: Option<Only>,
+}
+
+/// What a run for one thing alone is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Only {
+    /// A task, by the number of its issue.
+    Task(u64),
+    /// A goal, by the number of its milestone. Its `Prio:CRITICAL` issues are left to the other runs.
+    Goal(u64),
+}
+
+impl Only {
+    /// The task of a run for one task alone.
+    pub fn task(self) -> Option<u64> {
+        match self {
+            Only::Task(task) => Some(task),
+            Only::Goal(_) => None,
+        }
+    }
+}
+
+/// Whether a run for one goal alone may work on this issue.
+pub fn of_goal(issue: &data::Issue, goal: u64) -> bool {
+    issue.milestone.as_ref().is_some_and(|one| one.number == goal) && !issue.label_names().contains(&CRITICAL)
+}
+
+/// The label of an issue that comes before all milestone work.
+pub const CRITICAL: &str = "Prio:CRITICAL";
+
+/// The open goal that a person or a supervisor named, by the number of its milestone or by its title. A run can be for a
+/// goal of the person alone: not for one that an app made, and not for `Issueless`.
+pub fn goal_named(gh: &Gh, name: &str) -> Result<data::Milestone> {
+    let all: Vec<data::Milestone> = gh.all("/milestones?state=all")?;
+    let number = name.strip_prefix('#').unwrap_or(name).parse::<u64>().ok();
+    let found = all.iter().find(|one| Some(one.number) == number).or_else(|| all.iter().find(|one| one.title.eq_ignore_ascii_case(name)));
+    let Some(goal) = found else {
+        return fail("there is no such goal here: name an open milestone by its number or its title");
+    };
+    let number = goal.number;
+    if goal.state.as_deref() == Some("closed") {
+        return fail(format!("goal #{number} is closed: open its milestone again on GitHub, or name another one"));
+    }
+    if is_bucket(&goal.title) {
+        return fail(format!("`{BUCKET}` is pulsar's own milestone, and no goal to run for: name one of yours"));
+    }
+    if goal.creator.as_ref().is_some_and(|by| by.kind == "Bot" || by.login.ends_with("[bot]")) {
+        return fail(format!("an app made milestone #{number}, so it is no goal of yours: name one of your own"));
+    }
+    Ok(goal.clone())
 }
 
 impl Preference {
@@ -264,14 +315,14 @@ impl Preference {
                 "In this run the ranks and due dates of milestones and the numbers of issues set no order. {order} A red branch, review \
                  rounds, a cut session and `Prio:CRITICAL` keep their place."
             );
-            return Preference { words, order: Some(word), names: Vec::new() };
+            return Preference { words, order: Some(word), ..Preference::default() };
         }
         let words = format!(
             "The owner prefers progress on these milestones in this run: {}. They go before the ranking, and `pulsar issues` lists their \
              tasks first (see \"Preferences\" in the protocol). When they have nothing ready, take other work.",
             names.join("; ")
         );
-        Preference { words, order: None, names: names.iter().map(ToString::to_string).collect() }
+        Preference { words, names: names.iter().map(ToString::to_string).collect(), ..Preference::default() }
     }
 }
 
@@ -289,7 +340,7 @@ pub fn preferred_first(mut lines: Vec<String>, names: &[String]) -> Vec<String> 
     };
     let critical = |of: &str| {
         let labels = of.split_once("] [").and_then(|(_, rest)| rest.split_once("] "));
-        labels.is_some_and(|(labels, _)| labels.split(", ").any(|label| label == "Prio:CRITICAL"))
+        labels.is_some_and(|(labels, _)| labels.split(", ").any(|label| label == CRITICAL))
     };
     if lines.iter().any(|line| task(line).is_some_and(|of| named(&of).is_some())) {
         // The sort keeps the order among equals. A line that is no task, such as what is left out, stays last.
@@ -518,9 +569,12 @@ pub fn fill_the_bucket(gh: &Gh) -> Result<usize> {
     Ok(left.len())
 }
 
-/// A milestone as `pulsar milestone edit` reads it.
+/// A milestone as `pulsar milestone edit` reads it: the two lines that GitHub has in bold get their keys back.
 pub fn file_of(milestone: &data::Milestone) -> String {
-    let [title, text, due, _] = words_in(milestone);
+    let [title, mut text, due, _] = words_in(milestone);
+    for (shown, key) in [("**Short name:**", "Short:"), ("**In plain words:**", "Plain:")] {
+        text = text.replacen(shown, key, 1);
+    }
     format!("# {title}\n\nDue: {}\n\n{text}\n", if due.is_empty() { "none" } else { &due })
 }
 

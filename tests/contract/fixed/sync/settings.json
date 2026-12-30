@@ -121,9 +121,9 @@
   },
   {
     "from": "repository",
-    "repository": 6,
+    "repository": 1,
     "setting": "bug-squad.reviewer.max_tasks",
-    "value": 6
+    "value": 1
   },
   {
     "from": "repository",
@@ -253,9 +253,9 @@
   },
   {
     "from": "repository",
-    "repository": 6,
+    "repository": 1,
     "setting": "code-gardeners.reviewer.max_tasks",
-    "value": 6
+    "value": 1
   },
   {
     "from": "repository",
@@ -427,9 +427,9 @@
   },
   {
     "from": "repository",
-    "repository": 6,
+    "repository": 1,
     "setting": "dev-squad.reviewer.max_tasks",
-    "value": 6
+    "value": 1
   },
   {
     "from": "repository",
@@ -601,9 +601,9 @@
   },
   {
     "from": "repository",
-    "repository": 6,
+    "repository": 1,
     "setting": "dream-team.reviewer.max_tasks",
-    "value": 6
+    "value": 1
   },
   {
     "from": "repository",

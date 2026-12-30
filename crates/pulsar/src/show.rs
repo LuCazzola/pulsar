@@ -1,15 +1,21 @@
 //! What `pulsar list`, `logs` and `status` show.
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use base::repository::Clone;
 use base::routines::{self, Routine};
+use base::supervisor::{self, Filed, Sent, Watch};
 use base::text::{cut, json, plain_line};
-use base::{Computer, Result, Table, limit, local, pause, runs, set, tables, trouble};
+use base::{Computer, Fault, Result, Table, files, limit, local, pause, programs, runs, set, tables, trouble};
 use github::branches::{self, Look};
 use github::data::Milestone;
 use github::lines::marks;
 use github::milestones::is_bucket;
 use github::{Gh, Policy};
+use jiff::Timestamp;
+use page::Age;
+use page::overview::{self, Ask, Kind, Overview, Repo};
 use page::secret;
 use page::setup::Setup;
 use run::waiting::Tasks;
@@ -63,6 +69,45 @@ pub fn logs(computer: &Computer, id: &str, most: usize) -> Result<()> {
 
 /// What the agents run with now. A setting on a branch does nothing until it is merged, and nothing else says so.
 pub fn status(computer: &Computer, repo: &str) -> Result<()> {
+    let done = team(computer, repo).and_then(|()| supervised(computer, repo));
+    // At the end: what was asked above can have got an answer. A fault above is often this silence, and the line says so.
+    let silent = programs::silent(computer);
+    if let Some(since) = silent.iter().map(|(_, since)| *since).min() {
+        let programs: Vec<String> = silent.iter().map(|(program, _)| format!("`{program}`")).collect();
+        let since = limit::words(since);
+        computer.tell(format!("\nGitHub does not answer: no word to {} since {since}. The next run asks again", programs.join(" and ")));
+    }
+    done
+}
+
+/// What the supervisor of this repository reported, or until when it is on.
+fn supervised(computer: &Computer, repo: &str) -> Result<()> {
+    let (running, watch) = supervisor::seen(computer, repo, || Watch::of(computer, repo));
+    let Some(watch) = watch? else { return Ok(()) };
+    let until = Timestamp::from_second(watch.ends).map(limit::words).unwrap_or_default();
+    let over = !running || supervisor::is_off(computer, repo);
+    computer.tell(if over { "\nsupervisor: off".to_string() } else { format!("\nsupervisor: on until {until}") });
+    if let Some(why) = &watch.stopped {
+        computer.tell(format!("  {why}"));
+    }
+    for one in Filed::all(computer, repo)?.iter().filter(|one| one.at >= watch.started) {
+        if let Some(number) = one.number {
+            computer.tell(format!("  filed #{number}: {}", plain_line(&one.title)));
+        }
+    }
+    for part in watch.report.iter().flat_map(|report| report.parts()) {
+        computer.tell(format!("  {}", plain_line(&part)));
+    }
+    for team in Sent::of(computer, repo)?.teams.iter().filter(|team| team.watch == watch.started) {
+        computer.tell(format!("  {}", plain_line(&team.line(computer)?)));
+    }
+    // A session has some time to end after `off`, and it still counts.
+    let now = running.then(|| Timestamp::now().as_second());
+    computer.tell(format!("  {}", watch.spent(computer, repo, None, now).sentence()));
+    Ok(())
+}
+
+fn team(computer: &Computer, repo: &str) -> Result<()> {
     // A setup that failed after its merge made no routine yet, and its reason is all there is to say.
     let setup = trouble::under(computer, repo, "setup");
     if !setup.is_empty() {
@@ -73,7 +118,13 @@ pub fn status(computer: &Computer, repo: &str) -> Result<()> {
     }
     let here = routines::by_id(computer, repo)?;
     let url = here.values().next().map_or("", |routine| routine.text("url"));
-    let clone = Clone::open(computer, repo, url)?;
+    // After a silence, `status` asks once: each try could take as long again.
+    let mut asking = computer.without_github();
+    asking.as_fetched = false;
+    if !programs::silent(computer).is_empty() {
+        asking.fetch_retries.clear();
+    }
+    let clone = Clone::open(&asking, repo, url)?;
     let paused = if pause::on(computer, repo) { "paused" } else { "not paused" };
     computer.tell(format!("{repo}: {paused}. Your team, with the settings of `{}`:", clone.default));
     for routine in here.values() {
@@ -81,9 +132,15 @@ pub fn status(computer: &Computer, repo: &str) -> Result<()> {
             constellation(computer, routine, name)?;
         }
     }
-    match agent::named("").and_then(|agent| limit::until(computer, &agent.account(computer, repo)?)) {
-        Ok(Some(until)) => {
-            computer.tell(format!("its account waits until {}: a session reached the usage limit", limit::words(until)));
+    match agent::named("").and_then(|agent| limit::wait(computer, &agent.account(computer, repo)?)) {
+        Ok(Some(wait)) => {
+            // The person reads an end that they did not read before, so the line says why.
+            let back = if wait.jumped {
+                ". The clock of this computer went back since then: if it is wrong now, set it, or `pulsar resume` ends the wait"
+            } else {
+                ""
+            };
+            computer.tell(format!("its account waits until {}: a session reached the usage limit{back}", limit::words(wait.until)));
         }
         Ok(None) => {}
         Err(fault) => computer.warn(fault.to_string()),
@@ -121,6 +178,68 @@ pub fn status(computer: &Computer, repo: &str) -> Result<()> {
         Ok(waiting) => waiting.iter().for_each(|text| computer.tell(text)),
     }
     Ok(())
+}
+
+/// The most time that `status --all` waits for GitHub.
+const GITHUB: Duration = Duration::from_secs(20);
+
+/// What needs the person now, then how each repository works.
+pub fn all(computer: &Computer) -> Result<()> {
+    let program = std::env::current_exe().map_err(|error| Fault::new(format!("pulsar does not find its own program: {error}")))?;
+    computer.tell(said(&overview::look(computer, &Ask { program: &program, within: GITHUB })));
+    Ok(())
+}
+
+fn said(all: &Overview) -> String {
+    let since = |since: Option<Timestamp>| since.map_or_else(String::new, |since| format!(", since {}", limit::words(since)));
+    let old: Vec<&str> = all.repos.iter().filter(|repo| repo.questions != Age::Current).map(|repo| repo.name.as_str()).collect();
+    let whole = old.is_empty() && all.unread.is_empty() && all.repos.iter().all(|repo| repo.faults.is_empty());
+    let first = match all.needs.len() {
+        0 if all.repos.is_empty() && all.unread.is_empty() => "Nothing needs you: no repository has a routine on this computer.".into(),
+        0 if whole => "Nothing needs you.".into(),
+        0 => "Nothing that this computer could read needs you.".into(),
+        1 => "1 thing needs you:".into(),
+        many => format!("{many} things need you:"),
+    };
+    let mut out = vec![first];
+    for need in &all.needs {
+        let what = match need.kind {
+            Kind::Paused => "paused",
+            Kind::Settings => "settings wait for your yes",
+            Kind::Stopped => "stopped",
+            Kind::Question => "a question",
+        };
+        out.push(format!("\n{}: {what}{}\n  {}\n  next: {}", need.repo, since(need.since), need.text, need.next));
+    }
+    if !all.repos.is_empty() {
+        out.push(String::new());
+        out.extend(all.repos.iter().map(works));
+    }
+    out.extend(all.unread.iter().map(|path| format!("not read: {path} is damaged: `pulsar sync` in its repository writes it again")));
+    if !old.is_empty() {
+        out.push(format!("No new answer of GitHub for {}, so questions there can be old or missing.", old.join(", ")));
+    }
+    if !all.news.is_empty() {
+        out.push("\nnews:".into());
+        out.extend(all.news.iter().map(|news| format!("  {}: {}{}", news.repo, news.text, since(news.since))));
+    }
+    out.join("\n")
+}
+
+/// One line for one repository.
+fn works(repo: &Repo) -> String {
+    let mut parts = vec![format!("{} of {} constellations on", repo.on, repo.constellations)];
+    if repo.paused {
+        parts.push("paused".into());
+    }
+    if let Some(until) = repo.waits_until {
+        parts.push(format!("its account waits until {}", limit::words(until)));
+    }
+    if !repo.at_work.is_empty() {
+        parts.push(format!("at work: {}", repo.at_work.join(", ")));
+    }
+    parts.extend(repo.faults.iter().map(|fault| format!("not read: {fault}")));
+    format!("{}: {}", repo.name, parts.join(", "))
 }
 
 /// The branch of each open goal, the same facts that the control page shows.
@@ -173,15 +292,31 @@ fn ready_tasks(computer: &Computer, repo: &str, url: &str, clone: &Clone) {
 
 fn constellation(computer: &Computer, routine: &Routine, name: &str) -> Result<()> {
     let number = |routine: &Routine, key: &str| tables::get::<Option<i64>>(&routine.0, key).unwrap_or(1);
-    let last = last(computer, routine)?;
+    // A run that left no record is the last one. So nothing may be said of an older run as the last.
+    let unrecorded = no_record(computer, routine)?;
+    let last = match &unrecorded {
+        Some(_) => String::new(),
+        None => match last(computer, routine)? {
+            never if never == "never ran" => format!(", {never}"),
+            ran => format!(", last {ran}"),
+        },
+    };
     computer.tell(format!(
-        "\n{name}: {}, {}, {} run(s), {} round(s), {}",
+        "\n{name}: {}, {}, {} run(s), {} round(s){last}",
         if routine.enabled() { "on" } else { "off" },
         or(routine.text("schedule"), "started by hand"),
         number(routine, "runs"),
-        number(routine, "max_rounds"),
-        if last == "never ran" { last } else { format!("last {last}") }
+        number(routine, "max_rounds")
     ));
+    if let Some(folder) = unrecorded {
+        computer.tell(format!(
+            "  its last run left no record: see that the disk of {} has free space, then `pulsar run {}`",
+            folder.display(),
+            routine.id()
+        ));
+    } else if let Some(why) = why_not_started(computer, routine)? {
+        computer.tell(format!("  its last run did not start: {why}. When that is repaired: `pulsar run {}`", routine.id()));
+    }
     let lines = routine.lines();
     if !lines.is_empty() {
         let mark = |mark: &str| if mark.is_empty() { String::new() } else { format!(", for tasks with the label {mark}") };
@@ -213,6 +348,30 @@ fn constellation(computer: &Computer, routine: &Routine, name: &str) -> Result<(
         });
     }
     Ok(())
+}
+
+/// Why the last run did not start, when nothing runs now. A run that starts takes it away.
+fn why_not_started(computer: &Computer, routine: &Routine) -> Result<Option<String>> {
+    let Some(last) = runs::last(computer, routine.id())? else { return Ok(None) };
+    if last.text("outcome") != "preflight-failed" || runs::active(computer, routine)?.is_some() {
+        return Ok(None);
+    }
+    let why = last.text("summary").lines().next().unwrap_or("");
+    Ok((!why.is_empty()).then(|| plain_line(why).trim_end_matches('.').to_string()))
+}
+
+/// The folder of the last run, when nothing runs and it holds nothing. The record of a run of a constellation is all that its
+/// folder holds, so this one could not be written. A full disk is the usual reason, and then no other note can say it.
+fn no_record(computer: &Computer, routine: &Routine) -> Result<Option<PathBuf>> {
+    let Some(folder) = runs::of(computer, routine.id()).pop() else { return Ok(None) };
+    let empty = |folder: &Path| std::fs::read_dir(folder).is_ok_and(|mut inside| inside.next().is_none());
+    if !empty(&folder) || runs::active(computer, routine)?.is_some() {
+        return Ok(None);
+    }
+    // A run that just began holds this lock before it has its note.
+    let free = files::lock(computer, &format!("{}.lock", routine.id()), false)?.is_some();
+    // It can have ended with its record since the first look.
+    Ok((free && empty(&folder)).then_some(folder))
 }
 
 /// What of a repository binds the agents of everybody.

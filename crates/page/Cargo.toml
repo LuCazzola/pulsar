@@ -15,7 +15,7 @@ jiff = { version = "0.2", default-features = false, features = ["std", "tz-syste
 jobs = { workspace = true }
 regex = "1"
 ring = "0.17"
-rustix = { version = "1", features = ["fs"] }
+rustix = { version = "1", features = ["fs", "process"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }
 # Python reads each number to its last digit, and the id of a chart is a hash of its numbers.

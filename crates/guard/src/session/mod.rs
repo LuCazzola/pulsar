@@ -9,6 +9,8 @@ mod memory;
 pub mod runner;
 mod written;
 
+pub use github::{CHORES, CHORES_BEGIN, Goal, HOW_TO_ADD_A_CHORE, Lack};
+
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -183,7 +185,8 @@ impl Doing {
 /// After it, GitHub is asked again who wrote an issue: a stranger can change it later.
 const AUTHOR_SECONDS: f64 = 300.0;
 /// What a person runs, never an agent.
-const OWNER_COMMANDS: [&str; 19] = [
+const OWNER_COMMANDS: [&str; 24] = [
+    "supervisor",
     "milestone",
     "approve",
     "app",
@@ -203,6 +206,10 @@ const OWNER_COMMANDS: [&str; 19] = [
     "publish",
     "accept",
     "place",
+    "open",
+    "order",
+    "tell",
+    "told",
 ];
 /// What may stand in one command with a verdict: none of them starts a program of the working copy.
 const BESIDE_A_DECISION: [&str; 7] = ["cd", "cat", "echo", "printf", "mkdir", "head", "tail"];
@@ -223,6 +230,23 @@ fn pulsar_calls(words: &[String]) -> impl Iterator<Item = (&str, &[String])> {
         let (name, args) = words.get(at + 1..)?.split_first()?;
         Some((name.as_str(), args))
     })
+}
+
+/// The number under which a typed act of a supervisor that writes something is noted, for the desk to take.
+fn written_act(args: &[String]) -> Option<u64> {
+    match args.first().map(String::as_str) {
+        Some("note") => Some(1),
+        Some("report") => Some(2),
+        Some("file") => Some(3),
+        Some("advise") => Some(4),
+        Some("reply") => Some(5),
+        Some("send") => Some(6),
+        Some("call-back") => Some(7),
+        Some("start") => Some(8),
+        Some("instruct") => Some(9),
+        Some("order") => Some(10),
+        _ => None,
+    }
 }
 
 /// The number that a command names: digits, the end of an address, or the word as it is.
@@ -434,9 +458,13 @@ impl Session<'_> {
     /// command ends one that was not used.
     fn decision(&mut self, parts: &[Part]) -> Result {
         self.memory.decision = None;
-        let decides = |name: &str| ["verdict", "merge", "challenge"].contains(&name);
-        let mut found =
-            parts.iter().flat_map(|part| pulsar_calls(&part.words).filter(|(name, _)| decides(name)).map(move |call| (part, call)));
+        // Of a supervisor's acts, those that write something in the runner.
+        let decides = |name: &str, args: &[String]| {
+            ["verdict", "merge", "challenge"].contains(&name) || name == "supervise" && written_act(args).is_some()
+        };
+        let mut found = parts
+            .iter()
+            .flat_map(|part| pulsar_calls(&part.words).filter(|(name, args)| decides(name, args)).map(move |call| (part, call)));
         let Some((part, (act, args))) = found.next() else { return Ok(()) };
         let first = |part: &Part| part.words.first().cloned().unwrap_or_default();
         let beside =
@@ -451,7 +479,8 @@ impl Session<'_> {
             ));
         }
         let number = args.iter().map(|word| word.strip_prefix('#').unwrap_or(word)).find(|word| is_number(word) && word.len() < 10);
-        let Some(number) = number.and_then(|number| number.parse().ok()) else {
+        let number = if act == "supervise" { written_act(args) } else { number.and_then(|number| number.parse().ok()) };
+        let Some(number) = number else {
             let what = if act == "challenge" { "issue" } else { "pull request" };
             return refuse(format!("write the {what}'s number in the command itself: `pulsar {act} <n>`"));
         };
@@ -904,6 +933,8 @@ mod owner_commands {
             "pulsar update --ba",
             "/home/a/.local/share/pulsar/bin/versions/0.4.0-0123456789ab/bin/pulsar update --back",
             "cd /tmp && env pulsar install",
+            "pulsar open",
+            "cd /tmp && /home/a/.local/share/pulsar/bin/pulsar open --serve",
         ] {
             let asked = Asked { call: Call::Command(command.into()), cwd: None, unasked: true };
             let refused = check(&asked, &given).expect_err(command);

@@ -1,5 +1,6 @@
 //! One session of an agent, from the fresh copy of the repository to its record.
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -35,8 +36,9 @@ use crate::again::{Work, cut_one, is_cut, noted};
 use crate::beside::{RENEWAL, while_it_works};
 use crate::disk::{Limits, Measuring, has_room};
 use crate::goals::Goals;
-use crate::passes::{self, Over};
+use crate::passes::{self, Deadline, Over};
 use crate::prompt::Prompt;
+use crate::restless::supervisor;
 use crate::spend::{Budget, Ledger};
 use crate::{look, measures, preflight, waiting};
 
@@ -52,6 +54,8 @@ const KEPT: usize = 3;
 /// The most of a report that its record has, in signs, and the most bytes that are read of it.
 const SUMMARY: usize = 500;
 const LONGEST: u64 = 5_000_000;
+/// In the folder of a run whose session goes on in the copy of an older run: the name of that folder.
+const GOES_ON: &str = "goes-on";
 
 /// A start of one agent.
 pub struct Start<'a> {
@@ -60,7 +64,7 @@ pub struct Start<'a> {
     pub of: Option<(&'a str, String)>,
     pub preference: &'a Preference,
     /// The end of the run. A session works no longer, whatever its agent may.
-    pub deadline: Option<&'a Zoned>,
+    pub(crate) deadline: Option<&'a Deadline>,
     /// The pull request whose review the person asked for. Their own pause does not hold this session. One of pulsar itself does.
     pub asked_for: Option<u64>,
 }
@@ -72,9 +76,18 @@ impl Start<'_> {
     }
 }
 
+/// What a review session looked at. Both are empty for every other session.
+#[derive(Default)]
+pub(crate) struct Looked {
+    /// The pull request that it decided, with its commit.
+    pub decided: Option<(u64, String)>,
+    /// The commits that it checked out, as its guard noted them.
+    pub read: Vec<String>,
+}
+
 /// Run one session to its end. Its record is written, but for one that a pause or another start of the same agent held back. The
 /// second answer says why no session started, when the time or the usage limit held it back only after its setup.
-pub(crate) fn session(computer: &Computer, start: &Start) -> Result<(Alone, Option<Over>)> {
+pub(crate) fn session(computer: &Computer, start: &Start) -> Result<(Alone, Option<Over>, Looked)> {
     let (id, started) = (start.routine.id(), Zoned::now());
     let (by, tag) = match &start.of {
         Some((by, tag)) => (Some(by.to_string()), tag.clone()),
@@ -94,9 +107,10 @@ pub(crate) fn session(computer: &Computer, start: &Start) -> Result<(Alone, Opti
         limit: false,
     };
     if start.is_paused(computer) {
-        return Ok((held(How::Paused), None));
+        return Ok((held(How::Paused), None, Looked::default()));
     }
-    let Some(_alone) = files::lock(computer, &format!("{id}.lock"), false)? else { return Ok((held(How::Busy), None)) };
+    let Some(_alone) = files::lock(computer, &format!("{id}.lock"), false)? else { return Ok((held(How::Busy), None, Looked::default())) };
+    record_the_stopped(computer, id);
     let folder = runs::new_folder(computer, id, &started)?;
     let folder = folder.canonicalize().map_err(|error| Fault::at(&folder, error))?;
     // A run that was killed left its login, and no other session of this agent runs now.
@@ -110,6 +124,7 @@ pub(crate) fn session(computer: &Computer, start: &Start) -> Result<(Alone, Opti
         tag: &tag,
         folder: &folder,
         over: None,
+        looked: Looked::default(),
         not_kept: Vec::new(),
     };
     let mut record = held(How::PreflightFailed);
@@ -121,7 +136,7 @@ pub(crate) fn session(computer: &Computer, start: &Start) -> Result<(Alone, Opti
     (record.how, record.ended, record.summary) = (how, runs::time(&Zoned::now()), summary);
     runs::write_alone(&folder, &record)?;
     keep_the_last(computer, id);
-    Ok((record, attempt.over))
+    Ok((record, attempt.over, attempt.looked))
 }
 
 /// Take what the session showed for the control page, before a large folder of its working copy goes. A fault there is no fault of
@@ -163,6 +178,57 @@ fn sweep_scratch(computer: &Computer, repo: &str, url: &str) {
 fn tasks_of(around: &Path) -> Vec<u64> {
     let noted: Vec<String> = tables::get(&files::note(&around.join("guard.json")), "tasks");
     noted.iter().filter_map(|number| number.parse().ok()).collect()
+}
+
+/// A run folder without a record is that of a session that was stopped from outside: the caller holds the lock of the agent,
+/// so no session of it runs now. Its record has no end and no cost, since nobody knows them. A link is not followed.
+fn record_the_stopped(computer: &Computer, id: &str) {
+    for folder in runs::of(computer, id) {
+        if !is_folder(&folder) {
+            continue;
+        }
+        let Some((name, started)) =
+            folder.file_name().and_then(|name| name.to_str()).and_then(|name| Some((name, runs::start_of(name)?.datetime().to_string())))
+        else {
+            continue;
+        };
+        let written = match fs::symlink_metadata(folder.join("meta.json")) {
+            Ok(_) => continue,
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                let record = Alone {
+                    id: id.into(),
+                    started,
+                    ended: String::new(),
+                    how: How::Cut,
+                    tag: String::new(),
+                    by: None,
+                    summary: "the session was stopped from outside, or its record could not be written: its end, its report and \
+                              its cost are not known"
+                        .into(),
+                    told: None,
+                    around: Around { tasks: tasks_of(&worked_in(computer, id, &folder)), ..Around::default() },
+                    limit: false,
+                };
+                runs::write_alone(&folder, &record)
+            }
+            Err(error) => Err(Fault::at(&folder, error)),
+        };
+        if let Err(fault) = written {
+            computer.warn(format!("{id}: the run {name} stays without a record: {}", fault.first_line()));
+        }
+    }
+}
+
+/// The folder with the notes of the session of `folder`: its own, or that of the copy that it went on in.
+pub(crate) fn worked_in(computer: &Computer, id: &str, folder: &Path) -> PathBuf {
+    let older = files::text(&folder.join(GOES_ON)).ok().flatten().filter(|name| runs::start_of(name).is_some());
+    let older = older.map(|name| runs::folder(computer, id).join(name)).filter(|older| is_folder(older));
+    older.unwrap_or_else(|| folder.into())
+}
+
+/// A folder itself, and no link to one.
+fn is_folder(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|about| about.is_dir())
 }
 
 /// The working copy of an older run goes, and its record stays. So does the copy in which a cut session goes on.
@@ -231,6 +297,7 @@ struct Attempt<'a> {
     folder: &'a Path,
     /// Why the session was held back right before its start.
     over: Option<Over>,
+    looked: Looked,
     /// What the record says of the scratch folders.
     not_kept: Vec<String>,
 }
@@ -281,9 +348,17 @@ impl Attempt<'_> {
             }
         };
         let (work, around) = (place.copy(), place.around()?);
-        let briefing = Briefing::write(computer, &clone, routine, &commit, around)?;
+        if place.goes_on()
+            && let Some(older) = around.file_name().and_then(|name| name.to_str())
+            && let Err(fault) = files::write_whole(&self.folder.join(GOES_ON), older)
+        {
+            computer.warn(format!("if this session is stopped from outside, its record has no tasks: {}", fault.first_line()));
+        }
         let mut env = Environment::here().for_session(routine);
         let role = Role::named(env.role())?;
+        // A supervisor is no agent of a team: it has no role file, no method and no work of its own.
+        let supervises = role == Role::Supervise;
+        let briefing = if supervises { None } else { Some(Briefing::write(computer, &clone, routine, &commit, around)?) };
         if place.goes_on() {
             work.without_report()?;
         } else {
@@ -305,8 +380,16 @@ impl Attempt<'_> {
         let project = Project { computer, routine, settings: &settings, protected: &protected, bot, me, hands };
         let bot = &project.bot;
         let mut desk = Desk::open(&project, work.folder(), locks)?;
+        if role == Role::Supervise {
+            desk = desk.with_teams(Box::new(crate::restless::teams::Sender::new(computer, repo)));
+        }
         if let Some(pull) = self.start.asked_for {
             desk = desk.asked_for(pull);
+        }
+        let team = self.start.of.as_ref().and_then(|(id, _)| routines::load(computer, id).ok());
+        desk = desk.of_squad(team.and_then(|team| team.constellation().map(str::to_string)));
+        if let Some(only) = self.start.preference.only {
+            desk = desk.only(only);
         }
         let scratch = Scratch::of(computer, repo, around, limits.scratch);
         let brought = scratch.clone();
@@ -314,7 +397,10 @@ impl Attempt<'_> {
         let given = routine.0.get("max_minutes").and_then(Value::as_u64).filter(|minutes| *minutes > 0).unwrap_or(USUAL);
         let minutes = given.min(60 * 24 * 7);
         let (now, own) = (Zoned::now(), Duration::from_secs(minutes * 60));
-        let left = self.start.deadline.map(|deadline| Duration::try_from(deadline.duration_since(&now)).unwrap_or_default());
+        let left = match self.start.deadline {
+            Some(deadline) => Some(deadline.left()?.unsigned_abs()),
+            None => None,
+        };
         let time = left.map_or(own, |left| left.min(own));
         let ends = SignedDuration::try_from(time).and_then(|time| now.checked_add(time));
         // The guard reads the times from the runner's note, and never from the session.
@@ -325,7 +411,7 @@ impl Attempt<'_> {
         }
         // So that `pulsar issues` lists the tasks of this run's milestones first.
         timed.0.insert("first_milestones".into(), self.start.preference.names.clone().into());
-        let policy = Reach {
+        let mut policy = Reach {
             agent: agent.as_ref(),
             settings: &settings,
             protected: &protected,
@@ -336,6 +422,12 @@ impl Attempt<'_> {
             questions: &questions,
         }
         .grant(computer, work)?;
+        if supervises {
+            let closed = read_only(work)?;
+            // What lies in a closed folder is closed with it: a sandbox cannot make a mount point there.
+            policy.deny_write.retain(|path| !closed.iter().any(|folder| Path::new(path).starts_with(folder)));
+            policy.deny_write.extend(closed);
+        }
         login::act_as_the_app(work.folder(), url)?;
         if !place.goes_on() {
             cut::note_start(work, &protected)?; // what this one may not change, when it is cut
@@ -344,7 +436,8 @@ impl Attempt<'_> {
         env.set("PULSAR_SCRATCH", around.join(scratch::TASKS));
 
         let mut goals = Goals::before(computer, &clone, role == Role::Plan);
-        let command_minutes = command_minutes(&settings, COMMAND);
+        // One wait of a supervisor can last its whole time.
+        let command_minutes = if supervises { time.as_secs() / 60 + GRACE } else { command_minutes(&settings, COMMAND) };
         env.set("PULSAR_COMMAND_MINUTES", command_minutes.to_string()); // a loop refuses a try that is longer
         // What a run adds to the prompt: what the person prefers, and the branches of the goals.
         let branches = goals.branches(computer, &clone, routine, matches!(role, Role::Code | Role::Plan));
@@ -359,30 +452,38 @@ impl Attempt<'_> {
         // The copies are those of the constellation that started this session.
         let squad = self.start.of.as_ref().filter(|_| role == Role::Plan).and_then(|(id, _)| routines::load(computer, id).ok());
         let others = squad.map(|squad| look::of_the_others(computer, &squad)).unwrap_or_default();
-        let extra = [handed.as_str(), preferred, others.as_str(), branches.as_str(), strictness.as_str(), measured.as_str()];
+        let told = desk.heard(true)?;
+        let extra = [handed.as_str(), told.as_str(), preferred, others.as_str(), branches.as_str(), strictness.as_str(), measured.as_str()];
         let extra = extra.into_iter().filter(|words| !words.is_empty());
         let extra = extra.collect::<Vec<_>>().join("\n\n");
-        let prompt = Prompt {
+        let own_words = project_words(&clone, &commit, agent.as_ref())?;
+        let ranking = if self.start.preference.order.is_some() { String::new() } else { goals.ranking() };
+        let ends = ends.map_err(|error| Fault::new(format!("this computer's clock: {error}")))?;
+        let prompt = briefing.as_ref().map(|briefing| Prompt {
             goes_on: place.goes_on(),
             routine,
-            briefing: &briefing,
+            briefing,
             extra: &extra,
-            project: &project_words(&clone, &commit, agent.as_ref())?,
+            project: &own_words,
             identity: &bot.login,
             tag: self.tag,
             program: &program,
             settings: &settings,
             questions: &questions,
             command_minutes,
-            ends: &ends.map_err(|error| Fault::new(format!("this computer's clock: {error}")))?,
-            ranking: &if self.start.preference.order.is_some() { String::new() } else { goals.ranking() },
+            ends: &ends,
+            ranking: &ranking,
+        });
+        let words = match &prompt {
+            Some(prompt) => prompt.text(computer),
+            None => supervisor::first_words(computer, repo, around, &program)?,
         };
         let fit = Fit::of(agent.as_ref())?;
         let _measuring = Measuring::of(around, limits, MEASURE)?;
         // The token comes last, so a start that is refused above has none.
         let mut login = Login::write(app.token(Api::here(), url, role)?, &bot.login, &around.join(reach::LOGIN))?;
         let session = Session {
-            prompt: prompt.text(computer),
+            prompt: words,
             work,
             env,
             account: agent.account(computer, repo)?,
@@ -413,7 +514,15 @@ impl Attempt<'_> {
         // A red target branch is repaired by one agent: the others of its line start nothing, since that is the only code work.
         let planned = match role {
             Role::Plan => desk.plan(),
-            Role::Code if mark_of(routine, &lines_of(computer, repo)).is_empty() && is_red(computer, &clone, routine) => desk.repair(),
+            Role::Supervise => desk.supervise(),
+            // A run for one task or goal repairs no red branch: it takes no other work.
+            Role::Code
+                if self.start.preference.only.is_none()
+                    && mark_of(routine, &lines_of(computer, repo)).is_empty()
+                    && is_red(computer, &clone, routine) =>
+            {
+                desk.repair()
+            }
             _ => Ok(()),
         };
         let held = match planned {
@@ -457,7 +566,7 @@ impl Attempt<'_> {
             Ok(End::TimedOut) if time < own => {
                 (How::Timeout, format!("stopped {GRACE} min after the time of its run was over, which came before its own limit"))
             }
-            Ok(End::TimedOut) => (How::Timeout, late(routine, minutes, prompt.settings)),
+            Ok(End::TimedOut) => (How::Timeout, late(routine, minutes, &settings)),
             Ok(End::Ended(answer)) => self.closed(work, answer, record),
         };
         // Under the lock of the planning round: two computers cannot put one chore into two tasks. It is taken again,
@@ -472,6 +581,8 @@ impl Attempt<'_> {
         let unheard = handover.filter(|_| never_started);
         // One answer for the note and for the locks: the next session needs both, or neither.
         let cut = is_cut(how, lost || unheard.is_some()).then(|| noted(desk.locks.mine()));
+        let read = tables::get(&files::note(&around.join("guard.json")), "read");
+        self.looked = Looked { decided: desk.decided(), read };
         self.is_over(desk, cut.is_some());
         if let Err(fault) = ledger.end(spending, usd) {
             computer.warn(format!("the cost of the session is not noted, so it counts as one that told none: {fault}"));
@@ -538,6 +649,22 @@ impl Attempt<'_> {
         record.limit = answer.spent.is_some();
         (how, summary)
     }
+}
+
+/// Each file and folder of the working copy, and git's own, so that no command changes one. The folder of the session's
+/// own files stays open: its requests to the runner lie there.
+fn read_only(work: &WorkingCopy) -> Result<Vec<String>> {
+    let folder = work.folder();
+    let there = fs::read_dir(folder).map_err(|error| Fault::at(folder, error))?;
+    let mut closed = Vec::new();
+    for entry in there {
+        let entry = entry.map_err(|error| Fault::at(folder, error))?;
+        if entry.file_name() != ".pulsar-run" {
+            closed.push(entry.path().display().to_string());
+        }
+    }
+    closed.sort();
+    Ok(closed)
 }
 
 /// What the planner marked as a chore goes into one task of its milestone.

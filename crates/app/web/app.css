@@ -1,0 +1,110 @@
+/* The layout of the app. The program sends `web/page.css` in front of this file: each colour, letter, card, button and switch
+   comes from there, so no colour stands here. */
+#app{display:block;padding-bottom:40px}
+[hidden]{display:none!important}
+.sky .top img{width:38px;height:38px;flex:none}
+.sky .top small{flex:none}
+nav.menu{display:flex;flex-wrap:wrap;padding-inline:max(4px,calc(50% - 489px))}
+nav.menu button{flex:1 0 auto;border:0;border-bottom:3px solid transparent;border-radius:0;background:none;color:var(--dim);padding:0 4px;white-space:nowrap}
+nav.menu button[aria-current="true"]{color:var(--ink);border-color:var(--blue)}
+nav.menu .later{display:none}
+nav.menu.open .later{display:block;flex-basis:100%;text-align:left;padding-inline:12px}
+@media(max-width:480px){nav.menu button{font-size:13px;padding-inline:2px}}
+.board{display:block;max-width:978px;margin:auto;padding:16px clamp(12px,4vw,24px)}
+.board>h2,.part>h3{margin:0 0 12px}
+.part{margin-bottom:24px}
+@media(min-width:1000px){
+  #app{display:grid;grid-template-columns:200px minmax(0,1fr);align-content:start}
+  #app>.sky{grid-column:1/-1}
+  nav.menu{flex-direction:column;flex-wrap:nowrap;align-items:stretch;align-self:start;padding:12px 8px;border:0;background:none}
+  nav.menu button{flex:none;text-align:left;border-bottom:0;border-left:3px solid transparent;padding-inline:12px}
+  nav.menu button.later{display:block}
+  nav.menu .wider{display:none}
+  .board{width:100%;margin:0}
+  /* The frame is as wide as the menu and the cards: the logo starts where the words of the menu do. */
+  #app>.sky .top{max-width:1178px;margin:0;padding-inline:23px 24px}
+}
+
+/* Short things stand side by side where the screen has the width. */
+.cards,.rows{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(320px,100%),1fr));gap:16px;align-items:start;list-style:none;margin:0 0 16px;padding:0}
+/* Outside a card, and in what is set apart, the parts keep that distance too. A margin of blocks adds nothing to a wider one.
+   A browser puts what a `details` opens in a box of its own, which the gap of a card does not reach. */
+.part>*+*,.apart>*+*,details.box>summary~*~*{margin-top:10px}
+.part>button{display:block} /* so its margins and those of a heading make one distance */
+.cards>article,.rows>li,.box{display:grid;gap:10px;align-content:start;background:var(--bg);border-radius:20px;padding:16px}
+.box{margin-bottom:16px}
+/* A screen puts a part that it draws anew in a plain element of its own: the distance of a card holds through it. */
+.box>div:not([class]),.box>.said,li:has(>button),li:has(>button)>div:not([class]){display:grid;gap:10px}
+.box:empty,.said:empty{display:none}
+article h3,.rows>li,.warning{overflow-wrap:anywhere}
+.head{display:flex;gap:10px;align-items:center;justify-content:space-between}
+.head h3{flex:1}
+.head .sw{background:var(--dim)}
+.head .sw[aria-checked=true]{background:var(--amber)}
+.supervisor .head p{flex:1;min-width:0}
+.lengths{display:grid;gap:8px;margin-top:8px}
+.tag.good{color:var(--good)}
+.tag.bad{color:var(--bad)}
+.handover{display:grid;gap:10px}
+.act{flex-wrap:nowrap}
+.act>button,.act>a{padding-inline:8px}
+.act>.more{flex:0 0 auto;min-width:0}
+.act>.more:only-child{margin-left:auto}
+.single{justify-self:start;max-width:100%}
+.apart{border-top:1px solid var(--line);padding-top:12px}
+article section{display:grid;gap:8px;margin-top:4px}
+article section:empty{display:none}
+article h4,.box h4{margin:0}
+.look{display:grid;gap:12px}
+.look .last{display:grid;gap:6px}
+.jobs{list-style:none;padding:0;display:grid;gap:8px}
+.jobs li{display:flex;gap:10px;align-items:center;justify-content:space-between}
+.jobs button{flex:none}
+.cmd{display:flex;gap:8px;align-items:center;background:var(--soft);border-radius:12px;padding:4px 4px 4px 12px}
+.cmd code{flex:1;overflow-wrap:anywhere;user-select:all}
+.cmd button{flex:none}
+pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+ul{margin:0;padding-left:20px}
+.state{color:var(--dim)}
+.warning{border-left:3px solid var(--brown);padding-left:10px}
+progress{width:100%;height:10px;border:0;border-radius:5px;background:var(--soft);overflow:hidden;appearance:none}
+progress::-webkit-progress-bar{background:var(--soft)}
+progress::-webkit-progress-value{background:var(--blue)}
+
+/* One height for the labels of a row: each one is as high as the highest, and its input stands at the bottom. */
+.fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:12px;align-items:stretch}
+label{display:flex;flex-direction:column;gap:4px;font-size:15px;color:var(--dim)}
+label>input,label>select,label>.unit{margin-top:auto;width:100%}
+label>input[type=checkbox]{width:22px;min-height:22px;height:22px}
+.unit{display:flex;gap:8px;align-items:center}
+.unit input{flex:1;width:100%}
+
+table{width:100%;border-collapse:collapse;font-size:15px}
+th,td{text-align:left;padding:6px 4px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+
+/* A step of a link has a mark and a colour, and the one that waits for the person stands out. */
+.steps{list-style:none;padding:0;display:grid;gap:8px}
+.steps li{display:grid;gap:4px;padding:8px 10px;border-radius:12px}
+.steps li:has(.mark){grid-template-columns:auto minmax(0,1fr)}
+.steps li:has(.mark)>:not(.mark,strong){grid-column:2}
+.mark{font-weight:700;margin-right:6px}
+.done .mark{color:var(--good)}
+.failed .mark,.failed strong{color:var(--bad)}
+.yours{background:var(--soft);border:2px solid var(--brown)}
+.yours .mark,.yours strong{color:var(--brown)}
+
+.sides{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+mark{background:var(--amber);color:var(--ink);border-radius:4px}
+.phones svg{display:block;width:100%;max-width:22rem}
+.letters{font:600 1.4rem ui-monospace,Menlo,Consolas,monospace;letter-spacing:.05em}
+.phones ul{list-style:none;padding:0;display:grid;gap:12px}
+.phones li{display:grid;gap:10px;border-top:1px solid var(--line);padding-top:12px}
+.phones form{display:grid;gap:12px}
+
+@media(max-width:360px){
+  .board{padding-inline:8px}
+  .cards>article,.rows>li,.box{padding:12px}
+  .act>button,.act>a{font-size:14px;padding-inline:4px}
+}
+/* The keyboard goes to a row whose button is gone, and the row shows it. */
+.rows>li:focus-visible{outline:3px solid var(--blue);outline-offset:2px}

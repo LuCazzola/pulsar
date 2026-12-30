@@ -3,26 +3,37 @@
 //! A session's token writes no code, so no command of a session puts code on GitHub, however it is written. The runner takes
 //! each request outside the sandbox, checks it against GitHub and its own clone, and acts with a token that lives for this one
 //! request. Whatever goes wrong is an answer: a doubt does nothing.
+mod file;
+pub mod handover;
+mod instruct;
+mod supervise;
+pub use supervise::{Order, Teams};
+
 use std::collections::BTreeSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use base::messages::Messages;
 use base::text::{cut, pattern, plain_line, slug};
 use base::{Fault, Result, fail, pause, routines, runs};
 use github::Asks;
+use github::ask::MESSAGES;
 use github::asking::{ANSWERS, runner};
-use github::data::Issue;
+use github::data::{Issue, Pull};
+use github::milestones::{self, Only};
 use guard::note::Role;
 use guard::{Refused, session::runner as memory};
 use jobs::asked;
 use jobs::names::Leaving;
 use serde_json::Value;
 
-use crate::project::{Now, PREFIX, Project};
+use crate::project::{Now, PREFIX, Project, whole_task};
 use crate::request::Request;
 use crate::{Locks, Name, NotTaken};
+
+mod heard;
 
 /// From one look for requests to the next.
 const PAUSE: Duration = Duration::from_millis(100);
@@ -45,6 +56,12 @@ pub struct Desk<'a> {
     pub locks: Locks<'a>,
     /// The pull request for which a person started this session.
     asked_for: Option<u64>,
+    /// The constellation that runs this session, whose texts of the person it hears.
+    squad: Option<String>,
+    /// What the run of this session is for alone. None: any task.
+    only: Option<Only>,
+    /// What starts and ends runs, for a supervisor.
+    pub(crate) teams: Option<Box<dyn Teams + 'a>>,
     /// The login test of `pulsar verify`, and no session that works.
     trial: bool,
     seen: BTreeSet<String>,
@@ -77,6 +94,9 @@ impl<'a> Desk<'a> {
             mine,
             locks,
             asked_for: None,
+            squad: None,
+            only: None,
+            teams: None,
             trial: false,
             seen,
             scratch: None,
@@ -90,6 +110,52 @@ impl<'a> Desk<'a> {
     pub fn asked_for(mut self, pull: u64) -> Desk<'a> {
         self.asked_for = Some(pull);
         self
+    }
+
+    /// A supervisor sends its teams through this.
+    pub fn with_teams(mut self, teams: Box<dyn Teams + 'a>) -> Desk<'a> {
+        self.teams = Some(teams);
+        self
+    }
+
+    /// The session is one of a run for this task or goal alone.
+    pub fn only(mut self, only: Only) -> Desk<'a> {
+        self.only = Some(only);
+        self
+    }
+
+    /// Refuse what is not of the one task or goal of this run. `issue` is the task that the request is about, None for none.
+    /// The goal of a task is what GitHub says at this moment, and never what the session says.
+    pub(crate) fn in_run(&self, issue: Option<u64>) -> Result<()> {
+        match self.only {
+            None => Ok(()),
+            Some(Only::Task(task)) if issue == Some(task) => Ok(()),
+            Some(Only::Task(task)) => fail(format!(
+                "this run is for task #{task} alone, so nothing of another one is done. Go on with #{task}, or write your report and end"
+            )),
+            Some(Only::Goal(goal)) => {
+                if let Some(number) = issue {
+                    let found: Issue = (self.project.hands)()?.github().get(&format!("/issues/{number}"))?;
+                    if milestones::of_goal(&found, goal) {
+                        return Ok(());
+                    }
+                }
+                fail(format!(
+                    "this run is for goal #{goal} alone, so nothing of another goal is done, and nothing with `{}`. Take a task that \
+                     `pulsar issues` lists for this goal, or write your report and end",
+                    milestones::CRITICAL
+                ))
+            }
+        }
+    }
+
+    /// The same for a pull request, by its number. Without a task of its own, GitHub is not asked.
+    pub(crate) fn pull_in_run(&self, now: &Now, number: u64) -> Result<()> {
+        if self.only.is_none() {
+            return Ok(());
+        }
+        let pull: Pull = now.hands.github().get(&format!("/pulls/{number}"))?;
+        self.in_run(whole_task(&pull.head.branch))
     }
 
     /// The session has a scratch folder for each task.
@@ -145,6 +211,12 @@ impl<'a> Desk<'a> {
         self.locks.take(Name::PlanRound, &hands)
     }
 
+    /// The lock of the supervisor: one watches a repository at a time, on all computers together.
+    pub fn supervise(&mut self) -> Result<(), NotTaken> {
+        let hands = (self.project.hands)()?;
+        self.locks.take(Name::Supervisor, &hands)
+    }
+
     /// The lock of the repair of a red target branch: one agent repairs it, on all computers together.
     pub fn repair(&mut self) -> Result<(), NotTaken> {
         let hands = (self.project.hands)()?;
@@ -154,7 +226,13 @@ impl<'a> Desk<'a> {
     /// The session is over. Its locks are free, and the results of jobs that it read go from the disk. One that was cut keeps its
     /// locks: the agent comes back for its work.
     pub fn end(mut self, was_cut: bool) -> Result<()> {
-        let freed = if was_cut { Ok(()) } else { self.locks.free(&self.project.hands) };
+        let session = self.beside().display().to_string();
+        let freed = if was_cut {
+            Ok(())
+        } else {
+            let forgot = base::told::forget(self.project.computer, self.project.routine.repo(), &session);
+            self.locks.free(&self.project.hands).and(forgot)
+        };
         freed.and(asked::put_away(&self.beside().join(ANSWERS)))
     }
 
@@ -225,9 +303,26 @@ impl<'a> Desk<'a> {
         if self.trial && !is_trial(&request) {
             return fail("this is the login test of `pulsar verify`, which changes nothing");
         }
-        // First of all, because some requests below pass for each role. The acts of a supervisor get a list of their own here.
+        // First of all, because some requests below pass for each role. A supervisor has a list of its own, and nothing else.
         if self.can == Role::Supervise {
-            return fail("a supervisor session does not do this");
+            return self.supervises(&request);
+        }
+        if matches!(
+            request,
+            Request::Look {}
+                | Request::Wait {}
+                | Request::Advise { .. }
+                | Request::Reply { .. }
+                | Request::Note { .. }
+                | Request::Report { .. }
+                | Request::File { .. }
+                | Request::Send { .. }
+                | Request::CallBack { .. }
+                | Request::Start { .. }
+                | Request::Instruct { .. }
+                | Request::Order { .. }
+        ) {
+            return fail("only a `supervise` session does this");
         }
         // It asks nothing of GitHub, so each role may ask it, and in a pause too.
         if let Request::Jobs { act, id } = &request {
@@ -236,6 +331,13 @@ impl<'a> Desk<'a> {
         // The same for this one, whose answer is about the pause.
         if let Request::Goes {} = request {
             return self.goes();
+        }
+        if let Request::Calls {} = request {
+            return self.calls();
+        }
+        // It reads the runner's own note, so each role may ask it, and in a pause too: who hears a text is decided there.
+        if let Request::Heard {} = request {
+            return self.heard(false);
         }
         let challenges = matches!(request, Request::Challenge { .. });
         if (self.can == Role::Challenge) != challenges && !request.is_for_all() {
@@ -253,18 +355,40 @@ impl<'a> Desk<'a> {
         match request {
             Request::Push { .. } => self.push(&now, name, &request),
             Request::Pull { branch, title, body } => self.pull(&now, &branch, &title, &body),
-            Request::Verdict { number, sha, approve, body } => self.verdict(&now, number, sha.as_deref(), approve, &body),
+            Request::Verdict { number, sha, approve, reason, body } => {
+                self.verdict(&now, number, sha.as_deref(), approve, reason.as_deref(), &body)
+            }
             Request::Merge { number } => self.merge(&now, number),
             Request::Drop { branch } => self.drop_branch(&now, &branch),
             Request::Comment { number, body } => self.comment(&now, number, &body),
             Request::Challenge { number, body } => self.challenge(&now, number, &body),
             Request::Take { what } => self.take(&now, &what),
             Request::Held {} => self.held(&now),
-            Request::Log { run } => self.log(&now, run),
+            Request::Log { run, find } => self.log(&now, run, find.as_deref()),
             Request::Job(words) => self.job(&now, &words),
             Request::Jobs { act, id } => self.jobs(&act, &id),
             Request::Goes {} => self.goes(),
+            Request::Calls {} => self.calls(),
+            Request::Look {}
+            | Request::Wait {}
+            | Request::Advise { .. }
+            | Request::Reply { .. }
+            | Request::Note { .. }
+            | Request::Report { .. }
+            | Request::File { .. }
+            | Request::Send { .. }
+            | Request::CallBack { .. }
+            | Request::Start { .. }
+            | Request::Instruct { .. }
+            | Request::Order { .. } => fail("only a `supervise` session does this"),
+            Request::Heard {} => self.heard(false),
         }
+    }
+
+    /// [`MESSAGES`] or "".
+    fn calls(&self) -> Result<String> {
+        let messages = Messages::of(self.project.computer, self.project.routine.repo())?;
+        Ok(if messages.on { MESSAGES.into() } else { String::new() })
     }
 
     /// "paused", "stops" or "": what a loop asks before each of its tries. A stop is planned for the run of a whole
@@ -326,6 +450,11 @@ impl<'a> Desk<'a> {
 
     /// Take the lock. Another one has it, or nobody knows: both are a no.
     pub(crate) fn lock(&mut self, now: &Now, name: Name) -> Result<()> {
+        match name {
+            Name::Issue(issue) => self.in_run(Some(issue))?,
+            Name::Pull(number) => self.pull_in_run(now, number)?,
+            _ => {}
+        }
         self.locks.take(name, &now.hands).map_err(|why| match why {
             NotTaken::Taken(why) => Fault::new(why),
             NotTaken::Unknown(fault) => Fault::new(format!("it is not known who works on it, so leave it for now. {fault}")),
@@ -337,10 +466,24 @@ impl<'a> Desk<'a> {
     pub(crate) fn claim(&mut self, now: &Now, issue: u64) -> Result<bool> {
         memory::trusted_issue(self.work, now.hands.github(), issue, true).map_err(no)?;
         now.not_begun(&self.mine, issue)?;
+        now.not_ordered_behind(issue)?;
         self.lock(now, Name::Issue(issue))?;
         let new = memory::count_task(self.work, now.hands.github(), issue).map_err(no)?;
         self.claimed.push(issue);
         Ok(new)
+    }
+}
+
+impl Now<'_> {
+    /// Refuse a task that waits by a person's order.
+    pub(crate) fn not_ordered_behind(&self, issue: u64) -> Result<()> {
+        let supervised = base::supervisor::Acted::of(self.project.computer, self.project.routine.repo())?;
+        let first = github::order::held_behind(self.hands.github(), &self.policy, issue, &supervised.before(issue))?;
+        if first.is_empty() {
+            return Ok(());
+        }
+        let (first, whose) = (github::order::numbers(&first), github::order::whose(&supervised, [issue]));
+        fail(format!("#{issue} waits: {first} goes first by {whose}. Take another one"))
     }
 }
 

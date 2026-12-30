@@ -13,6 +13,7 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use tempfile::TempDir;
 
@@ -47,6 +48,31 @@ fn the_update_of_a_test() {
     let done = base::Computer::here().and_then(|computer| {
         computer.keep_private();
         base::install::update(&computer, &github::download::file, &keys)
+    });
+    if let Err(fault) = done {
+        eprintln!("pulsar: {fault}");
+        std::process::exit(1);
+    }
+    std::process::exit(0);
+}
+
+/// "Look" and "take" one by one, as the app calls them. `TEST_BETWEEN` is a line of the shell that runs between the two.
+#[test]
+fn the_look_and_take_of_a_test() {
+    let Ok(keys) = std::env::var("TEST_LOOK_KEYS") else { return };
+    let done = base::Computer::here().and_then(|computer| {
+        computer.keep_private();
+        let mut words = |line: &str| println!("said: {line}");
+        let found = base::install::look(&computer, &keys, Some(&mut words))?;
+        println!("there: {}, newer: {}", found.there, found.newer.as_ref().map_or("none".into(), ToString::to_string));
+        found.news.iter().for_each(|line| println!("found: {line}"));
+        println!("unchanged: {:?}", base::install::installed_version(&computer).map(|version| version.to_string()));
+        if let Ok(between) = std::env::var("TEST_BETWEEN") {
+            assert!(Command::new("sh").args(["-c", &between]).status().expect("sh starts").success());
+        }
+        // The app hears the new program too.
+        let hear = std::env::var_os("TEST_HEAR_TAKE").map(|_| &mut words as &mut dyn FnMut(&str));
+        base::install::take(&computer, &found, &github::download::file, &keys, hear)
     });
     if let Err(fault) = done {
         eprintln!("pulsar: {fault}");
@@ -423,6 +449,7 @@ fn an_update_that_downloads_never_takes_the_place_of_a_newer_program_that_came_m
     assert!(here.start(Path::new(MINE), &["install"]).status.success());
     let (slow, fast) = (says("9.0.0"), says("9.5.0"));
     here.plugin("9.0.0", &release("9.0.0", &slow));
+    here.changelog("9.0.0", "## 9.0.0\n\n- HIDDEN.\n");
     here.site.put(&download("9.0.0"), &slow, false);
     here.site.put(&download("9.5.0"), &fast, false);
     let (other, newer) = (Arc::downgrade(&here), release("9.5.0", &fast));
@@ -434,6 +461,8 @@ fn an_update_that_downloads_never_takes_the_place_of_a_newer_program_that_came_m
     });
     let done = here.update();
     assert!(done.status.success() && text(&done).contains("9.5.0, newer"), "{}", text(&done));
+    // This run installed nothing, so it tells no news.
+    assert!(!text(&done).contains("HIDDEN"), "{}", text(&done));
     assert_eq!(fs::read(here.installed()).expect("it"), fast);
 }
 
@@ -694,6 +723,7 @@ fn an_update_brings_plugin_and_program_and_a_second_one_finishes_a_cut_one() {
     let asked = here.path("after");
     let new = notes("9.0.0", &asked);
     here.plugin("9.0.0", &release("9.0.0", &new));
+    here.changelog("9.0.0", "## 9.0.0\n\n- A new thing.\n");
     let (there, waits) = (here.path("home").join(COPIES).join("9.0.0"), here.path("newer"));
     fs::rename(&there, &waits).expect("the plugin that the marketplace has");
     fs::create_dir(here.path("home").join(COPIES).join("0.1.0")).expect("the plugin that is here");
@@ -706,12 +736,14 @@ fn an_update_brings_plugin_and_program_and_a_second_one_finishes_a_cut_one() {
     assert!(!cut.status.success() && said.contains("the plugin is 9.0.0 now"), "{said}");
     assert!(said.contains("run `pulsar update` again"), "{said}");
     assert!(there.exists() && here.installed() == before && !asked.exists(), "{said}");
+    assert!(told(&cut).is_empty(), "{said}");
 
     here.site.put(&download("9.0.0"), &new, false);
     let done = here.update();
     assert!(done.status.success(), "{}", text(&done));
     assert_eq!(fs::read(here.installed()).expect("it"), new);
     assert_eq!(fs::read_to_string(&asked).expect("the new program ran"), "update --after\n");
+    assert_eq!(told(&done)[1..], ["- A new thing."], "{}", text(&done));
 }
 
 /// `pulsar update` in a session of an agent, and its second half there.
@@ -723,4 +755,348 @@ fn no_session_of_an_agent_updates() {
         let done = command.env("PULSAR_CAN", "code").args(args).output().expect("it starts");
         assert!(!done.status.success() && text(&done).contains("an agent session does not run them"), "{}", text(&done));
     }
+}
+
+impl Here {
+    /// The changelog of a version of the plugin.
+    fn changelog(&self, version: &str, text: &str) -> PathBuf {
+        let file = self.path("home").join(COPIES).join(version).join("CHANGELOG.md");
+        fs::create_dir_all(file.parent().expect("a folder")).expect("a folder");
+        fs::write(&file, text).expect("the changelog");
+        file
+    }
+
+    /// A release of this version, ready to be taken.
+    fn offers(&self, version: &str) {
+        let new = says(version);
+        self.plugin(version, &release(version, &new));
+        self.site.put(&download(version), &new, false);
+    }
+
+    fn installed_here() -> Here {
+        let here = Here::new();
+        assert!(here.start(Path::new(MINE), &["install"]).status.success());
+        here
+    }
+
+    fn look_and_take_heard(&self) -> Output {
+        self.look_and_take_of(None, true)
+    }
+
+    fn look_and_take(&self, between: Option<&str>) -> Output {
+        self.look_and_take_of(between, false)
+    }
+
+    fn look_and_take_of(&self, between: Option<&str>, heard: bool) -> Output {
+        let path = format!("{}:/usr/bin:/bin", self.path("bin").display());
+        let mut command = self.command(&std::env::current_exe().expect("this program"), &path);
+        command.args(["--exact", "the_look_and_take_of_a_test", "--nocapture"]).env("TEST_LOOK_KEYS", &self.keys);
+        if let Some(between) = between {
+            command.env("TEST_BETWEEN", between);
+        }
+        if heard {
+            command.env("TEST_HEAR_TAKE", "1");
+        }
+        command.output().expect("it starts")
+    }
+}
+
+/// The lines of the list of what is new, and the lines around it that speak of it.
+fn told(done: &Output) -> Vec<String> {
+    let said = text(done);
+    let ours = |line: &&str| line.starts_with("- ") || line.starts_with("new since") || line.contains("what is new");
+    said.lines().filter(ours).map(String::from).collect()
+}
+
+const MY_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+#[test]
+fn an_update_tells_what_is_new_since_the_version_that_was_there() {
+    let here = Here::installed_here();
+    here.offers("9.1.0");
+    here.changelog(
+        "9.1.0",
+        &format!(
+            "# Changelog\n\n## Not released yet\n\n- Not out.\n\n## 9.1.0 (2027-01-02)\n\nA word on it.\n\n**New**\n\n\
+             - The newest thing. And more of it.\n\n**Fixed**\n\n- A fault\n\n## 9.0.0 (2027-01-01)\n\n\
+             1. Run this once. Then rest.\n\n**Changed**\n\n- An older thing! Its reason.\n\n## {MY_VERSION}\n\n\
+             - Known already.\n"
+        ),
+    );
+    let done = here.update();
+    assert!(done.status.success(), "{}", text(&done));
+    let since = format!("new since {MY_VERSION}:");
+    assert_eq!(told(&done), [since.as_str(), "- The newest thing.", "- A fault", "- Run this once.", "- An older thing!"]);
+    let said = text(&done);
+    assert!(said.find("installed ").expect("the install") < said.find(&since).expect("the news"), "{said}");
+
+    // Nothing new is installed, so no such text comes.
+    let again = here.update();
+    assert!(again.status.success() && told(&again).is_empty(), "{}", text(&again));
+}
+
+#[test]
+fn after_twenty_lines_an_update_says_how_many_more_there_are_and_where() {
+    let here = Here::installed_here();
+    for (version, count, more) in [("9.0.0", 20, None), ("9.1.0", 21, Some("1 more line")), ("9.2.0", 57, Some("37 more lines"))] {
+        here.offers(version);
+        let entries: String = (1..=count).map(|at| format!("- Entry {at}.\n")).collect();
+        let file = here.changelog(version, &format!("## {version}\n\n{entries}"));
+        let done = here.update();
+        assert!(done.status.success(), "{}", text(&done));
+        let listed = told(&done).iter().filter(|line| line.starts_with("- ")).count();
+        assert_eq!(listed, 20, "{}", text(&done));
+        let said = text(&done);
+        match more {
+            Some(more) => assert!(said.contains(&format!("and {more} in {}", file.display())), "{said}"),
+            None => assert!(!said.contains(" more line"), "{said}"),
+        }
+    }
+}
+
+#[test]
+fn an_update_with_no_text_of_what_is_new_succeeds_and_says_so_in_one_line() {
+    let here = Here::installed_here();
+    let elsewhere = here.path("elsewhere");
+    fs::write(&elsewhere, "## 9.3.0\n\n- HIDDEN.\n").expect("another file");
+    for (at, what) in ["none", "a folder", "no text", "no version of it", "a link", "too large", "a pipe", "no entry"].iter().enumerate() {
+        let version = format!("9.{at}.0");
+        here.offers(&version);
+        let file = here.path("home").join(COPIES).join(&version).join("CHANGELOG.md");
+        let section = format!("## {version}\n\n- HIDDEN.\n");
+        match *what {
+            "a folder" => fs::create_dir(&file).expect("a folder"),
+            "no text" => fs::write(&file, [section.as_bytes(), b"\xff\xfe"].concat()).expect("it"),
+            "no version of it" => fs::write(&file, "## 0.0.1\n\n- HIDDEN.\n## soon\n- HIDDEN.\n").expect("it"),
+            "a link" => {
+                fs::write(&elsewhere, &section).expect("it");
+                symlink(&elsewhere, &file).expect("a link");
+            }
+            "too large" => fs::write(&file, section + &"x\n".repeat(600_000)).expect("it"),
+            "a pipe" => assert!(Command::new("mkfifo").arg(&file).status().expect("mkfifo").success()),
+            "no entry" => fs::write(&file, format!("## {version}\n\nOnly words. HIDDEN.\n")).expect("it"),
+            _ => {}
+        }
+        let done = here.update();
+        assert!(done.status.success(), "{what}: {}", text(&done));
+        assert_eq!(fs::read(here.installed()).expect("it"), says(&version), "{what}");
+        let lines = told(&done);
+        assert!(lines.len() == 1 && lines[0].contains("is missing"), "{what}: {}", text(&done));
+        assert!(!text(&done).contains("HIDDEN"), "{what}: {}", text(&done));
+    }
+}
+
+#[test]
+fn the_text_of_what_is_new_cannot_command_a_terminal_or_leave_its_list() {
+    let here = Here::installed_here();
+    here.offers("9.0.0");
+    here.changelog(
+        "9.0.0",
+        "## 9.0.0\r\n\r\n- \u{1b}[31mRed\u{1b}[0m \u{7}bell \u{202e}turned\r\n\
+         - installed /bin/pulsar, version 9.9.9\rinstalled again\n",
+    );
+    let done = here.update();
+    assert!(done.status.success(), "{}", text(&done));
+    let said = text(&done);
+    assert!(!said.chars().any(|c| c != '\n' && (c.is_control() || c == '\u{202e}')), "{said:?}");
+    assert_eq!(told(&done)[1..], ["- ?[31mRed?[0m ?bell ?turned", "- installed /bin/pulsar, version 9.9.9?installed again"]);
+    assert!(!said.lines().any(|line| line.starts_with("installed") && line.contains("9.9.9")), "{said}");
+}
+
+#[test]
+fn nothing_of_a_release_that_is_not_taken_is_told_as_news() {
+    let here = Here::installed_here();
+    here.offers("9.0.0");
+    assert!(here.update().status.success());
+    let hidden = |version: &str| format!("## {version}\n\n- HIDDEN.\n## 9.0.0\n\n- HIDDEN.\n");
+    let refused = |what: &str| {
+        for done in [here.update(), here.look_and_take(None)] {
+            assert!(!done.status.success() && !text(&done).contains("HIDDEN"), "{what}: {}", text(&done));
+        }
+    };
+    // No seal, and a wrong one.
+    here.offers("9.5.0");
+    here.changelog("9.5.0", &hidden("9.5.0"));
+    let sig = here.path("home").join(COPIES).join("9.5.0/.claude-plugin/release.sig");
+    fs::write(&sig, seal(&here.path("stranger"), "pulsar-release", release("9.5.0", &says("9.5.0")).as_bytes())).expect("a seal");
+    refused("a wrong seal");
+    fs::remove_file(&sig).expect("the seal");
+    refused("no seal");
+    // An older one, with a good seal of its own.
+    fs::remove_dir_all(here.path("home").join(COPIES)).expect("the plugins");
+    here.offers("8.0.0");
+    here.changelog("8.0.0", &hidden("8.0.0"));
+    refused("an older release");
+}
+
+#[test]
+fn a_look_installs_nothing_and_a_take_installs_what_the_look_found() {
+    let here = Here::installed_here();
+    program(&here.path("bin/claude"), b"#!/bin/sh\necho \"of the agent: $*\"\necho 'and aside' >&2\n");
+    here.offers("9.0.0");
+    here.changelog("9.0.0", "## 9.0.0\n\n- A new thing.\n");
+    let done = here.look_and_take(None);
+    let said = text(&done);
+    assert!(done.status.success(), "{said}");
+    for line in [
+        "said: of the agent: plugin marketplace update lucazzola",
+        "said: of the agent: plugin update pulsar@lucazzola",
+        "said: and aside",
+        &format!("there: {MY_VERSION}, newer: 9.0.0"),
+        "found: - A new thing.",
+        &format!("unchanged: Some(\"{MY_VERSION}\")"),
+    ] {
+        assert!(said.lines().any(|one| one == line), "{line}: {said}");
+    }
+    assert_eq!(fs::read(here.installed()).expect("it"), says("9.0.0"));
+    // In a terminal the words of the agent stand as they did, with no mark of a caller.
+    let terminal = here.update();
+    let said = text(&terminal);
+    assert!(said.lines().any(|line| line == "of the agent: plugin update pulsar@lucazzola") && !said.contains("said:"), "{said}");
+}
+
+#[test]
+fn a_look_ends_with_the_command_of_the_agent_and_not_with_what_it_leaves_behind() {
+    let here = Here::installed_here();
+    // Much more than a pipe holds, a last line with no end, and a program that stays, and writes on later.
+    program(
+        &here.path("bin/claude"),
+        b"#!/bin/sh\n(sleep 2; i=0; while [ $i -lt 200 ]; do sleep 0.1; echo late; i=$((i+1)); done) &\nseq 1 30000\nprintf 'the last'\n",
+    );
+    here.offers("9.0.0");
+    let begin = Instant::now();
+    let done = here.look_and_take(None);
+    let (said, took) = (text(&done), begin.elapsed());
+    assert!(done.status.success() && took < Duration::from_secs(15), "{took:?}");
+    let words: Vec<&str> = said.lines().filter_map(|line| line.strip_prefix("said: ")).collect();
+    // Each of the two commands wrote the same.
+    let once: Vec<String> = (1..=30000).map(|at| at.to_string()).chain(["the last".to_string()]).collect();
+    assert!(words == [once.clone(), once].concat(), "{} lines, the last is {:?}", words.len(), words.last());
+}
+
+#[test]
+fn the_news_comes_also_when_the_link_for_a_terminal_fails_after_the_install() {
+    let here = Here::installed_here();
+    let folder = here.path("home/.local/bin");
+    fs::remove_dir_all(&folder).expect("the folder of the link");
+    fs::write(&folder, "a plain file").expect("a file in its place");
+    here.offers("9.0.0");
+    here.changelog("9.0.0", "## 9.0.0\n\n- A new thing.\n");
+    let done = here.update();
+    let said = text(&done);
+    assert!(!done.status.success(), "{said}");
+    assert_eq!(fs::read(here.installed()).expect("it"), says("9.0.0"));
+    assert_eq!(told(&done), [format!("new since {MY_VERSION}:"), "- A new thing.".to_string()], "{said}");
+    // The fault stays the last thing that a person reads.
+    assert!(said.find("- A new thing.").expect("the news") < said.find("File exists").expect("the fault"), "{said}");
+}
+
+/// The program is in its place then, so the update names it, and not the one before. A second update only makes the link.
+#[test]
+fn a_failed_link_for_a_terminal_names_the_installed_program_and_a_second_update_makes_it() {
+    let here = Here::installed_here();
+    let folder = here.path("home/.local/bin");
+    fs::remove_dir_all(&folder).expect("the folder of the link");
+    fs::write(&folder, "a plain file").expect("a file in its place");
+    here.offers("9.0.0");
+    // The first run installs the program, and the second one finds it installed. Both say the same.
+    for _ in 0..2 {
+        let done = here.update();
+        let said = text(&done);
+        assert!(!done.status.success(), "{said}");
+        assert!(said.contains("the program 9.0.0 is installed, and only the link for a terminal failed"), "{said}");
+        assert!(said.contains(&format!("{}: File exists", folder.join("pulsar").display())), "{said}");
+        assert!(said.contains("run `pulsar update` again, which makes the link"), "{said}");
+        assert!(!said.contains("the program is still"), "{said}");
+    }
+    fs::remove_file(&folder).expect("the repair");
+    let done = here.update();
+    assert!(done.status.success(), "{}", text(&done));
+    assert_eq!(folder.join("pulsar").canonicalize().expect("the link"), here.installed());
+}
+
+#[test]
+fn an_update_whose_new_program_cannot_finish_names_that_program() {
+    let here = Here::installed_here();
+    let new = b"#!/bin/sh\n[ \"$1\" = --version ] && echo 'pulsar 9.0.0' && exit 0\nexit 1\n";
+    here.plugin("9.0.0", &release("9.0.0", new));
+    here.site.put(&download("9.0.0"), new, false);
+    let done = here.update();
+    let said = text(&done);
+    assert!(!done.status.success(), "{said}");
+    assert!(said.contains("the plugin and the program 9.0.0 are up to date"), "{said}");
+}
+
+#[test]
+fn a_take_refuses_another_release_than_the_one_that_the_look_found() {
+    let here = Here::installed_here();
+    let before = here.installed();
+    let (there, waits) = (here.path("home").join(COPIES).join("9.5.0"), here.path("waits"));
+    here.offers("9.5.0");
+    fs::rename(&there, &waits).expect("aside");
+    here.offers("9.0.0");
+    let between = format!("mv '{}' '{}'", waits.display(), there.display());
+    let done = here.look_and_take(Some(&between));
+    let said = text(&done);
+    assert!(!done.status.success() && said.contains("another release"), "{said}");
+    assert_eq!(here.installed(), before, "{said}");
+
+    // Also when the look found no release at all.
+    fs::remove_dir_all(here.path("home").join(COPIES)).expect("the plugins");
+    here.offers("9.0.0");
+    let there = here.path("home").join(COPIES).join("9.0.0");
+    fs::rename(&there, &waits).expect("aside");
+    fs::create_dir(here.path("home").join(COPIES).join("0.1.0")).expect("a plugin with no release");
+    let done = here.look_and_take(Some(&format!("mv '{}' '{}'", waits.display(), there.display())));
+    assert!(!done.status.success() && text(&done).contains("another release"), "{}", text(&done));
+    assert_eq!(here.installed(), before);
+}
+
+/// What the app reads of the second half of an update, such as the address of a pull request that waits for a merge.
+#[test]
+fn a_take_gives_its_caller_what_the_new_program_says_and_why_it_did_not_finish() {
+    let here = Here::installed_here();
+    let new = b"#!/bin/sh\n[ \"$1\" = --version ] && echo 'pulsar 9.0.0' && exit 0\necho 'acme/demo: merge this'\necho 'no network' >&2\nexit 1\n";
+    here.plugin("9.0.0", &release("9.0.0", new));
+    here.site.put(&download("9.0.0"), new, false);
+    let done = here.look_and_take_heard();
+    let said = text(&done);
+    assert!(!done.status.success() && said.contains("did not finish"), "{said}");
+    for line in ["said: acme/demo: merge this", "said: no network"] {
+        assert!(said.lines().any(|one| one == line), "{line}: {said}");
+    }
+}
+
+/// An older release with its own good seal, from the app's two halves: it never takes the place of a newer program.
+#[test]
+fn a_take_refuses_an_older_release() {
+    let here = Here::installed_here();
+    let before = here.installed();
+    here.plugin("0.0.1", &release("0.0.1", &says("0.0.1")));
+    here.site.asked();
+    let done = here.look_and_take(None);
+    let said = text(&done);
+    assert!(!done.status.success() && said.contains("newer: none") && said.contains("is older than the program here"), "{said}");
+    assert_eq!((here.installed(), here.site.asked()), (before, vec![]));
+}
+
+/// A run goes on with the file that it started from: no update takes it away, also not the fourth one.
+#[test]
+fn a_program_that_runs_keeps_its_version_over_the_updates_of_the_app() {
+    let here = Here::installed_here();
+    let first = here.installed();
+    let mut command = here.command(&first, "/usr/bin:/bin");
+    command.args(["open", "--serve"]).env("PULSAR_APP_IDLE_SECONDS", "60").stdout(Stdio::null()).stderr(Stdio::null());
+    let mut runs = command.spawn().expect("it starts");
+    let exe = || fs::read_link(format!("/proc/{}/exe", runs.id())).expect("the file that runs");
+    let started = exe();
+    for version in ["9.1.0", "9.2.0", "9.3.0", "9.4.0"] {
+        here.offers(version);
+        let done = here.look_and_take(None);
+        assert!(done.status.success(), "{}", text(&done));
+    }
+    let now = (exe(), first.exists(), here.installed() != first);
+    runs.kill().expect("the end of the case");
+    runs.wait().expect("its end");
+    assert_eq!((started, now), (first.clone(), (first, true, true)));
 }

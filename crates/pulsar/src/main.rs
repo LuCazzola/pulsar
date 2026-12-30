@@ -6,18 +6,24 @@ mod doctor;
 mod guards;
 mod hook;
 mod job;
+mod local;
 mod login_test;
 mod on_github;
+mod order;
 mod page;
 mod paint;
+mod phones;
 mod place;
+mod repositories;
 mod setup;
 mod show;
 mod sign_in;
 mod team;
+mod tell;
 mod terminal;
 mod update;
 mod verify;
+mod window;
 
 use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -25,15 +31,17 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use base::constellations::{self, Action};
+use base::programs::{end_of, find};
 use base::runs::After;
 use base::set::{self, Change};
-use base::{Computer, Result, fail, install, limit, pause, release, routines, sync};
+use base::text::quoted;
+use base::{Computer, Result, fail, install, pause, release, routines, sync};
 use clap::{Parser, Subcommand};
 use github::download;
 use run::restless::{Asked, GoingOn};
 use run::{passes, preflight, restless, review, stop};
 use serde_json::json;
-use session::{agent, take_in};
+use session::take_in;
 
 /// Local routines for coding agents.
 #[derive(Parser)]
@@ -62,15 +70,38 @@ enum Command {
         path: PathBuf,
     },
     /// Run a constellation now, or one agent alone: what its timer starts
-    Run { id: String },
+    Run {
+        id: String,
+        /// The number of a start that a supervisor asked for: the runner gives it
+        #[arg(long, hide = true)]
+        again: Option<u64>,
+    },
     /// Run a constellation pass after pass, until its time is over or nothing is left to do
+    #[command(group = clap::ArgGroup::new("alone").multiple(false))]
     Restless {
-        constellation: String,
+        #[arg(required_unless_present = "team")]
+        constellation: Option<String>,
+        /// In place of a constellation: agents of this repository that work together on one task, in this order
+        #[arg(
+            long,
+            value_name = "AGENTS",
+            value_delimiter = ',',
+            allow_hyphen_values = true,
+            requires = "alone",
+            conflicts_with_all = ["constellation", "another"]
+        )]
+        team: Vec<String>,
         #[arg(long)]
         hours: Option<f64>,
         /// Start one more copy beside the one that runs, with a letter of its own
         #[arg(long)]
         another: bool,
+        /// Do not end when there is nothing to do or all waits for you: wait, and go on until the time is over
+        #[arg(long)]
+        stay: bool,
+        /// The number of a team that a supervisor sent: the runner gives it
+        #[arg(long, hide = true)]
+        sent: Option<u64>,
         #[arg(long, default_value = "")]
         repo: String,
         /// What this run is for, in words for its agents
@@ -80,17 +111,43 @@ enum Command {
         /// for in place of the ranking
         #[arg(long, value_name = "MILESTONE", allow_hyphen_values = true)]
         prefer: Vec<String>,
+        /// One task alone, by the number of its issue: the run takes no other, and ends with it
+        #[arg(long, value_name = "NUMBER", group = "alone", conflicts_with_all = ["prefer", "goal"])]
+        task: Option<u64>,
+        /// One goal alone, by the number or title of its milestone: the run takes no task of another one
+        #[arg(long, value_name = "MILESTONE", group = "alone", allow_hyphen_values = true, conflicts_with_all = ["prefer", "goal"])]
+        only_goal: Option<String>,
+        /// The control page sets this: an end by a time of day, in place of `--hours`
+        #[arg(long, hide = true, default_value = "", conflicts_with = "hours")]
+        ends: String,
         /// The program itself sets these two when it goes on as an updated one
         #[arg(long, hide = true, default_value = "")]
         until: String,
         #[arg(long, hide = true, default_value_t = 0)]
         cycle: u32,
     },
+    /// Switch the supervisor of a repository on or off: one session that watches it and may file a task
+    Supervisor {
+        #[command(subcommand)]
+        action: Supervisor,
+    },
     /// Start the reviewer on one pull request, and on nothing else
     Review {
         pr: u64,
         #[arg(default_value = "")]
         repo: String,
+    },
+    /// Open pulsar's window on this computer, or the local app in its browser
+    Open {
+        /// The local app in the browser, also where the window can open
+        #[arg(long)]
+        browser: bool,
+        /// What `open` starts in the background
+        #[arg(long, hide = true)]
+        serve: bool,
+        /// What the window of the Pulsar client starts: questions come in and answers go out, one on each line
+        #[arg(long, hide = true, conflicts_with = "serve")]
+        pipe: bool,
     },
     /// Show the routines, their time and their last result
     List,
@@ -105,6 +162,12 @@ enum Command {
     Status {
         #[arg(default_value = "")]
         repo: String,
+        /// What needs you now, in all repositories of this computer
+        #[arg(long, conflicts_with = "repo")]
+        all: bool,
+        /// What `--all` starts for each repository whose questions are old
+        #[arg(long, hide = true, requires = "all", default_value = "")]
+        refresh: String,
     },
     /// Stop every run for a repository
     Pause {
@@ -125,6 +188,37 @@ enum Command {
         /// The run goes on, as long as it has not ended
         #[arg(long)]
         undo: bool,
+        #[arg(long, default_value = "")]
+        repo: String,
+    },
+    /// Say which of two tasks goes first: the other one waits, with its open change
+    Order {
+        /// The number of the task that waits
+        task: u64,
+        /// The number of the task that goes first
+        first: u64,
+        /// Take this order back
+        #[arg(long)]
+        undo: bool,
+        #[arg(long, default_value = "")]
+        repo: String,
+    },
+    /// Tell a squad one thing about a task: it hears it before its next step
+    Tell {
+        /// The name of the constellation, such as `dev-squad`, or `dev-squad-b` for a copy
+        squad: String,
+        /// The number of its issue
+        task: u64,
+        #[arg(allow_hyphen_values = true)]
+        text: String,
+        #[arg(long, default_value = "")]
+        repo: String,
+    },
+    /// What you told the squads and still holds, or take one back
+    Told {
+        /// The id of the text to take back
+        #[arg(long, value_name = "ID")]
+        back: Option<String>,
         #[arg(long, default_value = "")]
         repo: String,
     },
@@ -202,6 +296,9 @@ enum Command {
         /// The program of the plugin, which the installed one must be
         #[arg(long)]
         plugin: Option<PathBuf>,
+        /// Do each repair that needs no decision of yours: missing labels and milestone, the page's state and timer
+        #[arg(long)]
+        repair: bool,
     },
     /// Compare what a repository has of pulsar with this version. Changes nothing unless asked
     Compare(update::Compare),
@@ -273,6 +370,22 @@ enum Command {
 }
 
 #[derive(Subcommand)]
+enum Supervisor {
+    /// Start one session for 4, 8, 12 or 24 hours
+    On {
+        #[arg(long)]
+        hours: u32,
+        #[arg(long, default_value = "")]
+        repo: String,
+    },
+    /// End it
+    Off {
+        #[arg(long, default_value = "")]
+        repo: String,
+    },
+}
+
+#[derive(Subcommand)]
 enum Team {
     /// Write them to a file
     Save {
@@ -294,6 +407,11 @@ enum Setup {
     Status,
     /// Open a pull request that takes the files of an older pulsar out of the repository
     Clean,
+    /// Take one repository off this computer: its timers, its page entry and what you accepted, after your yes
+    Remove {
+        /// Its name here; without one, the repository of the checkout
+        name: Option<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -383,10 +501,20 @@ fn run(computer: &Arc<Computer>, command: Command) -> Result<ExitCode> {
         Command::Install | Command::Update { .. } if base::computer::in_session_of_an_agent() => {
             return fail("`pulsar install` and `pulsar update` are the owner's; an agent session does not run them");
         }
-        Command::Install => install::install(computer)?.ends(),
+        Command::Install => {
+            let icon = install::install(computer)?;
+            next_step(computer, icon);
+            ExitCode::SUCCESS
+        }
         Command::Update { back: true, .. } => install::back(computer)?.ends(),
         Command::Update { after: true, .. } => update::after(computer)?.ends(),
         Command::Update { .. } => install::update(computer, &download::file, release::KEYS)?.ends(),
+        Command::Open { .. } if base::computer::in_session_of_an_agent() => {
+            return fail("`pulsar open` is the owner's; an agent session does not run it");
+        }
+        Command::Open { pipe: true, .. } => local::pipe(computer)?.ends(),
+        Command::Open { serve: true, .. } => local::serve(computer)?.ends(),
+        Command::Open { browser, .. } => local::open(computer, browser)?.ends(),
         Command::Team { action: Team::Save { file, repo } } => team::save(computer, &file, &repo)?.ends(),
         Command::Team { action: Team::Take { file } } => team::take(computer, &file)?.ends(),
         Command::Compare(compare) => update::compare(computer, &compare)?.ends(),
@@ -397,21 +525,43 @@ fn run(computer: &Arc<Computer>, command: Command) -> Result<ExitCode> {
         Command::Publish { repo } => page::publish(computer, &routines::named_or_here(computer, &repo)?).ends(),
         Command::Setup { step: Some(Setup::Clean), path } => update::clean(computer, &path)?.ends(),
         Command::Setup { step: Some(Setup::Status), path } => setup::status(computer, &path)?,
+        Command::Setup { step: Some(Setup::Remove { name }), path } => setup::remove(computer, name.as_deref(), &path)?,
         Command::Setup { step: Some(Setup::Apply(asked)), path } => setup::apply(computer, &path, Some(&asked))?,
         Command::Setup { step: None, path } => setup::apply(computer, &path, None)?,
         Command::Verify { path, login, plan } => verify::verify(computer, &path, login, &plan)?.ends(),
-        Command::Doctor { path, plugin } => doctor::doctor(computer, &path, plugin.as_deref())?.ends(),
+        Command::Doctor { path, plugin, repair } => doctor::doctor(computer, &path, plugin.as_deref(), repair)?.ends(),
         Command::Sync { path } => sync::in_checkout(computer, &path)?.ends(),
-        Command::Run { id } => passes::run(computer, &id)?.ends(),
-        Command::Restless { constellation, hours, another, repo, goal, prefer, until, cycle } => {
+        Command::Run { id, again } => passes::run(computer, &id, again)?.ends(),
+        Command::Restless { constellation, team, hours, another, stay, repo, goal, prefer, task, only_goal, ends, until, cycle, sent } => {
             let repo = routines::named_or_here(computer, &repo)?;
             let going_on = (!until.is_empty()).then_some(GoingOn { until, passes: cycle });
-            restless::restless(computer, &Asked { repo, constellation, hours, goal, prefer, going_on, another })?.ends()
+            let constellation = constellation.unwrap_or_default();
+            restless::restless(
+                computer,
+                &Asked { repo, constellation, hours, ends, goal, prefer, task, only_goal, going_on, another, team, stay, sent },
+            )?
+            .ends()
+        }
+        Command::Supervisor { .. } if base::computer::in_session_of_an_agent() => {
+            return fail("`pulsar supervisor` is the owner's; an agent session does not run it");
+        }
+        Command::Supervisor { action: Supervisor::On { hours, repo } } => {
+            restless::supervisor::on(computer, &routines::named_or_here(computer, &repo)?, hours)?.ends()
+        }
+        Command::Supervisor { action: Supervisor::Off { repo } } => {
+            restless::supervisor::off(computer, &routines::named_or_here(computer, &repo)?)?;
+            ExitCode::SUCCESS
         }
         Command::Review { pr, repo } => review::review(computer, &routines::named_or_here(computer, &repo)?, pr)?.ends(),
         Command::List => show::list(computer)?.ends(),
         Command::Logs { id, n } => show::logs(computer, &id, n)?.ends(),
-        Command::Status { repo } => show::status(computer, &routines::named_or_here(computer, &repo)?)?.ends(),
+        // The other repositories are no business of a session.
+        Command::Status { all: true, .. } if base::computer::in_session_of_an_agent() => {
+            return fail("`pulsar status --all` is the owner's; an agent session reads `pulsar status` of its own repository");
+        }
+        Command::Status { all: true, refresh, .. } if !refresh.is_empty() => ::page::overview::refresh(computer, &refresh)?.ends(),
+        Command::Status { all: true, .. } => show::all(computer)?.ends(),
+        Command::Status { repo, .. } => show::status(computer, &routines::named_or_here(computer, &repo)?)?.ends(),
         Command::Pause { repo } => {
             let repo = pause::known(computer, &repo)?;
             pause::put(computer, &repo)?;
@@ -427,7 +577,7 @@ fn run(computer: &Arc<Computer>, command: Command) -> Result<ExitCode> {
             pause::lift(computer, &repo, person)?;
             computer.tell(format!("{repo}: resumed"));
             // The person can have bought more. A session or the page does not end the wait.
-            if person && limit::lift(computer, &agent::named("")?.account(computer, &repo)?)? {
+            if person && ::setup::account::end_wait(computer, &repo, "")? {
                 computer.tell("its account waits for its usage limit no more");
             }
             ExitCode::SUCCESS
@@ -449,8 +599,20 @@ fn run(computer: &Arc<Computer>, command: Command) -> Result<ExitCode> {
                 return Ok(answer(computer, &change));
             }
             set::set(computer, &change, &agents::Asked(computer))?;
+            if setting == "messages" && value.as_deref().is_some_and(|value| value.eq_ignore_ascii_case("on")) {
+                ::page::connect::keep_looking(computer)?; // what looks for something to tell
+            }
             ExitCode::SUCCESS
         }
+        Command::Order { .. } if base::computer::in_session_of_an_agent() => {
+            return fail("`pulsar order` is the owner's; an agent session does not run it");
+        }
+        Command::Order { task, first, undo, repo } => order::order(computer, &repo, task, first, undo)?.ends(),
+        Command::Tell { .. } | Command::Told { .. } if base::computer::in_session_of_an_agent() => {
+            return fail("`pulsar tell` and `pulsar told` are the owner's; an agent session does not run them");
+        }
+        Command::Tell { squad, task, text, repo } => tell::tell(computer, &repo, &squad, task, &text)?.ends(),
+        Command::Told { back, repo } => tell::told(computer, &repo, back.as_deref())?.ends(),
         Command::Accept { repo } => accept::accept(computer, &repo)?.ends(),
         Command::Account { folder, repo, harness } => agents::account(computer, folder.as_deref(), &repo, &harness)?.ends(),
         Command::Available { json, details, repo } => agents::available(computer, &repo, json, details)?.ends(),
@@ -487,6 +649,25 @@ fn run(computer: &Arc<Computer>, command: Command) -> Result<ExitCode> {
             unreachable!("main answers for a guard and a hook")
         }
     })
+}
+
+/// The last line of `pulsar install`: what the person does next. Inside a checkout there is none, because the installer
+/// goes on with the setup there.
+fn next_step(computer: &Computer, icon: bool) {
+    let mut checkout = std::process::Command::new("git");
+    checkout.args(["rev-parse", "--show-toplevel"]);
+    if end_of(checkout, None).ok {
+        return;
+    }
+    if icon && terminal::browser().is_some() {
+        computer.tell("Open Pulsar from your app menu, and link your repository there.");
+        return;
+    }
+    let installed = computer.installed();
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let named = find("pulsar", &path).is_some_and(|found| base::claude_code::same(&found, &installed));
+    let program = if named { "pulsar".into() } else { quoted(&installed.to_string_lossy()) };
+    computer.tell(format!("Go to the folder of your repository and run: {program} setup"));
 }
 
 /// How a command that met no fault ends: `false` is a command that already said why it did not do its work.
