@@ -63,7 +63,7 @@ dependencies = [
 
 [[package]]
 name = "app"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "base",
  "jobs",
@@ -127,7 +127,7 @@ checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
 
 [[package]]
 name = "base"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "jiff",
  "regex",
@@ -293,7 +293,7 @@ checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 
 [[package]]
 name = "client"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "generate",
  "ksni",
@@ -492,7 +492,7 @@ dependencies = [
 
 [[package]]
 name = "desk"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "base",
  "contract",
@@ -905,7 +905,7 @@ dependencies = [
 
 [[package]]
 name = "generate"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "base",
  "contract",
@@ -974,7 +974,7 @@ dependencies = [
 
 [[package]]
 name = "github"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "base",
  "contract",
@@ -1097,7 +1097,7 @@ dependencies = [
 
 [[package]]
 name = "guard"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "regex",
  "rustix",
@@ -1391,7 +1391,7 @@ dependencies = [
 
 [[package]]
 name = "jobs"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "base",
  "contract",
@@ -1791,7 +1791,7 @@ dependencies = [
 
 [[package]]
 name = "page"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "base",
  "desk",
@@ -1995,7 +1995,7 @@ dependencies = [
 
 [[package]]
 name = "pulsar"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "app",
  "base",
@@ -2091,7 +2091,7 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "repository"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "base",
  "regex",
@@ -2102,7 +2102,7 @@ dependencies = [
 
 [[package]]
 name = "requests"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "base",
  "github",
@@ -2135,7 +2135,7 @@ dependencies = [
 
 [[package]]
 name = "run"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "base",
  "contract",
@@ -2333,7 +2333,7 @@ dependencies = [
 
 [[package]]
 name = "session"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "base",
  "jiff",
@@ -2346,7 +2346,7 @@ dependencies = [
 
 [[package]]
 name = "setup"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "base",
  "contract",
@@ -2530,7 +2530,7 @@ dependencies = [
 
 [[package]]
 name = "talk"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "base",
  "github",

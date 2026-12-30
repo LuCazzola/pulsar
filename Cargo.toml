@@ -9,25 +9,25 @@ resolver = "3"
 # The version of pulsar is in this file: each crate takes it from here. `scripts/publish.sh` sets it, and a test fails
 # when another place names another one.
 [workspace.package]
-version = "0.4.1"
+version = "0.5.0"
 
 # The crates of this repository, each with that version.
 [workspace.dependencies]
 contract = { path = "tests/contract", version = "0.0.0" }
-app = { path = "crates/app", version = "0.4.1" }
-base = { path = "crates/base", version = "0.4.1" }
-desk = { path = "crates/desk", version = "0.4.1" }
-github = { path = "crates/github", version = "0.4.1" }
-generate = { path = "crates/generate", version = "0.4.1" }
-guard = { path = "crates/guard", version = "0.4.1" }
-jobs = { path = "crates/jobs", version = "0.4.1" }
-page = { path = "crates/page", version = "0.4.1" }
-repository = { path = "crates/repository", version = "0.4.1" }
-requests = { path = "crates/requests", version = "0.4.1" }
-run = { path = "crates/run", version = "0.4.1" }
-session = { path = "crates/session", version = "0.4.1" }
-setup = { path = "crates/setup", version = "0.4.1" }
-talk = { path = "crates/talk", version = "0.4.1" }
+app = { path = "crates/app", version = "0.5.0" }
+base = { path = "crates/base", version = "0.5.0" }
+desk = { path = "crates/desk", version = "0.5.0" }
+github = { path = "crates/github", version = "0.5.0" }
+generate = { path = "crates/generate", version = "0.5.0" }
+guard = { path = "crates/guard", version = "0.5.0" }
+jobs = { path = "crates/jobs", version = "0.5.0" }
+page = { path = "crates/page", version = "0.5.0" }
+repository = { path = "crates/repository", version = "0.5.0" }
+requests = { path = "crates/requests", version = "0.5.0" }
+run = { path = "crates/run", version = "0.5.0" }
+session = { path = "crates/session", version = "0.5.0" }
+setup = { path = "crates/setup", version = "0.5.0" }
+talk = { path = "crates/talk", version = "0.5.0" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
